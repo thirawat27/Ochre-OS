@@ -117,6 +117,7 @@ fn manifest_of(dir: &Path) -> Result<pkg::Manifest, String> {
         summary: m.summary,
         summary_th: m.summary_th,
         category: m.category,
+        opens: m.opens,
     };
     pkg::parse_app(&manifest.to_text()).map_err(|e| format!("Cargo.toml: {e}"))
 }

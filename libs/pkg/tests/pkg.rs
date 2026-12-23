@@ -31,6 +31,7 @@ fn manifest(name: &str, version: &str, arch: &str) -> Manifest {
         summary: "Length, mass, temperature and more".into(),
         summary_th: None,
         category: "utilities".into(),
+        opens: Vec::new(),
     }
 }
 
@@ -79,6 +80,8 @@ fn manifest_round_trip_and_refusals() {
     assert_eq!(parse_manifest(&m.to_text()), Ok(m.clone()));
     assert_eq!(m.title_in("th"), "แปลงหน่วย");
     assert_eq!(m.summary_in("th"), m.summary);
+    let opens = Manifest { opens: vec!["svg".into(), "mp3".into()], ..m.clone() };
+    assert_eq!(parse_manifest(&opens.to_text()), Ok(opens));
     // Thai text is counted in characters, not bytes.
     let long_th = t_with(&m, &"ก".repeat(200));
     assert!(parse_manifest(&long_th).is_ok());
@@ -90,6 +93,9 @@ fn manifest_round_trip_and_refusals() {
         t.replace("version: 1.2.0", "version: 1.2.x"),
         t.replace("arch: x86_64", "arch: riscv64"),
         t.replace("category: utilities", "category: malware"),
+        format!("{t}opens: ../svg\n"),
+        format!("{t}opens: SVG\n"),
+        format!("{t}opens: {}\n", "a ".repeat(33).trim()),
         t.replace("title: Unit Converter\n", ""),
         t.replace("title: Unit Converter", "title: Unit\u{7}Converter"),
         format!("{t}name: other\n"),

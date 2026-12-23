@@ -138,7 +138,7 @@ An `.oapp` is a zip archive:
 
 | Name | What it is | Where it comes from |
 |---|---|---|
-| `PACKAGE` | name, version, titles, summary, category | `[package]` and `[package.metadata.ochre]` in Cargo.toml |
+| `PACKAGE` | name, version, titles, summary, category, files it opens | `[package]` and `[package.metadata.ochre]` in Cargo.toml |
 | `bin/x86_64`, `bin/aarch64` | the program, one or both | the build; `--arch x86_64` makes one only |
 | `icon.png` | square, 32 to 512 pixels | `icon.png` next to Cargo.toml |
 | `files/…` | what the program needs | the folder `files/` next to Cargo.toml |
@@ -148,6 +148,10 @@ An `.oapp` is a zip archive:
 The file may have 64 MB, a program 128 MB unpacked. `cargo gom app` and the registry refuse what is
 larger or not complete. `cargo gom pack FOLDER` makes an app file from a folder that already looks
 like this table, whatever built the programs.
+
+An app that opens files says which: `opens = "svg svgz"` in `[package.metadata.ochre]`, or
+`opens: svg svgz` in `PACKAGE`. Once it is among the apps, a double click on such a file starts it
+with the path as its argument. Files that Ochre has a program for keep that program.
 
 **Opening one.** A file from outside has no permission to run. Ochre then shows its name, version
 and summary, and says that an app can read and change the files of the user. *Open* starts it and

@@ -40,6 +40,9 @@ pub const MAX_PACKAGE: u64 = 32 << 20;
 pub const MAX_ICON: u64 = 1 << 20;
 /// Longest field value in characters (titles, summaries, origin).
 pub const MAX_FIELD: usize = 200;
+/// Most kinds of files that an app opens, and the longest end of a name.
+const MAX_ENDINGS: usize = 32;
+const MAX_ENDING: usize = 10;
 /// Longest package name.
 pub const MAX_NAME: usize = 32;
 /// The first line of every index.
@@ -225,6 +228,8 @@ pub struct Manifest {
     pub summary: String,
     pub summary_th: Option<String>,
     pub category: String,
+    /// Ends of the names of files that it opens, small letters without the dot.
+    pub opens: Vec<String>,
 }
 
 impl Manifest {
@@ -264,6 +269,9 @@ impl Manifest {
             put("summary.th", t);
         }
         put("category", &self.category);
+        if !self.opens.is_empty() {
+            put("opens", &self.opens.join(" "));
+        }
     }
 
     /// The file name of this package in a repository.
@@ -289,6 +297,10 @@ impl Manifest {
         }
         if self.title.is_empty() {
             return Err(Error::Missing("title"));
+        }
+        let ending = |e: &String| (1..=MAX_ENDING).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+        if self.opens.len() > MAX_ENDINGS || !self.opens.iter().all(ending) {
+            return Err(Error::BadField("opens".into()));
         }
         Ok(())
     }
@@ -337,6 +349,7 @@ fn manifest_from(f: &[(String, String)]) -> Result<Manifest> {
         summary: get(f, "summary")?.to_string(),
         summary_th: get_opt(f, "summary.th"),
         category: get(f, "category")?.to_string(),
+        opens: get_opt(f, "opens").unwrap_or_default().split_whitespace().map(String::from).collect(),
     };
     m.check()?;
     Ok(m)

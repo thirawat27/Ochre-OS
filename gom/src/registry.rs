@@ -339,6 +339,9 @@ fn refresh_one(web: &dyn Web, dir: &Path, name: &str, done: &mut Refreshed) -> R
         about = json!({
             "name": name, "title": m.title, "title_th": m.title_th, "summary": m.summary, "summary_th": m.summary_th, "category": m.category,
         });
+        if !m.opens.is_empty() {
+            about["opens"] = json!(m.opens.join(" "));
+        }
     }
     about["license"] = json!(found.license);
     about["repository"] = json!(format!("https://github.com/{repo}"));
@@ -381,6 +384,7 @@ pub fn listing(dir: &Path) -> Result<String, String> {
                 summary: need("summary")?,
                 summary_th: text("summary_th"),
                 category: need("category")?,
+                opens: text("opens").unwrap_or_default().split_whitespace().map(str::to_string).collect(),
             },
             license: text("license").unwrap_or_default(),
             processors: e["processors"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),

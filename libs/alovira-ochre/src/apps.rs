@@ -52,6 +52,15 @@ pub fn is_trusted(path: &str) -> bool {
     own_disk && rt::fs::stat(path).is_ok_and(|s| s.mode & 0o100 != 0)
 }
 
+/// The app of the user that says it opens files like this one: the first by name.
+pub fn opener_of(path: &str) -> Option<String> {
+    let ending = path.rsplit('/').next()?.rsplit_once('.')?.1.to_ascii_lowercase();
+    let mut all: Vec<String> = std::fs::read_dir(FOLDER).ok()?.flatten().map(|e| format!("{FOLDER}/{}", e.file_name().to_string_lossy())).collect();
+    all.retain(|p| can_remove(p) && is_trusted(p));
+    all.sort();
+    all.into_iter().find(|p| AppInfo::read(p).is_ok_and(|a| a.manifest.opens.contains(&ending)))
+}
+
 pub fn trust(path: &str) {
     _ = rt::user::chmod(path, 0o755);
 }

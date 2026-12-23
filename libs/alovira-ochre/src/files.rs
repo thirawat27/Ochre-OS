@@ -53,6 +53,9 @@ pub fn open(path: &str) -> bool {
     if let Some(program) = program_for(path) {
         return rt::proc::spawn(program, &[path]).is_ok();
     }
+    if let Some(app) = crate::apps::opener_of(path) {
+        return rt::proc::spawn(&app, &[path]).is_ok();
+    }
     let mut magic = [0u8; 4];
     let is_program = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && &magic == b"\x7fELF";
     if is_program { rt::proc::spawn(path, &[]).is_ok() } else { rt::proc::spawn("notepad", &[path]).is_ok() }
@@ -87,7 +90,6 @@ pub fn size(bytes: u64) -> String {
     if unit == 0 { format!("{bytes} B") } else { format!("{:.1} {}", bytes as f64 / (1u64 << (10 * unit)) as f64, UNITS[unit]) }
 }
 
-/// Whether a file is of a kind, which is given by the ends of names, without dots.
 /// Writes a whole file in place of the old one, which stays as it was if that fails. Makes the
 /// folder if there is none.
 pub fn replace(path: &str, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
@@ -107,6 +109,7 @@ pub fn replace(path: &str, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     done
 }
 
+/// Whether a file is of a kind, which is given by the ends of names, without dots.
 pub(crate) fn has_ending(name: &str, endings: &[String]) -> bool {
     endings.is_empty() || name.rsplit_once('.').is_some_and(|(stem, e)| !stem.is_empty() && endings.iter().any(|w| w.eq_ignore_ascii_case(e)))
 }

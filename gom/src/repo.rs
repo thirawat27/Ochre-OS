@@ -25,6 +25,8 @@ pub struct StoreMeta {
     pub summary: String,
     pub summary_th: Option<String>,
     pub category: String,
+    /// Ends of the names of files that it opens.
+    pub opens: Vec<String>,
 }
 
 /// Read `[package.metadata.ochre]` from a Cargo.toml text: `None` unless it
@@ -55,6 +57,7 @@ pub fn parse_table(toml: &str) -> Option<StoreMeta> {
         summary: get("summary").unwrap_or_default(),
         summary_th: get("summary-th"),
         category: get("category").unwrap_or_else(|| "other".into()),
+        opens: get("opens").unwrap_or_default().split_whitespace().map(String::from).collect(),
     })
 }
 
@@ -118,6 +121,7 @@ pub fn store_packages(arch: Arch, apps: &[(String, PathBuf, Vec<u8>)]) -> Vec<(p
             summary: m.summary,
             summary_th: m.summary_th,
             category: m.category,
+            opens: m.opens,
         };
         manifest.check().unwrap_or_else(|e| panic!("apps/{name}: {e}"));
         v.push((manifest, data.clone()));
@@ -185,6 +189,7 @@ mod tests {
             summary: "s".into(),
             summary_th: None,
             category: "utilities".into(),
+            opens: Vec::new(),
         };
         let seed = [3u8; 32];
         write_repo(&dir, "Test", &[(m.clone(), elf)], &seed);
