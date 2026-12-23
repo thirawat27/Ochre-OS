@@ -162,7 +162,8 @@ fn forms_and_their_controls() {
     assert!(h.take_submits().is_empty());
     eval(&mut h, "b.click(); f.submit()");
     let f = find(&h, "f");
-    assert_eq!(h.take_submits(), [f]);
+    let b = find(&h, "b");
+    assert_eq!(h.take_submits(), [(f, Some(b))]);
     let t = find(&h, "t");
     eval(&mut h, "t.focus()");
     assert_eq!((h.take_focus(), h.take_focus()), (Some(Some(t)), None));
@@ -382,11 +383,11 @@ fn scripts_added_by_scripts() {
     assert_eq!(eval(&mut h, "log.join()"), "loading,SCRIPT,inline true,late interactive,ready interactive,load complete");
     assert_eq!(eval(&mut h, "[w1.nextSibling === w2, w2.nextSibling === after].join()"), "true,true");
     let wanted = h.take_scripts();
-    assert_eq!(wanted.iter().map(|w| w.1.as_str()).collect::<Vec<_>>(), ["/x.js", "y.js"]);
+    assert_eq!(wanted.iter().map(|w| w.src.as_str()).collect::<Vec<_>>(), ["/x.js", "y.js"]);
     assert!(h.take_scripts().is_empty());
     eval(&mut h, "log.length = 0");
-    h.finish_script(wanted[0].0, &wanted[0].1, Some("log.push('x ' + document.currentScript.src)"));
-    h.finish_script(wanted[1].0, &wanted[1].1, None);
+    h.finish_script(wanted[0].node, &wanted[0].src, Some("log.push('x ' + document.currentScript.src)"));
+    h.finish_script(wanted[1].node, &wanted[1].src, None);
     assert_eq!(eval(&mut h, "log.join()"), "x http://example.test/x.js,x loaded,y error");
     assert_eq!(h.take_console(), ["error: could not load script y.js"]);
 }

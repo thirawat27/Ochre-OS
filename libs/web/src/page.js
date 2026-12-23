@@ -30,6 +30,14 @@ function face(name, proto) {
     hide(g, name, C);
     return C;
 }
+// Runs a callback of the page; what goes wrong in it stops nothing else.
+function guard(f) {
+    try {
+        f();
+    } catch (x) {
+        h.report(x);
+    }
+}
 const kebab = (s) => s.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
 
 // ---- events ----
@@ -153,15 +161,12 @@ class EventTarget {
         if (!list) return nodeMethods.dispatchEvent.value.call(this, e);
         if (!(e instanceof Event)) throw new TypeError("parameter 1 is not of type 'Event'");
         e.target = e.currentTarget = this;
+        const own = this["on" + e.type];
+        if (typeof own === "function") guard(() => own.call(this, e));
         for (const l of list.slice()) {
             if (l.type !== e.type || !list.includes(l)) continue;
             if (l.once) list.splice(list.indexOf(l), 1);
-            try {
-                if (typeof l.f === "function") l.f.call(this, e);
-                else l.f.handleEvent(e);
-            } catch (x) {
-                console.error(x);
-            }
+            guard(() => typeof l.f === "function" ? l.f.call(this, e) : l.f.handleEvent(e));
         }
         e.currentTarget = null;
         return !e.defaultPrevented;
@@ -267,9 +272,20 @@ reflect(["id", "className=class", "title", "lang", "dir", "name", "alt", "rel", 
     "content", "media", "max", "min", "step", "wrap", "label", "crossOrigin", "integrity", "referrerPolicy", "srcset", "sizes", "loading", "download",
     "slot", "accessKey", "enctype", "align", "charset", "role", "defaultValue=value"], (v) => v ?? "", put);
 reflect(["href", "src", "action", "poster"], (v) => v === null ? "" : h.url(v, h.base())?.[0] ?? v, put);
-reflect(["hidden", "disabled", "required", "readOnly", "multiple", "autofocus", "open", "controls", "loop", "muted", "autoplay", "defer", "async",
+reflect(["hidden", "disabled", "required", "readOnly", "multiple", "autofocus", "open", "controls", "loop", "muted", "autoplay", "defer",
     "noModule", "noValidate", "defaultChecked=checked", "defaultSelected=selected", "reversed", "allowFullscreen"],
     (v) => v !== null, (e, a, v) => { if (v) e.setAttribute(a, ""); else e.removeAttribute(a); });
+// A script that must not be `async` runs in the order it was put into the page.
+defineProperty(h.Element, "async", {
+    get() { return this.hasAttribute("async"); },
+    set(v) {
+        if (v) this.setAttribute("async", "");
+        else this.removeAttribute("async");
+        h.inOrder(this, !v);
+    },
+    enumerable: true,
+    configurable: true,
+});
 const number = (other) => (v) => { const n = parseInt(v, 10); return isNaN(n) ? other : n; };
 reflect(["maxLength", "minLength"], number(-1), put);
 reflect(["colSpan", "rowSpan"], number(1), put);
@@ -352,7 +368,7 @@ class CSSStyleDeclaration {
 }
 tag(CSSStyleDeclaration.prototype, "CSSStyleDeclaration");
 hide(g, "CSSStyleDeclaration", CSSStyleDeclaration);
-function styleOf(e, frozen) {
+function styleOf(e) {
     const t = new CSSStyleDeclaration();
     const p = new Proxy(t, {
         get(t, k, self) {
@@ -361,7 +377,6 @@ function styleOf(e, frozen) {
             return h.style(e, cssName(k))[0] ?? "";
         },
         set(t, k, v) {
-            if (frozen) throw new DOMException("the computed style is read-only", "NoModificationAllowedError");
             if (k === "cssText") e.setAttribute("style", v);
             else if (typeof k === "string") h.setStyle(e, cssName(k), v === null ? "" : str(v), false);
             return true;
@@ -459,7 +474,7 @@ add(h.Element, {
     },
     submit() { h.submit(this); },
     requestSubmit(submitter = null) {
-        if (this.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter }))) h.submit(this);
+        if (this.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter }))) h.submit(this, submitter);
     },
     reset() {
         if (!this.dispatchEvent(new Event("reset", { bubbles: true, cancelable: true }))) return;
@@ -523,7 +538,6 @@ add(h.Document, {
         const C = { customevent: CustomEvent, mouseevent: MouseEvent, mouseevents: MouseEvent, uievent: UIEvent }[str(kind).toLowerCase()] ?? Event;
         return new C("");
     },
-    importNode(n, deep = false) { return n.cloneNode(deep); },
     adoptNode(n) { n.remove?.(); return n; },
     open() { return this; },
     close() {},
@@ -673,18 +687,18 @@ PARTS.forEach((k, i) => {
     });
 });
 // A new fragment stays on this page: the browser scrolls, scripts are told.
-function goHash(url) {
+function goHash(url, replace = false) {
     const oldURL = h.address();
     if (url === oldURL) return;
     h.setAddress(url);
-    h.navigate(here()[9] || "#");
-    push(null, false);
+    h.navigate(here()[9] || "#", 3);
+    push(null, replace);
     setTimeout(() => g.dispatchEvent(new HashChangeEvent("hashchange", { oldURL, newURL: url })), 0);
 }
 add(location, {
     assign(u) { h.navigate(str(u)); },
-    replace(u) { h.navigate(str(u)); },
-    reload() { h.navigate(h.address()); },
+    replace(u) { h.navigate(str(u), 1); },
+    reload() { h.navigate(h.address(), 2); },
     toString() { return h.address(); },
 });
 tag(location, "Location");
@@ -699,6 +713,7 @@ function push(state, replace, url = h.address()) {
         entries = [...entries.slice(Math.max(0, at - 98), at + 1), { state, url }];
         at = entries.length - 1;
     }
+    h.entered(entries.map((e) => e.url), at, !replace);
 }
 function enter(state, url, replace) {
     state = structuredClone(state);
@@ -711,6 +726,19 @@ function enter(state, url, replace) {
     }
     push(state, replace);
 }
+// Goes to another entry of this page.
+function show(to) {
+    if (!entries[to]) return;
+    const oldURL = h.address();
+    at = to;
+    h.setAddress(entries[at].url);
+    h.entered(entries.map((e) => e.url), at, false);
+    g.dispatchEvent(new PopStateEvent("popstate", { state: entries[at].state }));
+    const newURL = h.address();
+    if (newURL !== oldURL && newURL.split("#")[0] === oldURL.split("#")[0]) {
+        g.dispatchEvent(new HashChangeEvent("hashchange", { oldURL, newURL }));
+    }
+}
 const history = {
     get length() { return entries.length; },
     get state() { return entries[at].state; },
@@ -720,19 +748,11 @@ add(history, {
     pushState(state, _, url) { enter(state, url, false); },
     replaceState(state, _, url) { enter(state, url, true); },
     go(n = 0) {
-        const to = at + Math.trunc(n);
-        if (to === at || !entries[to]) return;
-        setTimeout(() => {
-            if (!entries[to]) return;
-            const oldURL = h.address();
-            at = to;
-            h.setAddress(entries[at].url);
-            g.dispatchEvent(new PopStateEvent("popstate", { state: entries[at].state }));
-            const newURL = h.address();
-            if (newURL !== oldURL && newURL.split("#")[0] === oldURL.split("#")[0]) {
-                g.dispatchEvent(new HashChangeEvent("hashchange", { oldURL, newURL }));
-            }
-        }, 0);
+        const to = at + (Math.trunc(n) || 0);
+        if (to === at) return n ? undefined : location.reload();
+        // The pages before and after this one.
+        if (!entries[to]) return h.travel(to < 0 ? to : to - entries.length + 1);
+        setTimeout(() => show(to), 0);
     },
     back() { this.go(-1); },
     forward() { this.go(1); },
@@ -781,11 +801,23 @@ Object.setPrototypeOf(g, new Proxy(Object.create(EventTarget.prototype), {
     has: (t, k) => k in t || element(k) !== undefined,
 }));
 
-// Only what the attribute says: the cascade belongs to the layout engine.
+// What the layout engine knows of an element; before the first layout, what its attribute says.
 const computed = new WeakMap();
-hide(g, "getComputedStyle", function getComputedStyle(e) {
+const readOnly = () => { throw new DOMException("the computed style is read-only", "NoModificationAllowedError"); };
+hide(g, "getComputedStyle", function getComputedStyle(e, pseudo) {
     if (!(e instanceof g.Element)) throw new TypeError("parameter 1 is not of type 'Element'");
-    return cached(computed, e, (e) => styleOf(e, true));
+    // Boxes made by style sheets are not known here.
+    if (pseudo && /^::?(before|after)$/.test(pseudo)) return new Proxy({ getPropertyValue: () => "" }, { get: (t, k) => t[k] ?? (typeof k === "string" ? "" : undefined) });
+    return cached(computed, e, (e) => {
+        const t = Object.create(CSSStyleDeclaration.prototype);
+        const value = (k) => h.computed(e, k);
+        const own = { getPropertyValue: (k) => value(str(k)), getPropertyPriority: () => "", setProperty: readOnly, removeProperty: readOnly, cssText: "", length: 0, item: () => "", parentRule: null };
+        return new Proxy(t, {
+            get: (t, k) => typeof k === "symbol" ? t[k] : k in own ? own[k] : value(cssName(k)),
+            set: readOnly,
+            has: (t, k) => typeof k === "string" && /^[a-zA-Z-]+$/.test(k),
+        });
+    });
 });
 
 // Media queries about the size of the window and a few preferences.
@@ -838,7 +870,6 @@ g.addEventListener("resize", () => {
         w[1] = matches;
         const e = Object.assign(new Event("change"), { matches, media: w[0].media });
         w[0].dispatchEvent(e);
-        w[0].onchange?.(e);
     }
 });
 
@@ -953,5 +984,13 @@ const CSS = {
 };
 hide(g, "CSS", CSS);
 
+Object.assign(h, { add, hide, tag, event, guard });
+made.go = (n) => show(at + n);
+made.goHash = goHash;
+// The names in an import map, each followed by its address.
+made.importMap = (s) => Object.entries(JSON.parse(s).imports ?? {}).flatMap(([k, v]) => {
+    const u = h.url(str(v), h.base());
+    return u ? [k, u[0]] : [];
+});
 return made;
 })

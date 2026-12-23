@@ -23,7 +23,13 @@ use js::{Ctl, Interp, Kind, Marker, NativeFn, ObjId, Res, Value};
 use crate::Limits;
 use crate::css::selector::{self, MatchCtx, Selector};
 use crate::dom::{Attr, Document, NodeData, NodeId};
+use crate::fetch;
 use crate::url::Url;
+
+mod load;
+mod watch;
+
+use watch::{Change, note, react};
 
 /// The window as an event target.
 const WINDOW: NodeId = usize::MAX;
@@ -33,8 +39,8 @@ const MAX_LISTENERS: usize = 10_000;
 const MAX_NODES: usize = 200_000;
 /// Most text (in nodes, attributes and controls) scripts may put into a page.
 const MAX_TEXT: usize = 128 << 20;
-/// Largest `localStorage` (bytes of keys and values).
-const MAX_STORAGE: usize = 1 << 20;
+/// Largest `localStorage` and `sessionStorage` of a site (bytes of keys and values).
+pub const MAX_STORAGE: usize = 5 << 20;
 /// What `navigator.userAgent` says: the same as `rt::http::user_agent`.
 const USER_AGENT: &str =
     if cfg!(target_arch = "aarch64") { "Mozilla/5.0 (Ochre OS; aarch64) Ochre/0.1.0" } else { "Mozilla/5.0 (Ochre OS; x86_64) Ochre/0.1.0" };
@@ -77,6 +83,51 @@ pub struct Cookies {
     pub write: fn(&str, &str),
 }
 
+/// Where `localStorage` is kept, by the origin of the page.
+#[derive(Clone, Copy)]
+pub struct Storage {
+    pub get: fn(&str, &str) -> Option<String>,
+    pub keys: fn(&str) -> Vec<String>,
+    /// Keeps a value, or forgets it (`None`). False if there is no room.
+    pub set: fn(&str, &str, Option<&str>) -> bool,
+}
+
+/// What the layout engine says a style property of an element is.
+pub type Computed = Box<dyn Fn(NodeId, &str) -> Option<String>>;
+
+/// A script to load that scripts put into the page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    pub node: NodeId,
+    /// The address as it was written.
+    pub src: String,
+    /// It must not run before the ones that were wanted in order earlier.
+    pub in_order: bool,
+}
+
+/// How a script changes the page that is shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Going {
+    #[default]
+    Push,
+    /// The new page takes the place of this one in the history.
+    Replace,
+    Reload,
+    /// The page stays; only a part of it (`#name`) comes into sight.
+    Part,
+}
+
+/// Functions of the page's libraries that are called from here.
+#[derive(Default)]
+struct Hooks {
+    answer: Value,
+    changed: Value,
+    looked: Value,
+    go: Value,
+    go_hash: Value,
+    import_map: Value,
+}
+
 /// The page state the DOM functions work on.
 pub struct Dom {
     pub doc: Document,
@@ -96,11 +147,14 @@ pub struct Dom {
     pub dirty: bool,
     pub alerts: Vec<String>,
     pub navigate: Option<String>,
+    pub going: Going,
     /// Where `document.cookie` comes from. Without it there are none.
     pub cookies: Option<Cookies>,
     /// Fills a buffer with random bytes fit for keys. Without it there is no `crypto`.
     pub random: Option<fn(&mut [u8])>,
-    /// `localStorage` and `sessionStorage`.
+    /// Without it `localStorage` lasts as long as the page.
+    pub local: Option<Storage>,
+    /// `localStorage` (if it is not kept elsewhere) and `sessionStorage`.
     storage: [Vec<(String, String)>; 2],
     controls: BTreeMap<NodeId, Control>,
     /// Laid-out boxes (x, y, w, h) by node, for getBoundingClientRect.
@@ -109,7 +163,10 @@ pub struct Dom {
     contents: BTreeMap<NodeId, NodeId>,
     /// Scripts that ran, wait to be loaded, or never run (from `innerHTML`).
     started: BTreeSet<NodeId>,
-    wanted: Vec<(NodeId, String)>,
+    wanted: Vec<Wanted>,
+    /// Scripts that said they are not `async`.
+    in_order: BTreeSet<NodeId>,
+    modules: load::Modules,
     current_script: Option<NodeId>,
     /// The script that called `document.write` last, and the last node it wrote.
     written: Option<(NodeId, NodeId)>,
@@ -117,7 +174,25 @@ pub struct Dom {
     focus: Option<NodeId>,
     focus_asked: Option<Option<NodeId>>,
     scroll_asked: Option<(i32, i32)>,
-    submits: Vec<NodeId>,
+    submits: Vec<(NodeId, Option<NodeId>)>,
+    requests: Vec<fetch::Request>,
+    aborted: Vec<u64>,
+    next_request: u64,
+    /// Someone wants to know of changes: these happened since `react`.
+    watching: bool,
+    changes: Vec<Change>,
+    /// Observers want to know where elements are after each layout.
+    looking: bool,
+    /// The shadow tree of an element, and the element of a shadow tree.
+    shadows: BTreeMap<NodeId, NodeId>,
+    hosts: BTreeMap<NodeId, NodeId>,
+    pub computed: Option<Computed>,
+    /// The entries that this page has in the history, and which one is shown.
+    entries: (Vec<String>, usize),
+    /// They changed; true if one was added after this one.
+    entered: Option<bool>,
+    travel: Option<i32>,
+    hooks: Hooks,
     began_ms: f64,
     protos: Protos,
 }
@@ -150,6 +225,8 @@ impl js::Host for Dom {
         self.listeners.iter().for_each(|l| m.value(&l.f));
         self.handlers.values().for_each(|(_, f)| m.value(f));
         self.flows.iter().for_each(|f| m.obj(f.event));
+        let k = &self.hooks;
+        [&k.answer, &k.changed, &k.looked, &k.go, &k.go_hash, &k.import_map].into_iter().for_each(|f| m.value(f));
         let p = self.protos;
         [p.node, p.element, p.text, p.comment, p.document, p.fragment, p.node_list].into_iter().for_each(|o| m.obj(o));
         [p.event, p.mouse_event, p.key_event, p.input_event, p.focus_event, p.dom_exception].into_iter().for_each(|o| m.obj(o));
@@ -246,40 +323,52 @@ fn attrs_mut(d: &mut Dom, n: NodeId) -> Option<&mut Vec<Attr>> {
 }
 
 fn set_attr(d: &mut Dom, n: NodeId, name: &str, value: &str) {
-    if let Some(attrs) = attrs_mut(d, n) {
-        let name = name.to_ascii_lowercase();
-        match attrs.iter_mut().find(|a| a.name == name) {
-            Some(a) if a.value == value => return,
-            Some(a) => a.value = String::from(value),
-            None => attrs.push(Attr { name, value: String::from(value) }),
+    let name = name.to_ascii_lowercase();
+    let Some(attrs) = attrs_mut(d, n) else { return };
+    let old = match attrs.iter_mut().find(|a| a.name == name) {
+        Some(a) => Some(core::mem::replace(&mut a.value, String::from(value))),
+        None => {
+            attrs.push(Attr { name: name.clone(), value: String::from(value) });
+            None
         }
-        d.dirty = true;
-    }
+    };
+    d.dirty |= old.as_deref() != Some(value);
+    note(d, || Change::Attr(n, name, old));
 }
 
 fn remove_attr(d: &mut Dom, n: NodeId, name: &str) {
-    if let Some(attrs) = attrs_mut(d, n) {
-        let name = name.to_ascii_lowercase();
-        attrs.retain(|a| a.name != name);
-        d.dirty = true;
-    }
+    let name = name.to_ascii_lowercase();
+    let Some(attrs) = attrs_mut(d, n) else { return };
+    let Some(i) = attrs.iter().position(|a| a.name == name) else { return };
+    let old = attrs.remove(i);
+    d.dirty = true;
+    note(d, || Change::Attr(n, name, Some(old.value)));
 }
 
 fn get_attr(d: &Dom, n: NodeId, name: &str) -> Option<String> {
     d.doc.attr(n, &name.to_ascii_lowercase()).map(String::from)
 }
 
-/// Whether `a` is `b` or one of its ancestors.
-fn contains(d: &Dom, a: NodeId, mut b: NodeId) -> bool {
-    loop {
-        if a == b {
-            return true;
-        }
-        match d.doc.nodes[b].parent {
-            Some(p) => b = p,
-            None => return false,
-        }
+/// The parent, or for a shadow tree the element it belongs to.
+fn above(d: &Dom, n: NodeId) -> Option<NodeId> {
+    d.doc.nodes[n].parent.or_else(|| d.hosts.get(&n).copied())
+}
+
+/// Whether a node is in the page, maybe in a shadow tree.
+fn is_connected(d: &Dom, mut n: NodeId) -> bool {
+    while let Some(p) = above(d, n) {
+        n = p;
     }
+    n == 0
+}
+
+/// Take a node out of the tree.
+fn unlink(d: &mut Dom, c: NodeId) {
+    let Some(p) = d.doc.nodes[c].parent else { return };
+    let (prev, next) = (d.doc.nodes[c].prev_sibling, d.doc.nodes[c].next_sibling);
+    d.doc.detach(c);
+    d.dirty = true;
+    note(d, || Change::Children { target: p, added: Vec::new(), removed: vec![c], prev, next });
 }
 
 fn check_nodes(it: &mut Interp) -> Result<(), Ctl> {
@@ -364,34 +453,50 @@ fn insert_all(it: &mut Interp, p: NodeId, nodes: &[NodeId], before: Option<NodeI
         }
     }
     for &c in nodes {
-        d.doc.detach(c);
+        unlink(d, c);
         match before {
             Some(b) => d.doc.insert_before(p, c, b),
             None => d.doc.append(p, c),
         }
     }
     d.dirty = true;
+    if let Some(&first) = nodes.first() {
+        let prev = d.doc.nodes[first].prev_sibling;
+        note(d, || Change::Children { target: p, added: nodes.to_vec(), removed: Vec::new(), prev, next: before });
+    }
     it.steps += depth / 8;
+    react(it)?;
     for &c in nodes {
         start_scripts(it, c)?;
     }
     Ok(())
 }
 
+fn is_script(doc: &Document, n: NodeId) -> bool {
+    doc.is_classic_script(n) || doc.is_module_script(n)
+}
+
 /// Run or ask for the scripts in a subtree, if a script put it into the page.
 fn start_scripts(it: &mut Interp, root: NodeId) -> Result<(), Ctl> {
     let d = dom(it);
-    let new: Vec<NodeId> =
-        d.doc.descendants(root).filter(|&n| d.doc.is_element(n, "script") && !d.started.contains(&n) && d.doc.is_classic_script(n)).collect();
+    let new: Vec<NodeId> = d.doc.descendants(root).filter(|&n| d.doc.is_element(n, "script") && !d.started.contains(&n) && is_script(&d.doc, n)).collect();
     for s in new {
         let d = dom(it);
         // An earlier one may have run or moved it. An empty one can still be filled.
-        if d.started.contains(&s) || !contains(d, 0, s) {
+        if d.started.contains(&s) || !is_connected(d, s) {
+            continue;
+        }
+        if d.doc.is_module_script(s) {
+            if d.doc.attr(s, "src").is_some() || !d.doc.text_content(s).is_empty() {
+                d.started.insert(s);
+                load::add_root(it, s, false);
+            }
             continue;
         }
         if let Some(src) = d.doc.attr(s, "src").map(|u| String::from(u.trim())) {
             d.started.insert(s);
-            d.wanted.push((s, src));
+            let in_order = d.in_order.contains(&s);
+            d.wanted.push(Wanted { node: s, src, in_order });
             continue;
         }
         let code = d.doc.text_content(s);
@@ -483,9 +588,14 @@ fn parse_fragment(d: &mut Dom, n: NodeId, html: &str) -> Vec<NodeId> {
     kids
 }
 
-fn clear(d: &mut Dom, n: NodeId) {
-    while let Some(c) = d.doc.nodes[n].first_child {
-        d.doc.detach(c);
+/// Put new nodes in the place of the children of `n`.
+fn refill(d: &mut Dom, n: NodeId, new: Vec<NodeId>) {
+    let old: Vec<NodeId> = d.doc.children(n).collect();
+    old.iter().for_each(|&c| d.doc.detach(c));
+    new.iter().for_each(|&c| d.doc.append(n, c));
+    d.dirty = true;
+    if !(old.is_empty() && new.is_empty()) {
+        note(d, || Change::Children { target: n, added: new, removed: old, prev: None, next: None });
     }
 }
 
@@ -500,10 +610,8 @@ fn set_children_html(it: &mut Interp, n: NodeId, html: &str) -> Result<(), Ctl> 
     let d = dom(it);
     let kids = parse_fragment(d, n, html);
     let n = inside(d, n);
-    clear(d, n);
-    kids.into_iter().for_each(|c| d.doc.append(n, c));
-    d.dirty = true;
-    Ok(())
+    refill(d, n, kids);
+    react(it)
 }
 
 fn set_text(it: &mut Interp, n: NodeId, text: &str) -> Result<(), Ctl> {
@@ -519,18 +627,16 @@ fn set_text(it: &mut Interp, n: NodeId, text: &str) -> Result<(), Ctl> {
             if t == text {
                 return Ok(());
             }
-            *t = String::from(text);
+            let old = core::mem::replace(t, String::from(text));
+            d.dirty = true;
+            note(d, || Change::Text(n, old));
         }
         _ => {
-            clear(d, n);
-            if !text.is_empty() {
-                let t = d.doc.create(NodeData::Text(String::from(text)));
-                d.doc.append(n, t);
-            }
+            let new = if text.is_empty() { Vec::new() } else { vec![d.doc.create(NodeData::Text(String::from(text)))] };
+            refill(d, n, new);
         }
     }
-    d.dirty = true;
-    Ok(())
+    react(it)
 }
 
 /// Nodes from the arguments of `append` and the like; others become text.
@@ -550,6 +656,28 @@ fn node_args(it: &mut Interp, a: &[Value]) -> Result<Vec<NodeId>, Ctl> {
     Ok(out)
 }
 
+impl selector::State for Dom {
+    fn is_checked(&self, n: NodeId) -> bool {
+        match self.doc.tag(n) {
+            Some("option") => {
+                let mut up = self.doc.nodes[n].parent;
+                while let Some(p) = up.filter(|&p| !self.doc.is_element(p, "select")) {
+                    up = self.doc.nodes[p].parent;
+                }
+                // What was chosen is known by its value.
+                match up.and_then(|p| self.controls.get(&p)).and_then(|c| c.value.as_ref()) {
+                    Some(v) => get_attr(self, n, "value").unwrap_or_else(|| crate::dom::collapse_ws(&self.doc.text_content(n))) == *v,
+                    None => self.doc.attr(n, "selected").is_some(),
+                }
+            }
+            _ => is_checked(self, n),
+        }
+    }
+    fn focus(&self) -> Option<NodeId> {
+        self.focus
+    }
+}
+
 fn parse_selectors(it: &mut Interp, s: &str) -> Result<Vec<Selector>, Ctl> {
     let toks = crate::css::tokenizer::tokenize(s);
     selector::parse_list(&toks, 32).ok_or_else(|| dom_error(it, "SyntaxError", &format!("'{s}' is not a valid selector")))
@@ -559,7 +687,9 @@ fn parse_selectors(it: &mut Interp, s: &str) -> Result<Vec<Selector>, Ctl> {
 fn select(it: &mut Interp, root: NodeId, sel: &str, first: bool) -> Result<Vec<NodeId>, Ctl> {
     let sels = parse_selectors(it, sel)?;
     let d = dom(it);
-    let ctx = MatchCtx::new(&d.doc);
+    let mut ctx = MatchCtx::new(&d.doc);
+    ctx.state = Some(&*d);
+    ctx.scope = Some(root);
     let mut out = Vec::new();
     for n in d.doc.descendants(root).skip(1) {
         if is_el(d, n) && sels.iter().any(|s| selector::matches(&ctx, s, n)) {
@@ -575,7 +705,9 @@ fn select(it: &mut Interp, root: NodeId, sel: &str, first: bool) -> Result<Vec<N
 fn el_matches(it: &mut Interp, n: NodeId, sel: &str) -> Result<bool, Ctl> {
     let sels = parse_selectors(it, sel)?;
     let d = dom(it);
-    let ctx = MatchCtx::new(&d.doc);
+    let mut ctx = MatchCtx::new(&d.doc);
+    ctx.state = Some(&*d);
+    ctx.scope = Some(n);
     Ok(sels.iter().any(|s| selector::matches(&ctx, s, n)))
 }
 
@@ -686,7 +818,7 @@ fn send(it: &mut Interp, target: NodeId, ev: ObjId, outside: bool) -> Result<boo
         let mut cur = Some(target);
         while let Some(c) = cur {
             path.push(c);
-            cur = d.doc.nodes[c].parent;
+            cur = above(d, c);
         }
     }
     // As in browsers the window does not hear that images were loaded.
@@ -857,23 +989,26 @@ fn click(it: &mut Interp, n: NodeId) -> Result<(), Ctl> {
         if d.doc.is_element(x, "a")
             && let Some(href) = get_attr(d, x, "href")
         {
-            d.navigate = Some(href);
+            (d.navigate, d.going) = (Some(href), Going::Push);
             return Ok(());
         }
         up = d.doc.nodes[x].parent;
     }
     if (tag == "button" && !matches!(kind.as_str(), "button" | "reset") || tag == "input" && matches!(kind.as_str(), "submit" | "image"))
         && let Some(f) = form_of(d, n)
-        && !emit(it, f, "submit")?
     {
-        submit(dom(it), f);
+        let by = wrap(it, n)?;
+        let ev = make_event(it, "submit", &[("submitter", by)], false)?;
+        if !send(it, f, ev, false)? {
+            submit(dom(it), f, Some(n));
+        }
     }
     Ok(())
 }
 
-fn submit(d: &mut Dom, form: NodeId) {
-    if !d.submits.contains(&form) {
-        d.submits.push(form);
+fn submit(d: &mut Dom, form: NodeId, by: Option<NodeId>) {
+    if !d.submits.iter().any(|s| s.0 == form) {
+        d.submits.push((form, by));
     }
 }
 
@@ -935,7 +1070,8 @@ impl ScriptHost {
     pub fn new(doc: Document, url: &str, viewport: (i32, i32), now_ms: f64) -> ScriptHost {
         let mut it = Interp::new();
         it.now_ms = now_ms;
-        it.resolve_url = |base, u| crate::url::resolve(base, u).unwrap_or_else(|| String::from(u));
+        let modules = load::Modules::default();
+        it.resolve_url = modules.resolver();
         let op = it.protos.object;
         let mk = |it: &mut Interp, p: ObjId| it.alloc(Kind::Ordinary, Some(p)).expect("startup");
         let target = mk(&mut it, op);
@@ -961,14 +1097,18 @@ impl ScriptHost {
             dirty: false,
             alerts: Vec::new(),
             navigate: None,
+            going: Going::Push,
             cookies: None,
             random: None,
+            local: None,
             storage: Default::default(),
             controls: BTreeMap::new(),
             rects: BTreeMap::new(),
             contents: BTreeMap::new(),
             started: BTreeSet::new(),
             wanted: Vec::new(),
+            in_order: BTreeSet::new(),
+            modules,
             current_script: None,
             written: None,
             ready: "loading",
@@ -976,6 +1116,19 @@ impl ScriptHost {
             focus_asked: None,
             scroll_asked: None,
             submits: Vec::new(),
+            requests: Vec::new(),
+            aborted: Vec::new(),
+            next_request: 0,
+            watching: false,
+            changes: Vec::new(),
+            looking: false,
+            shadows: BTreeMap::new(),
+            hosts: BTreeMap::new(),
+            computed: None,
+            entries: (vec![String::from(url)], 0),
+            entered: None,
+            travel: None,
+            hooks: Hooks::default(),
             began_ms: now_ms,
             protos: Protos { node, element, text, comment, document, fragment, node_list, ..Protos::default() },
         }));
@@ -1004,23 +1157,39 @@ impl ScriptHost {
         ] {
             it.put(h, k, Value::Obj(p));
         }
-        match it.run_library(include_str!("page.js"), "page", Value::Obj(h)) {
-            Ok(made) => {
-                let mut p = dom(&mut it).protos;
-                for (name, slot) in [
-                    ("Event", &mut p.event),
-                    ("MouseEvent", &mut p.mouse_event),
-                    ("KeyboardEvent", &mut p.key_event),
-                    ("InputEvent", &mut p.input_event),
-                    ("FocusEvent", &mut p.focus_event),
-                    ("DOMException", &mut p.dom_exception),
-                ] {
-                    *slot = it.get(&made, name).ok().and_then(|v| v.as_obj()).unwrap_or(op);
+        for (name, src) in [("page", include_str!("page.js")), ("tree", include_str!("tree.js")), ("net", include_str!("net.js"))] {
+            let made = match it.run_library(src, name, Value::Obj(h)) {
+                Ok(v) => v,
+                Err(Ctl::Throw(e)) => {
+                    it.report(&e);
+                    continue;
                 }
-                dom(&mut it).protos = p;
+                Err(Ctl::Halt(m)) => {
+                    it.console.push(format!("error: {m}"));
+                    continue;
+                }
+            };
+            let mut part = |name: &str| it.get(&made, name).unwrap_or(Value::Undefined);
+            match name {
+                "page" => {
+                    let mut proto = |name| part(name).as_obj().unwrap_or(op);
+                    let (event, mouse_event, key_event) = (proto("Event"), proto("MouseEvent"), proto("KeyboardEvent"));
+                    let (input_event, focus_event, dom_exception) = (proto("InputEvent"), proto("FocusEvent"), proto("DOMException"));
+                    let (go, go_hash, import_map) = (part("go"), part("goHash"), part("importMap"));
+                    let d = dom(&mut it);
+                    d.protos = Protos { event, mouse_event, key_event, input_event, focus_event, dom_exception, ..d.protos };
+                    (d.hooks.go, d.hooks.go_hash, d.hooks.import_map) = (go, go_hash, import_map);
+                }
+                "tree" => {
+                    let (changed, looked) = (part("changed"), part("looked"));
+                    let d = dom(&mut it);
+                    (d.hooks.changed, d.hooks.looked) = (changed, looked);
+                }
+                _ => {
+                    let answer = part("answer");
+                    dom(&mut it).hooks.answer = answer;
+                }
             }
-            Err(Ctl::Throw(e)) => it.report(&e),
-            Err(Ctl::Halt(m)) => it.console.push(format!("error: {m}")),
         }
         dom(&mut it).dirty = false;
         ScriptHost { it }
@@ -1033,69 +1202,6 @@ impl ScriptHost {
     pub fn doc(&self) -> &Document {
         let host: &dyn core::any::Any = &**self.it.host.as_ref().expect("DOM host");
         &host.downcast_ref::<Dom>().expect("DOM host").doc
-    }
-
-    /// Run the page's scripts in document order, `defer`red ones last (`fetch`
-    /// loads `src` scripts), then fire DOMContentLoaded and load. Errors go to
-    /// the console. Scripts added meanwhile wait in [`ScriptHost::take_scripts`].
-    pub fn run_scripts(&mut self, fetch: &mut dyn FnMut(&str) -> Option<String>) {
-        let d = self.dom();
-        // Classic scripts only (modules are not loaded yet; JSON and templates are data).
-        let scripts: Vec<NodeId> = d.doc.descendants(0).filter(|&n| d.doc.is_element(n, "script") && d.doc.is_classic_script(n)).collect();
-        d.started.extend(&scripts);
-        let (late, now): (Vec<NodeId>, Vec<NodeId>) = scripts.into_iter().partition(|&s| d.doc.attr(s, "src").is_some() && d.doc.attr(s, "defer").is_some());
-        for s in now {
-            self.run_element(s, fetch);
-        }
-        self.dom().ready = "interactive";
-        for s in late {
-            self.run_element(s, fetch);
-        }
-        self.fire(0, "DOMContentLoaded");
-        self.dom().ready = "complete";
-        self.fire(0, "readystatechange");
-        self.fire(WINDOW, "load");
-    }
-
-    fn run_element(&mut self, s: NodeId, fetch: &mut dyn FnMut(&str) -> Option<String>) {
-        let d = self.dom();
-        match d.doc.attr(s, "src").map(|u| String::from(u.trim())) {
-            Some(u) => {
-                let code = fetch(&u);
-                self.finish_script(s, &u, code.as_deref());
-            }
-            None => {
-                let code = d.doc.text_content(s);
-                d.current_script = Some(s);
-                self.run_task(&code);
-                self.dom().current_script = None;
-            }
-        }
-    }
-
-    /// Scripts with a `src` that scripts added to the page: load each (the
-    /// address is as it was written) and hand it to [`ScriptHost::finish_script`].
-    pub fn take_scripts(&mut self) -> Vec<(NodeId, String)> {
-        core::mem::take(&mut self.dom().wanted)
-    }
-
-    /// Run a loaded script element (`None`: loading failed) and tell its listeners.
-    pub fn finish_script(&mut self, node: NodeId, src: &str, code: Option<&str>) {
-        if node >= self.doc().nodes.len() {
-            return;
-        }
-        let Some(code) = code else {
-            self.it.console.push(format!("error: could not load script {src}"));
-            self.fire(node, "error");
-            return;
-        };
-        self.dom().current_script = Some(node);
-        self.it.steps = 0;
-        if let Err(e) = self.it.run_named(code, src) {
-            self.it.report(&e);
-        }
-        self.dom().current_script = None;
-        self.fire(node, "load");
     }
 
     /// Run source as one task (a script or code from the embedding program).
@@ -1149,14 +1255,26 @@ impl ScriptHost {
         self.dom().scroll_asked.take()
     }
 
+    /// The element that scripts take for the one with the focus.
+    pub fn focused(&mut self) -> Option<NodeId> {
+        self.dom().focus
+    }
+
     /// The element a script gave the focus, or `Some(None)` if it took it away.
     pub fn take_focus(&mut self) -> Option<Option<NodeId>> {
         self.dom().focus_asked.take()
     }
 
-    /// Forms that scripts want sent.
-    pub fn take_submits(&mut self) -> Vec<NodeId> {
+    /// Forms that scripts want sent, each with the button that did it, if any.
+    pub fn take_submits(&mut self) -> Vec<(NodeId, Option<NodeId>)> {
         core::mem::take(&mut self.dom().submits)
+    }
+
+    /// Where a script wants to go.
+    pub fn take_navigate(&mut self) -> Option<(String, Going)> {
+        let d = self.dom();
+        let going = core::mem::take(&mut d.going);
+        d.navigate.take().map(|u| (u, going))
     }
 
     /// Tell scripts what the user typed into a control (the document stays clean).
@@ -1412,7 +1530,7 @@ fn install_node(it: &mut Interp, p: ObjId) {
         "isConnected",
         |it, this, _, _| {
             let n = node_of(it, &this)?;
-            Ok(Value::Bool(contains(dom(it), 0, n)))
+            Ok(Value::Bool(is_connected(dom(it), n)))
         },
         None,
     );
@@ -1429,7 +1547,7 @@ fn install_node(it: &mut Interp, p: ObjId) {
     });
     def(it, p, "contains", 1, |it, this, a, _| {
         let n = node_of(it, &this)?;
-        Ok(Value::Bool(opt_node(it, &arg(&a, 0)).is_some_and(|m| contains(dom(it), n, m))))
+        Ok(Value::Bool(opt_node(it, &arg(&a, 0)).is_some_and(|m| dom(it).doc.contains(n, m))))
     });
     def(it, p, "compareDocumentPosition", 1, |it, this, a, _| {
         let (n, m) = (node_of(it, &this)?, node_of(it, &arg(&a, 0))?);
@@ -1482,8 +1600,8 @@ fn install_node(it: &mut Interp, p: ObjId) {
         if d.doc.nodes[c].parent != Some(n) {
             return Err(dom_error(it, "NotFoundError", "the node to be removed is not a child of this node"));
         }
-        d.doc.detach(c);
-        d.dirty = true;
+        unlink(d, c);
+        react(it)?;
         Ok(arg(&a, 0))
     });
     def(it, p, "replaceChild", 2, |it, this, a, _| {
@@ -1495,17 +1613,15 @@ fn install_node(it: &mut Interp, p: ObjId) {
         }
         if new != old {
             insert(it, n, new, Some(old))?;
-            dom(it).doc.detach(old);
+            unlink(dom(it), old);
+            react(it)?;
         }
         Ok(arg(&a, 1))
     });
     def(it, p, "remove", 0, |it, this, _, _| {
         let n = node_of(it, &this)?;
-        let d = dom(it);
-        if d.doc.nodes[n].parent.is_some() {
-            d.doc.detach(n);
-            d.dirty = true;
-        }
+        unlink(dom(it), n);
+        react(it)?;
         Ok(Value::Undefined)
     });
     // before, after and replaceWith: next to this node, wherever the arguments were.
@@ -1523,7 +1639,8 @@ fn install_node(it: &mut Interp, p: ObjId) {
         insert_all(it, p, &nodes, at)?;
         let d = dom(it);
         if how == 2 && !set.contains(&n) && d.doc.nodes[n].parent == Some(p) {
-            d.doc.detach(n);
+            unlink(d, n);
+            react(it)?;
         }
         Ok(Value::Undefined)
     };
@@ -1623,7 +1740,8 @@ fn install_parent(it: &mut Interp, p: ObjId) {
                 let set: BTreeSet<NodeId> = nodes.into_iter().collect();
                 let d = dom(it);
                 let old: Vec<NodeId> = d.doc.children(n).filter(|c| !set.contains(c)).collect();
-                old.into_iter().for_each(|c| d.doc.detach(c));
+                old.into_iter().for_each(|c| unlink(d, c));
+                react(it)?;
                 return Ok(Value::Undefined);
             }
             _ => {}
@@ -1716,6 +1834,7 @@ fn install_element(it: &mut Interp, p: ObjId) {
                 d.dirty = true;
             } else {
                 set_attr(d, n, "value", &v);
+                react(it)?;
             }
             Ok(Value::Undefined)
         }),
@@ -1778,7 +1897,8 @@ fn install_element(it: &mut Interp, p: ObjId) {
             room(it, html.len(), 0)?;
             let kids = parse_fragment(dom(it), p, &html);
             insert_all(it, p, &kids, Some(n))?;
-            dom(it).doc.detach(n);
+            unlink(dom(it), n);
+            react(it)?;
             Ok(Value::Undefined)
         }),
     );
@@ -1843,12 +1963,14 @@ fn install_element(it: &mut Interp, p: ObjId) {
         }
         let v = it.to_display_string(&arg(&a, 1));
         write_attr(it, n, &k, &v)?;
+        react(it)?;
         Ok(Value::Undefined)
     });
     def(it, p, "removeAttribute", 1, |it, this, a, _| {
         let n = node_of(it, &this)?;
         let k = it.to_display_string(&arg(&a, 0));
         remove_attr(dom(it), n, &k);
+        react(it)?;
         Ok(Value::Undefined)
     });
     def(it, p, "hasAttribute", 1, |it, this, a, _| {
@@ -1977,7 +2099,7 @@ fn install_document(it: &mut Interp, p: ObjId) {
         room(it, html.len(), 0)?;
         let d = dom(it);
         let Some(body) = d.doc.body() else { return Ok(Value::Undefined) };
-        let at = d.current_script.filter(|&s| d.ready == "loading" && s != body && contains(d, body, s));
+        let at = d.current_script.filter(|&s| d.ready == "loading" && s != body && d.doc.contains(body, s));
         let (p, before) = match at.and_then(|s| Some((d.doc.nodes[s].parent?, s))) {
             // Later lines go after what was written before them.
             Some((p, s)) => (p, d.written.filter(|w| w.0 == s && d.doc.nodes[w.1].parent == Some(p)).map_or(s, |w| w.1)),
@@ -2049,7 +2171,7 @@ fn install_document(it: &mut Interp, p: ObjId) {
         "activeElement",
         |it, _, _, _| {
             let d = dom(it);
-            let n = d.focus.filter(|&n| contains(d, 0, n)).or_else(|| d.doc.body());
+            let n = d.focus.filter(|&n| d.doc.contains(0, n)).or_else(|| d.doc.body());
             wrap_opt(it, n)
         },
         None,
@@ -2146,7 +2268,13 @@ fn text_arg(it: &mut Interp, a: &[Value], i: usize) -> Result<String, Ctl> {
     Ok(it.to_string(&arg(a, i))?.to_string())
 }
 
-/// Functions for `page.js`.
+/// Where a storage is, if it outlives the page: only sites have such a place.
+fn kept(d: &Dom, i: usize) -> Option<(Storage, String)> {
+    let origin = Url::parse(&d.url, None)?.origin();
+    d.local.filter(|_| i == 0 && origin != "null").map(|s| (s, origin))
+}
+
+/// Functions for `page.js`, `tree.js` and `net.js`.
 fn install_helpers(it: &mut Interp, h: ObjId) {
     // The names of the declarations, or the value and priority of one.
     def(it, h, "style", 2, |it, _, a, _| {
@@ -2185,6 +2313,7 @@ fn install_helpers(it: &mut Interp, h: ObjId) {
         let css: Vec<String> = all.iter().map(|(k, v, i)| format!("{k}: {v}{};", if *i { " !important" } else { "" })).collect();
         if !css.is_empty() || get_attr(d, n, "style").is_some() {
             write_attr(it, n, "style", &css.join(" "))?;
+            react(it)?;
         }
         Ok(Value::Undefined)
     });
@@ -2232,12 +2361,21 @@ fn install_helpers(it: &mut Interp, h: ObjId) {
         Ok(Value::str(b.as_ref().unwrap_or(&d.url)))
     });
     def(it, h, "navigate", 1, |it, _, a, _| {
-        dom(it).navigate = Some(text_arg(it, &a, 0)?);
+        let how = it.to_number(&arg(&a, 1))?;
+        let url = text_arg(it, &a, 0)?;
+        let d = dom(it);
+        d.navigate = Some(url);
+        d.going = match how {
+            1.0 => Going::Replace,
+            2.0 => Going::Reload,
+            3.0 => Going::Part,
+            _ => Going::Push,
+        };
         Ok(Value::Undefined)
     });
-    def(it, h, "submit", 1, |it, _, a, _| {
-        let n = node_of(it, &arg(&a, 0))?;
-        submit(dom(it), n);
+    def(it, h, "submit", 2, |it, _, a, _| {
+        let (n, by) = (node_of(it, &arg(&a, 0))?, opt_node(it, &arg(&a, 1)));
+        submit(dom(it), n, by);
         Ok(Value::Undefined)
     });
     def(it, h, "scroll", 2, |it, _, a, _| {
@@ -2274,15 +2412,21 @@ fn install_helpers(it: &mut Interp, h: ObjId) {
         d.contents.insert(n, c);
         wrap(it, c)
     });
-    // localStorage (0) and sessionStorage (1): kept for the page's lifetime only.
+    // localStorage (0) and sessionStorage (1), which is kept for the page's lifetime only.
     def(it, h, "stored", 2, |it, _, a, _| {
         let i = arg(&a, 0).truthy() as usize;
         let k = text_arg(it, &a, 1)?;
+        if let Some((s, origin)) = kept(dom(it), i) {
+            return Ok((s.get)(&origin, &k).map_or(Value::Null, |v| Value::str(&v)));
+        }
         Ok(dom(it).storage[i].iter().find(|(x, _)| *x == k).map(|(_, v)| Value::str(v)).unwrap_or(Value::Null))
     });
     def(it, h, "storedKeys", 1, |it, _, a, _| {
         let i = arg(&a, 0).truthy() as usize;
-        let keys = dom(it).storage[i].iter().map(|(k, _)| Value::str(k)).collect();
+        let keys = match kept(dom(it), i) {
+            Some((s, origin)) => (s.keys)(&origin).iter().map(|k| Value::str(k)).collect(),
+            None => dom(it).storage[i].iter().map(|(k, _)| Value::str(k)).collect(),
+        };
         it.new_array(keys)
     });
     def(it, h, "store", 3, |it, _, a, _| {
@@ -2292,6 +2436,10 @@ fn install_helpers(it: &mut Interp, h: ObjId) {
             Value::Undefined => None,
             v => Some(it.to_string(&v)?.to_string()),
         };
+        if let Some((s, origin)) = kept(dom(it), i) {
+            let fits = (s.set)(&origin, &k, v.as_deref());
+            return if fits { Ok(Value::Undefined) } else { Err(dom_error(it, "QuotaExceededError", "storage is full")) };
+        }
         let s = &mut dom(it).storage[i];
         let Some(v) = v else {
             s.retain(|(x, _)| *x != k);
@@ -2328,6 +2476,59 @@ fn install_helpers(it: &mut Interp, h: ObjId) {
             Err(_) => Ok(Value::str(&String::from_utf8_lossy(&b))),
         }
     });
+    def(it, h, "inOrder", 2, |it, _, a, _| {
+        let n = node_of(it, &arg(&a, 0))?;
+        let on = arg(&a, 1).truthy();
+        let all = &mut dom(it).in_order;
+        if on {
+            all.insert(n)
+        } else {
+            all.remove(&n)
+        };
+        Ok(Value::Undefined)
+    });
+    def(it, h, "entered", 3, |it, _, a, _| {
+        let list = arg(&a, 0);
+        let count = it.get(&list, "length")?.as_num().unwrap_or(0.0) as usize;
+        let mut urls = Vec::new();
+        for i in 0..count.min(100) {
+            let u = it.get(&list, &i.to_string())?;
+            urls.push(it.to_string(&u)?.to_string());
+        }
+        let at = (it.to_number(&arg(&a, 1))? as usize).min(urls.len().saturating_sub(1));
+        let added = arg(&a, 2).truthy();
+        let d = dom(it);
+        d.entries = (urls, at);
+        d.entered = Some(added || d.entered == Some(true));
+        Ok(Value::Undefined)
+    });
+    def(it, h, "travel", 1, |it, _, a, _| {
+        dom(it).travel = Some(it.to_number(&arg(&a, 0))? as i32);
+        Ok(Value::Undefined)
+    });
+    // What the layout engine says, unless the element changed since.
+    def(it, h, "computed", 2, |it, _, a, _| {
+        let n = node_of(it, &arg(&a, 0))?;
+        let k = text_arg(it, &a, 1)?;
+        let d = dom(it);
+        let own = || declarations(&get_attr(d, n, "style").unwrap_or_default()).into_iter().find(|x| x.0 == k).map(|x| x.1);
+        let mut v = own().filter(|_| d.dirty || d.computed.is_none());
+        if v.is_none() {
+            v = d.computed.as_ref().and_then(|f| f(n, &k)).or_else(own);
+        }
+        if let ("width" | "height", Some(r)) = (k.as_str(), d.rects.get(&n))
+            && v.as_deref().is_none_or(|v| !v.ends_with("px"))
+        {
+            v = Some(format!("{}px", if k == "width" { r.2 } else { r.3 }));
+        }
+        Ok(Value::str(&v.unwrap_or_default()))
+    });
+    def(it, h, "report", 1, |it, _, a, _| {
+        it.report(&arg(&a, 0));
+        Ok(Value::Undefined)
+    });
+    watch::install(it, h);
+    load::install(it, h);
     let agent = Value::str(USER_AGENT);
     it.put(h, "agent", agent);
 }

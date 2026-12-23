@@ -1,8 +1,9 @@
-//! Selectors (Selectors Level 3 plus `:is()`/`:where()`/`:not()` with compound
-//! arguments from Level 4): parsing, specificity and matching.
+//! Selectors (Selectors Level 3 plus `:has()`, `:scope` and `:is()`/`:where()`/`:not()`
+//! with compound arguments from Level 4): parsing, specificity and matching.
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::OnceCell;
 
 use super::tokenizer::Tok;
 use crate::dom::{Document, NodeId};
@@ -33,12 +34,22 @@ pub enum Simple {
     OnlyChild,
     FirstOfType,
     LastOfType,
-    /// `:nth-child(an+b)` (or `:nth-last-child` when `last`).
+    OnlyOfType,
+    /// `:nth-child(an+b)`: from the end if `last`, only elements with the same name if `of_type`.
     Nth {
         a: i32,
         b: i32,
         last: bool,
+        of_type: bool,
     },
+    /// Where the search began.
+    Scope,
+    Focus,
+    FocusWithin,
+    Required,
+    Optional,
+    /// Something inside or after the element, as the combinator says, matches.
+    Has(Vec<(Comb, Selector)>),
     Root,
     Empty,
     Link,
@@ -93,6 +104,7 @@ fn compound_spec(c: &Compound) -> (u32, u32, u32) {
                 b += m.1;
                 cc += m.2;
             }
+            Simple::Has(l) => b += l.iter().map(|x| x.1.spec >> 8 & 255).max().unwrap_or(0),
             Simple::Where(_) => {}
             _ => b += 1,
         }
@@ -282,6 +294,36 @@ fn compound_list(toks: &[Tok]) -> Option<Vec<Compound>> {
     Some(v)
 }
 
+/// Whether there is a `:has()` in it.
+fn asks_inside(c: &Compound) -> bool {
+    c.items.iter().any(|i| match i {
+        Simple::Has(_) => true,
+        Simple::Not(l) | Simple::Is(l) | Simple::Where(l) => l.iter().any(asks_inside),
+        _ => false,
+    })
+}
+
+/// The selectors in `:has()`, each with how it hangs on the element.
+fn relative_list(toks: &[Tok]) -> Option<Vec<(Comb, Selector)>> {
+    let mut all = Vec::new();
+    for part in split_commas(toks) {
+        let from = part.iter().position(|t| !matches!(t, Tok::Ws))?;
+        let comb = match part[from] {
+            Tok::Delim('>') => Comb::Child,
+            Tok::Delim('+') => Comb::Next,
+            Tok::Delim('~') => Comb::Later,
+            _ => Comb::Descendant,
+        };
+        let sel = parse_complex(&part[from + usize::from(comb != Comb::Descendant)..], 8)?;
+        // They do not nest: the work would grow with each level.
+        if sel.parts.iter().any(asks_inside) {
+            return None;
+        }
+        all.push((comb, sel));
+    }
+    Some(all)
+}
+
 /// One compound selector. `top` is false inside `:not()`/`:is()` (they do not nest).
 fn parse_compound(p: &mut P, top: bool) -> Option<Compound> {
     let mut c = Compound::default();
@@ -341,15 +383,12 @@ fn parse_compound(p: &mut P, top: bool) -> Option<Compound> {
                             "not" if top => Simple::Not(compound_list(args)?),
                             "is" | "matches" | "-webkit-any" if top => Simple::Is(compound_list(args)?),
                             "where" if top => Simple::Where(compound_list(args)?),
-                            "nth-child" | "nth-last-child" => {
+                            "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type" => {
                                 let (a, b) = parse_nth(args)?;
-                                Simple::Nth { a, b, last: f == "nth-last-child" }
+                                Simple::Nth { a, b, last: f.starts_with("nth-last"), of_type: f.ends_with("type") }
                             }
-                            "nth-of-type" | "nth-last-of-type" => {
-                                parse_nth(args)?;
-                                Simple::Never
-                            }
-                            "lang" | "dir" | "has" | "host" | "host-context" => Simple::Never,
+                            "has" => Simple::Has(relative_list(args)?),
+                            "lang" | "dir" | "host" | "host-context" => Simple::Never,
                             _ => return None,
                         }
                     }
@@ -384,17 +423,21 @@ fn pseudo_ident(n: &str, element: bool) -> Option<Simple> {
         "only-child" => Simple::OnlyChild,
         "first-of-type" => Simple::FirstOfType,
         "last-of-type" => Simple::LastOfType,
+        "only-of-type" => Simple::OnlyOfType,
         "root" => Simple::Root,
+        "scope" => Simple::Scope,
+        "focus" | "focus-visible" => Simple::Focus,
+        "focus-within" => Simple::FocusWithin,
+        "required" => Simple::Required,
+        "optional" => Simple::Optional,
         "empty" => Simple::Empty,
         "link" | "any-link" => Simple::Link,
         "checked" => Simple::Checked,
         "disabled" => Simple::Disabled,
         "enabled" => Simple::Enabled,
-        "visited" | "hover" | "active" | "focus" | "focus-within" | "focus-visible" | "target" | "only-of-type" | "default" | "indeterminate" | "invalid"
-        | "valid" | "required" | "optional" | "read-only" | "read-write" | "placeholder-shown" | "autofill" | "fullscreen" | "modal" | "defined" | "scope"
-        | "playing" | "paused" | "open" | "closed" | "popover-open" | "user-invalid" | "user-valid" | "in-range" | "out-of-range" | "target-within" => {
-            Simple::Never
-        }
+        "visited" | "hover" | "active" | "target" | "default" | "indeterminate" | "invalid" | "valid" | "read-only" | "read-write" | "placeholder-shown"
+        | "autofill" | "fullscreen" | "modal" | "defined" | "playing" | "paused" | "open" | "closed" | "popover-open" | "user-invalid" | "user-valid"
+        | "in-range" | "out-of-range" | "target-within" => Simple::Never,
         _ => return None,
     })
 }
@@ -456,42 +499,134 @@ fn parse_attr(p: &mut P) -> Option<Simple> {
 
 // ---- matching ----
 
-/// Document data the matcher needs: element index among element siblings,
-/// counted from the start and from the end.
+/// What is not in the attributes: the state of controls.
+pub trait State {
+    fn is_checked(&self, n: NodeId) -> bool;
+    fn focus(&self) -> Option<NodeId>;
+}
+
+/// What the matcher needs to know.
 pub struct MatchCtx<'a> {
     pub doc: &'a Document,
-    pub index: Vec<u32>,
-    pub rindex: Vec<u32>,
+    /// Without it the attributes say what is checked, and nothing has the focus.
+    pub state: Option<&'a dyn State>,
+    /// What `:scope` stands for; the root element if it is no element.
+    pub scope: Option<NodeId>,
+    /// The place of each element among its siblings, from the start and from the end (counted
+    /// when a selector asks for the first time).
+    index: OnceCell<(Vec<u32>, Vec<u32>)>,
     /// Matching steps taken so far.
     pub work: core::cell::Cell<u64>,
 }
 
 impl<'a> MatchCtx<'a> {
     pub fn new(doc: &'a Document) -> Self {
-        let n = doc.nodes.len();
-        let mut index = alloc::vec![u32::MAX; n];
-        let mut rindex = alloc::vec![u32::MAX; n];
-        for p in 0..n {
-            let mut k = 0u32;
-            let mut c = doc.nodes[p].first_child;
-            while let Some(x) = c {
-                if doc.tag(x).is_some() {
-                    index[x] = k;
-                    k += 1;
+        MatchCtx { doc, state: None, scope: None, index: OnceCell::new(), work: core::cell::Cell::new(0) }
+    }
+
+    fn count(&self) -> &(Vec<u32>, Vec<u32>) {
+        self.index.get_or_init(|| {
+            let doc = self.doc;
+            let n = doc.nodes.len();
+            let (mut index, mut rindex) = (alloc::vec![u32::MAX; n], alloc::vec![u32::MAX; n]);
+            for p in 0..n {
+                let all: Vec<NodeId> = doc.children(p).filter(|&c| doc.tag(c).is_some()).collect();
+                for (i, &c) in all.iter().enumerate() {
+                    (index[c], rindex[c]) = (i as u32, (all.len() - 1 - i) as u32);
                 }
-                c = doc.nodes[x].next_sibling;
             }
-            let mut k = 0u32;
-            let mut c = doc.nodes[p].last_child;
-            while let Some(x) = c {
-                if doc.tag(x).is_some() {
-                    rindex[x] = k;
-                    k += 1;
+            (index, rindex)
+        })
+    }
+
+    /// The place among the siblings with the same name, from 0; only as far as the scan may go.
+    fn place_of_type(&self, e: NodeId, last: bool) -> Option<u32> {
+        let name = self.doc.tag(e);
+        let next = |n: NodeId| if last { self.doc.nodes[n].next_sibling } else { self.doc.nodes[n].prev_sibling };
+        let (mut at, mut found) = (next(e), 0);
+        while let Some(n) = at {
+            self.work.set(self.work.get().saturating_add(1));
+            if self.work.get() > MAX_WORK {
+                return None;
+            }
+            found += u32::from(self.doc.tag(n) == name);
+            at = next(n);
+        }
+        Some(found)
+    }
+
+    /// Whether something that hangs on `e` by `comb` matches.
+    fn has(&self, e: NodeId, comb: Comb, sel: &Selector) -> bool {
+        let sibling = |n: NodeId| {
+            let mut at = self.doc.nodes[n].next_sibling;
+            while let Some(x) = at.filter(|&x| self.doc.tag(x).is_none()) {
+                at = self.doc.nodes[x].next_sibling;
+            }
+            at
+        };
+        // Only what is below the element, or below its next sibling, can match.
+        let mut roots = Vec::new();
+        match comb {
+            Comb::Child | Comb::Descendant => roots.push(e),
+            Comb::Next => roots.extend(sibling(e)),
+            Comb::Later => {
+                let mut at = sibling(e);
+                while let Some(x) = at {
+                    roots.push(x);
+                    at = sibling(x);
                 }
-                c = doc.nodes[x].prev_sibling;
             }
         }
-        MatchCtx { doc, index, rindex, work: core::cell::Cell::new(0) }
+        let first = sel.parts.len() - 1;
+        for r in roots {
+            for n in self.doc.descendants(r) {
+                self.work.set(self.work.get().saturating_add(1));
+                if self.work.get() > MAX_WORK {
+                    return false;
+                }
+                if (n == e || self.doc.tag(n).is_none()) || !compound_matches(self, &sel.parts[0], n) {
+                    continue;
+                }
+                // The leftmost part must hang on `e` itself.
+                let hangs = |top: NodeId| match comb {
+                    Comb::Child => self.doc.nodes[top].parent == Some(e),
+                    Comb::Descendant => top != e && self.doc.contains(e, top),
+                    Comb::Next => sibling(e) == Some(top),
+                    Comb::Later => top != e && self.doc.nodes[top].parent == self.doc.nodes[e].parent && self.doc.nodes[top].parent.is_some(),
+                };
+                if self.reach(sel, 0, n, first, &hangs) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether the parts from `i` on match from `n` upwards, and `hangs` holds for the last.
+    fn reach(&self, sel: &Selector, i: usize, n: NodeId, last: usize, hangs: &dyn Fn(NodeId) -> bool) -> bool {
+        self.work.set(self.work.get().saturating_add(1));
+        if self.work.get() > MAX_WORK || !compound_matches(self, &sel.parts[i], n) {
+            return false;
+        }
+        if i == last {
+            return hangs(n);
+        }
+        let (mut at, once) = match sel.combs[i] {
+            Comb::Child => (self.parent_el(n), true),
+            Comb::Descendant => (self.parent_el(n), false),
+            Comb::Next => (self.prev_el(n), true),
+            Comb::Later => (self.prev_el(n), false),
+        };
+        while let Some(x) = at {
+            if self.reach(sel, i + 1, x, last, hangs) {
+                return true;
+            }
+            if once || self.work.get() > MAX_WORK {
+                return false;
+            }
+            at = if sel.combs[i] == Comb::Descendant { self.parent_el(x) } else { self.prev_el(x) };
+        }
+        false
     }
 
     fn parent_el(&self, e: NodeId) -> Option<NodeId> {
@@ -524,6 +659,8 @@ enum M {
 
 /// Steps through `~` siblings allowed per match (bounds hostile pages).
 const SIBLING_BUDGET: u32 = 256;
+/// Steps for `:has()` and the like in one search.
+const MAX_WORK: u64 = 5_000_000;
 
 pub fn matches(ctx: &MatchCtx, sel: &Selector, el: NodeId) -> bool {
     let mut budget = SIBLING_BUDGET;
@@ -646,15 +783,26 @@ pub fn compound_matches(ctx: &MatchCtx, c: &Compound, e: NodeId) -> bool {
                 let ci = *ci || (an == "type" && *op == AttrOp::Eq);
                 doc.attr(e, an).is_some_and(|v| attr_match(v, *op, value, ci))
             }
-            Simple::FirstChild => ctx.index[e] == 0,
-            Simple::LastChild => ctx.rindex[e] == 0,
-            Simple::OnlyChild => ctx.index[e] == 0 && ctx.rindex[e] == 0,
+            Simple::FirstChild => ctx.count().0[e] == 0,
+            Simple::LastChild => ctx.count().1[e] == 0,
+            Simple::OnlyChild => ctx.count().0[e] == 0 && ctx.count().1[e] == 0,
             Simple::FirstOfType => !same_type_sibling(ctx, e, false),
             Simple::LastOfType => !same_type_sibling(ctx, e, true),
-            Simple::Nth { a, b, last } => {
-                let i = if *last { ctx.rindex[e] } else { ctx.index[e] };
+            Simple::OnlyOfType => !same_type_sibling(ctx, e, false) && !same_type_sibling(ctx, e, true),
+            Simple::Nth { a, b, last, of_type: true } => ctx.place_of_type(e, *last).is_some_and(|i| nth(*a, *b, i + 1)),
+            Simple::Nth { a, b, last, .. } => {
+                let i = if *last { ctx.count().1[e] } else { ctx.count().0[e] };
                 i != u32::MAX && nth(*a, *b, i + 1)
             }
+            Simple::Scope => match ctx.scope.filter(|&s| doc.tag(s).is_some()) {
+                Some(s) => s == e,
+                None => doc.nodes[e].parent == Some(0),
+            },
+            Simple::Focus => ctx.state.is_some_and(|s| s.focus() == Some(e)),
+            Simple::FocusWithin => ctx.state.and_then(|s| s.focus()).is_some_and(|f| doc.contains(e, f)),
+            Simple::Required => matches!(name, "input" | "select" | "textarea") && doc.attr(e, "required").is_some(),
+            Simple::Optional => matches!(name, "input" | "select" | "textarea") && doc.attr(e, "required").is_none(),
+            Simple::Has(l) => l.iter().any(|(c, sel)| ctx.has(e, *c, sel)),
             Simple::Root => doc.nodes[e].parent == Some(0),
             Simple::Empty => doc.children(e).all(|k| match &doc.nodes[k].data {
                 crate::dom::NodeData::Element { .. } => false,
@@ -662,6 +810,7 @@ pub fn compound_matches(ctx: &MatchCtx, c: &Compound, e: NodeId) -> bool {
                 _ => true,
             }),
             Simple::Link => matches!(name, "a" | "area" | "link") && doc.attr(e, "href").is_some(),
+            Simple::Checked if ctx.state.is_some() => matches!(name, "input" | "option") && ctx.state.is_some_and(|s| s.is_checked(e)),
             Simple::Checked => matches!(name, "input" | "option") && (doc.attr(e, "checked").is_some() || doc.attr(e, "selected").is_some()),
             Simple::Disabled => matches!(name, "input" | "button" | "select" | "textarea" | "option" | "fieldset") && doc.attr(e, "disabled").is_some(),
             Simple::Enabled => matches!(name, "input" | "button" | "select" | "textarea" | "option" | "fieldset") && doc.attr(e, "disabled").is_none(),

@@ -1,5 +1,6 @@
 //! Language and library tests, and the limits that keep hostile scripts in check.
 
+use std::rc::Rc;
 use std::string::String;
 use std::vec::Vec;
 
@@ -995,7 +996,7 @@ fn local_time_and_thai_default_dates() {
 #[test]
 fn modules_import_each_other() {
     let mut it = Interp::new();
-    it.resolve_url = |_, s| String::from(s.trim_start_matches("./"));
+    it.resolve_url = Rc::new(|_, s| String::from(s.trim_start_matches("./")));
     let need = it.add_module("a.js", "import d, {n as m, inc} from './b.js'; import * as all from './b.js'; inc(); globalThis.out = [d, m, Object.keys(all).join('')].join(); import('./c.js').then(c => out += c.default)").unwrap();
     assert_eq!(need, ["b.js"]);
     it.add_module("b.js", "export let n = 1; export function inc() { n++ } export default 'def'; export * from './a.js'").unwrap();
@@ -1009,6 +1010,40 @@ fn modules_import_each_other() {
     it.run_microtasks();
     let v = it.run("out").unwrap();
     assert_eq!(it.to_display_string(&v), "def,2,defaultincn!c.js");
+}
+
+#[test]
+fn modules_that_need_each_other_have_their_functions() {
+    let mut it = Interp::new();
+    it.resolve_url = Rc::new(|_, s| String::from(s));
+    it.add_module("a", "import { b } from 'b'; export function a() { return 'a' } export const x = b()").unwrap();
+    it.add_module("b", "import { a, x } from 'a'; export function b() { return 'b' } globalThis.out = a(); try { x } catch (e) { out += e.name }").unwrap();
+    it.run_module("a").unwrap();
+    let v = it.run("out").unwrap();
+    assert_eq!(it.to_display_string(&v), "aReferenceError");
+    // One that fails takes along what needs it, now and later, but nothing else.
+    it.add_module("bad", "globalThis.runs = (globalThis.runs || 0) + 1; throw 'no'").unwrap();
+    it.add_module("c", "import 'bad'; out = 'c'").unwrap();
+    it.add_module("d", "import 'a'; out = 'd'").unwrap();
+    for _ in 0..2 {
+        let e = it.run_module("c").unwrap_err();
+        assert_eq!(it.to_display_string(&e), "no");
+    }
+    it.run_module("d").unwrap();
+    let v = it.run("out + runs").unwrap();
+    assert_eq!(it.to_display_string(&v), "d1");
+}
+
+#[test]
+fn modules_count_from_where_they_came() {
+    let mut it = Interp::new();
+    it.resolve_url = Rc::new(|base, s| format!("{}/{s}", base.rsplit_once('/').map_or("", |b| b.0)));
+    assert_eq!(it.add_module_from("cdn/x", "cdn/x@3/index.js", "import v from 'dep.js'; globalThis.out = v + import.meta.url").unwrap(), ["cdn/x@3/dep.js"]);
+    assert_eq!(it.missing_modules("cdn/x"), ["cdn/x@3/dep.js"]);
+    it.add_module("cdn/x@3/dep.js", "export default 'dep '").unwrap();
+    it.run_module("cdn/x").unwrap();
+    let v = it.run("out").unwrap();
+    assert_eq!(it.to_display_string(&v), "dep cdn/x@3/index.js");
 }
 
 #[test]

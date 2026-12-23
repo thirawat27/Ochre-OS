@@ -136,6 +136,15 @@ impl Document {
         Descendants { doc: self, root: id, next: Some(id) }
     }
 
+    /// Whether `n` is `id` or one of its descendants.
+    pub fn contains(&self, id: NodeId, mut n: NodeId) -> bool {
+        while n != id {
+            let Some(p) = self.nodes[n].parent else { return false };
+            n = p;
+        }
+        true
+    }
+
     /// Lowercase tag name if `id` is an element.
     pub fn tag(&self, id: NodeId) -> Option<&str> {
         match &self.nodes[id].data {
@@ -216,8 +225,16 @@ impl Document {
     /// Is `<script>` element `id` a classic script (run by the page; modules,
     /// JSON and templates are not)?
     pub fn is_classic_script(&self, id: NodeId) -> bool {
+        // Those are for browsers without modules.
+        if self.attr(id, "nomodule").is_some() {
+            return false;
+        }
         let kind = self.attr(id, "type").unwrap_or("").trim().to_ascii_lowercase();
         kind.is_empty() || kind == "text/javascript" || kind == "application/javascript" || kind == "text/ecmascript"
+    }
+
+    pub fn is_module_script(&self, id: NodeId) -> bool {
+        self.attr(id, "type").is_some_and(|t| t.trim().eq_ignore_ascii_case("module"))
     }
 
     /// `src` of every classic `<script>` in document order (for fetching

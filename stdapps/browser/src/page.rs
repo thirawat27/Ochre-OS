@@ -3,7 +3,9 @@
 //! The HTML is parsed once, by Blitz. The scripts work on a copy of that tree ([`web::Document`]);
 //! after they ran, [`Page::sync`] brings what they changed back into the tree that is shown.
 
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -14,17 +16,21 @@ use blitz_dom::{
     Attribute, BaseDocument, Document, DocumentConfig, EventDriver, EventHandler, LocalName, NodeData, NodeId, QualName, UserAgentStylesheet, local_name, ns,
 };
 use blitz_html::{HtmlDocument, HtmlProvider};
-use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent, UiEventData};
+use blitz_traits::events::{DomEvent, DomEventData, EventState, MouseEventButton, UiEvent, UiEventData};
 use blitz_traits::navigation::{NavigationOptions, NavigationProvider, NavigationTarget};
 use blitz_traits::net::{Body, EntryValue, Method, NetProvider};
 use blitz_traits::shell::{ClipboardError, ColorScheme, ShellProvider, Viewport};
 use blitz_traits::time::Timestamp;
 use parley::fontique::{Blob, Collection, CollectionOptions, SourceCache};
 use parley::{Affinity, Cursor, FontContext, GenericFamily, Selection};
+use style::properties::{ComputedValues, PropertyDeclarationId, PropertyId};
 use web::ScriptHost;
+use web::script::Going;
 
+use crate::loader::{Answer, Wish, Wishes};
 use crate::net::{self, Ask};
 use crate::search;
+use crate::tab::Nav;
 
 /// What the pages of all sites look like where they do not say, besides the sheet of Blitz.
 const LOOK: &str = include_str!("page.css");
@@ -93,7 +99,7 @@ impl NavigationProvider for Shell {
     fn navigate_to(&self, o: NavigationOptions) {
         let url = o.url.to_string();
         let post = (o.method == Method::POST).then(|| form_body(o.content_type.as_deref(), &o.document_resource));
-        let ask = Ask { post, from: Some(self.base.clone()), reload: false };
+        let ask = Ask { post, from: Some(self.base.clone()), ..Ask::default() };
         self.asked().go.push(Go { url, ask, new_tab: o.target == NavigationTarget::Blank });
     }
 }
@@ -177,6 +183,26 @@ impl View {
     }
 }
 
+/// The styles that the last layout gave the nodes of the scripts.
+type Styles = Rc<RefCell<HashMap<usize, style::servo_arc::Arc<ComputedValues>>>>;
+
+/// A property of a style as `getComputedStyle` gives it.
+fn style_value(style: &ComputedValues, name: &str) -> Option<String> {
+    let id = PropertyId::parse_enabled_for_all_content(name).ok()?;
+    let value = |id: PropertyDeclarationId| style.computed_value_to_string(id);
+    match id.as_shorthand() {
+        // The four sides are one word if they are all the same.
+        Ok(short) => {
+            let mut all: Vec<String> = short.longhands().map(|l| value(PropertyDeclarationId::Longhand(l))).collect();
+            if all.iter().all(|v| *v == all[0]) {
+                all.truncate(1);
+            }
+            Some(all.join(" "))
+        }
+        Err(id) => Some(value(id)),
+    }
+}
+
 /// The scripts of a page, and which node of theirs is which one that is shown.
 struct Scripts {
     host: ScriptHost,
@@ -186,6 +212,13 @@ struct Scripts {
     heard: HashMap<&'static str, bool>,
     /// A script wanted nothing else to happen.
     prevented: bool,
+    /// The part of the page that a link goes to which was clicked.
+    jump: Option<String>,
+    /// Scripts that must run in this order, each with its address, and with its text once it came.
+    in_order: VecDeque<(usize, Option<(String, Option<String>)>)>,
+    styles: Styles,
+    /// The places of the elements are not told since the page was scrolled.
+    moved: Cell<bool>,
 }
 
 pub struct Page {
@@ -212,10 +245,49 @@ pub struct Page {
     placed: (f32, f32),
     /// The part of the page that the address names, until the page is there.
     part: Option<String>,
+    /// Where the button went down on text, or beside it.
+    drag: Option<Drag>,
+    /// How its scripts ask for what they need. Without it they get nothing.
+    pub wishes: Option<Box<dyn Wishes>>,
+}
+
+/// A press that may become a selection.
+struct Drag {
+    place: (f32, f32),
+    from: (NodeId, usize),
+    /// It was on text that is not of a button or a field.
+    on_text: bool,
+    /// Blitz only begins a selection on an element inside the page.
+    outside: bool,
 }
 
 impl EventHandler for Scripts {
     fn handle_event(&mut self, chain: &[NodeId], event: &mut DomEvent, doc: &mut dyn Document, state: &mut EventState) {
+        self.tell(chain, event, doc, state);
+        if matches!(event.data, DomEventData::Click(_)) && !self.prevented {
+            self.jump = part_link(&doc.inner(), chain);
+            if self.jump.is_some() {
+                state.prevent_default();
+            }
+        }
+    }
+}
+
+/// The address of the link in these nodes, if it leads to another part of the same page. Blitz
+/// would only scroll there.
+fn part_link(dom: &BaseDocument, chain: &[NodeId]) -> Option<String> {
+    let link = chain.iter().filter_map(|n| dom.get_node(*n)).find(|n| n.data.is_element_with_tag_name(&local_name!("a")))?;
+    if link.attr(local_name!("target")).is_some_and(|t| t.eq_ignore_ascii_case("_blank")) {
+        return None;
+    }
+    let mut page = dom.base_url().clone();
+    let to = page.join(link.attr(local_name!("href"))?).ok()?;
+    page.set_fragment(to.fragment());
+    (to.fragment().is_some() && page == to).then(|| to.into())
+}
+
+impl Scripts {
+    fn tell(&mut self, chain: &[NodeId], event: &mut DomEvent, doc: &mut dyn Document, state: &mut EventState) {
         let name = event.name();
         // What one typed is known to the scripts before they hear of it.
         if matches!(event.data, DomEventData::Input(_) | DomEventData::Change(_))
@@ -230,6 +302,12 @@ impl EventHandler for Scripts {
             }
         }
         let host = &mut self.host;
+        // A script that moved the focus has told of it already.
+        match name {
+            "focus" | "focusin" if self.known.get(&event.target).is_some_and(|n| host.focused() == Some(*n)) => return,
+            "blur" | "focusout" if self.known.get(&event.target).is_some_and(|n| host.focused() != Some(*n)) => return,
+            _ => {}
+        }
         if !*self.heard.entry(name).or_insert_with(|| host.listens(name)) {
             return;
         }
@@ -396,10 +474,9 @@ impl Scripts {
                 Some(p) => dom.mutate().append_children(p, &[id]),
                 None => top = Some(id),
             }
-            let doc = self.host.doc();
             if depth < DEPTH {
-                let children: Vec<_> = doc.children(n).map(|c| (c, Some(id), svg && !doc.is_element(n, "foreignObject"), depth + 1)).collect();
-                left.extend(children.into_iter().rev());
+                let svg = svg && !self.host.doc().is_element(n, "foreignObject");
+                left.extend(self.host.shown_children(n).into_iter().rev().map(|c| (c, Some(id), svg, depth + 1)));
             }
         }
         top.expect("the first node has no parent")
@@ -411,7 +488,7 @@ impl Scripts {
         while let Some((n, depth)) = left.pop() {
             let Some(id) = self.shown(n).filter(|_| depth <= DEPTH) else { continue };
             self.sync_node(dom, n, id);
-            let want: Vec<usize> = self.host.doc().children(n).collect();
+            let want = self.host.shown_children(n);
             // Nodes of this module are not known to the scripts and stay.
             let have: Vec<NodeId> = dom.get_node(id).map(|x| x.children.iter().copied().filter(|c| self.known.contains_key(c)).collect()).unwrap_or_default();
             if want.len() != have.len() || want.iter().zip(&have).any(|(w, h)| self.shown(*w) != Some(*h)) {
@@ -514,10 +591,17 @@ impl Page {
         let has_scripts = doc.find("script").is_some()
             || doc.nodes.iter().any(|n| matches!(&n.data, web::dom::NodeData::Element { attrs, .. } if attrs.iter().any(|a| a.name.starts_with("on"))));
         let (w, h) = view.css();
-        let mut host = ScriptHost::new(doc, url, (w as i32, h as i32), now_ms());
-        host.dom().viewport = (w as i32, h as i32);
-        host.dom().cookies = Some(web::script::Cookies { read: net::script_cookies, write: net::set_script_cookie });
-        let scripts = Scripts { host, shown, known, heard: HashMap::new(), prevented: false };
+        let mut host = ScriptHost::new(doc, &shell.base, (w as i32, h as i32), now_ms());
+        host.it.tz_minutes = rt::config_get(abi::config::TZ_OFFSET) as i32;
+        let styles = Styles::default();
+        let seen = styles.clone();
+        let d = host.dom();
+        d.cookies = Some(web::script::Cookies { read: net::script_cookies, write: net::set_script_cookie });
+        d.local = Some(net::LOCAL);
+        d.random = Some(rt::random_fill);
+        d.computed = Some(Box::new(move |n, name| style_value(seen.borrow().get(&n)?, name)));
+        let scripts =
+            Scripts { host, shown, known, heard: HashMap::new(), prevented: false, jump: None, in_order: VecDeque::new(), styles, moved: Cell::new(false) };
         let mut page = Page {
             url: url.to_string(),
             base,
@@ -534,6 +618,8 @@ impl Page {
             list: None,
             placed: (0.0, 0.0),
             part: url.split_once('#').map(|(_, p)| percent(p)).filter(|p| !p.is_empty()),
+            drag: None,
+            wishes: None,
         };
         page.mark_lists();
         page
@@ -570,14 +656,95 @@ impl Page {
         self.after_scripts();
     }
 
-    /// The tree and the fields follow what the scripts did.
+    /// What the scripts asked for has come, or not.
+    pub fn answer(&mut self, a: Answer) {
+        let told = |loaded: bool, url: &str| rt::println!("browser: script {}{}", if loaded { "" } else { "not loaded " }, net::for_log(url));
+        self.tell_moved();
+        match a {
+            Answer::Script(node, url, text) => {
+                told(text.is_some(), &url);
+                let all = &mut self.scripts.in_order;
+                match all.iter_mut().find(|s| s.0 == node) {
+                    Some(s) => s.1 = Some((url, text)),
+                    None => self.scripts.host.finish_script(node, &url, text.as_deref()),
+                }
+                while let Some((node, Some((url, text)))) = self.scripts.in_order.pop_front_if(|s| s.1.is_some()) {
+                    self.scripts.host.finish_script(node, &url, text.as_deref());
+                }
+            }
+            Answer::Module(url, got) => {
+                told(got.is_ok(), &url);
+                if let Err(e) = &got {
+                    rt::println!("browser: {}: {}", net::for_log(&url), e);
+                }
+                self.scripts.host.finish_module(&url, got.as_ref().ok().map(|(from, text)| (from.as_str(), text.as_str())));
+            }
+            Answer::Request(id, url, got) => {
+                if let Err(e) = &got {
+                    rt::println!("browser: request for {} failed: {}", net::for_log(&url), e);
+                }
+                self.scripts.host.finish_request(id, got);
+            }
+        }
+        self.scripts.heard.clear();
+        self.after_scripts();
+    }
+
+    /// Asks for what the scripts want by now.
+    fn ask_for_more(&mut self) {
+        let host = &mut self.scripts.host;
+        let mut all = Vec::new();
+        for w in host.take_scripts() {
+            if w.in_order {
+                self.scripts.in_order.push_back((w.node, None));
+            }
+            all.push(Wish::Script(w.node, net::resolve(&self.base, &w.src)));
+        }
+        all.extend(host.take_modules().into_iter().map(Wish::Module));
+        all.extend(host.take_requests().into_iter().map(Wish::Request));
+        let gone = host.take_aborted();
+        if let Some(to) = &self.wishes {
+            all.into_iter().for_each(|w| to.wish(w));
+            gone.into_iter().for_each(|id| to.abort(id));
+        }
+    }
+
+    /// The tree and the fields follow what the scripts did, and what they ask for is done.
     fn after_scripts(&mut self) {
         for line in self.scripts.host.take_console() {
             rt::println!("browser: js: {}", line);
         }
-        if !self.scripts.host.take_dirty() {
-            return;
+        self.ask_for_more();
+        if self.scripts.host.take_dirty() {
+            self.follow_tree();
         }
+        // These need the tree as it is now.
+        if let Some(to) = self.scripts.host.take_focus() {
+            match to.and_then(|n| self.scripts.shown(n)) {
+                Some(id) => {
+                    self.dom.set_focus_to(id);
+                }
+                None => self.dom.clear_focus(),
+            }
+            self.stale = true;
+        }
+        for (form, by) in self.scripts.host.take_submits() {
+            if let Some(form) = self.scripts.shown(form) {
+                self.dom.submit_form(form, by.and_then(|b| self.scripts.shown(b)).unwrap_or(form));
+                (self.shell.wake)();
+            }
+        }
+        if let Some((x, y)) = self.scripts.host.take_scroll() {
+            // The window hears of it from `take_moved`.
+            self.dom.set_viewport_scroll(blitz_dom::Point { x: f64::from(x.max(0)), y: f64::from(y.max(0)) });
+            self.stale = true;
+        }
+        if self.stale {
+            (self.shell.wake)();
+        }
+    }
+
+    fn follow_tree(&mut self) {
         self.scripts.heard.clear();
         self.scripts.sync(&mut self.dom);
         for (&id, &n) in &self.scripts.known {
@@ -602,6 +769,14 @@ impl Page {
         self.stale = true;
     }
 
+    /// Runs some code as a script of the page.
+    pub fn run(&mut self, code: &str) {
+        self.tell_moved();
+        self.scripts.host.run_task(code);
+        self.scripts.heard.clear();
+        self.after_scripts();
+    }
+
     /// The last thing the page told in a window of its own.
     pub fn take_alert(&mut self) -> Option<String> {
         self.scripts.host.dom().alerts.drain(..).next_back()
@@ -609,9 +784,21 @@ impl Page {
 
     /// Where the page wants to go.
     pub fn take_go(&mut self) -> Option<Go> {
-        if let Some(u) = self.scripts.host.dom().navigate.take() {
-            let ask = Ask { from: Some(self.url.clone()), ..Ask::default() };
-            return Some(Go { url: net::resolve(&self.base, &u), ask, new_tab: false });
+        while let Some((u, going)) = self.scripts.host.take_navigate() {
+            if going == Going::Part {
+                self.part = u.strip_prefix('#').map(percent);
+                self.stale = true;
+                continue;
+            }
+            let url = net::resolve(&self.base, &u);
+            if going != Going::Reload && url.split_once('#').is_some_and(|(page, _)| same_page(page, &self.url)) {
+                self.go_to_part(&url, going == Going::Replace);
+                continue;
+            }
+            // To load the same page again adds nothing to the history.
+            let nav = (going != Going::Push || url == self.url).then_some(Nav::Replace);
+            let ask = Ask { from: Some(self.url.clone()), reload: going == Going::Reload, nav, ..Ask::default() };
+            return Some(Go { url, ask, new_tab: false });
         }
         loop {
             let go = {
@@ -620,17 +807,55 @@ impl Page {
             }?;
             if let Some(code) = go.url.strip_prefix("javascript:") {
                 let code = percent(code);
-                self.scripts.host.run_task(&code);
-                self.after_scripts();
+                self.run(&code);
                 continue;
             }
-            if let Some((_, part)) = go.url.split_once('#').filter(|(page, _)| go.ask.post.is_none() && !go.new_tab && same_page(page, &self.url)) {
-                self.part = Some(percent(part));
-                self.stale = true;
+            if go.url.split_once('#').is_some_and(|(page, _)| go.ask.post.is_none() && !go.new_tab && same_page(page, &self.url)) {
+                self.go_to_part(&go.url, false);
                 continue;
             }
             return Some(Go { url: search::unwrap_redirect(&go.url).unwrap_or(go.url), ..go });
         }
+    }
+
+    /// Shows a part of this page, which has an address of its own.
+    fn go_to_part(&mut self, url: &str, replace: bool) {
+        self.scripts.host.go_to_part(url, replace);
+        // Also if the address was this one before.
+        self.part = url.split_once('#').map(|(_, p)| percent(p));
+        self.stale = true;
+        self.after_scripts();
+    }
+
+    /// Goes to another address of this page.
+    pub fn go(&mut self, by: i32) {
+        self.tell_moved();
+        self.scripts.host.go(by);
+        self.after_scripts();
+    }
+
+    /// See [`ScriptHost::take_travel`].
+    pub fn take_travel(&mut self) -> Option<i32> {
+        self.scripts.host.take_travel()
+    }
+
+    /// The addresses of this page, which one it has now, and whether a script added one. `None` if
+    /// they are as they were.
+    pub fn take_entries(&mut self) -> Option<(Vec<String>, usize, bool)> {
+        let (all, at, added) = self.scripts.host.take_entries()?;
+        self.url.clone_from(all.get(at)?);
+        if self.scripts.host.doc().base_href().is_none() {
+            self.base.clone_from(&self.url);
+            if self.url.contains("://") {
+                self.dom.set_base_url(&self.url);
+            }
+        }
+        // Back to where a part was shown.
+        if !added && let Some((_, part)) = self.url.split_once('#') {
+            self.part = Some(percent(part));
+            self.stale = true;
+        }
+        Some((all, at, added))
     }
 
     pub fn take_copied(&self) -> Option<String> {
@@ -645,7 +870,9 @@ impl Page {
     /// Runs what the scripts had put off until now.
     pub fn tick(&mut self) {
         if self.next_timer().is_some_and(|wait| wait <= 0.0) {
+            self.tell_moved();
             self.scripts.host.tick(now_ms());
+            self.scripts.heard.clear();
             self.after_scripts();
         }
     }
@@ -657,7 +884,11 @@ impl Page {
             self.view = view;
             self.dom.set_viewport(view.viewport());
             let (w, h) = view.css();
-            self.scripts.host.dom().viewport = (w as i32, h as i32);
+            let size = (w as i32, h as i32);
+            if self.scripts.host.dom().viewport != size {
+                self.scripts.host.resized(size);
+                self.after_scripts();
+            }
             self.stale = true;
         }
         self.stale |= self.shell.redraw.swap(false, Ordering::AcqRel) | self.dom.is_animating();
@@ -765,15 +996,32 @@ impl Page {
         edge(&place.bottom).map(|edge| (window - edge - high - top).min(0.0).max(up.min(0.0)))
     }
 
-    /// Scripts can ask where an element is.
+    /// Scripts can ask where an element is, and how it looks.
     fn tell_places(&mut self) {
+        let dom = &self.dom;
+        {
+            let mut styles = self.scripts.styles.borrow_mut();
+            styles.clear();
+            let style = |id: NodeId| Some(dom.get_node(id)?.primary_styles()?.clone());
+            styles.extend(self.scripts.known.iter().filter_map(|(id, n)| Some((*n, style(*id)?))));
+        }
+        self.scripts.moved.set(true);
+        self.tell_moved();
+        self.after_scripts();
+    }
+
+    /// Tells the scripts where everything is, if the page was scrolled since the last time.
+    fn tell_moved(&mut self) {
+        if !self.scripts.moved.replace(false) {
+            return;
+        }
         let dom = &self.dom;
         let places = self.scripts.known.iter().filter(|(id, _)| dom.get_node(**id).is_some_and(|n| n.is_element())).filter_map(|(id, n)| {
             let r = dom.get_client_bounding_rect(*id)?;
             Some((*n, (r.x.round() as i32, r.y.round() as i32, r.width.round() as i32, r.height.round() as i32)))
         });
         let places = places.collect();
-        self.scripts.host.dom().rects = places;
+        self.scripts.host.placed(places);
     }
 
     /// The size of all of it, in CSS pixels.
@@ -803,6 +1051,21 @@ impl Page {
 
     /// The window shows the page from here.
     pub fn set_scroll(&mut self, x: f32, y: f32) {
+        self.show_from(x, y);
+        let (x, y) = (x.round() as i32, y.round() as i32);
+        if self.has_scripts && self.scripts.host.dom().scroll != (x, y) {
+            self.scripts.moved.set(true);
+            self.scripts.host.dom().scroll = (x, y);
+            let host = &mut self.scripts.host;
+            if host.is_looking() || *self.scripts.heard.entry("scroll").or_insert_with(|| host.listens("scroll")) {
+                self.tell_moved();
+                self.scripts.host.scrolled(x, y);
+                self.after_scripts();
+            }
+        }
+    }
+
+    fn show_from(&mut self, x: f32, y: f32) {
         self.placed = (x, y);
         self.dom.set_viewport_scroll(blitz_dom::Point { x: f64::from(x), y: f64::from(y) });
         self.stick();
@@ -812,7 +1075,7 @@ impl Page {
     /// the page.
     pub fn draw(&mut self, out: &mut VelloCpuImageRenderer, width: u32, height: u32, top: f32) -> Vec<u8> {
         let at = self.scroll();
-        self.set_scroll(at.0, top);
+        self.show_from(at.0, top);
         out.resize(width, height);
         let mut pixels = vec![0; width as usize * height as usize * 4];
         let dom = &mut self.dom;
@@ -824,7 +1087,7 @@ impl Page {
             },
             &mut pixels,
         );
-        self.set_scroll(at.0, at.1);
+        self.show_from(at.0, at.1);
         pixels
     }
 
@@ -834,14 +1097,33 @@ impl Page {
     /// Returns whether a script wants nothing else to happen.
     pub fn event(&mut self, data: UiEventData) -> bool {
         self.scripts.prevented = false;
+        self.tell_moved();
         let when = self.now();
         let clicked = matches!(data, UiEventData::PointerUp(_));
         let moves = matches!(data, UiEventData::PointerMove(_) | UiEventData::PointerLeave(_));
+        let press = match &data {
+            UiEventData::PointerDown(e) if e.button == MouseEventButton::Main => Some((e.client_x(), e.client_y())),
+            _ => None,
+        };
+        let drag = match &data {
+            UiEventData::PointerMove(e) if !e.buttons.is_empty() => Some((e.client_x(), e.client_y())),
+            _ => None,
+        };
         EventDriver::new(&mut self.dom, &mut Hook(&mut self.scripts)).handle_ui_event(UiEvent::new(data, when));
         if clicked {
             self.list = self.dom.get_hover_node_id().and_then(|n| self.up(n, "select")).filter(|_| !self.dom.has_text_selection());
         }
+        if let Some((x, y)) = press {
+            self.drag = (!self.scripts.prevented).then(|| self.press_at(x, y)).flatten();
+        } else if let Some((x, y)) = drag {
+            self.drag_to(x, y);
+        } else if clicked {
+            self.drag = None;
+        }
         self.after_scripts();
+        if let Some(url) = self.scripts.jump.take() {
+            self.go_to_part(&url, false);
+        }
         // Something in the page may have scrolled.
         self.stick();
         // Where the pointer moves, Blitz says when that changes the page.
@@ -948,6 +1230,52 @@ impl Page {
         let Some(text) = self.text_of(id) else { return };
         let (from, to) = if all { (0, text.len()) } else { word(text, at) };
         self.select((id, from), (id, to));
+    }
+
+    /// What a press at this place may begin to select.
+    fn press_at(&self, x: f32, y: f32) -> Option<Drag> {
+        let outside = self.dom.get_hover_node_id().and_then(|n| self.dom.get_node(n)).is_none_or(|n| n.is_root_element() || n.parent.is_none());
+        let from = self.dom.find_text_position(x, y);
+        // Fields and buttons are pressed.
+        let pressed = self.dom.get_hover_node_id().is_some_and(|n| ["button", "input", "textarea", "select", "img"].iter().any(|t| self.up(n, t).is_some()));
+        if from.is_none() && !outside && pressed {
+            return None;
+        }
+        Some(Drag { place: (x, y), from: from.or_else(|| self.nearest_text(x, y))?, on_text: from.is_some() && !pressed, outside })
+    }
+
+    /// Goes on with a selection where Blitz does not: in the empty places of the page.
+    fn drag_to(&mut self, x: f32, y: f32) {
+        let Some(d) = &self.drag else { return };
+        let on_text = self.dom.find_text_position(x, y);
+        if (x - d.place.0).abs().max((y - d.place.1).abs()) <= 2.0 || !(d.outside || on_text.is_none() && (d.on_text || self.dom.has_text_selection())) {
+            return;
+        }
+        let from = d.from;
+        if let Some(to) = on_text.or_else(|| self.nearest_text(x, y)) {
+            self.select(from, to);
+        }
+    }
+
+    /// The text closest to a place that has none: on the same line if there is one.
+    fn nearest_text(&self, x: f32, y: f32) -> Option<(NodeId, usize)> {
+        let beside = |at: f32, from: f32, long: f32| (from - at).max(at - from - long).max(0.0);
+        let far = |a: &Area| (beside(y, a.y, a.h), beside(x, a.x, a.w));
+        let (id, a) = self
+            .texts()
+            .into_iter()
+            // A line with only a button or a picture has no letters.
+            .filter(|(_, text)| text.chars().any(|c| c != OBJECT))
+            .filter_map(|(id, _)| Some((id, self.area(id)?)))
+            .filter(|(_, a)| a.w > 0.0 && a.h > 0.0)
+            .min_by(|(_, a), (_, b)| far(a).partial_cmp(&far(b)).unwrap_or(std::cmp::Ordering::Equal))?;
+        let end = self.text_of(id)?.len();
+        // Above a text is before it, and under it is behind.
+        if y < a.y || y >= a.y + a.h {
+            return Some((id, if y < a.y { 0 } else { end }));
+        }
+        let inside = (x.clamp(a.x + 0.5, a.x + a.w - 0.5), y);
+        Some(self.dom.find_text_position(inside.0, inside.1).filter(|(n, _)| *n == id).unwrap_or((id, if x < a.x { 0 } else { end })))
     }
 
     fn text_of(&self, id: NodeId) -> Option<&str> {
@@ -1223,10 +1551,12 @@ mod tests {
         assert_eq!(text(&p), "c|a|new|text|tail bold");
     }
 
-    fn click(p: &mut Page, x: f32, y: f32) {
+    /// Presses the button at one place and lets it go at another.
+    fn drag(p: &mut Page, from: (f32, f32), to: (f32, f32)) {
         use blitz_traits::events::*;
-        for i in 0..3 {
-            let down = i == 1;
+        for i in 0..4 {
+            let down = i == 1 || i == 2;
+            let (x, y) = if i < 2 { from } else { to };
             let e = BlitzPointerEvent {
                 id: BlitzPointerId::MOUSE,
                 is_primary: true,
@@ -1239,7 +1569,7 @@ mod tests {
                 active_pointers: Default::default(),
             };
             p.event(match i {
-                0 => UiEventData::PointerMove(e),
+                0 | 2 => UiEventData::PointerMove(e),
                 1 => UiEventData::PointerDown(e),
                 _ => UiEventData::PointerUp(e),
             });
@@ -1247,9 +1577,38 @@ mod tests {
         p.resolve(VIEW);
     }
 
+    fn click(p: &mut Page, x: f32, y: f32) {
+        drag(p, (x, y), (x, y));
+    }
+
     fn click_text(p: &mut Page, text: &str) {
         let a = p.areas(p.find(text)[0])[0];
         click(p, a.x + 0.5 * a.w, a.y + 0.5 * a.h);
+    }
+
+    #[test]
+    fn dragging_selects_text_also_from_and_to_the_empty_places() {
+        let mut p = page("<p>first line</p><p>second line</p><button>push</button>");
+        let place = |p: &Page, text: &str| p.areas(p.find(text)[0])[0];
+        let (a, b) = (place(&p, "first line"), place(&p, "second line"));
+        let middle = |a: Area| a.y + 0.5 * a.h;
+        // Inside a line.
+        drag(&mut p, (a.x + 1.0, middle(a)), (a.x + a.w - 1.0, middle(a)));
+        assert_eq!(p.selected_text().as_deref(), Some("first line"));
+        // From the margin beside the text, which clears what was selected.
+        drag(&mut p, (2.0, middle(a)), (2.0, middle(a)));
+        assert_eq!(p.selected_text(), None);
+        drag(&mut p, (2.0, middle(a)), (a.x + a.w - 1.0, middle(a)));
+        assert_eq!(p.selected_text().as_deref(), Some("first line"));
+        // To the empty place under the last line, and back up into the gap between the two.
+        drag(&mut p, (a.x + 1.0, middle(a)), (300.0, 500.0));
+        assert!(p.selected_text().is_some_and(|t| t.starts_with("first line") && t.contains("second line")), "{:?}", p.selected_text());
+        drag(&mut p, (b.x + b.w - 1.0, middle(b)), (b.x + b.w - 1.0, b.y - 4.0));
+        assert!(p.selected_text().is_some());
+        // A button is pressed, not selected.
+        drag(&mut p, (2.0, middle(a)), (2.0, middle(a)));
+        click_text(&mut p, "push");
+        assert_eq!(p.selected_text(), None);
     }
 
     #[test]
@@ -1284,6 +1643,196 @@ mod tests {
         p.resolve(VIEW);
         click_text(&mut p, "Send");
         assert_eq!(p.take_go().expect("the form").url, "http://a.b/s?q=a+b&c=1&z=Three");
+    }
+
+    /// What the scripts of a page want, and a small server for it.
+    #[derive(Clone, Default)]
+    struct Wanted(Rc<RefCell<(Vec<Wish>, Vec<u64>)>>);
+
+    impl Wishes for Wanted {
+        fn wish(&self, w: Wish) {
+            self.0.borrow_mut().0.push(w);
+        }
+
+        fn abort(&self, id: u64) {
+            self.0.borrow_mut().1.push(id);
+        }
+    }
+
+    const FILES: [(&str, &str); 5] = [
+        ("http://a.b/one.js", "log.push('one')"),
+        ("http://a.b/two.js", "log.push('two')"),
+        ("http://a.b/m.js", "import { n } from './n.js'; export function m() { return 'm' } log.push(n() + m())"),
+        ("http://a.b/n.js", "import { m } from './m.js'; export function n() { return 'n' + m() }"),
+        ("http://a.b/list.json", "[\"first\", \"second\"]"),
+    ];
+
+    /// Answers what the page wants by now, the last wish first.
+    fn serve(p: &mut Page, wanted: &Wanted) -> usize {
+        let all = std::mem::take(&mut wanted.0.borrow_mut().0);
+        let count = all.len();
+        let text = |url: &str| FILES.iter().find(|f| f.0 == url).map(|f| f.1.to_string());
+        for w in all.into_iter().rev() {
+            p.answer(match w {
+                Wish::Script(node, url) => Answer::Script(node, url.clone(), text(&url)),
+                Wish::Module(url) => Answer::Module(url.clone(), text(&url).map(|t| (url, t)).ok_or("none".into())),
+                Wish::Request(r) => {
+                    let got = web::fetch::run(&r, "http://a.b/c", &mut |m| {
+                        let body = text(&m.url).unwrap_or_default().into_bytes();
+                        Ok(web::fetch::Answer { status: 200, body, ..Default::default() })
+                    });
+                    Answer::Request(r.id, r.url, got)
+                }
+            });
+        }
+        count
+    }
+
+    fn live(html: &str) -> (Page, Wanted) {
+        let mut p = Page::new(html, "http://a.b/c", VIEW, Arc::new(DummyNetProvider), || {});
+        let wanted = Wanted::default();
+        p.wishes = Some(Box::new(wanted.clone()));
+        p.run_scripts(&HashMap::new());
+        assert!(p.resolve(VIEW));
+        (p, wanted)
+    }
+
+    fn js(p: &mut Page, code: &str) {
+        p.run(code);
+        p.resolve(VIEW);
+    }
+
+    /// The value of an expression, which goes through the title.
+    fn value(p: &mut Page, code: &str) -> String {
+        js(p, &format!("document.title = 'v' + ({code})"));
+        p.title().unwrap()[1..].to_string()
+    }
+
+    #[test]
+    fn a_page_builds_itself_from_what_it_loads() {
+        let (mut p, wanted) = live(
+            "<ul id=l></ul><p id=e></p><script>
+             fetch('/list.json').then(r => r.json()).then(all => { for (const t of all) { const i = document.createElement('li'); i.textContent = t; l.append(i) } });
+             fetch('http://other.test/x').catch(x => { e.textContent = x.name });</script>",
+        );
+        assert_eq!(serve(&mut p, &wanted), 2);
+        assert!(p.resolve(VIEW));
+        assert_eq!(text(&p), "first|second|TypeError");
+        // What nobody waits for is dropped.
+        js(
+            &mut p,
+            "const c = new AbortController(); fetch('/list.json', { signal: c.signal }).catch(x => { e.textContent = x.name }); setTimeout(() => c.abort(), 0)",
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        p.tick();
+        assert!(p.resolve(VIEW));
+        assert_eq!((wanted.0.borrow().1.len(), text(&p).as_str()), (1, "first|second|AbortError"));
+        serve(&mut p, &wanted);
+        p.resolve(VIEW);
+        assert_eq!(text(&p), "first|second|AbortError");
+    }
+
+    #[test]
+    fn a_page_from_a_file_has_an_address_too() {
+        let mut p = Page::new("<p id=a></p>", "/home/x/y.html", VIEW, Arc::new(DummyNetProvider), || {});
+        p.run_scripts(&HashMap::new());
+        assert_eq!(
+            value(&mut p, "location.href + ' ' + new URL('z.js', document.baseURI) + ' ' + new Request('data:,x').url"),
+            "file:///home/x/y.html file:///home/x/z.js data:,x"
+        );
+        js(&mut p, "history.pushState(null, '', '#a')");
+        assert_eq!(p.take_entries().map(|e| e.0), Some(vec!["file:///home/x/y.html".into(), "file:///home/x/y.html#a".into()]));
+    }
+
+    #[test]
+    fn scripts_come_in_the_order_they_need() {
+        let (mut p, wanted) = live(
+            "<script>var log = []; for (const u of ['one.js', 'none.js', 'two.js']) { const s = document.createElement('script'); s.src = u; s.async = false; s.onerror = () => log.push('error'); document.head.append(s) }
+             window.onload = () => log.push('load')</script><script type=module src=m.js></script>",
+        );
+        for _ in 0..3 {
+            serve(&mut p, &wanted);
+        }
+        assert_eq!(value(&mut p, "log.join()"), "one,error,two,nmm,load");
+    }
+
+    #[test]
+    fn focus_and_forms_follow_the_scripts() {
+        let mut p = page(
+            "<input id=a><form id=f action=/s><input id=b name=q value=x><button id=k name=k value=1>Go</button></form><script>var log = []; for (const e of [a, b]) for (const t of ['focus', 'blur']) e.addEventListener(t, () => log.push(e.id + t))</script>",
+        );
+        js(&mut p, "b.focus()");
+        assert!(p.field().is_some());
+        assert_eq!(value(&mut p, "log.join()"), "bfocus");
+        let a = p.scripts.known.iter().find(|(_, n)| p.scripts.host.doc().attr(**n, "id") == Some("a")).map(|k| *k.0).unwrap();
+        let at = p.area(a).unwrap();
+        click(&mut p, at.x + 5.0, at.y + 5.0);
+        assert_eq!(value(&mut p, "log.join() + document.activeElement.id"), "bfocus,bblur,afocusa");
+        js(&mut p, "a.blur()");
+        assert!(p.field().is_none());
+        js(&mut p, "f.requestSubmit(k)");
+        assert_eq!(p.take_go().expect("the form").url, "http://a.b/s?q=x&k=1");
+        js(&mut p, "f.onsubmit = () => false; f.requestSubmit(k)");
+        assert!(p.take_go().is_none());
+    }
+
+    #[test]
+    fn scripts_know_where_things_are_and_how_they_look() {
+        let mut p = page(
+            "<style>body{margin:0;--own:7px} #a{height:1000px;color:#010203;padding:1px 2px} #b{height:50px;display:flex}</style><div id=a></div><div id=b></div>
+             <script>var log = []; new IntersectionObserver(all => log.push(all[0].isIntersecting)).observe(b); addEventListener('scroll', () => log.push('scroll ' + scrollY)); addEventListener('resize', () => log.push('resize ' + innerWidth))</script>",
+        );
+        assert_eq!(
+            value(
+                &mut p,
+                "[getComputedStyle(a).color, getComputedStyle(b).display, getComputedStyle(a).padding, getComputedStyle(document.body).getPropertyValue('--own').trim(), getComputedStyle(b).height].join('|')"
+            ),
+            "rgb(1, 2, 3)|flex|1px 2px 1px 2px|7px|50px"
+        );
+        assert_eq!(value(&mut p, "b.getBoundingClientRect().top"), "1002");
+        p.set_scroll(0.0, 652.0);
+        p.resolve(VIEW);
+        assert_eq!(value(&mut p, "b.getBoundingClientRect().top + log.join()"), "350false,true,scroll 652");
+        js(&mut p, "scrollTo(0, 10)");
+        assert_eq!(p.take_moved(), Some((0.0, 10.0)));
+        p.set_scroll(0.0, 10.0);
+        assert!(p.resolve(View { width: 500, ..VIEW }));
+        assert!(value(&mut p, "log.join()").ends_with("scroll 10,resize 500"));
+    }
+
+    #[test]
+    fn shadow_trees_are_shown() {
+        let p = page(
+            "<x-a><b>light</b></x-a><script>customElements.define('x-a', class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: 'open' }).innerHTML = '<p>before</p><slot></slot><p>after</p>' } })</script>",
+        );
+        assert_eq!(text(&p), "before|light|after");
+    }
+
+    #[test]
+    fn a_page_has_addresses_of_its_own() {
+        let mut p = page(
+            "<a href=#part>jump</a><p id=part>x</p><script>var log = []; onpopstate = e => log.push('pop ' + JSON.stringify(e.state)); onhashchange = e => log.push('hash')</script>",
+        );
+        assert!(p.take_entries().is_none());
+        js(&mut p, "history.pushState({ n: 1 }, '', '/new/place')");
+        assert_eq!(p.take_entries(), Some((vec!["http://a.b/c".into(), "http://a.b/new/place".into()], 1, true)));
+        assert_eq!((p.url.as_str(), p.base.as_str()), ("http://a.b/new/place", "http://a.b/new/place"));
+        click_text(&mut p, "jump");
+        assert!(p.take_go().is_none(), "the page stays");
+        let (all, at, added) = p.take_entries().unwrap();
+        assert_eq!((all[at].as_str(), at, added), ("http://a.b/new/place#part", 2, true));
+        p.go(-1);
+        assert_eq!(p.take_entries().map(|e| (e.1, e.2)), Some((1, false)));
+        std::thread::sleep(Duration::from_millis(5));
+        p.tick();
+        assert_eq!(value(&mut p, "log.filter(x => x[0] === 'p').join()"), "pop {\"n\":1}");
+        js(&mut p, "location.replace('/other')");
+        let go = p.take_go().unwrap();
+        assert_eq!((go.url.as_str(), go.ask.nav, go.ask.reload), ("http://a.b/other", Some(Nav::Replace), false));
+        js(&mut p, "location.reload()");
+        assert!(p.take_go().is_some_and(|g| g.ask.reload));
+        js(&mut p, "history.go(-5)");
+        assert_eq!(p.take_travel(), Some(-4), "from the first of its two");
     }
 
     #[test]

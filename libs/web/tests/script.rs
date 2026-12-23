@@ -137,7 +137,7 @@ fn timers_storage_location_alerts() {
         </script></body>"#,
     );
     assert_eq!(eval(&mut h, "window.fromLib"), "lib ok");
-    assert_eq!(eval(&mut h, "typeof window.mod"), "undefined");
+    assert_eq!(eval(&mut h, "window.mod"), "1");
     let console = h.take_console();
     assert!(console.iter().any(|l| l.contains("could not load script missing.js")), "{console:?}");
     assert!(console.iter().any(|l| l == "loaded true"), "{console:?}");
@@ -150,7 +150,7 @@ fn timers_storage_location_alerts() {
     assert_eq!(eval(&mut h, "document.getElementById('c').textContent"), "3");
     assert!(h.next_timer().is_none());
     assert_eq!(eval(&mut h, "localStorage.getItem('k') + localStorage.length + localStorage.getItem('none')"), "v1null");
-    assert!(eval(&mut h, "localStorage.setItem('big', 'x'.repeat(2e6))").contains("QuotaExceeded"));
+    assert!(eval(&mut h, "localStorage.setItem('big', 'x'.repeat(6e6))").contains("QuotaExceeded"));
     eval(&mut h, "location.href = '/next.html'");
     assert_eq!(h.dom().navigate.as_deref(), Some("/next.html"));
 }

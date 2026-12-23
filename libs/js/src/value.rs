@@ -38,6 +38,12 @@ impl Value {
     pub fn is_nullish(&self) -> bool {
         matches!(self, Value::Undefined | Value::Null)
     }
+    pub fn as_num(&self) -> Option<f64> {
+        match self {
+            Value::Num(n) => Some(*n),
+            _ => None,
+        }
+    }
     pub fn as_obj(&self) -> Option<ObjId> {
         match self {
             Value::Obj(o) => Some(*o),

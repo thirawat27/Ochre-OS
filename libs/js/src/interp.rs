@@ -176,6 +176,9 @@ impl Job {
     }
 }
 
+/// Finds the full address of a module from the address that names it and the name.
+pub type ResolveUrl = Rc<dyn Fn(&str, &str) -> String>;
+
 pub struct Interp {
     pub heap: Heap,
     pub atoms: Atoms,
@@ -200,9 +203,10 @@ pub struct Interp {
     pub rng: u64,
     /// Modules by address, and `import()`s that wait for one to be loaded.
     pub modules: Vec<Module>,
+    pub(crate) module_at: BTreeMap<String, usize>,
     pub wanted: Vec<(String, ObjId)>,
     /// Joins a module's name to the address of the module that asks for it.
-    pub resolve_url: fn(&str, &str) -> String,
+    pub resolve_url: ResolveUrl,
     pub(crate) next_timer: u32,
     pub(crate) stack: Vec<Value>,
     pub(crate) frames: Vec<Frame>,
@@ -259,8 +263,9 @@ impl Interp {
             timers: Vec::new(),
             rng: 0x9e37_79b9_7f4a_7c15,
             modules: Vec::new(),
+            module_at: BTreeMap::new(),
             wanted: Vec::new(),
-            resolve_url: |_, s| String::from(s),
+            resolve_url: Rc::new(|_, s| String::from(s)),
             next_timer: 1,
             stack: Vec::new(),
             frames: Vec::new(),

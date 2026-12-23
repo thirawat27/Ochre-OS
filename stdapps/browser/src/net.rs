@@ -8,6 +8,11 @@ use std::time::{Duration, Instant};
 use rt::http::{CacheMode, Client, Initiator, Jar, Request, Url, charset};
 
 use crate::search;
+use crate::tab::Nav;
+
+mod storage;
+
+pub use storage::LOCAL;
 
 /// The user's, mode 0700 (also holds the history, see `store`).
 const DIR: &str = "/home/.browser";
@@ -146,13 +151,20 @@ fn save_cookies(at_once: bool) {
     }
 }
 
+/// Writes what sites keep, if some time has passed.
+pub fn save() {
+    storage::save(false);
+}
+
 /// Writes what is not on disk yet; for when the Browser closes.
 pub fn flush() {
     save_cookies(true);
+    storage::save(true);
 }
 
-/// Forgets all cookies, also those on disk.
+/// Forgets all cookies and what else sites have kept, also on disk.
 pub fn clear_cookies() {
+    storage::clear();
     client().cookies(Jar::clear);
     save_cookies(true);
 }
@@ -184,6 +196,8 @@ pub struct Ask {
     pub from: Option<String>,
     /// Do not take it from the cache without asking the server.
     pub reload: bool,
+    /// How it goes into the history, if a script says so.
+    pub nav: Option<Nav>,
 }
 
 /// Part of a page: a style sheet, script, picture or font.
@@ -227,6 +241,40 @@ fn resource_request(url: &str, page: &str, accept: &str) -> Result<Request, rt::
     }
     let by = from.map_or(Initiator::User, Initiator::Resource);
     Ok(Request::get(&to.to_string()).header("Accept", accept).by(by))
+}
+
+/// Sends one message of a script's request, for [`web::fetch::run`]. `page` is the one that asks.
+pub fn send(m: &web::fetch::Message, page: &str) -> Result<web::fetch::Answer, String> {
+    // Has no cookies, and forgets what servers want to set.
+    static STRANGER: OnceLock<Client> = OnceLock::new();
+    let q = script_request(m, page)?;
+    let who = if m.cookies { client() } else { STRANGER.get_or_init(Client::new) };
+    let r = who.send(&q);
+    save_cookies(false);
+    r.map(answer).map_err(|e| e.to_string())
+}
+
+fn script_request(m: &web::fetch::Message, page: &str) -> Result<Request, String> {
+    use rt::http::Method;
+    let all = [Method::Get, Method::Head, Method::Post, Method::Put, Method::Patch, Method::Delete, Method::Options];
+    let method = all.into_iter().find(|k| k.as_str() == m.method).ok_or_else(|| format!("method {} is not supported", m.method))?;
+    let by = Url::parse(page).filter(|_| page.contains("://")).map_or(Initiator::User, Initiator::Resource);
+    let mut q = Request::get(&m.url).by(by);
+    (q.method, q.headers, q.body) = (method, m.headers.clone(), m.body.clone());
+    (q.follow, q.limit) = (false, m.limit);
+    q.cache = match m.cache {
+        web::fetch::Cache::Default => CacheMode::Normal,
+        web::fetch::Cache::Check => CacheMode::Check,
+        web::fetch::Cache::Off => CacheMode::Off,
+    };
+    Ok(q)
+}
+
+fn answer(r: rt::http::Response) -> web::fetch::Answer {
+    let mut lines = r.head.lines();
+    let reason = lines.next().and_then(|l| l.splitn(3, ' ').nth(2)).unwrap_or_default().trim().to_string();
+    let headers = lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
+    web::fetch::Answer { status: r.status, reason, headers, body: r.body }
 }
 
 /// The address without what was asked for, which is private.
@@ -372,7 +420,7 @@ mod tests {
     fn documents_are_asked_for_as_a_page_wants_it() {
         let q = document_request("https://a.test/", &Ask::default());
         assert_eq!((q.method.as_str(), &q.initiator, q.cache), ("GET", &Initiator::User, CacheMode::Normal));
-        let ask = Ask { post: Some(("text/plain".into(), b"x".to_vec())), from: Some("https://b.test/p".into()), reload: true };
+        let ask = Ask { post: Some(("text/plain".into(), b"x".to_vec())), from: Some("https://b.test/p".into()), reload: true, nav: None };
         let q = document_request("https://a.test/", &ask);
         assert_eq!((q.method.as_str(), q.body.as_slice(), q.cache), ("POST", b"x".as_slice(), CacheMode::Check));
         assert_eq!(q.initiator, Initiator::Link(Url::parse("https://b.test/p").unwrap()));
@@ -392,6 +440,31 @@ mod tests {
         for bad in ["file:///home/x", "/home/x", "data:,x", ""] {
             assert_eq!(to(bad, "http://a.test/"), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn requests_of_scripts_are_sent_as_they_are() {
+        use web::fetch::{Cache, Message};
+        let headers = vec![("X-A".to_string(), "1".to_string())];
+        let m = Message {
+            method: "PUT".into(),
+            url: "https://b.test/x".into(),
+            headers: headers.clone(),
+            body: b"b".to_vec(),
+            cookies: true,
+            cache: Cache::Off,
+            limit: 9,
+        };
+        let q = script_request(&m, "https://a.test/p").unwrap();
+        assert_eq!(
+            (q.method.as_str(), &q.headers, q.body.as_slice(), q.cache, q.follow, q.limit),
+            ("PUT", &headers, b"b".as_slice(), CacheMode::Off, false, 9)
+        );
+        assert_eq!(q.initiator, Initiator::Resource(Url::parse("https://a.test/p").unwrap()));
+        assert!(script_request(&Message { method: "BREW".into(), ..m }, "https://a.test/p").is_err());
+        let head = "HTTP/1.1 404 Not Found\r\nA: b: c\r\nSet-Cookie: x=1\r\n".to_string();
+        let a = answer(rt::http::Response { url: String::new(), status: 404, head, body: Vec::new(), secure: None, from_cache: false });
+        assert_eq!((a.status, a.reason.as_str(), a.headers[0].1.as_str(), a.headers.len()), (404, "Not Found", "b: c", 2));
     }
 
     #[test]

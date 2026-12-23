@@ -1,7 +1,7 @@
 //! Modules. The embedding program loads their text ([`Interp::add_module`]
 //! names what each needs); they are linked by sharing variable cells.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
@@ -21,7 +21,8 @@ use crate::value::*;
 const MAX_MODULES: usize = 2000;
 
 pub struct Module {
-    url: String,
+    /// Where it came from in the end: what it needs is found from there.
+    base: String,
     proto: Rc<Proto>,
     /// Shared variables by their names in the module.
     locals: BTreeMap<u32, CellRef>,
@@ -47,18 +48,24 @@ impl Module {
 
 impl Interp {
     fn module(&self, url: &str) -> Option<usize> {
-        self.modules.iter().position(|m| m.url == url)
+        self.module_at.get(url).copied()
     }
 
     /// Read a module. Returns the addresses of the modules it needs; those
     /// that are not known yet must be added before it can run.
     pub fn add_module(&mut self, url: &str, src: &str) -> Result<Vec<String>, Value> {
+        self.add_module_from(url, url, src)
+    }
+
+    /// Like [`Interp::add_module`], for a module that a server sent from another address, `base`.
+    pub fn add_module_from(&mut self, url: &str, base: &str, src: &str) -> Result<Vec<String>, Value> {
         if let Some(i) = self.module(url) {
             return Ok(self.modules[i].needs.clone());
         }
-        match self.read_module(url, src) {
+        match self.read_module(base, src) {
             Ok(m) => {
                 let needs = m.needs.clone();
+                self.module_at.insert(url.to_string(), self.modules.len());
                 self.modules.push(m);
                 Ok(needs)
             }
@@ -67,7 +74,7 @@ impl Interp {
         }
     }
 
-    fn read_module(&mut self, url: &str, src: &str) -> Result<Module, Ctl> {
+    fn read_module(&mut self, base: &str, src: &str) -> Result<Module, Ctl> {
         if self.modules.len() >= MAX_MODULES {
             return Err(Ctl::Halt("out of memory: too many modules"));
         }
@@ -75,7 +82,7 @@ impl Interp {
         let mut needs: Vec<String> = Vec::new();
         let from = prog.imports.iter().map(|i| &i.from).chain(prog.exports.iter().filter_map(|e| if let Export::From(f, _) = e { Some(f) } else { None }));
         for f in from {
-            let u = (self.resolve_url)(url, f);
+            let u = (self.resolve_url)(base, f);
             if !needs.contains(&u) {
                 needs.push(u);
             }
@@ -104,11 +111,11 @@ impl Interp {
                 locals.insert(*here, Rc::new(RefCell::new(v)));
             }
         }
-        let source = Rc::new(Source { url: JsStr::from(url), text: JsStr::from(src), library: false });
+        let source = Rc::new(Source { url: JsStr::from(base), text: JsStr::from(src), library: false });
         let unit = crate::compile::compile(&prog, source, Some(&cells), &mut self.atoms, NATIVE_STACK).map_err(|e| self.syntax_error(&e))?;
         let done = self.new_promise()?;
         Ok(Module {
-            url: url.to_string(),
+            base: base.to_string(),
             proto: unit.proto,
             locals,
             imports: prog.imports,
@@ -123,21 +130,13 @@ impl Interp {
 
     /// Modules needed to run `url` that were not added yet.
     pub fn missing_modules(&self, url: &str) -> Vec<String> {
-        let mut seen: Vec<&str> = alloc::vec![url];
+        let (mut seen, mut left) = (BTreeSet::from([url]), VecDeque::from([url]));
         let mut out = Vec::new();
-        let mut i = 0;
-        while i < seen.len() {
-            match self.module(seen[i]) {
-                Some(m) => {
-                    for n in &self.modules[m].needs {
-                        if !seen.contains(&n.as_str()) {
-                            seen.push(n);
-                        }
-                    }
-                }
-                None => out.push(String::from(seen[i])),
+        while let Some(u) = left.pop_front() {
+            match self.module(u) {
+                Some(m) => left.extend(self.modules[m].needs.iter().map(String::as_str).filter(|n| seen.insert(n))),
+                None => out.push(String::from(u)),
             }
-            i += 1;
         }
         out
     }
@@ -193,7 +192,7 @@ impl Interp {
         }
     }
     fn imported(&mut self, m: usize, from: &JsStr, name: Option<u32>, seen: &mut Vec<(usize, u32)>) -> Result<Option<CellRef>, Ctl> {
-        let u = (self.resolve_url)(&self.modules[m].url, from);
+        let u = (self.resolve_url)(&self.modules[m].base, from);
         let Some(t) = self.module(&u) else { return Err(self.type_error(&format!("module '{u}' was not loaded"))) };
         match name {
             Some(n) => self.exported(t, n, seen),
@@ -215,7 +214,7 @@ impl Interp {
                         match x.1 {
                             Some(o) => out.push(o),
                             None => {
-                                if let Some(t) = self.module(&(self.resolve_url)(&self.modules[m].url, from)) {
+                                if let Some(t) = self.module(&(self.resolve_url)(&self.modules[m].base, from)) {
                                     self.export_names(t, seen, out);
                                 }
                             }
@@ -257,16 +256,15 @@ impl Interp {
         // Depth first, without recursion.
         let mut order = Vec::new();
         let mut todo = alloc::vec![(String::from(url), false)];
-        let mut seen: Vec<String> = Vec::new();
+        let mut seen = BTreeSet::new();
         while let Some((u, ready)) = todo.pop() {
             if ready {
                 order.push(u);
                 continue;
             }
-            if seen.contains(&u) {
+            if !seen.insert(u.clone()) {
                 continue;
             }
-            seen.push(u.clone());
             let Some(m) = self.module(&u) else {
                 let p = self.protos.type_error;
                 return Err(self.make_error(p, &format!("module '{u}' was not loaded")));
@@ -277,44 +275,71 @@ impl Interp {
         // Everything is linked before anything runs.
         let mut linked = Vec::new();
         for u in &order {
-            let Some(m) = self.module(u).filter(|m| !self.modules[*m].started) else { continue };
+            let Some(m) = self.module(u) else { continue };
+            if self.modules[m].started {
+                // What needs a module that failed fails like it.
+                self.failure(m)?;
+                continue;
+            }
             match self.link(m) {
                 Ok(c) => linked.push((m, c)),
                 Err(Ctl::Throw(e)) => return Err(e),
                 Err(Ctl::Halt(e)) => return Err(Value::str(e)),
             }
         }
+        // Then each makes its functions, so that modules that need each other can call them.
+        let kept = self.roots.len();
+        let mut waiting = Vec::new();
+        let mut result = Ok(());
         for (m, cells) in linked {
-            self.modules[m].started = true;
-            let proto = self.modules[m].proto.clone();
-            let f = match self.root_closure(&proto, cells) {
-                Ok(f) => Value::Obj(f),
-                Err(_) => return Err(Value::str("out of memory: too many objects")),
-            };
-            let done = self.modules[m].done;
-            // The code is an async function: exceptions arrive in its promise.
-            let p = self.call_from_host(&f, Value::Undefined, Vec::new())?;
-            if let Value::Obj(p) = p {
-                self.react(
-                    p,
-                    Reaction::Then {
-                        ok: Value::Undefined,
-                        err: Value::Undefined,
-                        resolve: Value::Undefined,
-                        reject: Value::Undefined,
-                        promise: Value::Obj(done),
-                    },
-                );
-                self.run_microtasks();
-            }
-            if let Kind::Promise(d) = &mut self.heap.get_mut(done).kind
-                && let PromiseState::Rejected(e) = &d.state
-            {
-                d.handled = true;
-                return Err(e.clone());
+            match self.prepare(m, cells) {
+                Ok((begin, end)) => waiting.push((m, begin, end)),
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
             }
         }
+        for (m, begin, end) in waiting {
+            if result.is_err() {
+                break;
+            }
+            self.modules[m].started = true;
+            let done = self.modules[m].done;
+            let promise = Value::Obj(done);
+            // The code is an async function: exceptions arrive in its promise.
+            self.react(end, Reaction::Then { ok: Value::Undefined, err: Value::Undefined, resolve: Value::Undefined, reject: Value::Undefined, promise });
+            self.settle(begin, Value::Undefined, true);
+            self.run_microtasks();
+            result = self.failure(m);
+        }
+        self.roots.truncate(kept);
+        result
+    }
+
+    /// Why a module that has run did not get to its end.
+    fn failure(&mut self, m: usize) -> Result<(), Value> {
+        let done = self.modules[m].done;
+        if let Kind::Promise(d) = &mut self.heap.get_mut(done).kind
+            && let PromiseState::Rejected(e) = &d.state
+        {
+            d.handled = true;
+            return Err(e.clone());
+        }
         Ok(())
+    }
+
+    /// Start the code of a module: it makes its functions and waits for the first of these
+    /// promises; the second one is that of its end.
+    fn prepare(&mut self, m: usize, cells: Rc<[CellRef]>) -> Result<(ObjId, ObjId), Value> {
+        let full = |_| Value::str("out of memory: too many objects");
+        let proto = self.modules[m].proto.clone();
+        let begin = self.new_promise().map_err(full)?;
+        self.roots.push(Value::Obj(begin));
+        let f = self.root_closure(&proto, cells).map_err(full)?;
+        let end = self.call_from_host(&Value::Obj(f), Value::Undefined, alloc::vec![Value::Obj(begin)])?;
+        self.roots.push(end.clone());
+        end.as_obj().map(|end| (begin, end)).ok_or(Value::Undefined)
     }
 
     fn link(&mut self, m: usize) -> Result<Rc<[CellRef]>, Ctl> {
@@ -363,15 +388,19 @@ impl Interp {
     }
     /// Settle the `import()`s whose modules are there; those of `failed` addresses are rejected.
     pub fn finish_imports(&mut self, failed: &[String]) {
-        let list = core::mem::take(&mut self.wanted);
-        for (u, p) in list {
-            let missing = self.missing_modules(&u);
-            if let Some(bad) = missing.iter().find(|m| failed.contains(m)) {
+        let mut i = 0;
+        while let Some((u, _)) = self.wanted.get(i) {
+            let missing = self.missing_modules(u);
+            let bad = missing.iter().find(|m| failed.contains(m));
+            if bad.is_none() && !missing.is_empty() {
+                i += 1;
+                continue;
+            }
+            // The others stay in the list, where they are not collected.
+            let (u, p) = self.wanted.remove(i);
+            if let Some(bad) = bad {
                 let e = self.make_error(self.protos.type_error, &format!("failed to load module '{bad}'"));
                 self.settle(p, e, false);
-            } else if !missing.is_empty() {
-                self.wanted.push((u, p));
-                continue;
             } else {
                 self.roots.push(Value::Obj(p));
                 let r = self.run_module(&u);

@@ -16,6 +16,7 @@ extern crate alloc;
 pub mod css;
 pub mod data_url;
 pub mod dom;
+pub mod fetch;
 pub mod html;
 pub mod script;
 pub mod url;

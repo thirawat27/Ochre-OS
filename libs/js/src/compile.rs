@@ -543,6 +543,15 @@ impl Compiler<'_> {
                 } else {
                     self.hoist(b)?;
                 }
+                if top && module {
+                    // The functions are there; the rest waits until it is this module's turn.
+                    self.f().p.keep_args = true;
+                    self.emit(Op::Rest(0));
+                    self.constant(Value::Num(0.0));
+                    self.emit(Op::GetElem);
+                    self.emit(Op::Await);
+                    self.emit(Op::Pop);
+                }
                 self.stmts(b)?;
                 match self.f().ret {
                     Some(v) => {
