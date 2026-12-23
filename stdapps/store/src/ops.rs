@@ -152,6 +152,11 @@ impl Web for Internet {
     }
 }
 
+/// Whether the registry gave no answer, or none that is a file; else its list is wrong.
+pub fn is_out_of_reach(why: &str) -> bool {
+    why.starts_with(REGISTRY_URL)
+}
+
 /// A file of a repository, at most `limit` bytes.
 fn fetch(web: &dyn Web, source: &str, file: &str, limit: u64) -> Result<Vec<u8>, String> {
     let data = if source == BUILTIN {
@@ -539,6 +544,7 @@ mod tests {
             let c = ask(&web, vec![REGISTRY.into(), OTHER.into()]);
             assert_eq!((c.items.len(), c.errors.len()), (1, 1), "{bad:?}");
             assert_eq!(c.errors[0].0, REGISTRY);
+            assert_eq!(is_out_of_reach(&c.errors[0].1), bad.is_none(), "{:?}", c.errors);
             assert!(c.items[0].is_from_outside() && c.items[0].origin == "github.com/me/hi");
         }
         // A registry without apps is no mistake.

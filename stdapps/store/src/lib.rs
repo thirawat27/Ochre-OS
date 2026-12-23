@@ -343,6 +343,7 @@ impl Store {
         for (source, why) in &self.errors {
             // The whole story is in the log.
             let (title, why) = match source.as_str() {
+                ops::REGISTRY if !ops::is_out_of_reach(why) => (tr("The list of the registry is damaged.").to_string(), why.as_str()),
                 ops::REGISTRY => (
                     tr("The registry of apps cannot be reached.").to_string(),
                     tr("Check the connection to the internet. The apps that came with Ochre are here all the same."),
