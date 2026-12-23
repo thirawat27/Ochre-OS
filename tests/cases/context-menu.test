@@ -68,7 +68,7 @@ sleep 4000
 rclick 600 84
 sleep 1000
 shot addr-menu
-click 660 254
+click 660 177
 sleep 600
 key ret
 sleep 3000
