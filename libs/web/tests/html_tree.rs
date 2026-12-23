@@ -1,6 +1,5 @@
 mod common;
 use common::*;
-use web::StyleSource;
 
 #[test]
 fn implied_html_head_body() {
@@ -20,11 +19,6 @@ fn head_elements() {
     assert_eq!(d.title().as_deref(), Some("The title"));
     let head = d.head().unwrap();
     assert_eq!(d.serialize(head), "<title> The  title </title><link rel=\"stylesheet\" href=\"a.css\"><style>p{}</style><meta charset=\"utf-8\">");
-    assert_eq!(
-        d.style_sources(),
-        vec![StyleSource::Link("a.css".into()), StyleSource::Inline("p{}".into()), StyleSource::Inline("q{}".into()), StyleSource::Link("c.css".into())]
-    );
-    assert_eq!(d.stylesheet_links(), vec!["a.css".to_string(), "c.css".to_string()]);
     assert_eq!(doc("<p>no title").title(), None);
 }
 
@@ -122,9 +116,8 @@ fn html_and_body_attributes_merge() {
 }
 
 #[test]
-fn image_sources_and_base() {
-    let d = doc("<base href='http://e/'><img src=a.png><p><img src=' b.png '><img alt=x></p>");
-    assert_eq!(d.image_sources(), vec!["a.png".to_string(), "b.png".to_string()]);
+fn base_address() {
+    let d = doc("<base href='http://e/'><p>x");
     assert_eq!(d.base_href(), Some("http://e/"));
 }
 

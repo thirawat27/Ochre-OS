@@ -1,41 +1,27 @@
 //! Hostile and malformed input: everything must finish, quickly, without a
-//! panic or a stack overflow. Layout runs on 256 KiB stacks (an Ochre app
-//! thread's size).
+//! panic or a stack overflow. It runs on 256 KiB stacks (an Ochre app thread's size).
 
 mod common;
 use common::*;
-use web::{DisplayItem, Limits};
+use web::css::selector::{MatchCtx, matches, parse_list};
+use web::css::tokenizer::tokenize;
+use web::{Document, Limits};
 
-/// Parse, style, lay out and paint `html` (with its `<style>` sheets and `extra_css`).
-fn run(html: &str, extra_css: &str) -> usize {
-    let d = web::parse_html(html, &Limits::default());
-    let mut sheets: Vec<_> = d.style_texts().iter().map(|s| web::parse_stylesheet(s)).collect();
-    sheets.push(web::parse_stylesheet(extra_css));
-    let l = web::layout(&d, &sheets, 800, &mut Fake);
-    let items = web::display_list(&l);
-    let _ = l.link_at(10, 10);
-    let _ = d.title();
-    let _ = d.style_sources();
-    let _ = d.image_sources();
-    for i in &items {
-        if let DisplayItem::Text { x, y, w, h, .. } = i {
-            // Coordinates stay finite and in range.
-            assert!(*w >= 0 && *h >= 0);
-            let _ = (x, y);
-        }
-    }
-    items.len()
+/// How many elements of `d` the selector list matches.
+fn count(d: &Document, sel: &str) -> usize {
+    let Some(list) = parse_list(&tokenize(sel), 32) else { return 0 };
+    let ctx = MatchCtx::new(d);
+    d.descendants(0).filter(|&n| d.tag(n).is_some() && list.iter().any(|s| matches(&ctx, s, n))).count()
 }
 
-fn run_items(html: &str) -> Vec<DisplayItem> {
+/// Parses `html`, asks what the Browser asks of a document, and looks for `sel` in it.
+fn run(html: &str, sel: &str) {
     let d = web::parse_html(html, &Limits::default());
-    web::display_list(&web::layout(&d, &[], 800, &mut Fake))
+    let _ = (d.title(), d.script_sources(), d.base_href(), d.serialize(0).len(), count(&d, sel));
 }
 
-fn run_bounded(secs: u64, html: String, css: &'static str) {
-    bounded(secs, move || {
-        run(&html, css);
-    });
+fn run_bounded(secs: u64, html: String, sel: &'static str) {
+    bounded(secs, move || run(&html, sel));
 }
 
 #[test]
@@ -47,7 +33,7 @@ fn hundred_thousand_nested_divs() {
     assert_eq!(d.nodes.len(), Limits::default().max_nodes);
     let max = d.descendants(0).map(|n| d.depth(n)).max().unwrap();
     assert!(max <= Limits::default().max_depth + 2, "depth {max}");
-    run_bounded(10, html, "div{padding:1px;margin:1px;border:1px solid}");
+    run_bounded(10, html, "div div");
     // Below the node limit, content past the depth limit is kept at the limit.
     let html = format!("{}deep", "<div>".repeat(50_000));
     let d = web::parse_html(&html, &Limits::default());
@@ -55,10 +41,6 @@ fn hundred_thousand_nested_divs() {
     assert!(d.text_content(0).contains("deep"));
     let max = d.descendants(0).map(|n| d.depth(n)).max().unwrap();
     assert!(max <= Limits::default().max_depth + 2, "depth {max}");
-    bounded(10, move || {
-        let it = run_items(&html);
-        assert!(texts(&it).iter().any(|t| t.2 == "deep"));
-    });
 }
 
 #[test]
@@ -106,9 +88,8 @@ fn input_over_the_size_limit_is_cut() {
     assert!(d.truncated);
     assert!(d.nodes.len() <= 50);
     // Tiny limits still give a usable tree.
-    let lim = Limits { max_nodes: 0, max_depth: 0, max_input: 0, max_attrs: 0, ..Limits::default() };
-    let d = web::parse_html("<p class=a>x", &lim);
-    let _ = web::layout(&d, &[], 100, &mut Fake);
+    let lim = Limits { max_nodes: 0, max_depth: 0, max_input: 0, max_attrs: 0 };
+    let _ = web::parse_html("<p class=a>x", &lim).serialize(0);
 }
 
 #[test]
@@ -151,77 +132,39 @@ fn unterminated_everything() {
 }
 
 #[test]
-fn hostile_css() {
-    for css in [
-        "p{width:1e308px;height:1e308px;margin:-1e308px 1e308px;padding:1e308px;font-size:1e308px;line-height:1e308;border:1e308px solid}",
-        "p{width:-1e308px;font-size:-5px;line-height:-1;border-width:-3px}",
-        "p{width:1e308%;margin-left:-1e308%;padding:1e308%;text-indent:1e308px;max-width:1e308em;flex:1e308 1e308 1e308px}",
-        "p{color:rgb(999,-5,nan);background:hsl(1e308deg,1e308%,-1e308%)}",
-        "p{color:'unterminated",
-        "p{color:red /* unterminated",
-        "p{{{{{{{{{{{{{{{{{{{{{{{",
-        "p{color:url(unterminated",
-        "@media screen{@media screen{@media screen{",
-        "p:not(:not(:not(a))){color:red}",
-        ":nth-child(99999999999999999999n+99999999999999999999){color:red}",
-        ":nth-child(-2147483648n-2147483648){color:red}",
-        "@import url(a.css) @import @media{}",
-        "*{display:table-cell} *{display:table-row}",
-        "*{display:inline-flex;flex-direction:column;flex-wrap:wrap}",
-        "*{display:table;border-collapse:collapse}",
-        "*{display:contents}",
-        "*{position:absolute;width:0px}",
-        "*{font-size:0;line-height:0}",
-        "*{font-size:200px;line-height:100}",
-        "*{width:0;height:0;padding:0;margin:0}",
-        "*{margin:-100px}",
-        "*{white-space:pre;text-transform:uppercase}",
+fn hostile_selectors() {
+    for sel in [
+        "p:not(:not(:not(a)))",
+        ":nth-child(99999999999999999999n+99999999999999999999)",
+        ":nth-child(-2147483648n-2147483648)",
+        "p > > b",
+        "p,,b",
+        "[a='",
+        "[a=\\",
+        "::",
+        "#",
+        ". .",
+        ":nth-child(",
+        ":not(",
+        "*|*",
+        "p:hover::before:after",
     ] {
-        run("<div><p>text <b>bold</b> <img src=x width=10></p><table><tr><td>c</table><ul><li>i</ul><span>s</span></div>", css);
+        run("<div><p>text <b>bold</b> <img src=x width=10></p><table><tr><td>c</table><ul><li>i</ul></div>", sel);
     }
-}
-
-#[test]
-fn deeply_nested_css_blocks() {
-    for open in ["(", "{", "[", "f(", "@media screen{", ":not(", "p{a:", "@supports (x){"] {
-        let css: &'static str = Box::leak(format!("{}p{{color:red}}", open.repeat(100_000)).into_boxed_str());
-        bounded(10, move || {
-            let s = web::parse_stylesheet(css);
-            let _ = s.rules.len();
-            let d = web::parse_html("<p>x", &Limits::default());
-            let _ = web::layout(&d, &[s], 800, &mut Fake);
-        });
+    for open in ["(", "{", "[", "f(", ":not(", ":is(", "\\", "/*", "'"] {
+        let sel: &'static str = Box::leak(format!("{}p", open.repeat(100_000)).into_boxed_str());
+        run_bounded(10, String::from("<p>x"), sel);
     }
-}
-
-#[test]
-fn huge_selectors_and_rule_counts() {
-    let long = format!("{}{{color:red}}", "a ".repeat(10_000));
-    let s = web::parse_stylesheet(&long);
-    assert!(s.rules.is_empty());
-    let long = format!("{}{{color:red}}", ".a".repeat(100_000));
-    let _ = web::parse_stylesheet(&long);
-    let many = "*{color:red}".repeat(50_000);
-    let s = web::parse_stylesheet(&many);
-    assert_eq!(s.rules.len(), Limits::default().max_css_rules);
-    // 20 000 universal rules against 20 000 elements stays bounded by the matching budget.
-    let html = "<i>x</i>".repeat(20_000);
-    bounded(10, move || {
-        let d = web::parse_html(&html, &Limits::default());
-        let _ = web::layout(&d, &[s], 800, &mut Fake);
-    });
+    // Over the length limit, and a very long compound.
+    let d = doc("<p class=a>x");
+    assert_eq!(count(&d, &"a ".repeat(10_000)), 0);
+    assert_eq!(count(&d, &format!("p{}", ".a".repeat(10_000))), 1);
 }
 
 #[test]
 fn sibling_combinators_over_many_siblings() {
     let html = "<i>x</i>".repeat(50_000);
-    bounded(10, move || {
-        let d = web::parse_html(&html, &Limits::default());
-        let s = web::parse_stylesheet(
-            "b ~ i{color:red} b + i{color:red} i:nth-child(2n+1){color:blue} i:last-child{color:red} i:first-of-type{color:red} b ~ i ~ i ~ i ~ i{color:red}",
-        );
-        let _ = web::layout(&d, &[s], 800, &mut Fake);
-    });
+    run_bounded(10, html, "b ~ i, b + i, i:nth-child(2n+1), i:last-child, i:first-of-type, b ~ i ~ i ~ i ~ i");
 }
 
 #[test]
@@ -404,15 +347,8 @@ fn fuzz_mutated_documents() {
         for i in 0..3_000 {
             let seed = SEEDS[i % SEEDS.len()];
             let html = mutate(&mut r, seed);
-            let css = mutate(&mut r, ".a{color:red;width:10px} p b{display:inline-block} @media (min-width:1px){td{padding:2px}} li:nth-child(2n){margin:1em}");
-            let d = web::parse_html(&html, &Limits::default());
-            let mut sheets: Vec<_> = d.style_texts().iter().map(|s| web::parse_stylesheet(s)).collect();
-            sheets.push(web::parse_stylesheet(&css));
-            let w = [0, 1, 37, 320, 800, 100_000][i % 6];
-            let l = web::layout(&d, &sheets, w, &mut Fake);
-            let items = web::display_list(&l);
-            let _ = l.link_at((i % 400) as i32, (i % 300) as i32);
-            let _ = (items.len(), d.title(), d.serialize(0).len());
+            let sel = mutate(&mut r, ".a, p b, td[x='1' i], li:nth-child(2n) > a:not(.b, #c)");
+            run(&html, &sel);
         }
     });
 }
@@ -427,11 +363,7 @@ fn fuzz_random_bytes() {
                 .map(|_| [b'<', b'>', b'/', b'&', b'#', b'=', b'"', b'a', b'p', b'b', b' ', b'{', b'}', b':', b';', b'-', b'!', 0xC3, 0xA9][r.below(19)])
                 .collect();
             let s = String::from_utf8_lossy(&bytes);
-            let d = web::parse_html(&s, &Limits::default());
-            let sheet = web::parse_stylesheet(&s);
-            let _ = web::parse_declarations(&s);
-            let l = web::layout(&d, &[sheet], 300, &mut Fake);
-            let _ = web::display_list(&l);
+            run(&s, &s);
         }
     });
 }

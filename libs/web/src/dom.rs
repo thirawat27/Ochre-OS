@@ -38,15 +38,6 @@ pub struct Node {
     pub next_sibling: Option<NodeId>,
 }
 
-/// A style sheet referenced by the document, in document order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StyleSource {
-    /// Contents of a `<style>` element.
-    Inline(String),
-    /// `href` of a `<link rel=stylesheet>` (not resolved against the base URL).
-    Link(String),
-}
-
 #[derive(Clone, Debug)]
 pub struct Document {
     pub nodes: Vec<Node>,
@@ -222,51 +213,6 @@ impl Document {
         self.descendants(0).filter(|&d| self.is_element(d, "base")).find_map(|d| self.attr(d, "href"))
     }
 
-    /// `<style>` contents and `<link rel=stylesheet href>` in document order.
-    pub fn style_sources(&self) -> Vec<StyleSource> {
-        let mut v = Vec::new();
-        for d in self.descendants(0) {
-            match self.tag(d) {
-                Some("style") => v.push(StyleSource::Inline(self.text_content(d))),
-                Some("link") => {
-                    let rel = self.attr(d, "rel").unwrap_or("");
-                    let is_sheet = rel.split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case("stylesheet"));
-                    let alternate = rel.split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case("alternate"));
-                    if is_sheet
-                        && !alternate
-                        && let Some(h) = self.attr(d, "href")
-                    {
-                        v.push(StyleSource::Link(String::from(h.trim())));
-                    }
-                }
-                _ => {}
-            }
-        }
-        v
-    }
-
-    /// `href`s of `<link rel=stylesheet>`.
-    pub fn stylesheet_links(&self) -> Vec<String> {
-        self.style_sources()
-            .into_iter()
-            .filter_map(|s| match s {
-                StyleSource::Link(h) => Some(h),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Contents of the `<style>` elements.
-    pub fn style_texts(&self) -> Vec<String> {
-        self.style_sources()
-            .into_iter()
-            .filter_map(|s| match s {
-                StyleSource::Inline(h) => Some(h),
-                _ => None,
-            })
-            .collect()
-    }
-
     /// Is `<script>` element `id` a classic script (run by the page; modules,
     /// JSON and templates are not)?
     pub fn is_classic_script(&self, id: NodeId) -> bool {
@@ -282,11 +228,6 @@ impl Document {
             .filter_map(|d| self.attr(d, "src"))
             .map(|s| String::from(s.trim()))
             .collect()
-    }
-
-    /// `src` of every `<img>` in document order (duplicates kept).
-    pub fn image_sources(&self) -> Vec<String> {
-        self.descendants(0).filter(|&d| self.is_element(d, "img")).filter_map(|d| self.attr(d, "src")).map(|s| String::from(s.trim())).collect()
     }
 
     /// Depth of `id` (the document is 0).

@@ -200,7 +200,9 @@ fn link_properties_reflect_to_attributes() {
         </script></body></html>"#,
     );
     assert_eq!(eval(&mut h, "document.querySelector('link').getAttribute('rel')"), "stylesheet");
-    assert_eq!(h.doc().stylesheet_links(), vec!["/s.css".to_string()]);
+    let d = h.doc();
+    let hrefs: Vec<_> = d.descendants(0).filter(|&n| d.is_element(n, "link")).filter_map(|n| d.attr(n, "href")).collect();
+    assert_eq!(hrefs, ["/s.css"]);
 }
 
 #[test]

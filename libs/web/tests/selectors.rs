@@ -5,7 +5,7 @@ use web::css::tokenizer::tokenize;
 use web::{Document, NodeId};
 
 fn sel(s: &str) -> Option<Vec<Selector>> {
-    parse_list(web::css::values::trim(&tokenize(s)), 32)
+    parse_list(&tokenize(s.trim()), 32)
 }
 
 fn spec(s: &str) -> (u32, u32, u32) {
