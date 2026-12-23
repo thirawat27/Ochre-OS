@@ -31,7 +31,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use super::{DmaBuf, IrqSignal, Transport, Virtqueue, dma_barrier};
+use super::{DmaBuf, IrqSignal, Transport, Virtqueue, dma_barrier, gpu3d};
 use crate::drivers::pci::PciDevice;
 use crate::mm::paging::flags;
 use crate::mm::{PAGE_SIZE, frame, kvm};
@@ -59,6 +59,11 @@ const FORMAT_B8G8R8X8: u32 = 2;
 
 /// The host carries out virgl commands (`VIRTIO_GPU_F_VIRGL`).
 const F_VIRGL: u64 = 1;
+/// How a virgl host is told what a resource is for (`VIRGL_BIND_*`), and that its first row is the
+/// upper one, as with `CMD_RESOURCE_CREATE_2D`.
+const BIND_RENDER_TARGET: u32 = 1 << 1;
+const BIND_SCANOUT: u32 = 1 << 18;
+const FLAG_Y_0_TOP: u32 = 1;
 
 const EVENT_DISPLAY: u32 = 1;
 const MAX_SCANOUTS: usize = 16;
@@ -213,6 +218,7 @@ pub struct VirtioGpu {
     errors: u32,
     /// How long the device may take for a command. The host compiles shaders while it answers.
     patience_ms: u64,
+    virgl: bool,
     /// What the 3D part can do, in the words of the host; empty without one.
     pub(super) caps: Vec<u32>,
 }
@@ -388,10 +394,14 @@ impl VirtioGpu {
     fn create_surface(&mut self, w: u32, h: u32, format: u32) -> Option<Surface> {
         let id = self.new_id();
         let mem = Backing::new(w as usize * h as usize * 4)?;
-        let mut create = [0u32; 10];
-        create[..6].copy_from_slice(&hdr(CMD_RESOURCE_CREATE_2D));
-        create[6..].copy_from_slice(&[id, format, w, h]);
-        if !self.exec_ok(&create, &[]) {
+        // QEMU on Windows shows only resources that were made for scan-out, which the 2D command cannot say.
+        let made = if self.virgl {
+            let rest = [id, 2, format, BIND_RENDER_TARGET | BIND_SCANOUT, w, h, 1, 1, 0, 0, FLAG_Y_0_TOP, 0];
+            self.exec_ok(&hdr(gpu3d::CMD_RESOURCE_CREATE_3D), &rest)
+        } else {
+            self.exec_ok(&hdr(CMD_RESOURCE_CREATE_2D), &[id, format, w, h])
+        };
+        if !made {
             return None;
         }
         let surf = Surface { id, w, h, mem };
@@ -644,6 +654,7 @@ pub fn probe(pci: PciDevice) {
         broken: false,
         errors: 0,
         patience_ms: 2000,
+        virgl: features & F_VIRGL != 0,
         caps: Vec::new(),
     });
     let (w, h) = g.display_info().unwrap_or(DEFAULT_MODE);
