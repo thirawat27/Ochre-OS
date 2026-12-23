@@ -9,7 +9,6 @@ Design language: things cut out of slabs of pigment. Each has flat faces in
 the colors of the earth, a thick lower edge in a darker shade of the same
 color, and a thin light upper edge. There is no tile behind them: the outline
 of the thing itself is what tells one from another, also at 16 pixels.
-Toolbar glyphs are white masks tinted at draw time.
 """
 import math
 import os
@@ -22,7 +21,6 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SRC = os.path.join(ROOT, "art", "icons")
 OUT = os.path.join(ROOT, "assets", "icons")
 APP_SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128]
-GLYPH_SIZES = [16, 18, 20, 24, 32, 48]
 
 OCHRE, AMBER, SAND, BONE = "#e0912f", "#f2bd58", "#f3dcae", "#fbf3e4"
 RUST, CLAY, ROSE, PLUM = "#b8452a", "#d9693a", "#d8587c", "#7b4590"
@@ -84,11 +82,6 @@ def turn(body, a, x=128, y=128):
 
 def at(body, x, y, s=1.0):
     return f'<g transform="translate({x} {y}) scale({s})">{body}</g>'
-
-
-def mono(body):
-    """A white glyph on a 24-unit grid, scaled into the 256 canvas."""
-    return svg(f'<g transform="scale(10.6667)" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</g>')
 
 
 def gear(cx, cy, teeth, out, inn, hole):
@@ -364,28 +357,6 @@ ICONS["opener"] = svg(flat(path("M42,112 H214 V160 H42 Z"), dark(CLAY, 0.6)) + s
                       + slab(path("M42,130 H214 V202 Q214,218 198,218 H58 Q42,218 42,202 Z"), CLAY)
                       + slab(path("M42,128 H122 L98,164 H14 Z") + path("M214,128 H134 L158,164 H242 Z"), SAND, 8))
 
-# ---- toolbar glyphs (white, tinted at draw time) -------------------------------------
-
-GLYPHS = {
-    "g-search": '<circle cx="11" cy="11" r="7"/><path d="M20 20 L16 16"/>',
-    "g-network": '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12 H20.5"/><path d="M12 3.5 C9 6.5 9 17.5 12 20.5"/><path d="M12 3.5 C15 6.5 15 17.5 12 20.5"/>',
-    "g-volume": '<path d="M11 5.5 L6.5 9 H4 Q3 9 3 10 V14 Q3 15 4 15 H6.5 L11 18.5 Z" fill="#fff"/><path d="M15.5 9 Q17 12 15.5 15"/><path d="M18.5 6.5 Q21.5 12 18.5 17.5"/>',
-    "g-power": '<path d="M12 3 V11"/><path d="M6.4 6.4 A8 8 0 1 0 17.6 6.4"/>',
-    "g-restart": '<path d="M4 12 A8 8 0 1 0 6.3 6.3"/><path d="M4 4 V9 H9"/>',
-    "g-back": '<path d="M19 12 H5"/><path d="M11 6 L5 12 L11 18"/>',
-    "g-forward": '<path d="M5 12 H19"/><path d="M13 6 L19 12 L13 18"/>',
-    "g-up": '<path d="M12 19 V5"/><path d="M6 11 L12 5 L18 11"/>',
-    "g-refresh": '<path d="M20 12 A8 8 0 1 1 17.7 6.3"/><path d="M20 4 V9 H15"/>',
-    "g-plus": '<path d="M12 5 V19"/><path d="M5 12 H19"/>',
-    "g-close": '<path d="M6 6 L18 18"/><path d="M18 6 L6 18"/>',
-    "g-play": '<path d="M7 4.5 L19 12 L7 19.5 Z" fill="#fff"/>',
-    "g-pause": '<rect x="6" y="5" width="4" height="14" rx="1" fill="#fff"/><rect x="14" y="5" width="4" height="14" rx="1" fill="#fff"/>',
-    "g-stop": '<rect x="6" y="6" width="12" height="12" rx="2" fill="#fff"/>',
-    "g-grid": '<rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/>',
-}
-for k, v in GLYPHS.items():
-    ICONS[k] = mono(v)
-
 # ---- mouse pointer (32x32, hot spot at (5, 3)) ---------------------------------------
 # A splinter of the same rock: no tail, so that it stays clear at any size.
 POINTER = "M5 3 L5 24.6 L11.6 18.9 L20.8 18.5 Z"
@@ -443,7 +414,7 @@ def main():
         sp = os.path.join(SRC, name + ".svg")
         with open(sp, "w") as f:
             f.write(data)
-        sizes = SPECIAL_SIZES.get(name) or (GLYPH_SIZES if name.startswith("g-") else APP_SIZES)
+        sizes = SPECIAL_SIZES.get(name) or APP_SIZES
         for s in sizes:
             op = os.path.join(OUT, f"{name}-{s}.png")
             # Render at 4x and downsample: crisper small sizes than direct rendering.
