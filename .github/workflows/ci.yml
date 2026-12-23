@@ -43,6 +43,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Clippy (kernel)
         run: cargo clippy -p kernel --target ${{ matrix.arch == 'x86_64' && 'x86_64-unknown-none' || 'aarch64-unknown-none-softfloat' }} --release -- -D warnings
+      # Apart from the suite, so that a slow build does not take the time of the cases.
+      - name: Build
+        timeout-minutes: 60
+        run: cargo gom build --arch ${{ matrix.arch }}
       - name: Suite (core, incident and security cases)
         # A hang fails the step (logs are still uploaded) instead of running for hours.
         timeout-minutes: 45
@@ -50,7 +54,7 @@ jobs:
           OCHRE_ACCEL: tcg
         run: >
           cargo gom suite --arch ${{ matrix.arch }} --timeout 240
-          --skip host-unit-tests
+          --no-build --skip host-unit-tests
           --only boot,edge-runtime,stress,power-cut,home-repair,home-owners,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc,everyday-apps,settings-pages,store,chess,std,std-net,idle,window-drag,switcher,browser-css,browser-hostile,std-server,no-network,browser-js,net-usb,net-usb-rndis,net-usb-unplug,net-usb-spare,rng-virtio,rng-slow,sd-card,sd-card-hc,sd-empty,sd-eject
       - name: Upload logs and screenshots
         if: always()
@@ -69,7 +73,7 @@ jobs:
     name: Boot under KVM (x86_64, informational)
     runs-on: ubuntu-24.04
     continue-on-error: true
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - name: Install QEMU, firmware and image tools
@@ -85,7 +89,7 @@ jobs:
         run: rustup show
       - uses: Swatinem/rust-cache@v2
       - name: Boot case under KVM
-        timeout-minutes: 20
+        timeout-minutes: 70
         env:
           OCHRE_ACCEL: kvm
         run: cargo gom suite --arch x86_64 --timeout 180 --skip host-unit-tests --only boot
