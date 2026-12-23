@@ -771,9 +771,6 @@ impl Interp {
         }
         Ok(out)
     }
-    pub fn own_keys(&mut self, id: ObjId) -> Vec<JsStr> {
-        self.enum_keys(id).unwrap_or_default().into_iter().map(|k| self.key_text(k)).collect()
-    }
 
     // ---- prototypes and integrity ---------------------------------------------------
 

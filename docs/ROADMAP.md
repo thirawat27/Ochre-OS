@@ -89,16 +89,3 @@ Status: ✅ done · 🔨 in progress · ⬜ not started
 | Notification centre (phase 3, task 1) | ✅ | `kernel/src/wm/notify.rs`: `NOTIFY` / `NOTIFY_LIST` / `NOTIFY_CLEAR`, at most 50 kept, title ≤ 100 characters, body ≤ 500, action ≤ 256 bytes, 10 posts a minute per process (`EAGAIN` after, logged); the desktop shows up to three for 5 s in a corner that the user chooses, a click starts the action as the user who posted it; Do not disturb (`config::DND`) keeps them without showing them. *Now* lists them. Posted by Browser downloads, Clock alarms and timers, App Store installs, and by the kernel when a program crashes. Self-test `selftest notes`; `tests/cases/notifications.test`. Not yet: Screenshot |
 | Lock screen (phase 3, task 3) | ✅ | `kernel/src/wm/lock.rs`: Win+L, *Apps*, *Now* or some minutes without input (`config::LOCK_AFTER`) lock over the running session; sheets and menus close; while locked only the lock screen of `stdapps/desktop` is drawn and gets input. The password is checked on a kernel thread (`users::check_password`: PBKDF2, one-second wait after a wrong one under the system-wide attempt lock); an account without a password unlocks with Enter. `LOCK_SCREEN` system call. `tests/cases/lock-screen.test` |
 | Accessibility and drag and drop of files (phase 3, tasks 2 and 4) | 🔨 | Settings: size of text and controls 80 to 160 %, stronger contrast, no motion. Files moves and copies what is dragged within its window. Not yet: dragging between programs; planned in `docs/superpowers/plans/2026-11-30-phase3-desktop-gaps.md` |
-
-## Paused work (to continue)
-
-State on 2026-11-27. `main` = `b3b4682` (CI green); branch `main-0tphh2` is ahead (std phase 2, browser engine: waiting for CI).
-
-| Item | State | Next step |
-|---|---|---|
-| Pointer drawn by the compositor, gliding window drags (`74dbe24`) | done, in `main` | — |
-| Faster Alt+Tab switcher and 3D quads | done. Under software emulation (TCG) a switcher frame went from about 260 ms to about 110 ms (x86_64 and aarch64; the switcher logs `wm: switcher: N frames, per frame: backdrop / reflections / shadows / cards / text` when it closes): each row of a quad walks only the run the quad covers (pixel-identical, host test), one perspective division per span end instead of two, reflections sampled once per 2x2 pixels, cards while the carousel moves once per 2x1 pixels with the nearest texel and 32-pixel spans; the frame at rest is drawn in full and filtered. Natively a frame takes a few ms | the cards' blending (side cards are translucent) is most of what is left |
-| `BUG: sleeping lock waited on with interrupts off` | fixed (bug table) | — |
-| Rust `std` phase 2 | done (row 11b), with listeners, UDP, time limits and shutdown | socket options, `peek` |
-| Browser engine | replaced by Blitz (row in *After the core*) | video, canvas |
-| Whole-system sweep | full local suite on 2026-11-27: 94 of 96 runs passed; the two failures were `safe-mode` on both arches, from the new CPU-accounting self-test check assuming a whole CPU (fixed: bug table); safe-mode and boot pass again | run it again before each merge to `main` |

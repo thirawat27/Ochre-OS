@@ -57,10 +57,6 @@ pub use mkfs::{FormatOptions, MIN_BYTES, format};
 /// Size of a device sector in bytes.
 pub const SECTOR_SIZE: usize = 512;
 
-/// Offset of the superblock magic (`0xEF53`, little endian) from the start
-/// of the volume; useful for probing.
-pub const MAGIC_OFFSET: usize = 1080;
-
 /// Whether the 512-byte sector at byte offset 1024 of a volume (LBA 2)
 /// looks like an ext2/3/4 superblock.
 pub fn probe(sector2: &[u8]) -> bool {
