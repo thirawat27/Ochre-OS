@@ -74,7 +74,8 @@ impl Corner {
         // The last one is for all rows below the corner.
         for j in 0..=size[1] {
             let most = ((j as f32 + 1.0 - off[1]).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-            while end > 0 && at(end - 1, j) >= most {
+            // A row that the shape does not reach says nothing about the next one.
+            while end > 0 && most > 0 && at(end - 1, j) >= most {
                 end -= 1;
             }
             let mut row: Vec<u8> = Vec::new();
@@ -363,7 +364,14 @@ mod tests {
 
     fn shapes() -> Vec<Outline> {
         let kinds = [Kind::Sharp, Kind::Round(7.0), Kind::Smooth(9.0), Kind::Capsule];
-        let places = [rect(3.0, 4.0, 60.0, 24.0), rect(2.5, 3.25, 21.5, 40.0), rect(5.0, 5.0, 9.0, 9.0), rect(4.2, 6.0, 30.0, 1.0)];
+        let places = [
+            rect(3.0, 4.0, 60.0, 24.0),
+            rect(2.5, 3.25, 21.5, 40.0),
+            rect(5.0, 5.0, 9.0, 9.0),
+            rect(4.2, 6.0, 30.0, 1.0),
+            rect(3.0, 3.98, 60.0, 24.0),
+            rect(3.0, 4.0, 60.0, 24.02),
+        ];
         let mut all: Vec<_> = kinds.iter().flat_map(|k| places.map(|p| Outline::new(p, *k))).collect();
         all.push(Outline::stretched_capsule(rect(4.0, 4.0, 50.0, 18.0), vec2(40.0, 24.0), 2.2));
         all
