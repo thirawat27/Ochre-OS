@@ -1372,7 +1372,7 @@ impl Wm {
                 if self.effects {
                     let target = icon.unwrap_or(Rect::new(self.w / 2 - 20, self.h - 60, 40, 40));
                     let now = crate::hal::now_ns();
-                    let from = self.anims.iter().find(|a| a.win == id).map(|a| a.current(now)).unwrap_or(anim::dock_xf(r, target));
+                    let from = self.anims.iter().find(|a| a.win == id).map(|a| a.current(now)).unwrap_or(anim::bar_xf(r, target));
                     self.anims.retain(|a| a.win != id);
                     self.start_anim(id, anim::Kind::Restore, from, anim::Xf::rest(r), anim::RESTORE_NS, None, r.w, r.h);
                 }
@@ -1393,7 +1393,7 @@ impl Wm {
                 let now = crate::hal::now_ns();
                 let from = self.anims.iter().find(|a| a.win == id).map(|a| a.current(now)).unwrap_or(anim::Xf::rest(r));
                 self.anims.retain(|a| a.win != id);
-                self.start_anim(id, anim::Kind::Minimize, from, anim::dock_xf(r, target), anim::MINIMIZE_NS, None, r.w, r.h);
+                self.start_anim(id, anim::Kind::Minimize, from, anim::bar_xf(r, target), anim::MINIMIZE_NS, None, r.w, r.h);
             }
         } else {
             return;

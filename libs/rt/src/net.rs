@@ -180,14 +180,6 @@ pub fn fmt_ip(ip: [u8; 4]) -> String {
     alloc::format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3])
 }
 
-/// HTTP(S) GET following redirects. Returns (status code, headers, body).
-///
-/// Kept for existing callers; new code should use [`crate::http::get`], which also reports
-/// TLS errors and the connection's security.
-pub fn http_get(url: &str) -> Result<(u32, String, Vec<u8>), isize> {
-    crate::http::get(url).map(|r| (r.status, r.head, r.body)).map_err(|e| e.code())
-}
-
 // ---------------------------------------------------------------------------------------------
 // TLS
 

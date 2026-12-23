@@ -1,6 +1,6 @@
 //! Window animations: open, close, minimize, restore and maximize
 //! transitions rendered as 3D "cards" (perspective-correct, with tilt,
-//! scale and opacity), plus the timing helpers used by the dock.
+//! scale and opacity), plus the timing helpers.
 //!
 //! A window being animated is not drawn by the normal path. Each frame the
 //! compositor renders it into an offscreen snapshot (or uses the ghost
@@ -181,8 +181,8 @@ pub fn close_to(r: Rect, popup: bool) -> Xf {
     x
 }
 
-/// Transform of a window shrunk into its dock icon at `target`.
-pub fn dock_xf(r: Rect, target: Rect) -> Xf {
+/// Transform of a window shrunk into its icon in the bar at `target`.
+pub fn bar_xf(r: Rect, target: Rect) -> Xf {
     let s = target.w as f32 / r.w.max(1) as f32;
     Xf { cx: target.x as f32 + target.w as f32 / 2.0, cy: target.y as f32 + target.h as f32 / 2.0, sx: s, sy: s * 0.9, rx: 0.9, ry: 0.0, opacity: 0.15 }
 }

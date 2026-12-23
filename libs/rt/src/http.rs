@@ -165,8 +165,3 @@ pub fn download(url: &str, limit: u64, take: &mut dyn FnMut(&[u8], Option<u64>) 
     let req = Request { limit: usize::try_from(limit).unwrap_or(usize::MAX), ..Request::get(url) };
     client::shared().stream(&req, take).map(|r| r.status)
 }
-
-/// One GET request, without following redirects.
-pub fn get_once(u: &Url) -> Result<Response, Error> {
-    client::shared().send(&Request { follow: false, ..Request::get(&format!("{u}")) })
-}

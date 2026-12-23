@@ -35,11 +35,6 @@ pub fn is_removable_tail(c: char) -> bool {
     matches!(c, '\u{0E0D}' | '\u{0E10}')
 }
 
-/// Leading vowels: a line may not break right after them.
-pub fn is_leading_vowel(c: char) -> bool {
-    matches!(c, '\u{0E40}'..='\u{0E44}')
-}
-
 pub fn is_thai(c: char) -> bool {
     ('\u{0E00}'..='\u{0E7F}').contains(&c)
 }
