@@ -849,6 +849,8 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
                 op::RELOAD_WALLPAPER => true,
                 // Not those that no list shows: hiding the lock's window would leave nothing to unlock with.
                 op::ACTIVATE | op::MINIMIZE => wm.get(id).is_some_and(|w| w.is_listed()),
+                // Who may end a program may ask its window to close, too.
+                op::CLOSE => wm.get(id).is_some_and(|w| w.is_listed() && proc::may_signal(w.pid).is_ok()),
                 _ => false,
             };
             if !for_all && wm.get_owned(id, p.pid).is_err() {
@@ -1161,7 +1163,10 @@ impl Wm {
                 }
             }
         }
-        let kva = kvm::map_frames(&frames, flags::WRITE)?;
+        let Some(kva) = kvm::map_frames(&frames, flags::WRITE) else {
+            frames.into_iter().for_each(frame::free);
+            return None;
+        };
         Some((frames, kva))
     }
 

@@ -89,16 +89,17 @@ pub fn alloc_stack(size: usize) -> Option<KStack> {
     let pages = size.div_ceil(PAGE_SIZE);
     let va = reserve(pages + 1)?; // +1 guard
     let base = va + PAGE_SIZE;
-    let mut frames = Vec::with_capacity(pages);
+    // Dropped on the way out if there is not enough memory, which gives back what it has.
+    let mut stack = KStack { base, pages, frames: Vec::with_capacity(pages) };
     with_kernel_pt(|pt| {
         for i in 0..pages {
             let pa = frame::alloc()?;
-            frames.push(pa);
+            stack.frames.push(pa);
             pt.map(base + i * PAGE_SIZE, pa, flags::WRITE | flags::GLOBAL).ok()?;
         }
         Some(())
     })?;
-    Some(KStack { base, pages, frames })
+    Some(stack)
 }
 
 impl Drop for KStack {
@@ -116,10 +117,15 @@ impl Drop for KStack {
     }
 }
 
-/// Map a list of frames contiguously in kernel virtual space.
+/// Map a list of frames contiguously in kernel virtual space. The frames stay the caller's, also
+/// when there is no room for them.
 pub fn map_frames(frames: &[usize], fl: usize) -> Option<usize> {
     let va = reserve(frames.len())?;
-    with_kernel_pt(|pt| frames.iter().enumerate().try_for_each(|(i, &pa)| pt.map(va + i * PAGE_SIZE, pa, fl | flags::GLOBAL))).ok()?;
+    let mapped = with_kernel_pt(|pt| frames.iter().enumerate().try_for_each(|(i, &pa)| pt.map(va + i * PAGE_SIZE, pa, fl | flags::GLOBAL)));
+    if mapped.is_err() {
+        unmap_frames(va, frames.len());
+        return None;
+    }
     Some(va)
 }
 

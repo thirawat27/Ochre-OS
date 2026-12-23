@@ -311,7 +311,11 @@ pub fn read_file(path: &str) -> FsResult<Vec<u8>> {
     if st.is_dir != 0 {
         return Err(-err::EISDIR);
     }
-    let mut v = alloc::vec![0u8; st.size as usize];
+    // The size is only what the disk says: a file with holes can claim more than there is memory.
+    let size = usize::try_from(st.size).map_err(|_| -err::ENOMEM)?;
+    let mut v = Vec::new();
+    v.try_reserve_exact(size).map_err(|_| -err::ENOMEM)?;
+    v.resize(size, 0u8);
     let mut off = 0;
     while off < v.len() {
         let n = ino.read_at(off as u64, &mut v[off..])?;
