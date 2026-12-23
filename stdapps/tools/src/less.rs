@@ -109,14 +109,19 @@ impl Pages<'_> {
     }
 }
 
+/// Columns and lines for the text.
+fn room() -> (usize, usize) {
+    let (rows, columns) = pty::size(1).unwrap_or((24, 80));
+    (usize::from(columns).max(8), usize::from(rows).max(2) - 1)
+}
+
 fn show(text: &[String]) -> Result<(), crate::tool::Stop> {
     let mut p = Pages { text, rows: Vec::new(), width: 0, top: 0, find: String::new() };
     let mut typed: Option<String> = None;
     let mut note = "";
     let mut keys = Vec::new();
     loop {
-        let (w, h) = pty::size(1).unwrap_or((80, 24));
-        let (w, h) = (usize::from(w).max(8), usize::from(h).max(2) - 1);
+        let (w, h) = room();
         if w != p.width {
             p.fold(w);
         }
@@ -144,7 +149,7 @@ fn show(text: &[String]) -> Result<(), crate::tool::Stop> {
         // A new size of the window is seen while nobody types.
         let mut wait = [abi::PollFd { fd: KEYS as i32, events: abi::poll::IN, revents: 0 }];
         while !matches!(rt::fs::poll(&mut wait, Some(300)), Ok(n) if n > 0) {
-            if pty::size(1).is_ok_and(|s| (usize::from(s.0).max(8), usize::from(s.1).max(2) - 1) != (w, h)) {
+            if room() != (w, h) {
                 break;
             }
             if wait[0].revents != 0 {

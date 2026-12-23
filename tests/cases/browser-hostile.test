@@ -23,5 +23,7 @@ key ctrl+l
 sleep 300
 type http://${HOST_IP}:${HTTP_PORT}/
 key ret
-sleep 5000
+# The layout of the hostile page takes a while on an emulated processor.
+wait browser: loaded http://${HOST_IP}:${HTTP_PORT}/ (not secure)
+sleep 2000
 shot browser-hostile

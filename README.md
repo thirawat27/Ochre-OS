@@ -213,7 +213,7 @@ device: `pkg list | install NAME | remove NAME | upgrade | source add URL`.
 
 ## Testing
 
-`cargo gom suite --arch all` runs the host unit tests and 83 boot cases (82 on x86_64, 79 on
+`cargo gom suite --arch all` runs the host unit tests and 84 boot cases (83 on x86_64, 80 on
 AArch64): boot and self-test (including system-call edge cases), stress, file persistence
 across reboot, power cut during writes, repair of damaged ext4 and FAT volumes, USB storage
 and hubs, HTTP, HTTPS with bad certificates, a hostile HTTP server, app crashes, recovery and

@@ -1,0 +1,39 @@
+about: Command-line tools in the Terminal: top fills the width of the window and ends with q; sed, xargs, printf, bc and nc (two of them over the loopback) write what they should
+arch: all
+markers: selftest: PASS
+after: expect: ok /tmp/a | expect: ok /tmp/b | expect: ok /tmp/n
+forbidden: panic | expect: FAIL
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type clear
+key ret
+sleep 1000
+shot no-top
+type top
+key ret
+sleep 4000
+shot top
+changed no-top top 700 110 300 60
+type q
+sleep 1500
+type mkdir /tmp/x; touch /tmp/x/one /tmp/x/two /tmp/e; ls /tmp/x | sed s:^:/tmp/x/: | xargs rm; ls /tmp/x | wc -l > /tmp/c; printf "%03d %s\n" 7 abc > /tmp/a
+key ret
+sleep 2500
+type echo "2^64; scale=5; 22/7" | bc | paste -s -d, - /tmp/c > /tmp/b
+key ret
+sleep 2000
+type nc -l 7777 < /tmp/e > /tmp/n &
+key ret
+sleep 2000
+type echo through-nc | nc 127.0.0.1 7777
+key ret
+sleep 3000
+type run selftest expect /tmp/a 007 abc; run selftest expect /tmp/b 18446744073709551616,3.14285; run selftest expect /tmp/n through-nc
+key ret
+sleep 2500

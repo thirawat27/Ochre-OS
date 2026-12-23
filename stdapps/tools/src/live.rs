@@ -22,8 +22,8 @@ impl Screen {
 
     /// Shows lines, cut to the size of the window.
     fn show(&self, lines: &[String], titles: usize) {
-        let (w, h) = pty::size(1).unwrap_or((80, 24));
-        print(page(lines, titles, usize::from(w).max(1), usize::from(h).max(1)).as_bytes());
+        let (rows, columns) = pty::size(1).unwrap_or((24, 80));
+        print(page(lines, titles, usize::from(columns).max(1), usize::from(rows).max(1)).as_bytes());
     }
 
     /// Waits for a key. `None` if none came in time.
