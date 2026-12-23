@@ -10,3 +10,5 @@ license.workspace = true
 title = "Hello"
 summary = "Checks Rust's standard library"
 category = "development"
+# What tests/cases/app-file.test opens with it.
+opens = "hello"

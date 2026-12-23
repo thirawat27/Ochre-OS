@@ -1,8 +1,8 @@
-about: Apps in one file: a damaged one is refused with the reason, one from outside asks before it starts for the first time, and after that it starts at once
+about: Apps in one file: a damaged one is refused with the reason, one from outside asks before it starts for the first time, and after that it starts at once; among the apps, it opens its kind of file
 machine: usb-hid
 fixture: app-files
 markers: selftest: PASS
-after: opener: /home/broken.oapp: The file is damaged or no app. | opener: opened hello | /home/hello.oapp | hello: std checks PASS
+after: opener: /home/broken.oapp: The file is damaged or no app. | opener: opened hello | /home/hello.oapp | hello: std checks PASS | hello: args ["/tmp/a.hello"]
 forbidden: panic | recovery: crash report | (opener) killed | (hello) killed | hello: std checks FAILED
 timeout: 300
 script:
@@ -38,3 +38,16 @@ sleep 1000
 type open /home/hello.oapp
 key ret
 waitn 2 hello: std checks PASS
+# Once it is among the apps, it opens the files that it says it opens.
+type mkdir /home/apps
+key ret
+sleep 800
+type mv /home/hello.oapp /home/apps/hello.oapp
+key ret
+sleep 800
+type echo hi > /tmp/a.hello
+key ret
+sleep 800
+type open /tmp/a.hello
+key ret
+wait hello: args ["/tmp/a.hello"]
