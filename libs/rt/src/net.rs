@@ -5,7 +5,6 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicUsize, Ordering};
 
 pub use tls::{ErrorKind as TlsErrorKind, SessionInfo};
 
@@ -213,7 +212,6 @@ pub const EXTRA_CERT_DIRS: [&str; 2] = ["/sys/certs", "/home/certs"];
 const CLOCK_MIN: u64 = 1_704_067_200;
 
 static CONFIG: crate::sync::Mutex<Option<Arc<tls::rustls::ClientConfig>>> = crate::sync::Mutex::new(None);
-static EXTRA_ROOTS: AtomicUsize = AtomicUsize::new(0);
 
 fn wall_clock() -> Option<u64> {
     let s = crate::time::now_ms() / 1000;
@@ -228,7 +226,6 @@ pub fn tls_config() -> Result<Arc<tls::rustls::ClientConfig>, tls::Error> {
         return Ok(cfg.clone());
     }
     let mut trust = tls::Trust::mozilla();
-    let mut extra = 0;
     for dir in EXTRA_CERT_DIRS {
         let Ok(entries) = crate::fs::read_dir(dir) else { continue };
         for e in entries {
@@ -237,11 +234,10 @@ pub fn tls_config() -> Result<Arc<tls::rustls::ClientConfig>, tls::Error> {
                 && (name.ends_with(".pem") || name.ends_with(".crt"))
                 && let Ok(pem) = crate::fs::read(&crate::fs::join(dir, name))
             {
-                extra += trust.add_pem(&pem);
+                trust.add_pem(&pem);
             }
         }
     }
-    EXTRA_ROOTS.store(extra, Ordering::Relaxed);
     let platform = tls::Platform { random: crate::random_fill, unix_time: wall_clock };
     let cfg = tls::client_config(&platform, trust)?;
     *c = Some(cfg.clone());
@@ -251,11 +247,6 @@ pub fn tls_config() -> Result<Arc<tls::rustls::ClientConfig>, tls::Error> {
 /// Forget the cached configuration so the next connection re-reads [`EXTRA_CERT_DIRS`].
 pub fn tls_reload_trust() {
     *CONFIG.lock() = None;
-}
-
-/// Number of trusted certificates loaded from [`EXTRA_CERT_DIRS`] (after the first connection).
-pub fn tls_extra_roots() -> usize {
-    EXTRA_ROOTS.load(Ordering::Relaxed)
 }
 
 /// Connect to `host:port` and perform a verified TLS handshake. `host` (a DNS name or an

@@ -10,7 +10,7 @@
 //! next request to the same server.
 //!
 //! HTTPS certificates are always verified (see [`crate::net::tls_config`]); a failure is
-//! reported as [`Error::Tls`], and [`Error::tls_kind`] tells certificate problems apart.
+//! reported as [`Error::Tls`].
 
 mod cache;
 pub mod charset;
@@ -60,12 +60,6 @@ impl Response {
     pub fn header(&self, name: &str) -> Option<&str> {
         header(&self.head, name)
     }
-
-    /// The header lines that scripts of a page may see: `Set-Cookie` can hold cookies that are
-    /// kept from them.
-    pub fn headers_for_scripts(&self) -> String {
-        cache::lines_without(&self.head, &["set-cookie", "set-cookie2"]).split_inclusive('\n').skip(1).collect()
-    }
 }
 
 /// Why a request failed.
@@ -89,14 +83,6 @@ pub enum Error {
 }
 
 impl Error {
-    /// For TLS failures, what kind (certificate problems are `kind.is_certificate()`).
-    pub fn tls_kind(&self) -> Option<tls::ErrorKind> {
-        match self {
-            Error::Tls(e) => Some(e.kind()),
-            _ => None,
-        }
-    }
-
     /// A negative error code for callers that only deal in codes.
     pub fn code(&self) -> isize {
         match self {

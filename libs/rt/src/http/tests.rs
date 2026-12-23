@@ -734,8 +734,6 @@ fn scripts_never_see_http_only() {
     j.set_from_script("theme=light", &page, NOW);
     assert_eq!(j.for_script(&page, NOW), "theme=light");
     assert_eq!(sent(&mut j, "https://a.com/"), "id=secret; theme=light");
-    let w = Web::new(|_| ok("Set-Cookie: id=secret; HttpOnly\r\nset-cookie2: x\r\nX-A: 1\r\n", b""));
-    assert_eq!(w.get("http://a.com/").unwrap().headers_for_scripts(), "Content-Length: 0\r\nX-A: 1\r\n");
 }
 
 #[test]
