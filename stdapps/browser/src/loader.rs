@@ -237,11 +237,15 @@ fn part(s: &Shared, generation: u64, p: Part) {
     let size = pictures::ImageReader::new(std::io::Cursor::new(&got.bytes)).with_guessed_format().ok().filter(|r| r.format().is_some());
     // One full decode at a time: large images decoded at once would need many times the memory.
     let _one = size.is_some().then(|| lock(&DECODE));
-    if let Some((w, h)) = size.and_then(|r| r.into_dimensions().ok())
-        && !s.has_room(generation, u64::from(w) * u64::from(h))
-    {
-        rt::println!("browser: image {} skipped: {}x{} is too large", net::for_log(&p.url), w, h);
-        return p.to.error(p.url, "too large".into());
+    let name = if p.url.starts_with("data:") { "data: URL" } else { net::for_log(&p.url) };
+    if let Some((w, h)) = size.and_then(|r| r.into_dimensions().ok()) {
+        if !s.has_room(generation, u64::from(w) * u64::from(h)) {
+            rt::println!("browser: image {} skipped: {}x{} is too large", name, w, h);
+            return p.to.error(p.url, "too large".into());
+        }
+        rt::println!("browser: image {} ({}x{})", name, w, h);
+    } else if got.content_type.as_deref().is_some_and(|t| t.starts_with("text/css")) {
+        rt::println!("browser: style sheet {}", name);
     }
     // Images are decoded in this call.
     p.to.bytes(got.url, Bytes::from(got.bytes));

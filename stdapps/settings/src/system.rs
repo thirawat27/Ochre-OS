@@ -401,7 +401,7 @@ fn input(ui: &mut Ui) {
         let mut thai = (get(config::KBD_LAYOUT) & 1) as usize;
         row(ui, tr("Layout"), |ui| {
             if ui.add(Segmented::new(&mut thai, &["English (US)", "ไทย เกษมณี"]).fit()).changed {
-                _ = rt::config_set(config::KBD_LAYOUT, thai as i64);
+                set("keyboard", thai as i64);
             }
         });
         slide(ui, tr("A held key repeats after"), "key_delay", config::KEY_DELAY, (150, 1000), 50, " ms");

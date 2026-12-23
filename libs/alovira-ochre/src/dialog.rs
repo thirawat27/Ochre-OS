@@ -155,21 +155,16 @@ impl Picker {
     }
 
     fn places(&mut self, ui: &mut Ui) {
-        for (name, path, icon) in PLACES {
-            if std::fs::metadata(path).is_err() {
-                continue;
-            }
-            let width = ui.available_width();
-            if ui.add(Button::new(tr(name)).icon(icon).plain().selected(self.folder == path).width(width)).clicked {
-                self.go(path.into());
-            }
-        }
-        for disk in rt::fs::read_dir("/mnt").unwrap_or_default().iter().filter(|d| d.is_dir != 0) {
-            let path = format!("/mnt/{}", disk.name());
-            let width = ui.available_width();
-            if ui.add(Button::new(disk.name()).icon(Icon::Drive).plain().selected(self.folder == path).width(width)).clicked {
-                self.go(path);
-            }
+        let usual = PLACES.iter().filter(|p| std::fs::metadata(p.1).is_ok()).map(|p| ((p.2, tr(p.0).to_owned()), p.1.to_owned()));
+        let disks = rt::fs::read_dir("/mnt").unwrap_or_default();
+        let disks = disks.iter().filter(|d| d.is_dir != 0).map(|d| ((Icon::Drive, d.name().to_owned()), format!("/mnt/{}", d.name())));
+        let (rows, paths): (Vec<_>, Vec<_>) = usual.chain(disks).unzip();
+        // None of them, if the folder is further down.
+        let now = paths.iter().position(|p| *p == self.folder).unwrap_or(usize::MAX);
+        let mut chosen = now;
+        ui.nav_list(&mut chosen, &rows);
+        if chosen != now {
+            self.go(paths[chosen].clone());
         }
     }
 

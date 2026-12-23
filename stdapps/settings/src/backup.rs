@@ -44,7 +44,7 @@ pub fn names(section: Section) -> &'static [&'static str] {
         Section::Sound => &["volume", "startup_sound", "sounds", "sound_events"],
         Section::Notifications => &["dnd", "toast_time", "toast_place", "notify_sound"],
         Section::Time => &["timezone", "clock_12h", "era_ce"],
-        Section::Input => &["mouse_speed", "cursor_size", "left_handed", "scroll_speed", "scroll_natural", "key_delay", "key_rate"],
+        Section::Input => &["mouse_speed", "cursor_size", "left_handed", "scroll_speed", "scroll_natural", "key_delay", "key_rate", "keyboard"],
         Section::Account => &["lock_after", "lock_look"],
         _ => &[],
     }
@@ -356,7 +356,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), many);
         let last = config::WINDOW_GLASS;
-        let without = [config::RESOLUTION, config::KBD_LAYOUT];
+        let without = [config::RESOLUTION];
         assert_eq!((1..=last).filter(|k| !keys.contains(k)).collect::<Vec<_>>(), without);
         assert!(keys.iter().all(|k| is_good(*k, config::usual(*k))));
     }

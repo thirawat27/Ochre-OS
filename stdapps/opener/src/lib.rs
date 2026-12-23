@@ -96,6 +96,7 @@ impl Opener {
                         rt::println!("opener: opened {}", info.name);
                         close_window("");
                     }
+                    Err(e) if e == -rt::abi::err::ENOEXEC => self.said = Some(Err(tr("It is damaged, or made for another processor.").into())),
                     Err(e) => self.said = Some(Err(format!("{}: {}", tr("Cannot start the app"), rt::abi::err::name(e)))),
                 }
             }

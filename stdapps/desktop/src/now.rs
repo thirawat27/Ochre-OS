@@ -155,7 +155,7 @@ fn volume(ui: &mut Ui, state: &mut State) {
     ui.row(|ui| {
         ui.spacing = 10.0;
         let place = ui.allocate(vec2(22.0, 32.0));
-        let (icon, ink) = (if state.status.volume == 0 { icons::SPEAKER_MUTE } else { icons::SPEAKER }, ui.surface.text());
+        let (icon, ink) = (if state.status.volume == 0 || !state.status.has_sound { icons::SPEAKER_MUTE } else { icons::SPEAKER }, ui.surface.text());
         ui.painter().icon(place.center(), 18.0, icon, ink);
         let mut v = state.status.volume as f32;
         let r = ui.add(Slider::new(tr("Volume"), &mut v, 0.0..=100.0).width(width - 78.0));

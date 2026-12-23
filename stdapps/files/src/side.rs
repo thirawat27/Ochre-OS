@@ -142,7 +142,7 @@ impl Side {
     fn note(&self, p: &Place) -> Option<String> {
         Some(match self.spaces.get(&p.path)? {
             None => tr("Measuring…").into(),
-            Some(Ok((free, all))) => format!("{} {} {}", files::size(*free), tr("free of"), files::size(*all)),
+            Some(Ok((free, _))) => format!("{} {}", files::size(*free), tr("free")),
             Some(Err(())) => tr("Free space unknown").into(),
         })
     }
