@@ -252,7 +252,9 @@ impl Manifest {
         };
         put("name", &self.name);
         put("version", &self.version.to_string());
-        put("arch", &self.arch);
+        if self.arch != ANY_ARCH {
+            put("arch", &self.arch);
+        }
         put("title", &self.title);
         if let Some(t) = &self.title_th {
             put("title.th", t);
@@ -354,6 +356,22 @@ pub fn parse_manifest(text: &str) -> Result<Manifest> {
     }
     let lines: Vec<(usize, &str)> = numbered(text).filter(|(_, l)| !l.trim().is_empty() && !l.starts_with('#')).collect();
     manifest_from(&fields(&lines)?)
+}
+
+/// The processor of a manifest from an app file: the programs in it tell which ones it runs on.
+pub const ANY_ARCH: &str = "any";
+
+/// Read the `PACKAGE` of an app file (`.oapp`, see `libs/archive`): a manifest without `arch`.
+pub fn parse_app(text: &str) -> Result<Manifest> {
+    if text.len() > 16 * 1024 {
+        return Err(Error::TooLarge("manifest"));
+    }
+    let lines: Vec<(usize, &str)> = numbered(text).filter(|(_, l)| !l.trim().is_empty() && !l.starts_with('#')).collect();
+    let mut f = fields(&lines)?;
+    f.retain(|(k, _)| k != "arch");
+    f.push(("arch".into(), ARCHES[0].into()));
+    let m = manifest_from(&f)?;
+    Ok(Manifest { arch: ANY_ARCH.into(), ..m })
 }
 
 // ---- indexes --------------------------------------------------------------------------------
@@ -504,6 +522,90 @@ pub fn key_text(public: &[u8; 32]) -> String {
 /// Sign an index's text: the contents of `index.sig`.
 pub fn sign_index(seed: &[u8; 32], index: &[u8]) -> String {
     format!("{}\n", to_hex(&SigningKey::from_bytes(seed).sign(index).to_bytes()))
+}
+
+// ---- the registry of apps ----------------------------------------------------------------------
+
+/// The first line of the list of the registry (`packages.txt` in it).
+pub const LISTING_MAGIC: &str = "ochre-apps 1";
+
+/// An app in the registry: the newest version, as one file (`.oapp`) somewhere on the web.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub manifest: Manifest,
+    pub license: String,
+    /// What it has programs for.
+    pub processors: Vec<String>,
+    pub url: String,
+    pub size: u64,
+    pub sha256: [u8; 32],
+}
+
+/// The list as text (what [`parse_listing`] reads).
+pub fn listing_text(apps: &[Listed]) -> String {
+    let mut s = format!("{LISTING_MAGIC}\n");
+    for a in apps {
+        s.push('\n');
+        a.manifest.write_fields(&mut s);
+        s.push_str(&format!(
+            "license: {}\nprocessors: {}\nurl: {}\nsize: {}\nsha256: {}\n",
+            a.license,
+            a.processors.join(" "),
+            a.url,
+            a.size,
+            &*sha256::hex(&a.sha256)
+        ));
+    }
+    s
+}
+
+/// Read the list of the registry. It comes over https and is not signed, so an app counts only
+/// with an address that is https too, and with the sum of its file.
+pub fn parse_listing(text: &str) -> Result<Vec<Listed>> {
+    if text.len() > MAX_INDEX {
+        return Err(Error::TooLarge("index"));
+    }
+    let mut lines = numbered(text);
+    if lines.next().map(|(_, l)| l.trim()) != Some(LISTING_MAGIC) {
+        return Err(Error::NotAnIndex);
+    }
+    let mut apps: Vec<Listed> = Vec::new();
+    let mut block = Vec::new();
+    let end = [(0, "")];
+    for (n, l) in lines.chain(end) {
+        if !l.trim().is_empty() {
+            block.push((n, l));
+            continue;
+        }
+        if block.is_empty() {
+            continue;
+        }
+        if apps.len() >= MAX_ENTRIES {
+            return Err(Error::TooLarge("index (entries)"));
+        }
+        let mut f = fields(&core::mem::take(&mut block))?;
+        let url = get(&f, "url")?.to_string();
+        if !url.starts_with("https://") || url.chars().any(char::is_whitespace) {
+            return Err(Error::BadField("url".into()));
+        }
+        let size: u64 = get(&f, "size")?.parse().map_err(|_| Error::BadField("size".into()))?;
+        let sha256 = parse_hex::<32>(get(&f, "sha256")?).ok_or(Error::BadField("sha256".into()))?;
+        let processors = get(&f, "processors")?.split_whitespace().map(String::from).collect();
+        let license = get_opt(&f, "license").unwrap_or_default();
+        f.retain(|(k, _)| k != "arch");
+        f.push(("arch".into(), ARCHES[0].into()));
+        let manifest = Manifest { arch: ANY_ARCH.into(), ..manifest_from(&f)? };
+        if apps.iter().any(|a| a.manifest.name == manifest.name) {
+            return Err(Error::Duplicate(manifest.name));
+        }
+        apps.push(Listed { manifest, license, processors, url, size, sha256 });
+    }
+    Ok(apps)
+}
+
+/// A SHA-256 in hex.
+pub fn parse_sha256(s: &str) -> Option<[u8; 32]> {
+    parse_hex(s)
 }
 
 // ---- packages -------------------------------------------------------------------------------

@@ -234,6 +234,13 @@ pub fn join(dir: &str, name: &str) -> String {
     if dir.ends_with('/') { alloc::format!("{}{}", dir, name) } else { alloc::format!("{}/{}", dir, name) }
 }
 
+/// Size and free space of the file system that holds `path` (`EINVAL` if it is not on a disk).
+/// The first call for a FAT disk takes a moment, because its free clusters are counted.
+pub fn space(path: &str) -> Result<abi::DiskSpace> {
+    let mut s = abi::DiskSpace::default();
+    check(call3(sys::DISK_SPACE, path.as_ptr() as usize, path.len(), &mut s as *mut abi::DiskSpace as usize)).map(|_| s)
+}
+
 pub fn mounts() -> String {
     let mut buf = alloc::vec![0u8; 4096];
     let n = call2(sys::MOUNTS, buf.as_mut_ptr() as usize, buf.len());

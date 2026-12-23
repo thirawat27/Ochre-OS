@@ -1,13 +1,11 @@
 //! Text rendering: TrueType and OpenType (CFF) fonts drawn by our own
-//! rasterizer (`raster`), a glyph cache, Thai
-//! shaping and line wrapping with Thai word breaking.
+//! rasterizer (`raster`), a glyph cache and Thai shaping.
 #![no_std]
 
 extern crate alloc;
 
 pub mod raster;
 pub mod thai;
-pub mod wordbreak;
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -15,7 +13,6 @@ use alloc::vec::Vec;
 
 use gfx::Canvas;
 pub use thai::Variant;
-pub use wordbreak::Dict;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Style {
@@ -284,10 +281,6 @@ impl FontSet {
         (ceil(asc), ceil(desc), ceil(asc + desc) + 1)
     }
 
-    pub fn line_height(&mut self, px: f32) -> i32 {
-        self.line_metrics(px).2
-    }
-
     /// Draw `text` with its top-left at (x, y). Returns the advance.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, c: &mut Canvas, x: i32, y: i32, text: &str, px: f32, style: Style, color: gfx::Px) -> i32 {
@@ -315,106 +308,6 @@ impl FontSet {
         }
         w
     }
-
-    /// Byte offset of the character boundary closest to pixel `px_x` in a line.
-    pub fn hit_test(&mut self, text: &str, px: f32, style: Style, px_x: i32) -> usize {
-        let (placed, w) = self.layout(text, px, style);
-        if px_x >= w {
-            return text.len();
-        }
-        let mut best = 0;
-        let mut prev_x = 0;
-        let mut prev_b = 0;
-        for p in &placed {
-            let gx = p.x >> 6;
-            if gx > px_x {
-                // choose nearer of prev and this
-                best = if px_x - prev_x < gx - px_x { prev_b } else { p.byte };
-                return best;
-            }
-            prev_x = gx;
-            prev_b = p.byte;
-            best = p.byte;
-        }
-        let _ = best;
-        if px_x - prev_x < w - px_x { prev_b } else { text.len() }
-    }
-
-    /// X position (pixels) of byte offset `byte` in a line.
-    pub fn x_of(&mut self, text: &str, px: f32, style: Style, byte: usize) -> i32 {
-        if byte >= text.len() {
-            return self.measure(text, px, style);
-        }
-        self.measure(&text[..floor_char(text, byte)], px, style)
-    }
-
-    /// Wrap text to `width`, honouring explicit newlines. Returns byte ranges.
-    pub fn wrap(&mut self, text: &str, px: f32, style: Style, width: i32, dict: Option<&Dict>) -> Vec<(usize, usize)> {
-        let mut lines = Vec::new();
-        let mut start = 0;
-        for para in text.split('\n') {
-            let pstart = start;
-            let pend = pstart + para.len();
-            if para.is_empty() || self.measure(para, px, style) <= width {
-                lines.push((pstart, pend));
-            } else {
-                let brks = wordbreak::breaks(para, dict);
-                let mut ls = 0usize;
-                let mut last_ok = 0usize;
-                let mut k = 0;
-                while ls < para.len() {
-                    // find furthest break point that fits
-                    let mut fit = None;
-                    while k < brks.len() {
-                        let b = brks[k];
-                        if b <= ls {
-                            k += 1;
-                            continue;
-                        }
-                        if self.measure(para[ls..b].trim_end(), px, style) <= width {
-                            fit = Some(b);
-                            k += 1;
-                        } else {
-                            break;
-                        }
-                    }
-                    let rest_fits = self.measure(&para[ls..], px, style) <= width;
-                    if rest_fits {
-                        lines.push((pstart + ls, pend));
-                        break;
-                    }
-                    let end = match fit {
-                        Some(b) => b,
-                        None => {
-                            // hard break by characters
-                            let mut e = ls;
-                            for (i, ch) in para[ls..].char_indices() {
-                                let cand = ls + i + ch.len_utf8();
-                                if self.measure(&para[ls..cand], px, style) > width && e > ls {
-                                    break;
-                                }
-                                e = cand;
-                            }
-                            // do not end on a split cluster
-                            while e < para.len() && para[e..].chars().next().is_some_and(thai::is_mark) {
-                                e += para[e..].chars().next().unwrap().len_utf8();
-                            }
-                            e.max(ls + 1).min(para.len())
-                        }
-                    };
-                    let _ = last_ok;
-                    lines.push((pstart + ls, pstart + end));
-                    last_ok = end;
-                    ls = end;
-                    while ls < para.len() && para.as_bytes()[ls] == b' ' {
-                        ls += 1;
-                    }
-                }
-            }
-            start = pend + 1;
-        }
-        lines
-    }
 }
 
 fn ceil(v: f32) -> i32 {
@@ -427,36 +320,6 @@ pub fn floor_char(s: &str, mut i: usize) -> usize {
         i -= 1;
     }
     i
-}
-
-/// Step to the next grapheme-ish boundary (skips Thai marks).
-pub fn next_boundary(s: &str, i: usize) -> usize {
-    let mut it = s[i..].char_indices();
-    let Some((_, c)) = it.next() else { return s.len() };
-    let mut j = i + c.len_utf8();
-    while j < s.len() {
-        let c = s[j..].chars().next().unwrap();
-        if thai::is_mark(c) {
-            j += c.len_utf8();
-        } else {
-            break;
-        }
-    }
-    j
-}
-
-pub fn prev_boundary(s: &str, i: usize) -> usize {
-    let mut j = floor_char(s, i);
-    loop {
-        if j == 0 {
-            return 0;
-        }
-        j = floor_char(s, j - 1);
-        let c = s[j..].chars().next().unwrap();
-        if !thai::is_mark(c) {
-            return j;
-        }
-    }
 }
 
 #[cfg(test)]

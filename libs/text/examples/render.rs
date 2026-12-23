@@ -26,18 +26,9 @@ fn main() {
     let mut y = 10;
     for (s, px) in lines {
         fs_.draw(&mut c, 10, y, s, px, text::Style::Regular, gfx::color::BLACK);
-        y += fs_.line_height(px) + 8;
+        y += fs_.line_metrics(px).2 + 8;
     }
     fs_.draw(&mut c, 10, y, "ตัวหนา Bold ข้อความ", 20.0, text::Style::Bold, gfx::color::hex(0x000080));
-    y += 40;
-    let para = "แมวนอนบนโต๊ะในห้องครัวขณะที่ฝนตกหนักอยู่ข้างนอกบ้านและเด็กๆกำลังเล่นกันอยู่ Long English words wrap too.";
-    let dict_txt = fs::read_to_string(format!("{}/../../assets/dict/thai-words.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
-    let dict = text::Dict::new(&dict_txt);
-    for (s, e) in fs_.wrap(para, 16.0, text::Style::Regular, 300, Some(&dict)) {
-        c.hline(10, y, 300, gfx::color::hex(0xdddddd));
-        fs_.draw(&mut c, 10, y, &para[s..e], 16.0, text::Style::Regular, gfx::color::BLACK);
-        y += fs_.line_height(16.0);
-    }
     let out = std::env::args().nth(1).unwrap_or("out.ppm".into());
     let mut d = format!("P6\n{} {}\n255\n", w, h).into_bytes();
     for p in buf {

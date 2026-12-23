@@ -1,0 +1,17 @@
+[package]
+name = "alovira-ochre"
+description = "Runs programs made with Alovira in the windows of Ochre"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+alovira-core = { version = "0.7.1", features = ["dialogs", "notifications"] }
+alovira-icons = "0.7.1"
+alovira-soft = { path = "../alovira-soft" }
+alovira-widgets = "0.7.1"
+archive = { path = "../archive" }
+image = { path = "../image" }
+pkg = { path = "../pkg" }
+rt = { path = "../rt" }

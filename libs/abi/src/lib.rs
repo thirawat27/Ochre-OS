@@ -30,6 +30,7 @@ pub mod sys {
     pub const PROC_FLAGS: usize = 15;
     /// Spawn with stdio descriptors and a working directory:
     /// (path, path_len, args, args_len, *const [`SpawnEx`](crate::SpawnEx)) -> pid.
+    /// With [`spawn::ENV`](crate::spawn::ENV) also environment variables.
     pub const SPAWN_EX: usize = 16;
     /// Install a signal handler: `(signal, handler, restorer)` -> previous handler.
     /// `handler` is [`sig::DFL`](crate::sig::DFL), [`sig::IGN`](crate::sig::IGN) or a user
@@ -259,6 +260,54 @@ pub mod sys {
     /// or [`crate::sock::SHUT_BOTH`] on a connected TCP socket (`ENOTCONN`
     /// if not connected).
     pub const NET_SHUTDOWN: usize = 147;
+    // windows, continued
+    /// `WIN_GLASS(id, *const Rect, radius)`: only this part of a `GLASS`
+    /// window (in the window's coordinates) is frosted, has a shadow and
+    /// takes clicks; elsewhere clicks reach the window only where it drew
+    /// something.
+    pub const WIN_GLASS: usize = 150;
+    /// `WIN_ICON(id, *const Rect)`: where on the screen window `id` goes when
+    /// it is minimized (desktop only).
+    pub const WIN_ICON: usize = 151;
+    /// `WIN_SNAPSHOT(id, buf, w, h)` -> `width << 16 | height` of a picture of
+    /// window `id` that fits in `w` x `h` pixels (desktop only).
+    pub const WIN_SNAPSHOT: usize = 152;
+    /// `WIN_HEADER(id, *const [i32; 2], n)`: from where to where (x, in the
+    /// window's coordinates) the title bar holds something of the program.
+    /// Clicks there go to the program, elsewhere they move the window.
+    pub const WIN_HEADER: usize = 155;
+    /// `UNLOCK(password, len)`: check the password of the locked session; the
+    /// answer is an `ev::LOCKED` (desktop only).
+    pub const UNLOCK: usize = 153;
+    /// `NOTIFY_OPEN(id)`: start the action of a notification as the user who
+    /// posted it, and remove it (desktop only).
+    pub const NOTIFY_OPEN: usize = 154;
+    /// `PROGRAM_FILE(pid, buf, len)`: the path of the file that a process runs, 0 for the caller.
+    /// Returns its length. That of other users is for root only (`EPERM`).
+    pub const PROGRAM_FILE: usize = 156;
+    /// `DISK_SPACE(path, path_len, *mut DiskSpace)`: how large the file system is that holds
+    /// `path`, and how much of it is free ([`DiskSpace`](crate::DiskSpace)). `EINVAL` for one that
+    /// is not on a disk (`/`, `/sys`, `/tmp`).
+    pub const DISK_SPACE: usize = 157;
+    /// `GETENV(buf, len)`: the environment variables that the caller was started with, in the form
+    /// of [`env`](crate::env), cut at `len`. Returns their full length; `ENOENT` if it was given
+    /// none, which is not the same as an empty list.
+    pub const GETENV: usize = 158;
+
+    /// `GPU_OPEN(caps, len)`: a context for drawing on the graphics card; writes what the card can
+    /// do (`struct virgl_caps_v2`, cut at `len`) and returns a descriptor. `ENODEV` without a card
+    /// that can.
+    pub const GPU_OPEN: usize = 160;
+    /// `GPU_CREATE(fd, &GpuResource, shm)`: a texture or buffer on the card, with a shared memory
+    /// object behind it (or `usize::MAX`). Returns its number, which commands use.
+    pub const GPU_CREATE: usize = 161;
+    /// `GPU_FREE(fd, resource)`.
+    pub const GPU_FREE: usize = 162;
+    /// `GPU_SUBMIT(fd, commands, bytes)`: virgl commands, at most 2 MiB at a time.
+    pub const GPU_SUBMIT: usize = 163;
+    /// `GPU_COPY(fd, &GpuCopy)`: copies between a resource and the memory behind it. What was
+    /// submitted before is done when it returns.
+    pub const GPU_COPY: usize = 164;
 }
 
 /// Flags in [`sys::DISK_LIST`] lines.
@@ -620,11 +669,61 @@ pub struct SpawnEx {
     /// Descriptors of the caller that become 0, 1 and 2 of the new process
     /// (-1: none).
     pub stdio: [i32; 3],
-    pub _pad: u32,
+    /// Bits of [`spawn`]; others are `EINVAL`.
+    pub flags: u32,
     /// Working directory of the new process (UTF-8, not NUL-terminated);
     /// length 0 for the default.
     pub cwd_ptr: u64,
     pub cwd_len: u64,
+}
+
+/// Bits of [`SpawnEx::flags`].
+pub mod spawn {
+    /// The block is a [`SpawnEnv`](crate::SpawnEnv).
+    pub const ENV: u32 = 1;
+}
+
+/// Parameters of `SPAWN_EX` with [`spawn::ENV`]. What stands behind [`SpawnEx`] is only read with
+/// that bit, so programs that do not know it go on working.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SpawnEnv {
+    pub ex: SpawnEx,
+    /// The variables in the form of [`env`], at most [`env::MAX`] bytes (`E2BIG`). They replace
+    /// all that the new process would have by itself.
+    pub env_ptr: u64,
+    pub env_len: u64,
+}
+
+/// Environment variables between programs: UTF-8, `NAME=value` with a NUL after each. A name is
+/// not empty; a value may be, and may contain `=`.
+pub mod env {
+    /// Most bytes of all variables together.
+    pub const MAX: usize = 32 * 1024;
+
+    /// Whether every part of it is a variable.
+    pub fn is_valid(all: &str) -> bool {
+        all.is_empty() || all.strip_suffix('\0').is_some_and(|a| a.split('\0').all(|v| v.find('=').is_some_and(|at| at > 0)))
+    }
+
+    /// Whether a name and a value can be handed over: nothing in them ends them early.
+    pub fn is_variable(name: &str, value: &str) -> bool {
+        !name.is_empty() && !name.contains(['=', '\0']) && !value.contains('\0')
+    }
+
+    /// The names and values.
+    pub fn entries(all: &str) -> impl Iterator<Item = (&str, &str)> {
+        all.split_terminator('\0').filter_map(|v| v.split_once('='))
+    }
+}
+
+/// What `DISK_SPACE` tells, in bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiskSpace {
+    pub total: u64,
+    /// Never more than `total`.
+    pub free: u64,
 }
 
 /// `whence` for `seek`.
@@ -658,7 +757,7 @@ pub mod layout {
 
 /// Window flags for `win_create`.
 pub mod win {
-    /// No frame / title bar is drawn by the window server.
+    /// No frame: the window's buffer has no title bar above the client area.
     pub const BORDERLESS: u32 = 1;
     /// Bottom-most full screen window (the desktop). Only one may exist.
     pub const DESKTOP: u32 = 2;
@@ -679,15 +778,36 @@ pub mod win {
     /// Frosted glass: the server draws the blurred wallpaper behind the
     /// window and blends the client's (translucent) pixels on top.
     pub const GLASS: u32 = 512;
+    /// Above normal windows, below popups (the desktop's bar).
+    pub const DOCK: u32 = 1024;
+    /// Shown while the screen is locked, and the only thing that is (desktop only).
+    pub const LOCK: u32 = 2048;
 
-    /// Height of the title bar drawn by the window server.
-    pub const TITLE_H: i32 = 32;
+    /// Height of the title bar. It is the top of the window's buffer: the
+    /// program draws it, and the window server moves the window by it and
+    /// reacts to the buttons in it.
+    pub const TITLE_H: i32 = 44;
     /// Width of the window frame border.
-    pub const BORDER: i32 = 1;
-    /// Screen space reserved at the bottom for the floating dock.
-    pub const TASKBAR_H: i32 = 76;
+    pub const BORDER: i32 = 0;
+    /// Height of the desktop's bar at the bottom of the screen. Windows stay
+    /// clear of it while there is one (a window with `DOCK`).
+    pub const BAR_H: i32 = 56;
+    /// Height of the bar for [`super::config::BAR_SIZE`].
+    pub const fn bar_height(size: i64) -> i32 {
+        match size {
+            0 => 44,
+            2 => 68,
+            _ => BAR_H,
+        }
+    }
     /// Corner radius of normal windows.
-    pub const RADIUS: i32 = 10;
+    pub const RADIUS: i32 = 12;
+    /// The same for [`super::config::ROUNDNESS`].
+    pub const fn radius(roundness: i64) -> i32 {
+        RADIUS * roundness as i32 / 100
+    }
+    /// Places in a title bar that `WIN_HEADER` takes.
+    pub const MAX_HEADER: usize = 16;
 }
 
 /// Argument block for `win_create`.
@@ -792,7 +912,8 @@ pub mod ev {
     pub const RESIZE: u16 = 10;
     /// A timer set with `timer_set` fired. `code` = timer id.
     pub const TIMER: u16 = 11;
-    /// (desktop only) The Start button was clicked. x,y = where to open the menu.
+    /// (desktop only) The key for the desktop's menu was pressed: `code` 0 the
+    /// programs (Windows key), 1 the state of the system (Windows key and A).
     pub const START_MENU: u16 = 12;
     /// (desktop only) A process crashed. `code` = pid. Use `ps` / dmesg for details;
     /// `x` = fault kind (see [`crate::fault`]).
@@ -806,14 +927,23 @@ pub mod ev {
     pub const CHILD_EXIT: u16 = 17;
     /// Window was minimized (x=1) or restored (x=0).
     pub const MINIMIZE: u16 = 18;
-    /// (desktop only) A tray item was clicked: `code` 0 = quick settings,
-    /// 1 = calendar. x, y = anchor (bottom-right corner of the flyout).
-    pub const QUICK_PANEL: u16 = 19;
     /// Horizontal wheel or tilt: `code` = steps as `i32`, positive to the
     /// right; x/y as for `WHEEL`.
     pub const HWHEEL: u16 = 20;
-    /// (desktop only) The notification list changed.
+    /// (desktop only) The notification list changed. `code` = id of a new
+    /// notification to show, or 0.
     pub const NOTIFICATIONS_CHANGED: u16 = 21;
+    /// (desktop only) Windows were opened, closed, renamed, minimized or got
+    /// the focus, or the keyboard layout changed.
+    pub const WINDOWS_CHANGED: u16 = 22;
+    /// (desktop only) The menu of window `code` was asked for at x, y on the screen.
+    pub const WINDOW_MENU: u16 = 23;
+    /// (desktop only) Alt+Tab: `code` 1 = to the next window (and open the
+    /// switcher), 2 = to the one before, 3 = go to the chosen one, 0 = cancel.
+    pub const SWITCHER: u16 = 24;
+    /// (desktop only) `code` 1 = the screen was locked (`x` 1: the account has
+    /// a password), 0 = unlocked, 2 = the password was wrong.
+    pub const LOCKED: u16 = 25;
 }
 
 /// Modifier bits in `Event::mods`.
@@ -1049,6 +1179,41 @@ pub struct Stat {
     pub _pad: [u8; 3],
 }
 
+/// A resource of the graphics card (`GPU_CREATE`), in the numbers of Gallium and virgl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GpuResource {
+    /// 0 for a buffer of `width` bytes, 2 for a texture with two dimensions.
+    pub target: u32,
+    pub format: u32,
+    /// What it is used for (`VIRGL_BIND_*`).
+    pub bind: u32,
+    pub width: u32,
+    pub height: u32,
+    pub depth: u32,
+    pub array_size: u32,
+    pub last_level: u32,
+    pub samples: u32,
+    pub flags: u32,
+}
+
+/// A part of a resource and of the memory behind it (`GPU_COPY`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GpuCopy {
+    pub resource: u32,
+    pub level: u32,
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    /// Bytes from one row to the next in memory.
+    pub stride: u32,
+    /// 1 to copy from memory to the card, 0 for the other way.
+    pub to_card: u32,
+    pub offset: u64,
+}
+
 /// What ACPI reports about power (`POWER_INFO`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1111,15 +1276,62 @@ pub struct WinInfo {
     pub flags: u32,
     pub minimized: u32,
     pub title: [u8; 64],
+    /// Name of its program.
+    pub app: [u8; 32],
+    /// Has the keyboard.
+    pub focused: u32,
+    /// Fills the screen or half of it.
+    pub maximized: u32,
+}
+
+impl WinInfo {
+    /// Whether it is a window of the user, and not a part of the desktop or a popup.
+    pub fn is_listed(&self) -> bool {
+        self.flags & (win::NO_TASKBAR | win::DESKTOP | win::POPUP | win::BORDERLESS) == 0
+    }
+    pub fn title(&self) -> &str {
+        text(&self.title)
+    }
+    pub fn app(&self) -> &str {
+        text(&self.app)
+    }
+}
+
+/// The text before the first zero, without a letter that was cut off.
+fn text(b: &[u8]) -> &str {
+    let b = &b[..b.iter().position(|b| *b == 0).unwrap_or(b.len())];
+    core::str::from_utf8(b).unwrap_or_else(|e| core::str::from_utf8(&b[..e.valid_up_to()]).unwrap_or_default())
 }
 
 impl Default for WinInfo {
     fn default() -> Self {
-        WinInfo { id: 0, pid: 0, rect: Rect::default(), flags: 0, minimized: 0, title: [0; 64] }
+        WinInfo { id: 0, pid: 0, rect: Rect::default(), flags: 0, minimized: 0, title: [0; 64], app: [0; 32], focused: 0, maximized: 0 }
     }
 }
 
-/// `wm_config` / `config_get` / `config_set` keys.
+/// What `WM_CONFIG(op, window)` does. Programs may do it to their own windows,
+/// the desktop to all. `ACTIVATE` and `MINIMIZE` work for everybody on windows
+/// that have a button in the taskbar.
+pub mod wm {
+    /// Restore, raise and focus.
+    pub const ACTIVATE: usize = 1;
+    pub const MINIMIZE: usize = 2;
+    /// Read the wallpaper again (no window).
+    pub const RELOAD_WALLPAPER: usize = 3;
+    /// Fill the screen, or go back to the size before.
+    pub const TOGGLE_MAXIMIZED: usize = 4;
+    /// Ask the program to close it, as its close button does.
+    pub const CLOSE: usize = 5;
+    pub const TOGGLE_ON_TOP: usize = 6;
+    /// Behind all others.
+    pub const LOWER: usize = 7;
+    /// Minimize all windows, or bring them back (no window; desktop only).
+    pub const SHOW_DESKTOP: usize = 8;
+    /// Let the user move it with the pointer that is held down.
+    pub const DRAG: usize = 9;
+}
+
+/// `config_get` / `config_set` keys.
 pub mod config {
     /// 0 = English, 1 = Thai
     pub const LANGUAGE: usize = 1;
@@ -1127,7 +1339,7 @@ pub mod config {
     pub const THEME: usize = 2;
     /// Timezone offset in minutes east of UTC.
     pub const TZ_OFFSET: usize = 3;
-    /// Wallpaper: 0 = Dunes, 1 = Night, 2 = Aurora, 3 = Plain, 100 = /home/wallpaper.png
+    /// Wallpaper: 0 = Strata, 1 = Basalt, 2 = Lagoon, 3 = Chalk, 4 = Agate, 5 = Pigment, 100 = /home/wallpaper.png
     pub const WALLPAPER: usize = 4;
     /// Animations / transparency effects (1 = on).
     pub const EFFECTS: usize = 9;
@@ -1145,6 +1357,206 @@ pub mod config {
     pub const ERA_CE: usize = 11;
     /// Do Not Disturb (1): notifications are kept without showing a toast.
     pub const DND: usize = 12;
+    /// An accent color of the user's own: [`OWN_COLOR`] | 0xRRGGBB. 0 = the one in [`THEME`].
+    pub const ACCENT: usize = 13;
+    pub const OWN_COLOR: i64 = 1 << 24;
+    /// What buttons and panels are made of, by number in Alovira's `Finish::ALL`:
+    /// glass, paper, rubber, acrylic, hologram, ceramic, fabric.
+    pub const MATERIAL: usize = 14;
+    /// How round corners are, in percent of the usual (0..=150).
+    pub const ROUNDNESS: usize = 15;
+    /// Size of text and controls, in percent of the usual (80..=160).
+    pub const TEXT_SIZE: usize = 16;
+    /// How fast things move, in percent of the usual (50..=300).
+    pub const MOTION_SPEED: usize = 17;
+    /// Stronger edges, lines and text (1).
+    pub const CONTRAST: usize = 18;
+    /// How much glass is tinted, in percent (0..=100).
+    pub const GLASS_TINT: usize = 19;
+    /// The bar: 0 = small, 1 = medium, 2 = large ([`super::win::bar_height`]).
+    pub const BAR_SIZE: usize = 20;
+    /// Programs in the bar start at the left (0) or are in the middle (1).
+    pub const BAR_CENTERED: usize = 21;
+    /// The bar and the sheets of the desktop are dark (0) or follow the theme (1).
+    pub const BAR_FOLLOWS: usize = 22;
+    /// Minutes without input until the screen locks (0 = never, up to 240).
+    pub const LOCK_AFTER: usize = 23;
+    /// The system makes sounds, for notifications and the like (1).
+    pub const SOUNDS: usize = 24;
+    /// Music when the system has started (1).
+    pub const STARTUP_SOUND: usize = 25;
+    /// The bar is at the top of the screen (1).
+    pub const BAR_TOP: usize = 26;
+    /// The bar goes away while it is not used (1).
+    pub const BAR_HIDES: usize = 27;
+    /// What the bar shows, some of [`show`].
+    pub const BAR_SHOWS: usize = 28;
+    /// When the theme is dark by itself: 0 = never, else [`span`].
+    pub const DARK_TIMES: usize = 29;
+    /// The accent color comes from the picture behind the desktop (1).
+    pub const ACCENT_FOLLOWS: usize = 30;
+    /// Font of programs: 0 = Noto Sans, 1 = Noto Sans Mono, 2 = the file /home/font.ttf
+    pub const FONT: usize = 31;
+    /// How far things swing over when they move, in percent of the usual (0..=200).
+    pub const BOUNCE: usize = 32;
+    /// Files on the desktop: 0 = hidden, 1 = small, 2 = medium, 3 = large.
+    pub const DESK_ICONS: usize = 33;
+    /// The time on the desktop: 0 = hidden, 1 = lower left, 2 = in the middle, 3 = upper right.
+    pub const DESK_CLOCK: usize = 34;
+    /// The user's picture fills the screen (0), is seen as a whole (1), has its own size (2) or
+    /// repeats (3).
+    pub const PICTURE_FIT: usize = 35;
+    /// Color behind the picture, and instead of it for [`PLAIN`] (0xRRGGBB).
+    pub const GROUND: usize = 36;
+    /// The [`WALLPAPER`] that is only a color.
+    pub const PLAIN: i64 = 99;
+    /// Minutes until the next picture (0 = it stays, up to 1440).
+    pub const SLIDES: usize = 37;
+    /// How much darker the picture is, in percent (0..=80).
+    pub const PICTURE_DIM: usize = 38;
+    /// The buttons of windows are at the left (1).
+    pub const BUTTONS_LEFT: usize = 39;
+    /// Shadows of windows, in percent of the usual (0..=200).
+    pub const SHADOWS: usize = 40;
+    /// How warm the colors of the screen are at night, in percent (0..=100).
+    pub const NIGHT_LIGHT: usize = 41;
+    /// When that is: 0 = always, else [`span`].
+    pub const NIGHT_TIMES: usize = 42;
+    /// How bright the picture on the screen is, in percent (30..=100).
+    pub const BRIGHTNESS: usize = 43;
+    /// The pointer: 0 = normal, 1 = large, 2 = very large.
+    pub const CURSOR_SIZE: usize = 44;
+    /// The right button of the mouse does what the left one does, and the other way around (1).
+    pub const LEFT_HANDED: usize = 45;
+    /// How far a step of the wheel goes, in percent of the usual (25..=400).
+    pub const SCROLL_SPEED: usize = 46;
+    /// The content follows the wheel, as on a touch screen (1).
+    pub const SCROLL_NATURAL: usize = 47;
+    /// Milliseconds until a key that is held repeats (150..=1000).
+    pub const KEY_DELAY: usize = 48;
+    /// How often it repeats in a second (5..=60).
+    pub const KEY_RATE: usize = 49;
+    /// Behind the lock screen is the picture out of focus (0) or as it is (1).
+    pub const LOCK_LOOK: usize = 50;
+    /// What has a sound, some of [`heard`].
+    pub const SOUND_EVENTS: usize = 51;
+    /// The sound of notifications (0..=3).
+    pub const NOTIFY_SOUND: usize = 52;
+    /// Seconds that a notification shows (2..=30).
+    pub const TOAST_TIME: usize = 53;
+    /// Where notifications show: 0 = lower right, 1 = upper right, 2 = lower left, 3 = upper left.
+    pub const TOAST_PLACE: usize = 54;
+    /// What the corners of the screen do, 4 bits for each ([`corner`]), from the upper left one
+    /// in the order of reading.
+    pub const CORNERS: usize = 55;
+    /// Windows fill the screen or a half of it when they are dragged to its edge (1).
+    pub const SNAP: usize = 56;
+    /// The window under the pointer has the keyboard (1).
+    pub const FOCUS_FOLLOWS: usize = 57;
+    /// Windows let shine through what is behind them (1).
+    pub const WINDOW_GLASS: usize = 58;
+    /// Number of settings the kernel keeps.
+    pub const COUNT: usize = 64;
+
+    /// Bits of [`BAR_SHOWS`].
+    pub mod show {
+        pub const DATE: i64 = 1;
+        pub const KEYBOARD: i64 = 2;
+        pub const NETWORK: i64 = 4;
+        pub const SOUND: i64 = 8;
+        pub const BATTERY: i64 = 16;
+        pub const SECONDS: i64 = 32;
+        /// The names of programs next to their icons.
+        pub const NAMES: i64 = 64;
+    }
+
+    /// Bits of [`SOUND_EVENTS`].
+    pub mod heard {
+        pub const NOTIFICATION: i64 = 1;
+        pub const LOCK: i64 = 2;
+        pub const ERROR: i64 = 4;
+        pub const VOLUME: i64 = 8;
+        pub const CAMERA: i64 = 16;
+        pub const TRASH: i64 = 32;
+    }
+
+    /// What a corner of the screen does ([`CORNERS`]).
+    pub mod corner {
+        pub const NOTHING: i64 = 0;
+        pub const APPS: i64 = 1;
+        pub const NOW: i64 = 2;
+        pub const DESKTOP: i64 = 3;
+        pub const LOCK: i64 = 4;
+    }
+
+    /// A time of each day for [`DARK_TIMES`] and [`NIGHT_TIMES`], from one minute of the day until
+    /// before another one.
+    pub const fn span(from: i64, to: i64) -> i64 {
+        1 << 24 | from << 12 | to
+    }
+
+    /// The minutes of a [`span`].
+    pub const fn ends(span: i64) -> (i64, i64) {
+        (span >> 12 & 0xfff, span & 0xfff)
+    }
+
+    /// Whether a minute of the day is in a [`span`], which may go past midnight.
+    pub const fn within(span: i64, minute: i64) -> bool {
+        let (from, to) = ends(span);
+        if from <= to { from <= minute && minute < to } else { minute >= from || minute < to }
+    }
+
+    /// What a setting is before anybody changed it.
+    pub const fn usual(key: usize) -> i64 {
+        match key {
+            TZ_OFFSET => 7 * 60, // Asia/Bangkok
+            VOLUME => 80,
+            MOUSE_SPEED => 5,
+            ROUNDNESS | TEXT_SIZE | MOTION_SPEED | BOUNCE | SHADOWS | BRIGHTNESS | SCROLL_SPEED => 100,
+            GLASS_TINT => 35,
+            EFFECTS | BAR_SIZE | SOUNDS | STARTUP_SOUND | DESK_CLOCK | SNAP => 1,
+            BAR_SHOWS => 0b01_1111,
+            SOUND_EVENTS => 0b11_1111,
+            DESK_ICONS => 2,
+            GROUND => 0x1e_1a21,
+            KEY_DELAY => 500,
+            KEY_RATE => 30,
+            TOAST_TIME => 5,
+            _ => 0,
+        }
+    }
+
+    /// What a setting can be. Anything else is a mistake.
+    pub const fn allowed(key: usize) -> (i64, i64) {
+        match key {
+            CLOCK_12H | ERA_CE | EFFECTS | DND | CONTRAST | BAR_CENTERED | BAR_FOLLOWS | SOUNDS | STARTUP_SOUND => (0, 1),
+            BAR_TOP | BAR_HIDES | ACCENT_FOLLOWS | BUTTONS_LEFT | LEFT_HANDED | SCROLL_NATURAL | LOCK_LOOK | SNAP => (0, 1),
+            FOCUS_FOLLOWS | WINDOW_GLASS => (0, 1),
+            ACCENT => (0, OWN_COLOR | 0xff_ffff),
+            GROUND => (0, 0xff_ffff),
+            MATERIAL => (0, 6),
+            ROUNDNESS => (0, 150),
+            TEXT_SIZE => (80, 160),
+            MOTION_SPEED => (50, 300),
+            GLASS_TINT | NIGHT_LIGHT => (0, 100),
+            BAR_SIZE | FONT | CURSOR_SIZE => (0, 2),
+            LOCK_AFTER => (0, 240),
+            BAR_SHOWS => (0, 127),
+            DARK_TIMES | NIGHT_TIMES => (0, span(1439, 1439)),
+            BOUNCE | SHADOWS => (0, 200),
+            DESK_ICONS | DESK_CLOCK | PICTURE_FIT | NOTIFY_SOUND | TOAST_PLACE => (0, 3),
+            SLIDES => (0, 1440),
+            PICTURE_DIM => (0, 80),
+            BRIGHTNESS => (30, 100),
+            SCROLL_SPEED => (25, 400),
+            KEY_DELAY => (150, 1000),
+            KEY_RATE => (5, 60),
+            SOUND_EVENTS => (0, 63),
+            TOAST_TIME => (2, 30),
+            CORNERS => (0, 0xffff),
+            _ => (i64::MIN, i64::MAX),
+        }
+    }
 }
 
 /// Socket kinds.
@@ -1288,6 +1700,8 @@ mod tests {
         // Structs copied to user space must not carry uninitialised padding
         // (kernel memory would leak through it): every byte is a named field.
         assert_eq!(core::mem::size_of::<SpawnEx>(), 3 * 4 + 4 + 8 + 8);
+        assert_eq!(core::mem::size_of::<SpawnEnv>(), core::mem::size_of::<SpawnEx>() + 8 + 8);
+        assert_eq!(core::mem::size_of::<DiskSpace>(), 8 + 8);
         assert_eq!(core::mem::size_of::<PollFd>(), 4 + 2 + 2);
         assert_eq!(core::mem::size_of::<ProcInfo>(), 6 * 4 + 8 + 8 + 32);
         assert_eq!(core::mem::size_of::<SysInfo>(), 4 * 8 + 4 * 4 + 32);
@@ -1296,11 +1710,35 @@ mod tests {
         assert_eq!(core::mem::size_of::<Stat>(), 8 + 8 + 4 + 4 + 2 + 1 + 1 + 1 + 3);
         assert_eq!(core::mem::size_of::<ScreenInfo>(), 6 * 4);
         assert_eq!(core::mem::size_of::<WmStats>(), 8 * 8);
-        assert_eq!(core::mem::size_of::<WinInfo>(), 4 + 4 + 16 + 4 + 4 + 64);
+        assert_eq!(core::mem::size_of::<WinInfo>(), 4 + 4 + 16 + 4 + 4 + 64 + 32 + 4 + 4);
         assert_eq!(core::mem::size_of::<NetInfo>(), 4 + 4 + 4 + 4 + 4 + 4 + 6 + 2 + 8 + 8 + 16);
         assert_eq!(core::mem::size_of::<NetInfo6>(), 4 + 4 + 64 + 4 + 16);
         assert_eq!(core::mem::size_of::<AudioInfo>(), 4 * 4 + 16);
         assert_eq!(core::mem::size_of::<Rect>(), 16);
+    }
+    #[test]
+    fn environment_text() {
+        for good in ["", "A=1\0", "A=\0B==x=\0", "ชื่อ=ค่า\0"] {
+            assert!(env::is_valid(good), "{good:?}");
+        }
+        // No NUL at the end, nothing between two, no `=`, no name.
+        for bad in ["A=1", "\0", "A=1\0\0", "A=1\0\0B=2\0", "A\0", "=1\0", "A=1\0=\0"] {
+            assert!(!env::is_valid(bad), "{bad:?}");
+        }
+        assert!(env::entries("A=\0B==x=\0").eq([("A", ""), ("B", "=x=")]));
+        assert_eq!(env::entries("").count(), 0);
+        assert!(env::is_variable("A", "") && env::is_variable("A", "x=y"));
+        for (name, value) in [("", "x"), ("A=B", "x"), ("A\0", "x"), ("A", "x\0B=1")] {
+            assert!(!env::is_variable(name, value), "{name:?} {value:?}");
+        }
+    }
+    #[test]
+    fn an_old_spawn_block_is_the_start_of_the_new_one() {
+        assert_eq!(core::mem::offset_of!(SpawnEnv, ex), 0);
+        assert_eq!(core::mem::offset_of!(SpawnEx, flags), 12);
+        assert_eq!(core::mem::offset_of!(SpawnEnv, env_ptr), 32);
+        // What programs from before the bit existed have there.
+        assert_eq!(SpawnEx::default().flags, 0);
     }
     #[test]
     fn sizes() {

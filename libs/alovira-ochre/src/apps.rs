@@ -1,0 +1,125 @@
+//! Apps in one file (`.oapp`): what they are called, and which ones the user trusts.
+
+use std::path::Path;
+
+use rt::app::AppFile;
+
+use crate::lang::{is_thai, tr};
+
+/// Where the apps of the user are.
+const FOLDER: &str = "/home/apps";
+
+/// What an app file says about itself.
+#[derive(Clone, Debug)]
+pub struct AppInfo {
+    /// The name to start it by.
+    pub name: String,
+    pub version: pkg::Version,
+    /// Of the file, in bytes.
+    pub size: u64,
+    manifest: pkg::Manifest,
+}
+
+impl AppInfo {
+    /// Reads it, or tells why the file is no app for this computer.
+    pub fn read(path: &str) -> Result<Self, String> {
+        rt::fs::stat(path).map_err(|e| format!("{}: {}", tr("Cannot open the file"), rt::abi::err::name(e)))?;
+        let damaged = |e: &dyn std::fmt::Display| format!("{} ({e})", tr("The file is damaged or no app."));
+        let file = AppFile::open(path).map_err(|e| damaged(&e))?;
+        let manifest = pkg::parse_app(&file.manifest().ok_or_else(|| damaged(&"PACKAGE"))?).map_err(|e| damaged(&e))?;
+        if !file.runs_here() {
+            let all: Vec<&str> = file.processors().collect();
+            return Err(format!("{} {}.", tr("This computer cannot run it. It is made for:"), all.join(", ")));
+        }
+        Ok(Self { name: manifest.name.clone(), version: manifest.version.clone(), size: file.size(), manifest })
+    }
+
+    /// In the language of the system.
+    pub fn title(&self) -> &str {
+        self.manifest.title_in(if is_thai() { "th" } else { "en" })
+    }
+
+    /// In the language of the system.
+    pub fn summary(&self) -> &str {
+        self.manifest.summary_in(if is_thai() { "th" } else { "en" })
+    }
+}
+
+/// Whether the user opened this file before. Files from elsewhere come without the permission to
+/// run, and a stick or a card cannot keep one.
+pub fn is_trusted(path: &str) -> bool {
+    let own_disk = ["/home/", "/sys/", "/tmp/"].iter().any(|f| path.starts_with(f));
+    own_disk && rt::fs::stat(path).is_ok_and(|s| s.mode & 0o100 != 0)
+}
+
+pub fn trust(path: &str) {
+    _ = rt::user::chmod(path, 0o755);
+}
+
+/// Copies an app file to the apps of the user, in place of an older one. Returns the new path.
+pub fn add(path: &str) -> Result<String, String> {
+    let info = AppInfo::read(path)?;
+    if place_of(&info) == path {
+        return Ok(path.into());
+    }
+    // The new one is whole before the old one goes away.
+    let part = format!("{FOLDER}/.{}.new", info.name);
+    let copied = std::fs::create_dir_all(FOLDER).and_then(|()| std::fs::copy(path, &part));
+    let done = copied.map_err(|e| format!("{}: {e}", tr("Cannot add it"))).and_then(|_| place(&part, &info));
+    if done.is_err() {
+        _ = std::fs::remove_file(&part);
+    }
+    done
+}
+
+fn place_of(info: &AppInfo) -> String {
+    format!("{FOLDER}/{}.{}", info.name, archive::app::ENDING)
+}
+
+/// Moves an app file on the disk of the user to the apps, in place of an older one. Returns the new
+/// path.
+pub fn place(file: &str, info: &AppInfo) -> Result<String, String> {
+    AppFile::open(file).and_then(|f| f.check()).map_err(|e| format!("{} ({e})", tr("The file is damaged or no app.")))?;
+    if Path::new("/sys/apps").join(&info.name).exists() || Path::new(FOLDER).join(&info.name).exists() {
+        return Err(format!("{}: {}", tr("There is another app with this name already"), info.name));
+    }
+    let target = place_of(info);
+    let moved = rt::user::chmod(file, 0o755).and_then(|()| rt::fs::rename(file, &target));
+    moved.map(|()| target).map_err(|e| format!("{}: {}", tr("Cannot add it"), rt::abi::err::name(e)))
+}
+
+/// Takes an app away that [`add`] put there.
+pub fn remove(path: &str) -> Result<(), String> {
+    if !can_remove(path) {
+        return Err(tr("This app is a part of the system.").into());
+    }
+    std::fs::remove_file(path).map_err(|e| format!("{}: {e}", tr("Cannot remove it")))?;
+    // What the App Store knows about it.
+    if let Some(name) = path.rsplit('/').next().and_then(archive::app::stem) {
+        _ = std::fs::remove_dir_all(format!("{FOLDER}/.pkg/{name}"));
+    }
+    Ok(())
+}
+
+/// Whether it is one of the apps in one file of the user.
+pub fn can_remove(path: &str) -> bool {
+    path.strip_prefix(FOLDER).and_then(|p| p.strip_prefix('/')).is_some_and(|name| !name.contains('/') && archive::app::stem(name).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_apps_of_the_user_can_go() {
+        assert!(can_remove("/home/apps/paint.oapp"));
+        for no in ["/sys/apps/paint", "/home/apps/paint", "/home/apps/../x.oapp", "/home/x.oapp", "/home/apps/.oapp", "/home/appsx/a.oapp"] {
+            assert!(!can_remove(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn sticks_cannot_vouch_for_an_app() {
+        assert!(!is_trusted("/usb0/game.oapp"));
+    }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "alovira-soft"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+alovira-core = "0.7.1"
+
+[dev-dependencies]
+alovira-widgets = "0.7.1"

@@ -7,4 +7,10 @@ license.workspace = true
 [dependencies]
 abi = { workspace = true }
 tls = { path = "../tls" }
+archive = { path = "../archive" }
+brotli-decompressor = { version = "6.4", default-features = false }
+encoding_rs = { version = "0.8.44", default-features = false, features = ["alloc"] }
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("ochre"))'] }

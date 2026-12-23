@@ -2,7 +2,16 @@
 
 pub use abi::sys::*;
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(windows, target_vendor = "apple", target_env = "gnu"))]
+/// The same call on another system, see `host.rs`.
+///
+/// # Safety
+/// As for the real one.
+pub unsafe fn syscall6(n: usize, a0: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize) -> isize {
+    crate::host::call(n, [a0, a1, a2, a3, a4, a5])
+}
+
+#[cfg(all(target_arch = "x86_64", not(any(windows, target_vendor = "apple", target_env = "gnu"))))]
 /// Raw system call.
 ///
 /// # Safety
@@ -23,7 +32,7 @@ pub unsafe fn syscall6(n: usize, a0: usize, a1: usize, a2: usize, a3: usize, a4:
     ret
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(any(windows, target_vendor = "apple", target_env = "gnu"))))]
 /// Raw system call.
 ///
 /// # Safety

@@ -1,0 +1,124 @@
+//! Which program opens a file, and how files are shown.
+
+/// Kinds of files that have a default program, and the programs that can open each. The first is
+/// the default. The setting for it is `default.<kind>`.
+pub const KINDS: [(&str, &[&str]); 5] = [
+    ("text", &["notepad", "browser"]),
+    ("web", &["browser", "notepad"]),
+    ("image", &["imageview", "paint", "browser"]),
+    ("audio", &["wavplay"]),
+    ("archive", &["archives"]),
+];
+
+/// The kind of a file, by the end of its name.
+pub fn kind(path: &str) -> Option<&'static str> {
+    let name = path.to_ascii_lowercase();
+    Some(match name.rsplit_once('.')?.1 {
+        "png" | "bmp" | "jpg" | "jpeg" | "gif" => "image",
+        "wav" => "audio",
+        "htm" | "html" => "web",
+        "zip" | "tar" | "gz" | "tgz" => "archive",
+        "txt" | "md" | "ini" | "conf" | "cfg" | "log" | "csv" | "json" | "rs" | "c" | "h" | "toml" | "sh" | "xml" => "text",
+        _ => return None,
+    })
+}
+
+/// The program for a kind: the chosen one if it can open that kind, else the default. So a wrong
+/// setting never starts something else.
+pub fn choice(kind: &str, chosen: Option<&str>) -> Option<&'static str> {
+    let (_, programs) = KINDS.iter().find(|k| k.0 == kind)?;
+    Some(chosen.and_then(|c| programs.iter().copied().find(|p| *p == c)).unwrap_or(programs[0]))
+}
+
+/// The program that opens a file, as chosen in Settings.
+pub fn program_for(path: &str) -> Option<&'static str> {
+    let kind = kind(path)?;
+    choice(kind, rt::settings::get_str(&format!("default.{kind}")).as_deref())
+}
+
+/// Opens a file with the program for it, or runs it when it is one. An app from outside asks
+/// first. Returns whether that worked.
+pub fn open(path: &str) -> bool {
+    use std::io::Read;
+    if archive::app::stem(path).is_some() {
+        let own = if crate::apps::is_trusted(path) { rt::proc::spawn(path, &[]) } else { rt::proc::spawn("opener", &[path]) };
+        return own.is_ok();
+    }
+    if let Some(program) = program_for(path) {
+        return rt::proc::spawn(program, &[path]).is_ok();
+    }
+    let mut magic = [0u8; 4];
+    let is_program = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && &magic == b"\x7fELF";
+    if is_program { rt::proc::spawn(path, &[]).is_ok() } else { rt::proc::spawn("notepad", &[path]).is_ok() }
+}
+
+/// What [`crate::program_icon`] shows for the file at a path: app files have an icon of their own.
+pub fn icon_of(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if archive::app::stem(name).is_some() { path } else { icon(name) }
+}
+
+/// Name of the icon for a file, in [`crate::program_icon`].
+pub fn icon(name: &str) -> &'static str {
+    if archive::app::stem(name).is_some() {
+        return "app";
+    }
+    match kind(name) {
+        Some("image") => "imageview",
+        Some("audio") => "wavplay",
+        Some("web") => "browser",
+        Some("archive") => "archives",
+        Some(_) => "document",
+        None if name.contains('.') => "document",
+        None => "app",
+    }
+}
+
+/// A number of bytes for people: "1.5 MB".
+pub fn size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let unit = (0..UNITS.len() - 1).find(|u| bytes >> (10 * (u + 1)) == 0).unwrap_or(UNITS.len() - 1);
+    if unit == 0 { format!("{bytes} B") } else { format!("{:.1} {}", bytes as f64 / (1u64 << (10 * unit)) as f64, UNITS[unit]) }
+}
+
+/// Whether a file is of a kind, which is given by the ends of names, without dots.
+pub(crate) fn has_ending(name: &str, endings: &[String]) -> bool {
+    endings.is_empty() || name.rsplit_once('.').is_some_and(|(stem, e)| !stem.is_empty() && endings.iter().any(|w| w.eq_ignore_ascii_case(e)))
+}
+
+/// The name for a new file of a kind: with its first ending unless it has one of them.
+pub(crate) fn with_ending(name: &str, endings: &[String]) -> String {
+    match endings.first() {
+        Some(first) if !has_ending(name, endings) => format!("{name}.{first}"),
+        _ => name.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_files_get_the_ending_of_their_kind() {
+        let png = ["png".to_owned(), "bmp".to_owned()];
+        assert!(has_ending("A.PNG", &png) && has_ending("a.bmp", &png) && has_ending("x", &[]));
+        assert!(!has_ending("png", &png) && !has_ending(".png", &png) && !has_ending("a.txt", &png));
+        assert_eq!(["a", "a.png", "a.BMP", "a.txt"].map(|n| with_ending(n, &png)), ["a.png", "a.png", "a.BMP", "a.txt.png"]);
+        assert_eq!(with_ending("notes", &[]), "notes");
+    }
+
+    #[test]
+    fn a_wrong_setting_starts_nothing_else() {
+        assert_eq!(choice("text", None), Some("notepad"));
+        assert_eq!(choice("text", Some("browser")), Some("browser"));
+        assert_eq!(choice("text", Some("/home/evil")), Some("notepad"));
+        assert_eq!(choice("nothing", Some("notepad")), None);
+    }
+
+    #[test]
+    fn files_have_a_kind_an_icon_and_a_size() {
+        assert_eq!(kind("/home/A.PNG"), Some("image"));
+        assert_eq!((kind("README"), icon("README"), icon("a.xyz")), (None, "app", "document"));
+        assert_eq!([0, 1023, 1024, 1536 << 10, 3 << 40].map(size), ["0 B", "1023 B", "1.0 KB", "1.5 MB", "3.0 TB"]);
+    }
+}

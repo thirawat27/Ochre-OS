@@ -40,6 +40,35 @@ pub fn spawn_ex(path: &str, args: &[&str], cwd: &str, stdio: [i32; 3]) -> Result
     check(call5(sys::SPAWN_EX, path.as_ptr() as usize, path.len(), a.as_ptr() as usize, a.len(), &ex as *const abi::SpawnEx as usize)).map(|p| p as u32)
 }
 
+/// Like [`spawn_ex`] with environment variables, which are all that the program gets (others
+/// start with their defaults). `EINVAL` for a name or value that cannot be one.
+pub fn spawn_env(path: &str, args: &[&str], cwd: &str, stdio: [i32; 3], vars: &[(&str, &str)]) -> Result<u32, isize> {
+    let mut a = String::new();
+    for x in args {
+        a.push_str(x);
+        a.push('\0');
+    }
+    let mut e = String::new();
+    for (name, value) in vars {
+        if !abi::env::is_variable(name, value) {
+            return Err(-abi::err::EINVAL);
+        }
+        e.extend([name, "=", value, "\0"]);
+    }
+    let ex = abi::SpawnEx { stdio, flags: abi::spawn::ENV, cwd_ptr: cwd.as_ptr() as u64, cwd_len: cwd.len() as u64 };
+    let ex = abi::SpawnEnv { ex, env_ptr: e.as_ptr() as u64, env_len: e.len() as u64 };
+    check(call5(sys::SPAWN_EX, path.as_ptr() as usize, path.len(), a.as_ptr() as usize, a.len(), &ex as *const abi::SpawnEnv as usize)).map(|p| p as u32)
+}
+
+/// The environment variables this program was started with, or `None` if it was given none.
+pub fn env() -> Option<Vec<(String, String)>> {
+    let len = check(call2(sys::GETENV, 0, 0)).ok()?;
+    let mut buf = alloc::vec![0u8; len];
+    check(call2(sys::GETENV, buf.as_mut_ptr() as usize, len)).ok()?;
+    let all = String::from_utf8(buf).ok()?;
+    Some(abi::env::entries(&all).map(|(n, v)| (n.into(), v.into())).collect())
+}
+
 /// Create a pipe; returns (read fd, write fd). `flags`: `abi::pipe`.
 pub fn pipe(flags: usize) -> Result<(usize, usize), isize> {
     let mut fds = [0u32; 2];

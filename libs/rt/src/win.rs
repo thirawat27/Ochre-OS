@@ -1,4 +1,4 @@
-//! Raw window-system calls (most apps use the `ui` crate instead).
+//! Raw window-system calls (programs with windows use `alovira-ochre` instead).
 
 use abi::{Event, Rect, ScreenInfo, WinCreate, WinInfo};
 
@@ -93,9 +93,33 @@ pub fn windows() -> alloc::vec::Vec<WinInfo> {
     v
 }
 
-/// Window manager control (desktop / settings only): `op` from abi::config.
+/// Window manager control: `op` from [`abi::wm`].
 pub fn wm_config(op: usize, value: usize) -> isize {
     call2(sys::WM_CONFIG, op, value)
+}
+
+/// Only this part of a glass window is frosted and takes clicks where nothing is drawn.
+pub fn set_glass(id: u32, r: Rect, radius: u32) {
+    call3(sys::WIN_GLASS, id as usize, &r as *const Rect as usize, radius as usize);
+}
+
+/// Where the title bar of a window holds something of the program: from x to x.
+pub fn set_header(id: u32, places: &[[i32; 2]]) {
+    call3(sys::WIN_HEADER, id as usize, places.as_ptr() as usize, places.len());
+}
+
+/// Where window `id` goes on the screen when it is minimized (desktop only).
+pub fn set_icon_place(id: u32, r: Rect) {
+    call2(sys::WIN_ICON, id as usize, &r as *const Rect as usize);
+}
+
+/// A picture of window `id` that fits in `w` x `h` pixels (desktop only): its size and pixels.
+pub fn snapshot(id: u32, w: u32, h: u32) -> Result<(u32, u32, alloc::vec::Vec<u64>), isize> {
+    let mut buf = alloc::vec![0u64; w as usize * h as usize];
+    let r = check(crate::sys::call4(sys::WIN_SNAPSHOT, id as usize, buf.as_mut_ptr() as usize, w as usize, h as usize))?;
+    let (w, h) = ((r >> 16) as u32, (r & 0xffff) as u32);
+    buf.truncate(w as usize * h as usize);
+    Ok((w, h, buf))
 }
 
 // ---- notifications and locking -------------------------------------------------------
@@ -151,6 +175,16 @@ pub fn notifications() -> alloc::vec::Vec<Notification> {
 /// Remove one notification, or all of them with `id` 0.
 pub fn clear_notifications(id: u32) {
     call1(sys::NOTIFY_CLEAR, id as usize);
+}
+
+/// Start what a click on a notification starts, and remove it (desktop only).
+pub fn open_notification(id: u32) -> Result<(), isize> {
+    check(call1(sys::NOTIFY_OPEN, id as usize)).map(|_| ())
+}
+
+/// Check the password of the locked session (desktop only). The answer is an `ev::LOCKED`.
+pub fn unlock(password: &str) -> Result<(), isize> {
+    check(call2(sys::UNLOCK, password.as_ptr() as usize, password.len())).map(|_| ())
 }
 
 /// Lock the screen (as Win+L does).

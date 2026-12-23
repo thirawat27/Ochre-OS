@@ -1,5 +1,7 @@
 //! Userspace allocator: size-class free lists carved from mmap'd chunks;
 //! large allocations get their own mapping.
+// Programs with the standard library only use its maps.
+#![cfg_attr(any(target_os = "ochre", windows, target_vendor = "apple", target_env = "gnu"), allow(dead_code))]
 
 use core::alloc::{GlobalAlloc, Layout};
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -22,6 +24,7 @@ struct Heap {
 
 unsafe impl Sync for Heap {}
 
+#[cfg(not(any(target_os = "ochre", windows, target_vendor = "apple", target_env = "gnu")))]
 #[global_allocator]
 static HEAP: Heap = Heap { lock: AtomicBool::new(false), st: core::cell::UnsafeCell::new(State { free: [0; CLASSES.len()], cur: 0, end: 0 }) };
 

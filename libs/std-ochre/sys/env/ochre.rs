@@ -1,6 +1,6 @@
-//! Environment variables. Ochre passes none to a new process, so each
-//! program starts with the same defaults as the C library's (HOME, PATH,
-//! TMPDIR, USER, LOGNAME) and changes stay in the process.
+//! Environment variables. A program has those that `Command` started it with.
+//! One that was started without any (by the desktop, say) begins with the same
+//! defaults as the C library's (HOME, PATH, TMPDIR, USER, LOGNAME).
 
 pub use super::common::Env;
 
@@ -16,19 +16,31 @@ fn user_name() -> OsString {
     if uid == 0 { OsString::from("root") } else { OsString::from("user") }
 }
 
+/// What the program was started with, if anything.
+fn given() -> Option<Vec<(OsString, OsString)>> {
+    let n = call(abi::sys::GETENV, 0, 0, 0);
+    let mut buf = vec![0u8; usize::try_from(n).ok()?];
+    if call(abi::sys::GETENV, buf.as_mut_ptr() as usize, buf.len(), 0) != n {
+        return None;
+    }
+    let all = String::from_utf8(buf).ok()?;
+    Some(abi::env::entries(&all).map(|(k, v)| (OsString::from(k), OsString::from(v))).collect())
+}
+
 fn with<R>(f: impl FnOnce(&mut Vec<(OsString, OsString)>) -> R) -> R {
     let mut g = VARS.lock().unwrap_or_else(|e| e.into_inner());
-    let v = g.get_or_insert_with(|| {
-        let user = user_name();
-        vec![
-            (OsString::from("HOME"), OsString::from("/home")),
-            (OsString::from("PATH"), OsString::from("/sys/apps:/home/apps")),
-            (OsString::from("TMPDIR"), OsString::from("/tmp")),
-            (OsString::from("USER"), user.clone()),
-            (OsString::from("LOGNAME"), user),
-        ]
-    });
-    f(v)
+    f(g.get_or_insert_with(|| given().unwrap_or_else(defaults)))
+}
+
+fn defaults() -> Vec<(OsString, OsString)> {
+    let user = user_name();
+    vec![
+        (OsString::from("HOME"), OsString::from("/home")),
+        (OsString::from("PATH"), OsString::from("/sys/apps:/home/apps")),
+        (OsString::from("TMPDIR"), OsString::from("/tmp")),
+        (OsString::from("USER"), user.clone()),
+        (OsString::from("LOGNAME"), user),
+    ]
 }
 
 pub fn env() -> Env {

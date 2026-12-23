@@ -17,7 +17,8 @@ pub fn args() -> Args {
     let mut v: Vec<OsString> = vec![OsString::from_inner(Buf { inner: b"program".to_vec() })];
     if n > 0 {
         buf.truncate((n as usize).min(buf.len()));
-        for a in buf.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+        // Each one ends with a NUL; an empty one is an argument as well.
+        for a in buf.strip_suffix(&[0]).unwrap_or(&buf).split(|&b| b == 0) {
             v.push(OsString::from_inner(Buf { inner: a.to_vec() }));
         }
     }

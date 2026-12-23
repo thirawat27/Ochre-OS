@@ -11,7 +11,6 @@ extern crate alloc;
 
 pub mod g3d;
 pub mod icons;
-pub mod layout;
 pub mod pointer;
 pub mod wallpaper;
 
@@ -91,32 +90,6 @@ pub mod color {
 
     pub const BLACK: Px = hex(0x000000);
     pub const WHITE: Px = hex(0xffffff);
-    pub const TRANSPARENT: Px = 0;
-    pub const RED: Px = hex(0xe5484d);
-    pub const GREEN: Px = hex(0x30a46c);
-    pub const BLUE: Px = hex(0x3e63dd);
-    pub const YELLOW: Px = hex(0xf5d90a);
-    pub const OCHRE: Px = hex(0xd9822b);
-
-    /// Paint palette (16 colours).
-    pub const PALETTE16: [Px; 16] = [
-        hex(0x000000),
-        hex(0x7f7f7f),
-        hex(0x880015),
-        hex(0xed1c24),
-        hex(0xff7f27),
-        hex(0xfff200),
-        hex(0x22b14c),
-        hex(0x00a2e8),
-        hex(0xffffff),
-        hex(0xc3c3c3),
-        hex(0xb97a57),
-        hex(0xffaec9),
-        hex(0xffc90e),
-        hex(0xefe4b0),
-        hex(0xb5e61d),
-        hex(0x3f48cc),
-    ];
 }
 
 use color::{OPAQUE, a as ca};
@@ -514,9 +487,6 @@ impl<'a> Canvas<'a> {
     pub fn set_clip(&mut self, r: Rect) {
         self.clip = r.intersect(&self.bounds());
     }
-    pub fn reset_clip(&mut self) {
-        self.clip = self.bounds();
-    }
 
     #[inline]
     pub fn get(&self, x: i32, y: i32) -> Px {
@@ -656,44 +626,6 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Copy an opaque image with anti-aliased rounded corners (thumbnails,
-    /// album art, photos in cards).
-    pub fn blit_rounded(&mut self, src: &[Px], sw: i32, sh: i32, dx: i32, dy: i32, rad: i32) {
-        let r = Rect::new(dx, dy, sw, sh);
-        let rad = rad.min(sw / 2).min(sh / 2).max(0);
-        let vis = r.intersect(&self.clip);
-        for y in vis.y..vis.bottom() {
-            let ty = y - r.y;
-            let by = r.bottom() - 1 - y;
-            let cy = if ty < rad {
-                Some(rad - ty - 1)
-            } else if by < rad {
-                Some(rad - by - 1)
-            } else {
-                None
-            };
-            for x in vis.x..vis.right() {
-                let p = src[(ty * sw + (x - r.x)) as usize];
-                let tx = x - r.x;
-                let bx = r.right() - 1 - x;
-                let cx = if tx < rad {
-                    Some(rad - tx - 1)
-                } else if bx < rad {
-                    Some(rad - bx - 1)
-                } else {
-                    None
-                };
-                match (cx, cy) {
-                    (Some(cx), Some(cy)) => {
-                        let cov = Self::corner_cov(cx, cy, rad);
-                        self.put_cov(x, y, p | OPAQUE, cov);
-                    }
-                    _ => self.buf[(y * self.stride + x) as usize] = p | OPAQUE,
-                }
-            }
-        }
-    }
-
     /// Anti-aliased rounded rectangle outline (1px).
     pub fn round_rect_outline(&mut self, r: Rect, rad: i32, c: Px) {
         let rad = rad.min(r.w / 2).min(r.h / 2).max(0);
@@ -787,36 +719,6 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Aliased line (pixel exact, used by Paint).
-    pub fn line_hard(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: Px, thick: i32) {
-        let (mut x, mut y) = (x0, y0);
-        let dx = (x1 - x0).abs();
-        let dy = -(y1 - y0).abs();
-        let sx = if x0 < x1 { 1 } else { -1 };
-        let sy = if y0 < y1 { 1 } else { -1 };
-        let mut err = dx + dy;
-        let t = thick.max(1);
-        loop {
-            if t == 1 {
-                self.set(x, y, c);
-            } else {
-                self.set_rect(Rect::new(x - t / 2, y - t / 2, t, t), c);
-            }
-            if x == x1 && y == y1 {
-                break;
-            }
-            let e2 = 2 * err;
-            if e2 >= dy {
-                err += dy;
-                x += sx;
-            }
-            if e2 <= dx {
-                err += dx;
-                y += sy;
-            }
-        }
-    }
-
     pub fn ellipse(&mut self, r: Rect, c: Px, filled: bool) {
         if r.w <= 0 || r.h <= 0 {
             return;
@@ -852,15 +754,6 @@ impl<'a> Canvas<'a> {
                 self.set(r.x + xx, (cy - half) as i32, c);
                 self.set(r.x + xx, (cy + half) as i32, c);
             }
-        }
-    }
-
-    /// Vertical gradient.
-    pub fn gradient_v(&mut self, r: Rect, top: Px, bottom: Px) {
-        let h = (r.h - 1).max(1);
-        for i in 0..r.h {
-            let t = (i as u32) * 65535 / h as u32;
-            self.hline(r.x, r.y + i, r.w, color::mix(top, bottom, t));
         }
     }
 
@@ -1046,57 +939,6 @@ impl<'a> Canvas<'a> {
                 let g = blend_px(b, tint);
                 let p = &mut self.buf[(y * self.stride + x) as usize];
                 *p = if cov == 65535 { g } else { blend_cov(*p, g, cov) };
-            }
-        }
-    }
-
-    /// Fill with a checker pattern (transparency preview).
-    pub fn checker(&mut self, r: Rect, size: i32) {
-        let r2 = r.intersect(&self.clip);
-        for y in r2.y..r2.bottom() {
-            for x in r2.x..r2.right() {
-                let on = ((x - r.x) / size + (y - r.y) / size) % 2 == 0;
-                self.buf[(y * self.stride + x) as usize] = if on { color::hex(0xffffff) } else { color::hex(0xd8d8d8) };
-            }
-        }
-    }
-
-    /// 4-connected flood fill (Paint). `stack` is scratch space.
-    pub fn flood_fill(&mut self, x: i32, y: i32, c: Px, stack: &mut [(i32, i32)]) {
-        let target = self.get(x, y);
-        if target == c || !self.clip.contains(x, y) {
-            return;
-        }
-        let mut sp = 0usize;
-        let push = |stack: &mut [(i32, i32)], sp: &mut usize, v: (i32, i32)| {
-            if *sp < stack.len() {
-                stack[*sp] = v;
-                *sp += 1;
-            }
-        };
-        push(stack, &mut sp, (x, y));
-        while sp > 0 {
-            sp -= 1;
-            let (x, y) = stack[sp];
-            if !self.clip.contains(x, y) || self.get(x, y) != target {
-                continue;
-            }
-            let mut l = x;
-            while l > self.clip.x && self.get(l - 1, y) == target {
-                l -= 1;
-            }
-            let mut r = x;
-            while r + 1 < self.clip.right() && self.get(r + 1, y) == target {
-                r += 1;
-            }
-            for xx in l..=r {
-                self.buf[(y * self.stride + xx) as usize] = c;
-                if y > self.clip.y && self.get(xx, y - 1) == target {
-                    push(stack, &mut sp, (xx, y - 1));
-                }
-                if y + 1 < self.clip.bottom() && self.get(xx, y + 1) == target {
-                    push(stack, &mut sp, (xx, y + 1));
-                }
             }
         }
     }

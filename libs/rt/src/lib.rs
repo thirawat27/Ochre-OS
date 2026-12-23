@@ -10,9 +10,13 @@
 
 extern crate alloc;
 
+pub mod app;
 pub mod audio;
 pub mod fs;
+pub mod gpu;
 pub mod heap;
+#[cfg(any(windows, target_vendor = "apple", target_env = "gnu"))]
+mod host;
 pub mod http;
 pub mod local;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
@@ -134,7 +138,8 @@ pub fn args() -> Vec<String> {
         return Vec::new();
     }
     buf.truncate((n as usize).min(4096));
-    buf.split(|&b| b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect()
+    // Each one ends with a NUL; an empty one is an argument as well.
+    buf.strip_suffix(&[0]).unwrap_or(&buf).split(|&b| b == 0).map(|s| String::from_utf8_lossy(s).into_owned()).collect()
 }
 
 /// Read a kernel configuration value (see `abi::config`).
@@ -272,6 +277,10 @@ pub fn reboot() -> ! {
     }
 }
 
+// Programs with the standard library (target `<arch>-unknown-ochre`) have
+// a panic handler, a heap and an entry point already, and so do those that run
+// on another system for a preview.
+#[cfg(not(any(target_os = "ochre", windows, target_vendor = "apple", target_env = "gnu")))]
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     let mut w = LogWriter { buf: String::new() };

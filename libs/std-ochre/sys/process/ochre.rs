@@ -1,7 +1,6 @@
-//! Child processes: SPAWN_EX (program, arguments, working directory and
-//! the descriptors that become its stdin, stdout and stderr), WAIT, KILL.
-//! Ochre gives a new process no environment, so a command whose
-//! environment was changed is refused rather than run with it ignored.
+//! Child processes: SPAWN_EX (program, arguments, working directory,
+//! environment and the descriptors that become its stdin, stdout and
+//! stderr), WAIT, KILL.
 
 use super::env::{CommandEnv, CommandEnvs, CommandResolvedEnvs};
 pub use crate::ffi::OsString as EnvKey;
@@ -79,9 +78,6 @@ impl Command {
     }
 
     pub fn spawn(&mut self, default: Stdio, needs_stdin: bool) -> io::Result<(Process, StdioPipes)> {
-        if !self.env.is_unchanged() {
-            return Err(io::const_error!(io::ErrorKind::Unsupported, "Ochre cannot give a new process environment variables"));
-        }
         let text = |s: &OsStr| -> io::Result<String> {
             let s = s.to_str().ok_or(io::const_error!(io::ErrorKind::InvalidInput, "program, argument or folder is not valid UTF-8"))?;
             if s.contains('\0') {
@@ -95,17 +91,20 @@ impl Command {
         }
         let mut args = String::new();
         for a in &self.args[1..] {
-            let a = text(a)?;
-            if a.is_empty() {
-                return Err(io::const_error!(io::ErrorKind::InvalidInput, "Ochre cannot pass an empty argument"));
-            }
-            args.push_str(&a);
+            args.push_str(&text(a)?);
             args.push('\0');
         }
         let cwd = match &self.cwd {
             Some(c) => text(c)?,
             None => String::new(),
         };
+        let mut env = String::new();
+        for (name, value) in self.env.capture() {
+            match (name.to_str(), value.to_str()) {
+                (Some(n), Some(v)) if abi::env::is_variable(n, v) => env.extend([n, "=", v, "\0"]),
+                _ => return Err(io::const_error!(io::ErrorKind::InvalidInput, "invalid environment variable")),
+            }
+        }
         // Descriptors for the child: (fd for SPAWN_EX, our end if a pipe).
         let mut ours: [Option<Pipe>; 3] = [None, None, None];
         let mut theirs: Vec<Pipe> = Vec::new();
@@ -149,8 +148,9 @@ impl Command {
                 }
             };
         }
-        let ex = abi::SpawnEx { stdio: fds, cwd_ptr: cwd.as_ptr() as u64, cwd_len: cwd.len() as u64, ..Default::default() };
-        let r = unsafe { syscall(abi::sys::SPAWN_EX, program.as_ptr() as usize, program.len(), args.as_ptr() as usize, args.len(), &ex as *const abi::SpawnEx as usize) };
+        let ex = abi::SpawnEx { stdio: fds, flags: abi::spawn::ENV, cwd_ptr: cwd.as_ptr() as u64, cwd_len: cwd.len() as u64 };
+        let ex = abi::SpawnEnv { ex, env_ptr: env.as_ptr() as u64, env_len: env.len() as u64 };
+        let r = unsafe { syscall(abi::sys::SPAWN_EX, program.as_ptr() as usize, program.len(), args.as_ptr() as usize, args.len(), &ex as *const abi::SpawnEnv as usize) };
         // The child has its copies: close our references to its ends.
         drop(theirs);
         let pid = cvt(r)? as u32;

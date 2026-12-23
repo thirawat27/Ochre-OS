@@ -125,52 +125,6 @@ pub fn place_resized(start: Rect, e: Edge, w: i32, h: i32) -> Rect {
     Rect::new(x, y, w, h)
 }
 
-/// Where a `w` x `h` tooltip goes for the pointer at (px, py) on a
-/// `sw` x `sh` screen: below the pointer's image, or above it when there
-/// is no room below, never on the pointer (it would take the pointer away
-/// from the control it describes).
-pub fn tooltip_place(px: i32, py: i32, w: i32, h: i32, sw: i32, sh: i32) -> (i32, i32) {
-    const BELOW: i32 = 22;
-    const ABOVE: i32 = 6;
-    let y = if py + BELOW + h <= sh { py + BELOW } else { py - ABOVE - h };
-    (px.clamp(0, (sw - w).max(0)), y.max(0))
-}
-
-/// Where a `w` x `h` menu opened at the pointer (px, py) goes on a
-/// `sw` x `sh` screen: right of and below the pointer, flipped to the left
-/// or above when it would not fit, and never off the screen.
-pub fn menu_place(px: i32, py: i32, w: i32, h: i32, sw: i32, sh: i32) -> (i32, i32) {
-    let x = if px + w > sw { px - w } else { px };
-    let y = if py + h > sh { py - h } else { py };
-    (x.clamp(0, (sw - w).max(0)), y.clamp(0, (sh - h).max(0)))
-}
-
-/// Longest pause between the clicks of a double or triple click.
-pub const MULTI_CLICK_MS: u64 = 400;
-/// Farthest the pointer may move between them.
-pub const MULTI_CLICK_SLOP: i32 = 4;
-
-/// Counts double and triple clicks: presses of the same button close in
-/// time and place; the count goes 1, 2, 3 and starts again.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ClickCounter {
-    /// (time in ms, x, y, button) of the last press.
-    last: Option<(u64, i32, i32, u32)>,
-    count: u32,
-}
-
-impl ClickCounter {
-    /// Record a press at `now_ms`; returns its click count (1, 2 or 3).
-    pub fn press(&mut self, now_ms: u64, x: i32, y: i32, button: u32) -> u32 {
-        let near = self.last.is_some_and(|(t, lx, ly, b)| {
-            b == button && now_ms >= t && now_ms - t < MULTI_CLICK_MS && (x - lx).abs() <= MULTI_CLICK_SLOP && (y - ly).abs() <= MULTI_CLICK_SLOP
-        });
-        self.count = if near && self.count < 3 { self.count + 1 } else { 1 };
-        self.last = Some((now_ms, x, y, button));
-        self.count
-    }
-}
-
 // ---- artwork: '1' outline, '2' fill, ' ' transparent -------------------------------
 
 #[rustfmt::skip]
@@ -466,35 +420,6 @@ mod tests {
     }
 
     #[test]
-    fn click_counts() {
-        let mut c = ClickCounter::default();
-        assert_eq!(c.press(1000, 10, 10, 1), 1);
-        assert_eq!(c.press(1200, 12, 11, 1), 2);
-        assert_eq!(c.press(1400, 12, 11, 1), 3);
-        // A fourth click starts again.
-        assert_eq!(c.press(1600, 12, 11, 1), 1);
-        // Too late, too far, or another button: a new first click.
-        assert_eq!(c.press(2100, 12, 11, 1), 1);
-        assert_eq!(c.press(2200, 30, 11, 1), 1);
-        assert_eq!(c.press(2300, 30, 11, 2), 1);
-        assert_eq!(c.press(2400, 30, 11, 2), 2);
-        // Time going backwards (a new clock) never counts as a quick click.
-        assert_eq!(c.press(10, 30, 11, 2), 1);
-    }
-
-    #[test]
-    fn menus_stay_on_screen() {
-        // Room below and right: at the pointer.
-        assert_eq!(menu_place(100, 100, 200, 150, 1600, 900), (100, 100));
-        // Bottom-right corner: flipped above and to the left.
-        assert_eq!(menu_place(1590, 880, 200, 150, 1600, 900), (1390, 730));
-        // Too tall either way: kept on screen, from the top.
-        assert_eq!(menu_place(10, 50, 200, 1000, 1600, 900), (10, 0));
-        // Larger than the screen: at the origin.
-        assert_eq!(menu_place(5, 5, 2000, 100, 1600, 900), (0, 5));
-    }
-
-    #[test]
     fn resized_window_keeps_its_fixed_sides() {
         let s = Rect::new(100, 100, 400, 300);
         // The window could only grow to 420 x 310 (its buffer is full):
@@ -512,18 +437,6 @@ mod tests {
         // Other sides are not limited by it.
         let r = resize_rect_within(s, Edge(Edge::BOTTOM), 0, 40, 160, 100, 0);
         assert_eq!(r, Rect::new(100, 50, 400, 340));
-    }
-
-    #[test]
-    fn tooltips_never_cover_the_pointer() {
-        // Room below: under the pointer.
-        assert_eq!(tooltip_place(100, 100, 80, 28, 1600, 900), (100, 122));
-        // At the bottom: above the pointer, not on it.
-        let (x, y) = tooltip_place(100, 890, 80, 28, 1600, 900);
-        assert!(y + 28 <= 890 - 2, "tooltip at {x},{y} covers the pointer");
-        // At the right edge: kept on screen.
-        let (x, _) = tooltip_place(1590, 100, 80, 28, 1600, 900);
-        assert_eq!(x, 1520);
     }
 
     #[test]
