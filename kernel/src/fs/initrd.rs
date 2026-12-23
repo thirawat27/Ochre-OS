@@ -11,6 +11,7 @@ use abi::{DirEntry, Stat, err};
 
 pub enum Node {
     File { data: &'static [u8], mtime: u64 },
+    Link { target: String, mtime: u64 },
     Dir { children: BTreeMap<String, Arc<InitrdInode>> },
 }
 
@@ -49,6 +50,7 @@ impl Inode for InitrdInode {
                 mode: if data.starts_with(b"\x7fELF") { 0o755 } else { 0o644 },
                 ..Default::default()
             },
+            Node::Link { target, mtime } => Stat { size: target.len() as u64, mtime: *mtime, is_link: 1, read_only: 1, mode: 0o777, ..Default::default() },
             Node::Dir { .. } => Stat { is_dir: 1, read_only: 1, mode: 0o755, ..Default::default() },
         }
     }
@@ -63,7 +65,14 @@ impl Inode for InitrdInode {
                 buf[..n].copy_from_slice(&data[off..off + n]);
                 Ok(n)
             }
+            Node::Link { .. } => Err(-err::EINVAL),
             Node::Dir { .. } => Err(-err::EISDIR),
+        }
+    }
+    fn readlink(&self) -> FsResult<String> {
+        match self.node.get() {
+            Node::Link { target, .. } => Ok(target.clone()),
+            _ => Err(-err::EINVAL),
         }
     }
     fn lookup(&self, name: &str) -> FsResult<Arc<dyn Inode>> {
@@ -123,7 +132,8 @@ fn dir_node() -> Arc<InitrdInode> {
     Arc::new(InitrdInode { node: spin_free::Cell::new(Node::Dir { children: BTreeMap::new() }) })
 }
 
-fn insert(root: &Arc<InitrdInode>, path: &str, node: Option<(&'static [u8], u64)>) {
+/// Adds a file or a link, or a folder for `None`.
+fn insert(root: &Arc<InitrdInode>, path: &str, mut node: Option<Node>) {
     let comps: Vec<&str> = path.split('/').filter(|c| !c.is_empty() && *c != ".").collect();
     if comps.is_empty() {
         return;
@@ -134,8 +144,8 @@ fn insert(root: &Arc<InitrdInode>, path: &str, node: Option<(&'static [u8], u64)
         let next = {
             let Node::Dir { children } = (unsafe { cur.node.get_mut() }) else { return };
             if last {
-                let n = match node {
-                    Some((data, mtime)) => Arc::new(InitrdInode { node: spin_free::Cell::new(Node::File { data, mtime }) }),
+                let n = match node.take() {
+                    Some(n) => Arc::new(InitrdInode { node: spin_free::Cell::new(n) }),
                     None => children.get(*c).cloned().unwrap_or_else(dir_node),
                 };
                 children.insert(String::from(*c), n);
@@ -170,10 +180,11 @@ pub fn parse(data: &'static [u8]) -> InitrdFs {
         match kind {
             b'0' | 0 => {
                 if body + size <= data.len() {
-                    insert(&root, &name, Some((&data[body..body + size], mtime)));
+                    insert(&root, &name, Some(Node::File { data: &data[body..body + size], mtime }));
                     files += 1;
                 }
             }
+            b'2' => insert(&root, &name, Some(Node::Link { target: String::from(cstr(&h[157..257])), mtime })),
             b'5' => insert(&root, &name, None),
             _ => {}
         }

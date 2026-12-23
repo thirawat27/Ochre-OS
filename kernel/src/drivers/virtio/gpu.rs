@@ -1,4 +1,4 @@
-//! virtio-gpu 2D display driver.
+//! virtio-gpu display driver. What programs draw in 3D goes through the same queue, see `gpu3d`.
 //!
 //! The device is driven through two virtqueues: the control queue (resource
 //! management, transfers, scan-out) and the cursor queue (hardware cursor).
@@ -35,7 +35,7 @@ use super::{DmaBuf, IrqSignal, Transport, Virtqueue, dma_barrier};
 use crate::drivers::pci::PciDevice;
 use crate::mm::paging::flags;
 use crate::mm::{PAGE_SIZE, frame, kvm};
-use crate::sync::SpinLock;
+use crate::sched::Mutex;
 use crate::wm::display::{Display, convert_row};
 use abi::Rect;
 use gfx::Px;
@@ -43,25 +43,28 @@ use gfx::Px;
 // Commands and responses (virtio spec 5.7.6).
 const CMD_GET_DISPLAY_INFO: u32 = 0x0100;
 const CMD_RESOURCE_CREATE_2D: u32 = 0x0101;
-const CMD_RESOURCE_UNREF: u32 = 0x0102;
+pub(super) const CMD_RESOURCE_UNREF: u32 = 0x0102;
 const CMD_SET_SCANOUT: u32 = 0x0103;
 const CMD_RESOURCE_FLUSH: u32 = 0x0104;
 const CMD_TRANSFER_TO_HOST_2D: u32 = 0x0105;
 const CMD_RESOURCE_ATTACH_BACKING: u32 = 0x0106;
-const CMD_RESOURCE_DETACH_BACKING: u32 = 0x0107;
+pub(super) const CMD_RESOURCE_DETACH_BACKING: u32 = 0x0107;
 const CMD_UPDATE_CURSOR: u32 = 0x0300;
 const CMD_MOVE_CURSOR: u32 = 0x0301;
-const RESP_OK_NODATA: u32 = 0x1100;
+pub(super) const RESP_OK_NODATA: u32 = 0x1100;
 const RESP_OK_DISPLAY_INFO: u32 = 0x1101;
 
 const FORMAT_B8G8R8A8: u32 = 1;
 const FORMAT_B8G8R8X8: u32 = 2;
 
+/// The host carries out virgl commands (`VIRTIO_GPU_F_VIRGL`).
+const F_VIRGL: u64 = 1;
+
 const EVENT_DISPLAY: u32 = 1;
 const MAX_SCANOUTS: usize = 16;
 
 /// Size of the control header (`struct virtio_gpu_ctrl_hdr`).
-const HDR: usize = 24;
+pub(super) const HDR: usize = 24;
 /// Command slots for batched per-frame commands: request at 0, response at `RESP_OFF`.
 const SLOT: usize = 128;
 const RESP_OFF: usize = 96;
@@ -77,16 +80,49 @@ const DEFAULT_MODE: (u32, u32) = (1600, 900);
 const W_RANGE: core::ops::RangeInclusive<u32> = 640..=2560;
 const H_RANGE: core::ops::RangeInclusive<u32> = 480..=1600;
 
-/// Device found by the probe, waiting for the window server to take it.
-static PENDING: SpinLock<Option<Box<VirtioGpu>>> = SpinLock::named("virtio-gpu", None);
+/// The device, shared by the window server and the programs that draw in 3D.
+pub(super) static GPU: Mutex<Option<Box<VirtioGpu>>> = Mutex::new(None);
 
-/// Take the probed virtio-gpu (if any) as the window server's display.
+/// The probed virtio-gpu (if any) as the window server's display.
 pub fn take_display() -> Option<Box<dyn Display>> {
-    PENDING.lock().take().map(|g| g as Box<dyn Display>)
+    GPU.lock().is_some().then(|| Box::new(Screen) as Box<dyn Display>)
+}
+
+/// The display of the window server.
+struct Screen;
+
+impl Screen {
+    fn with<R: Default>(f: impl FnOnce(&mut VirtioGpu) -> R) -> R {
+        GPU.lock().as_mut().map(|g| f(g)).unwrap_or_default()
+    }
+}
+
+impl Display for Screen {
+    fn size(&self) -> (u32, u32) {
+        Self::with(|g| g.size())
+    }
+    fn present(&mut self, back: &[Px], stride: usize, r: Rect) {
+        Self::with(|g| g.present(back, stride, r));
+    }
+    fn flush(&mut self) {
+        Self::with(|g| g.flush());
+    }
+    fn set_cursor(&mut self, img: &[u32], hot: (u32, u32)) -> bool {
+        Self::with(|g| g.set_cursor(img, hot))
+    }
+    fn move_cursor(&mut self, x: i32, y: i32) {
+        Self::with(|g| g.move_cursor(x, y));
+    }
+    fn set_mode(&mut self, w: u32, h: u32) -> bool {
+        Self::with(|g| g.set_mode(w, h))
+    }
+    fn name(&self) -> &'static str {
+        "virtio-gpu"
+    }
 }
 
 /// Control header: type, flags, fence id (2 words), ctx id, ring idx + padding.
-fn hdr(ty: u32) -> [u32; 6] {
+pub(super) fn hdr(ty: u32) -> [u32; 6] {
     [ty, 0, 0, 0, 0, 0]
 }
 
@@ -120,18 +156,18 @@ impl Backing {
             }
         }
     }
+}
 
-    /// Scatter-gather list (physical address, length) with adjacent frames merged.
-    fn entries(&self) -> Vec<(usize, usize)> {
-        let mut v: Vec<(usize, usize)> = Vec::new();
-        for &f in &self.frames {
-            match v.last_mut() {
-                Some((pa, len)) if *pa + *len == f => *len += PAGE_SIZE,
-                _ => v.push((f, PAGE_SIZE)),
-            }
+/// Scatter-gather list (physical address, length) with adjacent frames merged.
+fn merged(frames: &[usize]) -> Vec<(usize, usize)> {
+    let mut v: Vec<(usize, usize)> = Vec::new();
+    for &f in frames {
+        match v.last_mut() {
+            Some((pa, len)) if *pa + *len == f => *len += PAGE_SIZE,
+            _ => v.push((f, PAGE_SIZE)),
         }
-        v
     }
+    v
 }
 
 impl Drop for Backing {
@@ -175,6 +211,10 @@ pub struct VirtioGpu {
     hot: (u32, u32),
     broken: bool,
     errors: u32,
+    /// How long the device may take for a command. The host compiles shaders while it answers.
+    patience_ms: u64,
+    /// What the 3D part can do, in the words of the host; empty without one.
+    pub(super) caps: Vec<u32>,
 }
 
 // The device is owned by the window server; the interrupt handler only
@@ -192,7 +232,7 @@ impl VirtioGpu {
         }
         while self.inflight > 0 {
             let q = &self.ctrlq;
-            if !self.sig.wait(self.has_irq, 2000, || q.has_used()) {
+            if !self.sig.wait(self.has_irq, self.patience_ms, || q.has_used()) {
                 klog!("gpu: virtio-gpu stopped responding, display disabled");
                 self.broken = true;
                 return false;
@@ -260,7 +300,7 @@ impl VirtioGpu {
     /// Run one command synchronously, with request and response in a
     /// dedicated buffer (for large requests or responses). Returns the
     /// response as little-endian words.
-    fn exec(&mut self, words: &[u32], extra: &[u32], resp_len: usize) -> Option<Vec<u32>> {
+    pub(super) fn exec(&mut self, words: &[u32], extra: &[u32], resp_len: usize) -> Option<Vec<u32>> {
         if !self.submit() {
             return None;
         }
@@ -285,7 +325,7 @@ impl VirtioGpu {
     }
 
     /// Run a command whose only answer is OK_NODATA.
-    fn exec_ok(&mut self, words: &[u32], extra: &[u32]) -> bool {
+    pub(super) fn exec_ok(&mut self, words: &[u32], extra: &[u32]) -> bool {
         let Some(r) = self.exec(words, extra, HDR) else { return false };
         if r[0] != RESP_OK_NODATA {
             self.error(words[0], r[0]);
@@ -294,7 +334,41 @@ impl VirtioGpu {
         true
     }
 
+    /// Hands a chain of buffers to the device and waits until it is done with it.
+    pub(super) fn run_chain(&mut self, chain: &[(usize, usize, bool)]) -> bool {
+        if !self.submit() || self.ctrlq.add(chain).is_none() {
+            return false;
+        }
+        self.inflight += 1;
+        self.ctrlq.kick();
+        self.wait_ctrl()
+    }
+
+    pub(super) fn is_broken(&self) -> bool {
+        self.broken
+    }
+
     // ---- resources ---------------------------------------------------------------
+
+    /// How many sets of capabilities the device has.
+    pub(super) fn capsets(&self) -> u32 {
+        self.t.cfg32(12)
+    }
+
+    pub(super) fn new_id(&mut self) -> u32 {
+        self.next_id += 1;
+        self.next_id - 1
+    }
+
+    /// Puts memory behind a resource.
+    pub(super) fn attach_frames(&mut self, id: u32, frames: &[usize]) -> bool {
+        let ents = merged(frames);
+        let mut attach = [0u32; 8];
+        attach[..6].copy_from_slice(&hdr(CMD_RESOURCE_ATTACH_BACKING));
+        attach[6..].copy_from_slice(&[id, ents.len() as u32]);
+        let list: Vec<u32> = ents.iter().flat_map(|&(pa, len)| [pa as u32, (pa as u64 >> 32) as u32, len as u32, 0]).collect();
+        self.exec_ok(&attach, &list)
+    }
 
     /// Scan-out 0's preferred mode from GET_DISPLAY_INFO, if usable.
     fn display_info(&mut self) -> Option<(u32, u32)> {
@@ -312,8 +386,7 @@ impl VirtioGpu {
 
     /// Create a 2D resource with fresh backing attached.
     fn create_surface(&mut self, w: u32, h: u32, format: u32) -> Option<Surface> {
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = self.new_id();
         let mem = Backing::new(w as usize * h as usize * 4)?;
         let mut create = [0u32; 10];
         create[..6].copy_from_slice(&hdr(CMD_RESOURCE_CREATE_2D));
@@ -321,13 +394,8 @@ impl VirtioGpu {
         if !self.exec_ok(&create, &[]) {
             return None;
         }
-        let ents = mem.entries();
-        let mut attach = [0u32; 8];
-        attach[..6].copy_from_slice(&hdr(CMD_RESOURCE_ATTACH_BACKING));
-        attach[6..].copy_from_slice(&[id, ents.len() as u32]);
-        let list: Vec<u32> = ents.iter().flat_map(|&(pa, len)| [pa as u32, (pa as u64 >> 32) as u32, len as u32, 0]).collect();
         let surf = Surface { id, w, h, mem };
-        if !self.exec_ok(&attach, &list) {
+        if !self.attach_frames(id, &surf.mem.frames) {
             self.destroy_surface(surf, false);
             return None;
         }
@@ -455,7 +523,7 @@ impl Drop for VirtioGpu {
     }
 }
 
-impl Display for VirtioGpu {
+impl VirtioGpu {
     fn size(&self) -> (u32, u32) {
         self.fb.as_ref().map(|s| (s.w, s.h)).unwrap_or(DEFAULT_MODE)
     }
@@ -538,19 +606,13 @@ impl Display for VirtioGpu {
         }
         ok
     }
-
-    fn name(&self) -> &'static str {
-        "virtio-gpu"
-    }
 }
 
 /// Initialise the device; on success it is kept for the window server
 /// (see `take_display`). On any failure the firmware framebuffer stays.
 pub fn probe(pci: PciDevice) {
     let Some(mut t) = Transport::new(pci) else { return };
-    if t.begin_init(0).is_none() {
-        return;
-    }
+    let Some(features) = t.begin_init(F_VIRGL) else { return };
     let sig = IrqSignal::new();
     let has_irq = t.bind_signal(sig);
     let Some(ctrlq) = t.setup_queue(0, 64) else {
@@ -581,6 +643,8 @@ pub fn probe(pci: PciDevice) {
         hot: (0, 0),
         broken: false,
         errors: 0,
+        patience_ms: 2000,
+        caps: Vec::new(),
     });
     let (w, h) = g.display_info().unwrap_or(DEFAULT_MODE);
     if !g.switch_mode(w, h) {
@@ -588,5 +652,10 @@ pub fn probe(pci: PciDevice) {
         return; // dropping `g` resets the device
     }
     klog!("gpu: virtio-gpu {}x{} ({}, cursor {})", w, h, if has_irq { "irq" } else { "polled" }, if g.cursorq.is_some() { "hw" } else { "sw" });
-    *PENDING.lock() = Some(g);
+    if features & F_VIRGL != 0 {
+        g.patience_ms = 30_000;
+        g.caps = g.read_caps();
+        klog!("gpu: 3D {}", if g.caps.is_empty() { "of a kind we do not know" } else { "by virgl" });
+    }
+    *GPU.lock() = Some(g);
 }

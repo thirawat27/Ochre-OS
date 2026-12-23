@@ -387,15 +387,19 @@ pub fn attach(dev: &Arc<Device>, i: &InterfaceDesc) -> Option<Box<dyn ClassDrive
     Some(Box::new(HidDriver(hid)))
 }
 
-/// Software key repeat for USB keyboards: 500 ms delay, then 30 per second.
+/// Software key repeat for USB keyboards, as the settings want it.
 mod repeat {
     use crate::hal::now_ns;
     use crate::sched::{self, WaitQueue};
     use crate::sync::SpinLock;
     use core::sync::atomic::{AtomicBool, Ordering};
 
-    const DELAY_NS: u64 = 500_000_000;
-    const RATE_NS: u64 = 33_000_000;
+    fn delay_ns() -> u64 {
+        crate::config::get(abi::config::KEY_DELAY).max(1) as u64 * 1_000_000
+    }
+    fn rate_ns() -> u64 {
+        1_000_000_000 / crate::config::get(abi::config::KEY_RATE).max(1) as u64
+    }
 
     /// Key being repeated and when it repeats next.
     static HELD: SpinLock<Option<(u32, u64)>> = SpinLock::named("hid-repeat", None);
@@ -413,7 +417,7 @@ mod repeat {
         if code >= 0xe0 || code == 0x39 || code == 0x53 || code == 0x47 {
             return;
         }
-        *HELD.lock() = Some((code, now_ns() + DELAY_NS));
+        *HELD.lock() = Some((code, now_ns() + delay_ns()));
         WQ.wake_all();
     }
 
@@ -433,7 +437,7 @@ mod repeat {
             if now_ns() >= next {
                 let mut h = HELD.lock();
                 if *h == Some((code, next)) {
-                    *h = Some((code, now_ns() + RATE_NS));
+                    *h = Some((code, now_ns() + rate_ns()));
                     drop(h);
                     crate::input::key_event(code, true);
                 }

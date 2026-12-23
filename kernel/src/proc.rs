@@ -29,6 +29,8 @@ pub enum FdObj {
     Listener(Arc<crate::local::Listener>),
     /// One end of a pseudo-terminal.
     Pty(Arc<crate::pty::PtyEnd>),
+    /// Drawing on the graphics card.
+    Gpu(Arc<crate::drivers::virtio::gpu3d::Context>),
 }
 
 /// Options for [`spawn_image_ex`].
@@ -38,6 +40,8 @@ pub struct SpawnOpts {
     pub stdio: [Option<FdObj>; 3],
     /// Initial working directory (default: `/home` for programs in /home, else `/`).
     pub cwd: Option<String>,
+    /// Environment variables in the form of [`abi::env`].
+    pub env: Option<String>,
     /// Who it runs as (default: the parent's credentials, or the desktop's
     /// account for programs the kernel starts).
     pub cred: Option<crate::users::Cred>,
@@ -50,7 +54,11 @@ pub struct Process {
     pub pid: u32,
     pub ppid: u32,
     pub name: String,
+    /// The file it runs.
+    pub path: String,
     pub args: Vec<String>,
+    /// What `GETENV` gives (`None`: the program uses its defaults).
+    pub env: Option<String>,
     pub aspace: SpinLock<AddressSpace>,
     pub fds: SpinLock<Vec<Option<FdObj>>>,
     pub cwd: SpinLock<String>,
@@ -189,9 +197,50 @@ pub fn all() -> Vec<Arc<Process>> {
     PROCS.lock().values().cloned().collect()
 }
 
-/// Load an ELF from the VFS and start it.
+/// The parts of a file that [`archive::app`] asks for.
+struct Parts(Arc<dyn crate::fs::Inode>);
+
+impl archive::app::Source for Parts {
+    fn size(&self) -> u64 {
+        self.0.stat().size
+    }
+
+    fn read(&self, offset: u64, mut to: &mut [u8]) -> bool {
+        let mut at = offset;
+        while !to.is_empty() {
+            match self.0.read_at(at, to) {
+                Ok(n) if n > 0 => {
+                    at += n as u64;
+                    to = &mut to[n..];
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+/// The ELF image in a file: all of it, or the one for this processor in an app file.
+fn read_program(path: &str) -> Result<Vec<u8>, isize> {
+    use archive::app::{App, MAGIC, MAX_PROGRAM, PROGRAMS, Source};
+    let file = Parts(crate::fs::lookup(path)?);
+    let mut first = [0u8; 4];
+    if file.0.stat().is_dir != 0 || !file.read(0, &mut first) || first != MAGIC {
+        return crate::fs::read_file(path);
+    }
+    let refuse = |why: &dyn core::fmt::Display| {
+        klog!("proc: cannot start {}: {}", path, why);
+        -err::ENOEXEC
+    };
+    let app = App::open(&file).map_err(|e| refuse(&e))?;
+    let wanted = alloc::format!("{}{}", PROGRAMS, crate::arch::NAME);
+    let program = app.part(&wanted).ok_or_else(|| refuse(&"it has no program for this processor"))?;
+    app.read(&file, program, MAX_PROGRAM).map_err(|e| refuse(&e))
+}
+
+/// Load a program from the VFS and start it.
 pub fn spawn(path: &str, args: &[String], ppid: u32) -> Result<u32, isize> {
-    let image = crate::fs::read_file(path)?;
+    let image = read_program(path)?;
     spawn_image(path, &image, args, ppid)
 }
 
@@ -201,7 +250,7 @@ pub fn spawn_image(path: &str, image: &[u8], args: &[String], ppid: u32) -> Resu
 
 /// Like [`spawn`] with stdio descriptors and a working directory.
 pub fn spawn_ex(path: &str, args: &[String], ppid: u32, opts: SpawnOpts) -> Result<u32, isize> {
-    let image = crate::fs::read_file(path)?;
+    let image = read_program(path)?;
     spawn_image_ex(path, &image, args, ppid, opts)
 }
 
@@ -219,12 +268,15 @@ pub fn spawn_image_ex(path: &str, image: &[u8], args: &[String], ppid: u32, opts
 
     let cred = opts.cred.or_else(|| get(ppid).map(|pp| pp.cred())).unwrap_or(crate::users::Cred::USER);
     let pid = NEXT_PID.fetch_add(1, Ordering::Relaxed);
-    let name = String::from(path.rsplit('/').next().unwrap_or(path));
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let name = String::from(archive::app::stem(file).unwrap_or(file));
     let p = Arc::new(Process {
         pid,
         ppid,
         name: name.clone(),
+        path: path.into(),
         args: args.to_vec(),
+        env: opts.env,
         aspace: SpinLock::named("aspace", aspace),
         fds: SpinLock::new(fds),
         cwd: SpinLock::new(cwd),
@@ -289,6 +341,7 @@ pub fn reaper_main() {
         for p in list {
             finalize(p);
         }
+        crate::drivers::virtio::gpu3d::tidy();
     }
 }
 
@@ -334,7 +387,7 @@ pub fn close_obj(pid: u32, f: FdObj) {
         FdObj::Audio(id) => crate::audio::close(pid, id),
         // The pipe end closes when its last reference is dropped; a shared
         // memory object when no descriptor or mapping refers to it any more.
-        FdObj::Pipe(_) | FdObj::Shm(_) | FdObj::Local(_) | FdObj::Listener(_) | FdObj::Pty(_) => {}
+        FdObj::Pipe(_) | FdObj::Shm(_) | FdObj::Local(_) | FdObj::Listener(_) | FdObj::Pty(_) | FdObj::Gpu(_) => {}
     }
 }
 

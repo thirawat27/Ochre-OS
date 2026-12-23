@@ -12,6 +12,5 @@ bench = false
 
 [dependencies]
 rt = { path = "../../libs/rt" }
-ui = { path = "../../libs/ui" }
 gfx = { path = "../../libs/gfx" }
 text = { path = "../../libs/text" }

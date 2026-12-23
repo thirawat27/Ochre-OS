@@ -2,12 +2,14 @@
 
 /// Kinds of files that have a default program, and the programs that can open each. The first is
 /// the default. The setting for it is `default.<kind>`.
-pub const KINDS: [(&str, &[&str]); 5] = [
+pub const KINDS: [(&str, &[&str]); 7] = [
     ("text", &["notepad", "browser"]),
     ("web", &["browser", "notepad"]),
     ("image", &["imageview", "paint", "browser"]),
     ("audio", &["wavplay"]),
     ("archive", &["archives"]),
+    ("json", &["json", "notepad", "browser"]),
+    ("contact", &["contacts", "notepad"]),
 ];
 
 /// The kind of a file, by the end of its name.
@@ -16,9 +18,11 @@ pub fn kind(path: &str) -> Option<&'static str> {
     Some(match name.rsplit_once('.')?.1 {
         "png" | "bmp" | "jpg" | "jpeg" | "gif" => "image",
         "wav" => "audio",
+        "json" => "json",
+        "vcf" => "contact",
         "htm" | "html" => "web",
         "zip" | "tar" | "gz" | "tgz" => "archive",
-        "txt" | "md" | "ini" | "conf" | "cfg" | "log" | "csv" | "json" | "rs" | "c" | "h" | "toml" | "sh" | "xml" => "text",
+        "txt" | "md" | "ini" | "conf" | "cfg" | "log" | "csv" | "rs" | "c" | "h" | "toml" | "sh" | "xml" => "text",
         _ => return None,
     })
 }

@@ -2,6 +2,7 @@
 
 pub mod blk;
 pub mod gpu;
+pub mod gpu3d;
 pub mod input;
 pub mod net;
 pub mod rng;

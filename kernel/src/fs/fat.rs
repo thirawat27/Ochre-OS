@@ -165,6 +165,11 @@ impl Inode for FatInode {
     fn sync(&self) -> FsResult<()> {
         self.vol.sync()
     }
+    fn space(&self) -> FsResult<(u64, u64)> {
+        let mut fs = self.vol.fs.lock();
+        let free = fs.free_bytes().map_err(map_err)?;
+        Ok((fs.total_bytes(), free))
+    }
     fn as_any(&self) -> &dyn Any {
         self
     }

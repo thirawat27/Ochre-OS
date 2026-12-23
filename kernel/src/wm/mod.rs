@@ -3,9 +3,15 @@
 //! Applications draw into a 64-bit-per-pixel buffer shared with the kernel
 //! and call `win_present` with the damaged rectangle. The compositor redraws
 //! only damaged regions into a 64-bit back buffer — wallpaper, soft shadows,
-//! frosted-glass surfaces, rounded window frames, the floating dock and the
-//! cursor — and converts them to the screen format with dithering, at up to
-//! 60 frames per second.
+//! frosted-glass surfaces, windows and the cursor — and converts them to the
+//! screen format with dithering, at up to 60 frames per second.
+//!
+//! It draws nothing of a user interface. A window's buffer holds its title
+//! bar too, and the dock, menus, notifications, the window switcher and the
+//! lock screen are windows of the desktop program (`/sys/apps/desktop`),
+//! which hears about them in events. What must hold when a program does not
+//! answer stays here: windows are moved, sized and closed by the window
+//! server, and a locked screen shows and reaches nothing but the lock window.
 
 mod anim;
 mod bootscreen;
@@ -13,8 +19,7 @@ pub mod display;
 mod draw;
 mod lock;
 mod notify;
-mod switcher;
-mod sysmenu;
+mod shade;
 mod wallpaper;
 
 use alloc::boxed::Box;
@@ -27,7 +32,7 @@ use crate::mm::paging::flags;
 use crate::mm::{PAGE_SIZE, frame, kvm, user};
 use crate::proc;
 use crate::sched::{self, Mutex, WaitQueue};
-use abi::win::{BORDER, RADIUS, TASKBAR_H, TITLE_H};
+use abi::win::{BORDER, MAX_HEADER, TITLE_H};
 use abi::{Event, Rect, WinCreate, err, ev, key, mods, win};
 use display::Display;
 use gfx::pointer::Edge;
@@ -46,16 +51,10 @@ static PANIC_FB: crate::sync::SpinLock<Option<(usize, usize, usize, usize)>> = c
 const FRAME_NS: u64 = 16_666_666;
 const DOUBLE_CLICK_NS: u64 = 400_000_000;
 /// Margin around windows reserved for the drop shadow.
-const SHADOW: i32 = 24;
+const SHADOW: i32 = 32;
 
 /// Largest window corner radius (bounds the corner anti-aliasing buffer).
 const MAX_RADIUS: usize = 24;
-
-/// Space above the dock used by magnified icons and tooltips.
-const DOCK_EXTRA: i32 = 84;
-
-/// Applications pinned to the dock.
-const PINNED: [&str; 6] = ["files", "terminal", "notepad", "browser", "calc", "settings"];
 
 pub struct Window {
     pub id: u32,
@@ -73,13 +72,16 @@ pub struct Window {
     pub minimized: bool,
     pub maximized: Option<Rect>,
     pub user_va: usize,
-    msgbox: Option<String>,
     /// The app has presented at least one frame.
     presented: bool,
     /// Pointer shape over the client area (`WIN_SET_CURSOR`).
     cursor: u32,
-    /// This is the window menu of that window (title-bar right click).
-    sysmenu: Option<u32>,
+    /// The frosted part (`WIN_GLASS`), if it is not all of it.
+    glass: Option<(Rect, i32)>,
+    /// Where the program has something in the title bar (`WIN_HEADER`).
+    header: Vec<[i32; 2]>,
+    /// Where it goes when minimized (`WIN_ICON`).
+    icon: Option<Rect>,
 }
 
 impl Window {
@@ -93,6 +95,11 @@ impl Window {
             Rect::new(self.rect.x, self.rect.y, self.cw, self.ch)
         }
     }
+    /// Rows above the client area in the window's buffer: the title bar, which
+    /// the program draws.
+    fn bar(&self) -> i32 {
+        if self.framed() { TITLE_H } else { 0 }
+    }
     fn pixels(&self) -> &[Px] {
         unsafe { core::slice::from_raw_parts(self.kva as *const Px, self.frames.len() * PAGE_SIZE / 8) }
     }
@@ -100,26 +107,52 @@ impl Window {
     fn pixels_mut(&self) -> &mut [Px] {
         unsafe { core::slice::from_raw_parts_mut(self.kva as *mut Px, self.frames.len() * PAGE_SIZE / 8) }
     }
-    fn on_dock(&self) -> bool {
-        self.flags & (win::NO_TASKBAR | win::DESKTOP | win::POPUP) == 0 && self.framed()
+    fn is_listed(&self) -> bool {
+        self.flags & (win::NO_TASKBAR | win::DESKTOP | win::POPUP | win::LOCK) == 0 && self.framed()
     }
     fn layer(&self) -> u8 {
         if self.flags & win::DESKTOP != 0 {
             0
+        } else if self.flags & win::LOCK != 0 {
+            4
         } else if self.flags & (win::TOPMOST | win::POPUP) != 0 {
+            3
+        } else if self.flags & win::DOCK != 0 {
             2
         } else {
             1
         }
     }
+    /// The frosted part and its corner radius, on the screen.
+    fn body(&self) -> (Rect, i32) {
+        match self.glass {
+            Some((r, rad)) => (r.offset(self.rect.x, self.rect.y).intersect(&self.rect), rad),
+            None => (self.rect, self.radius()),
+        }
+    }
+    /// Whether what is there belongs to the program, and not to the window
+    /// server, which moves the window by the rest of the title bar.
+    fn gives(&self, x: i32, y: i32) -> bool {
+        let at = x - self.rect.x;
+        self.client().contains(x, y) || (self.rect.contains(x, y) && self.header.iter().any(|h| (h[0]..h[1]).contains(&at)))
+    }
+    /// Whether a click there is for this window.
+    fn takes(&self, x: i32, y: i32) -> bool {
+        if self.minimized || !self.presented || !self.rect.contains(x, y) {
+            return false;
+        }
+        let Some(_) = self.glass else { return true };
+        let at = ((y - self.rect.y) * self.stride + (x - self.rect.x)) as usize;
+        self.body().0.contains(x, y) || self.pixels().get(at).is_some_and(|p| p >> 48 > 0x4000)
+    }
     fn has_shadow(&self) -> bool {
-        (self.framed() && self.maximized.is_none()) || (self.flags & win::GLASS != 0 && !self.framed() && self.flags & win::DESKTOP == 0)
+        (self.framed() && self.maximized.is_none()) || (self.flags & win::GLASS != 0 && !self.framed() && self.flags & (win::DESKTOP | win::DOCK) == 0)
     }
     fn radius(&self) -> i32 {
         if self.maximized.is_some() {
             0
         } else if self.framed() {
-            RADIUS
+            win::radius(crate::config::get(abi::config::ROUNDNESS))
         } else if self.flags & win::GLASS != 0 {
             20
         } else {
@@ -127,8 +160,7 @@ impl Window {
         }
     }
     /// Whether this window, as drawn, hides everything below it inside `r`:
-    /// a framed window without glass is opaque except for its rounded
-    /// corners (frame, title bar and client are all drawn opaque).
+    /// a framed window without glass is opaque except for its rounded corners.
     fn hides(&self, r: &Rect) -> bool {
         if self.minimized || !self.framed() || self.flags & win::GLASS != 0 || !self.presented {
             return false;
@@ -204,17 +236,8 @@ struct Timer {
     next: u64,
 }
 
-/// What the pointer is over (for hover effects).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Hover {
-    None,
-    Caption(u32, u8),
-    Dock(usize),
-    Tray(u8),
-    MsgButton(u32),
-    /// A row (or none, `u8::MAX`) of a window menu.
-    Menu(u32, u8),
-}
+/// A button in the title bar of a window: 0 closes, 1 maximizes, 2 minimizes.
+type Caption = (u32, u8);
 
 /// A window drawn as a 3D card during an animation.
 struct Card {
@@ -225,13 +248,6 @@ struct Card {
     opacity: u32,
     high: bool,
     rad: i32,
-}
-
-pub struct DockItem {
-    pub app: String,
-    pub running: bool,
-    pub focused: bool,
-    pub rect: Rect,
 }
 
 pub struct Wm {
@@ -248,42 +264,52 @@ pub struct Wm {
     buttons: u32,
     capture: Option<u32>,
     hover_win: Option<u32>,
-    hover: Hover,
-    pressed: Hover,
+    /// The button in a title bar that was pressed and not let go yet.
+    pressed: Option<Caption>,
     drag: Option<Drag>,
     glide: Option<Glide>,
+    /// The bar on its way out of the screen or back.
+    bar_glide: Option<Glide>,
+    /// The corner of the screen where the pointer is.
+    corner: Option<usize>,
+    /// What the settings do to the picture ([`shade`]), and the last picture with that.
+    shade: shade::Shade,
+    shaded: Vec<Px>,
     damage: Vec<Rect>,
     hw_cursor: bool,
     /// Pointer shape shown now ([`abi::cursor`]).
     shape: u32,
-    theme: gfx::Theme,
+    accent: Px,
     pub fonts: text::FontSet,
     lang: u32,
     clipboard: String,
     timers: Vec<Timer>,
     last_click: (u64, i32, i32, u32),
-    clock: String,
     frames: u64,
     stats: abi::WmStats,
     last_frame: u64,
+    /// When somebody last used the keyboard or the pointer.
+    last_input: u64,
     mouse_speed: i32,
-    wallpaper_kind: i64,
+    /// The settings that the picture behind everything was made for.
+    wallpaper_kind: [i64; 4],
     dark: bool,
     /// Animations and transparency effects enabled (config EFFECTS).
     effects: bool,
     anims: Vec<anim::Anim>,
-    /// Dock magnification amount 0..1 (eases towards `dock_mag_target`).
-    dock_mag: f32,
-    dock_mag_target: f32,
-    /// Apps launched from the dock that have no window yet (bounce).
-    launching: Vec<(String, u64)>,
-    /// The Alt+Tab 3D switcher, while open.
-    switcher: Option<switcher::Switcher>,
     /// Snap target shown while a window is dragged to a screen edge.
     snap: Option<Rect>,
+    /// The room that maximized windows were made for.
+    filled: Rect,
     /// Boot splash (until the desktop is up) or the power-off screen.
     boot: Option<bootscreen::BootScreen>,
-    /// Notifications and their toasts.
+    /// The switcher of the desktop is open: keys go to it until Alt is let go.
+    switching: bool,
+    /// Windows that were minimized to show the desktop.
+    put_away: Vec<u32>,
+    /// Something about the windows changed that the desktop does not know yet.
+    news: bool,
+    /// Notifications.
     notes: notify::Notes,
     /// The lock screen, while the screen is locked.
     lock: Option<lock::Lock>,
@@ -301,25 +327,6 @@ static FONT_THAI_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSansTha
 /// it can be fetched while the window server's lock is held).
 fn cjk_font() -> &'static [u8] {
     crate::splash::initrd_file("fonts/NotoSansCJK-Regular.otf").unwrap_or(&[])
-}
-
-// ---- icon images -----------------------------------------------------------------
-
-#[allow(clippy::type_complexity)]
-static ICON_CACHE: Mutex<Vec<(String, i32, Option<&'static gfx::icons::Bitmap>)>> = Mutex::new(Vec::new());
-
-/// Loads /sys/icons/<name>-<size>.png on first use and keeps it decoded.
-fn icon_loader(name: &str, size: i32) -> Option<&'static gfx::icons::Bitmap> {
-    let mut cache = ICON_CACHE.lock();
-    if let Some(e) = cache.iter().find(|e| e.1 == size && e.0 == name) {
-        return e.2;
-    }
-    let bmp = crate::fs::read_file(&gfx::icons::path(name, size))
-        .ok()
-        .and_then(|d| image::decode(&d).ok())
-        .map(|im| &*Box::leak(Box::new(gfx::icons::bitmap_from_argb8(im.width, im.height, &im.pixels))));
-    cache.push((String::from(name), size, bmp));
-    bmp
 }
 
 // ---- public kernel API ----------------------------------------------------------
@@ -373,7 +380,6 @@ pub fn process_exited(pid: u32) {
     }
     wm.timers.retain(|t| t.pid != pid);
     wm.notes.process_exited(pid);
-    wm.damage_dock();
     drop(g);
     kick();
 }
@@ -382,24 +388,18 @@ pub fn notify_crash(pid: u32, name: &str, kind: i32) {
     crate::recovery::crash_report(pid, name, kind);
     let mut g = WM.lock();
     let Some(wm) = g.as_mut() else { return };
-    let th = wm.lang == 1;
-    let msg = if th {
-        alloc::format!("\"{}\" หยุดทำงานและถูกปิดโดยระบบ\nระบบส่วนอื่นยังทำงานตามปกติ\n\nสาเหตุ: {}  (pid {})", name, fault_th(kind), pid)
+    let (title, body) = if wm.lang == 1 {
+        (alloc::format!("\"{name}\" หยุดทำงานและถูกปิดแล้ว"), alloc::format!("{} ส่วนอื่นของระบบทำงานตามปกติ", fault_th(kind)))
     } else {
-        alloc::format!(
-            "\"{}\" stopped working and was closed.\nThe rest of the system is not affected.\n\nReason: {}  (pid {})",
-            name,
-            abi::fault::name(kind),
-            pid
+        (
+            alloc::format!("\"{name}\" stopped working and was closed"),
+            alloc::format!("Reason: {}. The rest of the system is not affected.", abi::fault::name(kind)),
         )
     };
-    let title = if th { "แอปหยุดทำงาน" } else { "App stopped working" };
-    wm.message_box(title, &msg);
-    if let Some(d) = wm.windows.iter().find(|w| w.flags & win::DESKTOP != 0)
-        && let Some(p) = proc::get(d.pid)
-    {
-        p.push_event(Event { kind: ev::APP_CRASH, code: pid, x: kind, window: d.id, ..Default::default() });
+    if let Ok(id) = wm.notes.post(0, crate::users::Cred::ROOT, "system", &title, &body, "", crate::hal::now_ns()) {
+        wm.tell_desktop(Event { kind: ev::NOTIFICATIONS_CHANGED, code: id, ..Default::default() });
     }
+    wm.tell_desktop(Event { kind: ev::APP_CRASH, code: pid, x: kind, ..Default::default() });
     drop(g);
     kick();
 }
@@ -423,7 +423,14 @@ pub fn window_count(pid: u32) -> usize {
 pub fn settings_changed(key: u32) {
     let mut g = WM.lock();
     if let Some(wm) = g.as_mut() {
+        if key == abi::config::WALLPAPER as u32 {
+            // The user's picture may be another one in the same file.
+            wm.wallpaper_kind = [-1; 4];
+        }
         wm.apply_settings();
+        if matches!(key as usize, abi::config::BAR_SIZE | abi::config::BAR_TOP | abi::config::BAR_HIDES) {
+            wm.fill_again();
+        }
         for p in proc::all() {
             p.push_event(Event { kind: ev::SETTINGS_CHANGED, code: key, ..Default::default() });
         }
@@ -493,7 +500,6 @@ pub fn wait_ready() {
 fn wm_main(display: Box<dyn Display>) {
     let (w, h) = display.size();
     let t0 = crate::hal::now_ns();
-    gfx::icons::set_loader(icon_loader);
     let fonts = text::FontSet::new(&text::FontData {
         regular: FONT_REGULAR,
         bold: FONT_BOLD,
@@ -516,34 +522,37 @@ fn wm_main(display: Box<dyn Display>) {
         buttons: 0,
         capture: None,
         hover_win: None,
-        hover: Hover::None,
-        pressed: Hover::None,
+        pressed: None,
         drag: None,
         glide: None,
+        bar_glide: None,
+        corner: None,
+        shade: shade::NONE,
+        shaded: Vec::new(),
         damage: Vec::new(),
         hw_cursor: false,
         shape: abi::cursor::ARROW,
-        theme: gfx::theme(false, 0),
+        accent: 0,
         fonts,
         lang: 0,
         clipboard: String::new(),
         timers: Vec::new(),
         last_click: (0, 0, 0, 0),
-        clock: String::new(),
         frames: 0,
         stats: abi::WmStats::default(),
         last_frame: 0,
+        last_input: crate::hal::now_ns(),
         mouse_speed: 5,
-        wallpaper_kind: -1,
+        wallpaper_kind: [-1; 4],
         dark: false,
         effects: true,
         anims: Vec::new(),
-        dock_mag: 0.0,
-        dock_mag_target: 0.0,
-        launching: Vec::new(),
-        switcher: None,
         snap: None,
+        filled: Rect::default(),
         boot: None,
+        switching: false,
+        put_away: Vec::new(),
+        news: false,
         notes: notify::Notes::default(),
         lock: None,
         gui_alone: false,
@@ -580,8 +589,11 @@ fn wm_main(display: Box<dyn Display>) {
             }
             let now = crate::hal::now_ns();
             wm.run_timers(now);
-            wm.update_clock();
-            wm.tick_lock_and_toasts(now);
+            wm.tick_lock();
+            wm.lock_when_idle(now);
+            wm.look_for_shade();
+            wm.look_for_bar();
+            wm.tell_news();
             let animating = wm.is_animating();
             if (!wm.damage.is_empty() || animating) && now >= wm.last_frame + FRAME_NS {
                 wm.tick_anims(now);
@@ -590,8 +602,7 @@ fn wm_main(display: Box<dyn Display>) {
             }
             let next_frame = if wm.damage.is_empty() && !wm.is_animating() { u64::MAX } else { wm.last_frame + FRAME_NS };
             let next_timer = wm.timers.iter().map(|t| t.next).min().unwrap_or(u64::MAX);
-            let next_toast = wm.notes.next_change(now).unwrap_or(u64::MAX);
-            deadline = next_frame.min(next_timer).min(next_toast).min(now + 1_000_000_000);
+            deadline = next_frame.min(next_timer).min(now + 1_000_000_000);
         }
         WQ.wait_until_timeout(Some(deadline), || PENDING.load(Ordering::Acquire));
     }
@@ -629,13 +640,12 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             let mut g = WM.lock();
             let wm = g.as_mut().ok_or(-err::ENODEV)?;
             let now = crate::hal::now_ns();
-            let id = wm.notes.post(p.pid, p.cred(), &p.name, &title, &body, &action, now, quiet).map_err(|_| {
+            let id = wm.notes.post(p.pid, p.cred(), &p.name, &title, &body, &action, now).map_err(|_| {
                 klog!("wm: notify rate limited (pid {} {})", p.pid, p.name);
                 -err::EAGAIN
             })?;
             klog!("wm: notify {}\"{}\" from {}", if quiet { "(quiet) " } else { "" }, title, p.name);
-            wm.add_damage(notify::Notes::area(wm.w));
-            wm.notify_desktop();
+            wm.tell_desktop(Event { kind: ev::NOTIFICATIONS_CHANGED, code: if quiet { 0 } else { id }, ..Default::default() });
             drop(g);
             kick();
             return Ok(id as isize);
@@ -650,12 +660,42 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             let mut g = WM.lock();
             let wm = g.as_mut().ok_or(-err::ENODEV)?;
             if wm.notes.clear(a[0] as u32) {
-                wm.add_damage(notify::Notes::area(wm.w));
-                wm.notify_desktop();
+                wm.tell_desktop(Event { kind: ev::NOTIFICATIONS_CHANGED, ..Default::default() });
             }
-            drop(g);
-            kick();
             return Ok(0);
+        }
+        sys::NOTIFY_OPEN => {
+            let mut g = WM.lock();
+            let wm = g.as_mut().ok_or(-err::ENODEV)?;
+            wm.check_desktop(p.pid)?;
+            let (action, cred) = wm.notes.action(a[0] as u32).ok_or(-err::ENOENT)?;
+            wm.notes.clear(a[0] as u32);
+            wm.tell_desktop(Event { kind: ev::NOTIFICATIONS_CHANGED, ..Default::default() });
+            drop(g);
+            run_action(&action, cred);
+            return Ok(0);
+        }
+        sys::UNLOCK => {
+            let pw = user::read_bytes(a[0], a[1].min(abi::user::MAX_PASSWORD + 1))?;
+            let mut g = WM.lock();
+            let wm = g.as_mut().ok_or(-err::ENODEV)?;
+            wm.check_desktop(p.pid)?;
+            let lock = wm.lock.as_mut().ok_or(-err::EINVAL)?;
+            return if lock.check(pw) { Ok(0) } else { Err(-err::EAGAIN) };
+        }
+        sys::WIN_SNAPSHOT => {
+            let (w, h) = (a[2].min(4096) as i32, a[3].min(4096) as i32);
+            let mut g = WM.lock();
+            let wm = g.as_mut().ok_or(-err::ENODEV)?;
+            wm.check_desktop(p.pid)?;
+            let (px, pw, ph) = wm.snapshot(a[0] as u32).ok_or(-err::EBADF)?;
+            drop(g);
+            if w < 2 || h < 2 {
+                return Err(-err::EINVAL);
+            }
+            let (px, pw, ph) = shrink(px, pw, ph, w, h);
+            user::write_slice(a[1], &px)?;
+            return Ok(((pw << 16) | ph) as isize);
         }
         sys::LOCK_SCREEN => {
             let mut g = WM.lock();
@@ -698,15 +738,13 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             let r: Rect = if a[1] != 0 { user::read_val(a[1])? } else { Rect::new(0, 0, i32::MAX / 2, i32::MAX / 2) };
             let w = wm.get_owned(id, p.pid)?;
             let first = !w.presented;
-            if let Some(w) = wm.get_mut(id) {
-                w.presented = true;
+            if first {
+                wm.first_present(id);
             }
             let w = wm.get(id).unwrap();
-            if first && w.flags & win::DESKTOP != 0 {
-                klog!("wm: desktop is up");
-            }
             if !w.minimized {
-                let c = w.client();
+                // The buffer holds the whole window, title bar included.
+                let c = w.rect;
                 let d = Rect::new(c.x.saturating_add(r.x.max(0)), c.y.saturating_add(r.y.max(0)), r.w, r.h).intersect(&c);
                 wm.add_damage(d);
             }
@@ -721,8 +759,7 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             let t = user::read_str(a[1], a[2].min(256))?;
             let w = wm.get_owned_mut(a[0] as u32, p.pid)?;
             w.title = t;
-            let r = Rect::new(w.rect.x, w.rect.y, w.rect.w, TITLE_H);
-            wm.add_damage(r);
+            wm.news = true;
             Ok(0)
         }
         sys::WIN_MOVE => {
@@ -735,6 +772,30 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             let id = a[0] as u32;
             wm.get_owned(id, p.pid)?;
             wm.resize_client(id, a[1] as i32, a[2] as i32).map(|_| 0)
+        }
+        sys::WIN_GLASS => {
+            let r: Rect = user::read_val(a[1])?;
+            let w = wm.get_owned_mut(a[0] as u32, p.pid)?;
+            let old = w.paint_rect();
+            w.glass = Some((r, (a[2] as i32).clamp(0, MAX_RADIUS as i32)));
+            let new = w.paint_rect();
+            wm.add_damage(old);
+            wm.add_damage(new);
+            Ok(0)
+        }
+        sys::WIN_HEADER => {
+            let mut header = alloc::vec![[0i32; 2]; a[2].min(MAX_HEADER)];
+            for (i, h) in header.iter_mut().enumerate() {
+                *h = user::read_val(a[1] + i * core::mem::size_of::<[i32; 2]>())?;
+            }
+            wm.get_owned_mut(a[0] as u32, p.pid)?.header = header;
+            Ok(0)
+        }
+        sys::WIN_ICON => {
+            let r: Rect = user::read_val(a[1])?;
+            wm.check_desktop(p.pid)?;
+            wm.get_mut(a[0] as u32).ok_or(-err::EBADF)?.icon = Some(r);
+            Ok(0)
         }
         sys::WIN_SET_CURSOR => {
             let shape = a[1] as u32;
@@ -756,9 +817,11 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
                 .iter()
                 .map(|w| {
                     let mut i = abi::WinInfo { id: w.id, pid: w.pid, rect: w.rect, flags: w.flags, minimized: w.minimized as u32, ..Default::default() };
-                    let t = w.title.as_bytes();
-                    let n = t.len().min(63);
+                    (i.focused, i.maximized) = ((wm.focus == Some(w.id)) as u32, w.maximized.is_some() as u32);
+                    let (t, a) = (w.title.as_bytes(), w.app.as_bytes());
+                    let (n, m) = (t.len().min(63), a.len().min(31));
                     i.title[..n].copy_from_slice(&t[..n]);
+                    i.app[..m].copy_from_slice(&a[..m]);
                     i
                 })
                 .collect();
@@ -780,15 +843,37 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             Ok(0)
         }
         sys::WM_CONFIG => {
-            // op 1: activate window a[1]; op 2: minimize a[1]; op 3: reload wallpaper
+            use abi::wm as op;
+            let id = a[1] as u32;
+            let for_all = match a[0] {
+                op::RELOAD_WALLPAPER => true,
+                // Not those that no list shows: hiding the lock's window would leave nothing to unlock with.
+                op::ACTIVATE | op::MINIMIZE => wm.get(id).is_some_and(|w| w.is_listed()),
+                _ => false,
+            };
+            if !for_all && wm.get_owned(id, p.pid).is_err() {
+                wm.check_desktop(p.pid)?;
+            }
             match a[0] {
-                1 => wm.activate(a[1] as u32),
-                2 => wm.minimize(a[1] as u32),
-                3 => {
-                    wm.wallpaper_kind = -1;
+                op::ACTIVATE => wm.activate(id),
+                op::MINIMIZE => wm.minimize(id),
+                op::RELOAD_WALLPAPER => {
+                    wm.wallpaper_kind = [-1; 4];
                     wm.apply_settings();
                     wm.damage_all();
                 }
+                op::TOGGLE_MAXIMIZED => wm.toggle_maximize(id),
+                op::CLOSE => wm.send(id, Event { kind: ev::CLOSE, ..Default::default() }),
+                op::TOGGLE_ON_TOP => {
+                    if let Some(w) = wm.get_mut(id) {
+                        w.flags ^= win::TOPMOST;
+                    }
+                    wm.raise(id);
+                    wm.set_focus(Some(id));
+                }
+                op::LOWER => wm.lower(id),
+                op::SHOW_DESKTOP => wm.show_desktop(),
+                op::DRAG => wm.drag_by_program(id),
                 _ => return Err(-err::EINVAL),
             }
             Ok(0)
@@ -834,9 +919,83 @@ fn event_wait(p: &alloc::sync::Arc<proc::Process>, out: usize, timeout: usize) -
 
 // ---- window management ----------------------------------------------------------------
 
+/// Height of the bar as the settings want it.
+fn bar_height() -> i32 {
+    win::bar_height(crate::config::get(abi::config::BAR_SIZE))
+}
+
+fn bar_is_at_top() -> bool {
+    crate::config::get(abi::config::BAR_TOP) == 1
+}
+
 impl Wm {
     fn work_area(&self) -> Rect {
-        Rect::new(0, 0, self.w, self.h - TASKBAR_H)
+        let stays = crate::config::get(abi::config::BAR_HIDES) == 0;
+        let bar = if stays && self.windows.iter().any(|w| w.flags & win::DOCK != 0) { bar_height() } else { 0 };
+        Rect::new(0, if bar_is_at_top() { bar } else { 0 }, self.w, self.h - bar)
+    }
+
+    /// Put the bar where it is seen, or out of the screen while nobody uses it.
+    fn look_for_bar(&mut self) {
+        let Some(bar) = self.windows.iter().find(|w| w.flags & win::DOCK != 0 && w.presented) else { return };
+        let (id, y, high, desktop) = (bar.id, bar.rect.y, bar.rect.h, bar.pid);
+        let top = bar_is_at_top();
+        let (home, away) = if top { (0, -high) } else { (self.h - high, self.h) };
+        let target = self.bar_glide.as_ref().map_or(y, |g| g.ty);
+        let shown = crate::config::get(abi::config::BAR_HIDES) == 0 || {
+            // It comes when the pointer touches the edge, and stays while the pointer is near.
+            let near = if target == home { high + 8 } else { 2 };
+            let far = if top { self.cy } else { self.h - 1 - self.cy };
+            far < near || self.switching || self.windows.iter().any(|w| w.pid == desktop && w.flags & win::POPUP != 0 && !w.minimized)
+        };
+        let wanted = if shown { home } else { away };
+        if wanted == target {
+            return;
+        }
+        if self.effects {
+            self.bar_glide = Some(Glide { id, x: 0.0, y: y as f32, tx: 0, ty: wanted, last: crate::hal::now_ns() });
+        } else {
+            self.bar_glide = None;
+            self.move_window(id, 0, wanted);
+        }
+    }
+
+    /// The brightness and the colors that the settings want at this time of the day.
+    fn look_for_shade(&mut self) {
+        let minute = (crate::time::local_time() / 60 % 1440) as i64;
+        let now = shade::now(crate::config::get, minute);
+        if now != self.shade {
+            self.shade = now;
+            self.shaded = Vec::new();
+            self.damage_all();
+        }
+    }
+
+    fn desktop(&self) -> Option<&Window> {
+        self.windows.iter().find(|w| w.flags & win::DESKTOP != 0)
+    }
+
+    /// What only the desktop program may do.
+    fn check_desktop(&self, pid: u32) -> Result<(), isize> {
+        self.desktop().filter(|d| d.pid == pid).map(|_| ()).ok_or(-err::EPERM)
+    }
+
+    fn tell_desktop(&self, mut e: Event) {
+        if let Some(d) = self.desktop()
+            && let Some(p) = proc::get(d.pid)
+        {
+            e.window = d.id;
+            p.push_event(e);
+        }
+    }
+
+    /// Tell the desktop once about everything that happened to the windows.
+    fn tell_news(&mut self) {
+        static LAYOUT: AtomicU32 = AtomicU32::new(0);
+        let l = input::LAYOUT.load(Ordering::Relaxed);
+        if core::mem::take(&mut self.news) | (LAYOUT.swap(l, Ordering::Relaxed) != l) {
+            self.tell_desktop(Event { kind: ev::WINDOWS_CHANGED, ..Default::default() });
+        }
     }
 
     fn get(&self, id: u32) -> Option<&Window> {
@@ -886,30 +1045,32 @@ impl Wm {
         self.damage.push(Rect::new(0, 0, self.w, self.h));
     }
 
-    fn damage_dock(&mut self) {
-        self.add_damage(Rect::new(0, self.h - TASKBAR_H - DOCK_EXTRA, self.w, TASKBAR_H + DOCK_EXTRA));
-    }
-
     fn apply_settings(&mut self) {
         let tv = crate::config::get(abi::config::THEME);
-        self.theme = gfx::theme_from_config(tv);
+        let own = crate::config::get(abi::config::ACCENT);
+        self.accent = if own & abi::config::OWN_COLOR != 0 { color::hex((own & 0xff_ffff) as u32) } else { gfx::theme_from_config(tv).accent };
         self.dark = tv & 1 != 0;
         self.lang = crate::config::get(abi::config::LANGUAGE) as u32;
         self.mouse_speed = crate::config::get(abi::config::MOUSE_SPEED).clamp(1, 10) as i32;
         self.effects = crate::config::get(abi::config::EFFECTS) != 0;
-        let wk = crate::config::get(abi::config::WALLPAPER);
+        let wk = [abi::config::WALLPAPER, abi::config::PICTURE_FIT, abi::config::GROUND, abi::config::PICTURE_DIM].map(crate::config::get);
         if wk != self.wallpaper_kind || self.wallpaper.len() != (self.w * self.h) as usize {
             self.wallpaper_kind = wk;
             self.load_wallpaper(wk);
         }
     }
 
-    fn load_wallpaper(&mut self, kind: i64) {
+    fn load_wallpaper(&mut self, [kind, fit, ground, dim]: [i64; 4]) {
         let t0 = crate::hal::now_ns();
         let mut wp = None;
         // Built-in wallpapers and the user's picture are image files; the
         // procedural renderer is only a fallback when the files are missing.
-        let files: Vec<String> = if kind >= 100 {
+        let ground = color::hex(ground as u32) | color::OPAQUE;
+        let fit = if kind >= 100 { fit } else { 0 };
+        let files: Vec<String> = if kind == abi::config::PLAIN {
+            wp = Some(alloc::vec![ground; (self.w * self.h) as usize]);
+            Vec::new()
+        } else if kind >= 100 {
             alloc::vec![String::from("/home/wallpaper.png"), String::from("/home/wallpaper.bmp")]
         } else {
             wallpaper::file_for(kind).into_iter().collect()
@@ -917,7 +1078,12 @@ impl Wm {
         for f in files {
             let Ok(data) = crate::fs::read_file(&f) else { continue };
             if let Ok((iw, ih, px)) = image::decode_png64(&data) {
-                wp = Some(wallpaper::cover64(&px, iw as i32, ih as i32, self.w, self.h));
+                wp = Some(wallpaper::fitted(&px, iw as i32, ih as i32, self.w, self.h, fit, ground));
+            } else if let Ok(img) = image::decode(&data)
+                && fit != 0
+            {
+                let px: Vec<Px> = img.pixels.iter().map(|p| color::argb8(*p)).collect();
+                wp = Some(wallpaper::fitted(&px, img.width as i32, img.height as i32, self.w, self.h, fit, ground));
             } else if let Ok(img) = image::decode(&data) {
                 wp = Some(wallpaper::from_image(&img, self.w, self.h));
             }
@@ -926,6 +1092,10 @@ impl Wm {
             }
         }
         self.wallpaper = wp.unwrap_or_else(|| wallpaper::render(if kind >= 100 { 0 } else { kind }, self.w, self.h));
+        if dim > 0 {
+            let less = [256 * (100 - dim.min(100) as u32) / 100; 3];
+            self.wallpaper.iter_mut().for_each(|p| *p = shade::shaded(*p, &less));
+        }
         self.backdrop = wallpaper::blurred(&self.wallpaper, self.w, self.h);
         klog!("wm: wallpaper {} ready in {} ms", kind, (crate::hal::now_ns() - t0) / 1_000_000);
     }
@@ -943,24 +1113,29 @@ impl Wm {
         self.cx = self.cx.min(w - 1);
         self.cy = self.cy.min(h - 1);
         self.load_wallpaper(self.wallpaper_kind);
-        let wa = self.work_area();
         let ids: Vec<u32> = self.windows.iter().map(|w| w.id).collect();
         for id in ids {
             let flags = self.get(id).unwrap().flags;
             if flags & win::DESKTOP != 0 {
-                let _ = self.resize_client(id, wa.w, wa.h);
+                // A larger screen needs a larger buffer: the desktop opens its
+                // window again when it hears about it.
+                if self.resize_client(id, w, h).is_err() || self.get(id).is_some_and(|d| d.cw != w) {
+                    self.send(id, Event { kind: ev::RESIZE, x: w, y: h, ..Default::default() });
+                }
             } else {
                 let r = self.get(id).unwrap().rect;
                 let nx = r.x.min(w - 80).max(0);
-                let ny = r.y.min(h - TASKBAR_H - 40).max(0);
+                let ny = r.y.min(h - bar_height() - 40).max(if flags & win::DOCK == 0 { self.work_area().y } else { 0 });
                 self.get_mut(id).unwrap().rect = Rect::new(nx, ny, r.w, r.h);
             }
         }
+        self.fill_again();
         self.damage_all();
     }
 
     fn setup_cursor(&mut self) {
-        if !HW_CURSOR.load(Ordering::Relaxed) {
+        // The hardware only shows the usual size.
+        if !HW_CURSOR.load(Ordering::Relaxed) || draw::cursor_scale() > 1 {
             self.hw_cursor = false;
             return;
         }
@@ -1004,10 +1179,18 @@ impl Wm {
         if flags & win::DESKTOP != 0 && self.windows.iter().any(|w| w.flags & win::DESKTOP != 0) {
             flags &= !win::DESKTOP; // there is only one desktop
         }
-        let (cw, ch) = if flags & win::DESKTOP != 0 { (wa.w, wa.h) } else { (wc.w.clamp(1, MAX_WINDOW_SIDE) as i32, wc.h.clamp(1, MAX_WINDOW_SIDE) as i32) };
+        if flags & win::LOCK != 0 && (self.lock.is_none() || self.check_desktop(pid).is_err()) {
+            return Err(-err::EPERM);
+        }
+        let (cw, ch) = if flags & (win::DESKTOP | win::LOCK) != 0 {
+            (self.w, self.h)
+        } else {
+            (wc.w.clamp(1, MAX_WINDOW_SIDE) as i32, wc.h.clamp(1, MAX_WINDOW_SIDE) as i32)
+        };
         let resizable = flags & win::RESIZABLE != 0;
         let (stride, rows) = if resizable { (cw.max(self.w), ch.max(self.h)) } else { (cw, ch) };
-        let bytes = (stride * rows) as usize * 8;
+        let framed = flags & (win::BORDERLESS | win::DESKTOP) == 0;
+        let bytes = (stride * (rows + if framed { TITLE_H } else { 0 })) as usize * 8;
         let (frames, kva) = Self::alloc_buffer(bytes).ok_or(-err::ENOMEM)?;
         let user_va = match p {
             Some(p) => match p.aspace.lock().map_shared(&frames, flags::WRITE) {
@@ -1022,14 +1205,13 @@ impl Wm {
             },
             None => 0,
         };
-        let framed = flags & (win::BORDERLESS | win::DESKTOP) == 0;
         let (ow, oh) = if framed { (cw + 2 * BORDER, ch + TITLE_H + BORDER) } else { (cw, ch) };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let (x, y) = if flags & win::DESKTOP != 0 {
+        let (x, y) = if flags & (win::DESKTOP | win::LOCK) != 0 {
             (0, 0)
         } else if flags & win::CENTER != 0 || (wc.x < 0 && wc.y < 0) {
             let n = self.windows.iter().filter(|w| w.framed()).count() as i32 % 8;
-            (((wa.w - ow) / 2 + n * 28 - 98).max(8), ((wa.h - oh) / 2 + n * 28 - 98).max(8))
+            (((wa.w - ow) / 2 + n * 28 - 98).max(8) + wa.x, ((wa.h - oh) / 2 + n * 28 - 98).max(8))
         } else {
             (wc.x, wc.y)
         };
@@ -1048,28 +1230,41 @@ impl Wm {
             minimized: false,
             maximized: None,
             user_va,
-            msgbox: None,
             presented: false,
             cursor: abi::cursor::ARROW,
-            sysmenu: None,
+            glass: None,
+            header: Vec::new(),
+            icon: None,
         };
         let cap = w.frames.len() * PAGE_SIZE;
-        let fill = if flags & (win::DESKTOP | win::GLASS) != 0 { 0 } else { self.theme.bg };
-        w.pixels_mut().fill(fill);
-        if self.effects && flags & win::DESKTOP == 0 && (framed || flags & win::GLASS != 0) {
-            let popup = flags & win::POPUP != 0 || !framed;
-            let r = w.rect;
-            self.start_anim(id, anim::Kind::Open, anim::open_from(r, popup), anim::Xf::rest(r), anim::OPEN_NS, None, r.w, r.h);
-        }
-        self.launching.retain(|(a, _)| a != app);
+        // What a growing window shows until its program has drawn it again.
+        let plain = if self.dark { color::hex(0x1c1c1e) } else { color::hex(0xd9d9d9) };
+        w.pixels_mut().fill(if framed && flags & win::GLASS == 0 { plain | color::OPAQUE } else { 0 });
         self.windows.push(w);
         self.sort_layers();
-        self.damage_window(id);
         if flags & (win::NO_FOCUS | win::DESKTOP) == 0 {
             self.set_focus(Some(id));
         }
-        self.damage_dock();
+        self.news = true;
         Ok((id, user_va, stride, cap))
+    }
+
+    /// A window appears with its first picture.
+    fn first_present(&mut self, id: u32) {
+        let Some(w) = self.get_mut(id) else { return };
+        w.presented = true;
+        let (r, flags, framed, minimized) = (w.rect, w.flags, w.framed(), w.minimized);
+        if flags & win::DESKTOP != 0 {
+            klog!("wm: desktop is up");
+            if self.lock.is_some() {
+                // A desktop that was started again has to show the lock screen.
+                self.announce_lock();
+            }
+        } else if self.effects && !minimized && flags & win::LOCK == 0 && (framed || flags & (win::GLASS | win::DOCK) == win::GLASS) {
+            let popup = flags & win::POPUP != 0 || !framed;
+            self.start_anim(id, anim::Kind::Open, anim::open_from(r, popup), anim::Xf::rest(r), anim::OPEN_NS, None, r.w, r.h);
+        }
+        self.damage_window(id);
     }
 
     fn sort_layers(&mut self) {
@@ -1078,11 +1273,11 @@ impl Wm {
 
     fn destroy(&mut self, id: u32) {
         let Some(i) = self.windows.iter().position(|w| w.id == id) else { return };
-        let visible = !self.windows[i].minimized && self.windows[i].flags & win::DESKTOP == 0;
+        let visible = !self.windows[i].minimized && self.windows[i].presented && self.windows[i].flags & (win::DESKTOP | win::LOCK) == 0;
         if self.effects && visible && (self.windows[i].framed() || self.windows[i].flags & win::GLASS != 0) {
             let r = self.windows[i].rect;
             let popup = self.windows[i].flags & win::POPUP != 0 || !self.windows[i].framed();
-            let high = self.windows[i].layer() == 2;
+            let high = self.windows[i].layer() > 1;
             let rad = self.windows[i].radius();
             // Replace a running open animation; keep its current state as the start.
             let now = crate::hal::now_ns();
@@ -1117,7 +1312,7 @@ impl Wm {
             let next = self.windows.iter().rev().find(|w| !w.minimized && w.flags & (win::DESKTOP | win::NO_FOCUS) == 0).map(|w| w.id);
             self.set_focus(next);
         }
-        self.damage_dock();
+        self.news = true;
         self.update_shape();
     }
 
@@ -1133,7 +1328,8 @@ impl Wm {
     }
 
     fn set_focus(&mut self, id: Option<u32>) {
-        if self.focus == id {
+        let locked_out = |id| self.lock.is_some() && self.get(id).is_some_and(|w| w.flags & win::LOCK == 0);
+        if self.focus == id || id.is_some_and(locked_out) {
             return;
         }
         if let Some(old) = self.focus {
@@ -1150,7 +1346,7 @@ impl Wm {
             let pid = self.get(new).map(|w| w.pid).unwrap_or(0);
             sched::FOCUS_PID.store(pid, Ordering::Relaxed);
         }
-        self.damage_dock();
+        self.news = true;
     }
 
     fn raise(&mut self, id: u32) {
@@ -1166,11 +1362,10 @@ impl Wm {
         if let Some(w) = self.get_mut(id) {
             if w.minimized {
                 w.minimized = false;
-                let r = w.rect;
-                let app = w.app.clone();
+                let (r, icon) = (w.rect, w.icon);
                 self.send(id, Event { kind: ev::MINIMIZE, x: 0, ..Default::default() });
                 if self.effects {
-                    let target = self.dock_items().iter().find(|i| i.app == app).map(|i| i.rect).unwrap_or(Rect::new(r.x + r.w / 2, self.h - 40, 40, 40));
+                    let target = icon.unwrap_or(Rect::new(self.w / 2 - 20, self.h - 60, 40, 40));
                     let now = crate::hal::now_ns();
                     let from = self.anims.iter().find(|a| a.win == id).map(|a| a.current(now)).unwrap_or(anim::dock_xf(r, target));
                     self.anims.retain(|a| a.win != id);
@@ -1187,9 +1382,9 @@ impl Wm {
     fn minimize(&mut self, id: u32) {
         if let Some(w) = self.get_mut(id) {
             w.minimized = true;
-            let (r, app) = (w.rect, w.app.clone());
+            let (r, icon) = (w.rect, w.icon);
             if self.effects {
-                let target = self.dock_items().iter().find(|i| i.app == app).map(|i| i.rect).unwrap_or(Rect::new(r.x + r.w / 2, self.h - 40, 40, 40));
+                let target = icon.unwrap_or(Rect::new(self.w / 2 - 20, self.h - 60, 40, 40));
                 let now = crate::hal::now_ns();
                 let from = self.anims.iter().find(|a| a.win == id).map(|a| a.current(now)).unwrap_or(anim::Xf::rest(r));
                 self.anims.retain(|a| a.win != id);
@@ -1204,13 +1399,41 @@ impl Wm {
             let next = self.windows.iter().rev().find(|w| !w.minimized && w.id != id && w.flags & (win::DESKTOP | win::NO_FOCUS) == 0).map(|w| w.id);
             self.set_focus(next);
         }
-        self.damage_dock();
+        self.news = true;
+    }
+
+    /// Minimize all windows, or bring back those that this put away.
+    fn show_desktop(&mut self) {
+        let open: Vec<u32> = self.windows.iter().filter(|w| w.is_listed() && !w.minimized).map(|w| w.id).collect();
+        if open.is_empty() {
+            for id in core::mem::take(&mut self.put_away) {
+                self.activate(id);
+            }
+        } else {
+            open.iter().for_each(|&id| self.minimize(id));
+            self.put_away = open;
+        }
+    }
+
+    /// Move a window by a part of it that is no title bar, while the button is held.
+    fn drag_by_program(&mut self, id: u32) {
+        if self.buttons & abi::button::LEFT == 0 || self.lock.is_some() {
+            return;
+        }
+        let Some(w) = self.get(id) else { return };
+        let start = w.rect;
+        self.client_mouse_up(abi::button::LEFT);
+        self.capture = None;
+        self.drag = Some(Drag { id, kind: DragKind::Move, ox: self.cx - start.x, oy: self.cy - start.y, start });
     }
 
     /// Where a window may stand (some of it stays reachable).
     fn clamp_pos(&self, id: u32, x: i32, y: i32) -> Option<(i32, i32)> {
         let win = self.get(id)?;
-        Some((x.clamp(-win.rect.w + 60, self.w - 60), y.clamp(0, self.h - TASKBAR_H - 12)))
+        if !win.framed() {
+            return Some((x, y));
+        }
+        Some((x.clamp(60 - win.rect.w, self.w - 60), y.clamp(self.work_area().y, self.work_area().bottom() - 12)))
     }
 
     /// Move a dragged window towards (x, y): smoothly with effects on.
@@ -1234,10 +1457,13 @@ impl Wm {
     }
 
     fn tick_glide(&mut self, now: u64) {
-        let Some(mut g) = self.glide.take() else { return };
-        if self.get(g.id).is_none() {
-            return;
-        }
+        self.glide = self.glide.take().and_then(|g| self.glide_on(g, now));
+        self.bar_glide = self.bar_glide.take().and_then(|g| self.glide_on(g, now));
+    }
+
+    /// Move a window on its way. Returns what is left of the way.
+    fn glide_on(&mut self, mut g: Glide, now: u64) -> Option<Glide> {
+        self.get(g.id)?;
         let dt = now.saturating_sub(g.last).min(100_000_000) as f32;
         g.last = now;
         // First-order approach: the share of the distance covered this frame.
@@ -1246,9 +1472,10 @@ impl Wm {
         g.y += (g.ty as f32 - g.y) * a;
         if gfx::g3d::abs(g.tx as f32 - g.x) < 0.75 && gfx::g3d::abs(g.ty as f32 - g.y) < 0.75 {
             self.move_window(g.id, g.tx, g.ty);
+            None
         } else {
             self.move_window(g.id, g.x as i32, g.y as i32);
-            self.glide = Some(g);
+            Some(g)
         }
     }
 
@@ -1269,9 +1496,10 @@ impl Wm {
         let old = win.paint_rect();
         let win = self.get_mut(id).unwrap();
         let cap_px = win.frames.len() * PAGE_SIZE / 8;
-        let cw = cw.clamp(32, win.stride);
+        // A window that was made with less than 32 pixels has a stride below that.
+        let cw = cw.max(32).min(win.stride);
         let ch = ch.clamp(16, 4096);
-        if (win.stride * ch) as usize > cap_px {
+        if (win.stride * (ch + win.bar())) as usize > cap_px {
             return Err(-err::ENOMEM);
         }
         win.cw = cw;
@@ -1300,6 +1528,7 @@ impl Wm {
         let cur = w.rect;
         let restore = w.maximized.unwrap_or(cur);
         let old = w.paint_rect();
+        self.filled = self.work_area();
         let _ = self.resize_client(id, target.w - 2 * BORDER, target.h - TITLE_H - BORDER);
         self.move_window(id, target.x, target.y);
         if let Some(w) = self.get_mut(id) {
@@ -1318,6 +1547,30 @@ impl Wm {
         }
     }
 
+    /// Maximized windows and those at a side fill the room again after it changed.
+    fn fill_again(&mut self) {
+        let (wa, old) = (self.work_area(), self.filled);
+        self.filled = wa;
+        // No title bar stays under the bar of the system.
+        let under: Vec<(u32, i32)> = self.windows.iter().filter(|w| w.framed() && w.rect.y < wa.y).map(|w| (w.id, w.rect.x)).collect();
+        for (id, x) in under {
+            self.move_window(id, x, wa.y);
+        }
+        if wa == old || old.is_empty() {
+            return;
+        }
+        let ids: Vec<u32> = self.windows.iter().filter(|w| w.maximized.is_some()).map(|w| w.id).collect();
+        for id in ids {
+            let r = self.get(id).unwrap().rect;
+            // From edge to edge, so that two halves still meet.
+            let across = |x: i32| (x as i64 * wa.w as i64 / old.w as i64) as i32;
+            let (left, right) = (across(r.x), across(r.x + r.w));
+            _ = self.resize_client(id, right - left - 2 * BORDER, wa.h - TITLE_H - BORDER);
+            self.move_window(id, left, wa.y);
+        }
+        self.damage_all();
+    }
+
     fn toggle_maximize(&mut self, id: u32) {
         let wa = self.work_area();
         let Some(w) = self.get(id) else { return };
@@ -1333,9 +1586,10 @@ impl Wm {
                 self.move_window(id, r.x, r.y);
             }
             None => {
+                self.filled = wa;
                 self.get_mut(id).unwrap().maximized = Some(cur);
                 let _ = self.resize_client(id, wa.w - 2 * BORDER, wa.h - TITLE_H - BORDER);
-                self.move_window(id, 0, 0);
+                self.move_window(id, wa.x, wa.y);
             }
         }
         self.add_damage(old);
@@ -1348,187 +1602,6 @@ impl Wm {
             from.opacity = 0.6;
             self.anims.retain(|a| a.win != id);
             self.start_anim(id, anim::Kind::Maximize, from, anim::Xf::rest(nr), anim::MAXIMIZE_NS, None, nr.w, nr.h);
-        }
-    }
-
-    /// Kernel-owned dialog (crash reports).
-    fn message_box(&mut self, title: &str, msg: &str) {
-        let lines = msg.lines().count().max(1) as i32;
-        let lh = self.fonts.line_height(13.0);
-        let tw = msg.lines().map(|l| self.fonts.measure(l, 13.0, text::Style::Regular)).max().unwrap_or(100);
-        let cw = (tw + 100).clamp(320, 640);
-        let ch = lines * lh + 96;
-        let wc = WinCreate { x: -1, y: -1, w: cw as u32, h: ch as u32, flags: win::CENTER | win::DIALOG | win::TOPMOST, ..Default::default() };
-        if let Ok((id, _, _, _)) = self.create(0, "system", title, &wc, None) {
-            if let Some(w) = self.get_mut(id) {
-                w.msgbox = Some(String::from(msg));
-            }
-            self.render_msgbox(id);
-        }
-    }
-
-    fn msgbox_button(w: &Window) -> Rect {
-        Rect::new(w.cw - 112, w.ch - 50, 96, 34)
-    }
-
-    fn render_msgbox(&mut self, id: u32) {
-        let theme = self.theme;
-        let hover = self.hover == Hover::MsgButton(id);
-        let pressed = self.pressed == Hover::MsgButton(id);
-        let Some(w) = self.get(id) else { return };
-        let Some(msg) = w.msgbox.clone() else { return };
-        let (cw, ch, stride) = (w.cw, w.ch, w.stride);
-        let btn = Self::msgbox_button(w);
-        let (kva, len) = (w.kva, w.frames.len() * PAGE_SIZE / 8);
-        let buf = unsafe { core::slice::from_raw_parts_mut(kva as *mut Px, len) };
-        let mut c = gfx::Canvas::new(buf, cw, ch, stride);
-        c.clear(theme.bg);
-        c.set_rect(Rect::new(0, ch - 66, cw, 66), theme.surface_hover);
-        c.hline(0, ch - 66, cw, theme.border);
-        gfx::icons::draw(&mut c, gfx::icons::Icon::Error, 22, 18, 40);
-        let lh = self.fonts.line_height(13.0);
-        for (i, l) in msg.lines().enumerate() {
-            self.fonts.draw(&mut c, 80, 20 + i as i32 * lh, l, 13.0, text::Style::Regular, theme.text);
-        }
-        draw::accent_button(&mut c, &mut self.fonts, btn, "OK", hover, pressed, &theme);
-        let r = self.get(id).unwrap().client();
-        self.add_damage(r);
-    }
-
-    // ---- dock ------------------------------------------------------------------------
-
-    fn dock_items(&self) -> Vec<DockItem> {
-        let mut items: Vec<DockItem> = Vec::new();
-        let focus_app = self.focus.and_then(|f| self.get(f)).filter(|w| w.on_dock()).map(|w| w.app.clone());
-        for p in PINNED {
-            items.push(DockItem { app: String::from(p), running: false, focused: false, rect: Rect::default() });
-        }
-        let mut wins: Vec<&Window> = self.windows.iter().filter(|w| w.on_dock()).collect();
-        wins.sort_by_key(|w| w.id);
-        for w in wins {
-            if let Some(it) = items.iter_mut().find(|i| i.app == w.app) {
-                it.running = true;
-            } else {
-                items.push(DockItem { app: w.app.clone(), running: true, focused: false, rect: Rect::default() });
-            }
-        }
-        for it in items.iter_mut() {
-            it.focused = focus_app.as_deref() == Some(it.app.as_str());
-        }
-        let rects = draw::dock_layout(self.w, self.h, items.len());
-        for (it, r) in items.iter_mut().zip(rects.items) {
-            it.rect = r;
-        }
-        items
-    }
-
-    fn dock_click(&mut self, idx: usize) {
-        if idx == 0 {
-            self.send_start_menu();
-            return;
-        }
-        let items = self.dock_items();
-        let Some(it) = items.get(idx - 1) else { return };
-        let app = it.app.clone();
-        let mut wins: Vec<u32> = self.windows.iter().filter(|w| w.on_dock() && w.app == app).map(|w| w.id).collect();
-        if wins.is_empty() {
-            self.launch(app);
-            return;
-        }
-        wins.sort();
-        let focused_here = self.focus.is_some_and(|f| wins.contains(&f));
-        if focused_here {
-            if wins.len() > 1 {
-                let cur = self.focus.unwrap();
-                let i = wins.iter().position(|&w| w == cur).unwrap_or(0);
-                self.activate(wins[(i + 1) % wins.len()]);
-            } else {
-                self.minimize(wins[0]);
-            }
-        } else {
-            let top = self.windows.iter().rev().find(|w| wins.contains(&w.id)).map(|w| w.id).unwrap();
-            self.activate(top);
-        }
-    }
-
-    /// Start a new process of a dock app (the dock icon bounces until its window shows).
-    fn launch(&mut self, app: String) {
-        let path = alloc::format!("/sys/apps/{}", app);
-        match proc::spawn(&path, &[], 0) {
-            Ok(_) => {
-                klog!("dock: started {}", app);
-                if self.effects {
-                    self.launching.retain(|(a, _)| *a != app);
-                    self.launching.push((app, crate::hal::now_ns()));
-                }
-            }
-            Err(e) => klog!("dock: cannot start {}: {}", app, abi::err::name(e)),
-        }
-    }
-
-    // ---- window menu ------------------------------------------------------------------
-
-    fn open_sysmenu(&mut self, target: u32, x: i32, y: i32) {
-        self.close_popups_except(None);
-        let Some(t) = self.get(target) else { return };
-        let n = sysmenu::items(t.flags, t.maximized.is_some()).len();
-        let mh = sysmenu::height(n);
-        let (mx, my) = gfx::pointer::menu_place(x, y, sysmenu::WIDTH, mh, self.w, self.h);
-        let flags = win::BORDERLESS | win::POPUP | win::TOPMOST | win::NO_TASKBAR;
-        let wc = WinCreate { x: mx, y: my, w: sysmenu::WIDTH as u32, h: mh as u32, flags, ..Default::default() };
-        if let Ok((id, _, _, _)) = self.create(0, "system", "menu", &wc, None) {
-            if let Some(w) = self.get_mut(id) {
-                w.sysmenu = Some(target);
-                w.presented = true;
-            }
-            klog!("wm: window menu for {} ({} items)", target, n);
-            self.render_sysmenu(id);
-        }
-    }
-
-    fn render_sysmenu(&mut self, id: u32) {
-        let theme = self.theme;
-        let thai = self.lang == 1;
-        let Some(w) = self.get(id) else { return };
-        let Some(target) = w.sysmenu else { return };
-        let Some(t) = self.get(target) else { return };
-        let items = sysmenu::items(t.flags, t.maximized.is_some());
-        let hover = match self.hover {
-            Hover::Menu(m, r) if m == id && r != u8::MAX => Some(r as usize),
-            _ => None,
-        };
-        let (cw, ch, stride, kva, len) = (w.cw, w.ch, w.stride, w.kva, w.frames.len() * PAGE_SIZE / 8);
-        let buf = unsafe { core::slice::from_raw_parts_mut(kva as *mut Px, len) };
-        let mut c = gfx::Canvas::new(buf, cw, ch, stride);
-        sysmenu::draw(&mut c, &mut self.fonts, &theme, &items, hover, thai);
-        let r = self.get(id).unwrap().client();
-        self.add_damage(r);
-    }
-
-    /// Run row `row` of window menu `id` and close the menu.
-    fn sysmenu_choose(&mut self, id: u32, row: usize) {
-        let Some(target) = self.get(id).and_then(|w| w.sysmenu) else { return };
-        self.destroy(id);
-        let Some(t) = self.get(target) else { return };
-        let Some(&item) = sysmenu::items(t.flags, t.maximized.is_some()).get(row) else { return };
-        klog!("wm: window menu: {:?}", item);
-        match item {
-            sysmenu::Item::Minimize => self.minimize(target),
-            sysmenu::Item::Maximize | sysmenu::Item::Restore => self.toggle_maximize(target),
-            sysmenu::Item::OnTop(_) => {
-                if let Some(w) = self.get_mut(target) {
-                    w.flags ^= win::TOPMOST;
-                }
-                self.raise(target);
-                self.set_focus(Some(target));
-            }
-            sysmenu::Item::Close => {
-                if self.get(target).is_some_and(|w| w.msgbox.is_some()) {
-                    self.destroy(target);
-                } else {
-                    self.send(target, Event { kind: ev::CLOSE, ..Default::default() });
-                }
-            }
         }
     }
 
@@ -1548,14 +1621,11 @@ impl Wm {
     // ---- input ----------------------------------------------------------------------
 
     fn window_at(&self, x: i32, y: i32) -> Option<u32> {
-        self.windows.iter().rev().find(|w| !w.minimized && w.rect.contains(x, y)).map(|w| w.id)
+        self.windows.iter().rev().find(|w| w.takes(x, y) && (self.lock.is_none() || w.flags & win::LOCK != 0)).map(|w| w.id)
     }
 
     fn handle_input(&mut self, e: InputEvent) {
-        if self.lock.is_some() {
-            self.locked_input(e);
-            return;
-        }
+        self.last_input = crate::hal::now_ns();
         match e {
             InputEvent::MouseRel { dx, dy, wheel } => {
                 let s = self.mouse_speed;
@@ -1574,6 +1644,13 @@ impl Wm {
                 }
             }
             InputEvent::Buttons { buttons } => {
+                let buttons = if crate::config::get(abi::config::LEFT_HANDED) == 1 {
+                    let has = |bit: u32| buttons & bit != 0;
+                    let swapped = if has(abi::button::LEFT) { abi::button::RIGHT } else { 0 } | if has(abi::button::RIGHT) { abi::button::LEFT } else { 0 };
+                    buttons & !(abi::button::LEFT | abi::button::RIGHT) | swapped
+                } else {
+                    buttons
+                };
                 let changed = buttons ^ self.buttons;
                 self.buttons = buttons;
                 for bit in [abi::button::LEFT, abi::button::RIGHT, abi::button::MIDDLE] {
@@ -1589,8 +1666,8 @@ impl Wm {
     }
 
     fn cursor_rect(&self) -> Rect {
-        let hot = draw::cursor_hot(self.shape);
-        Rect::new(self.cx - hot.0 - 1, self.cy - hot.1 - 1, 34, 34)
+        let (hot, times) = (draw::cursor_hot(self.shape), draw::cursor_scale());
+        Rect::new(self.cx - hot.0 * times - 1, self.cy - hot.1 * times - 1, 32 * times + 2, 32 * times + 2)
     }
 
     /// The pointer shape for where the pointer is: the grabbed edge while
@@ -1604,17 +1681,15 @@ impl Wm {
             };
         }
         let (x, y) = (self.cx, self.cy);
-        if self.hover != Hover::None || self.switcher.is_some() {
-            return abi::cursor::ARROW;
-        }
         if self.capture.is_none()
+            && self.lock.is_none()
             && let Some((_, e)) = self.band_at(x, y)
         {
             return e.shape();
         }
         let Some(id) = self.capture.or_else(|| self.window_at(x, y)) else { return abi::cursor::ARROW };
         let Some(w) = self.get(id) else { return abi::cursor::ARROW };
-        if w.minimized || !w.client().contains(x, y) || self.hover != Hover::None || self.switcher.is_some() {
+        if w.minimized || !w.gives(x, y) {
             return abi::cursor::ARROW;
         }
         w.cursor
@@ -1629,14 +1704,14 @@ impl Wm {
             .windows
             .iter()
             .rev()
-            .filter(|w| !w.minimized)
+            .filter(|w| !w.minimized && w.presented)
             .map(|w| {
                 let full = w.maximized.is_some() && w.rect.w >= wa.w && w.rect.h >= wa.h;
-                (w.rect, w.framed() && w.flags & win::RESIZABLE != 0 && w.msgbox.is_none() && !full)
+                (w.rect, w.framed() && w.flags & win::RESIZABLE != 0 && !full)
             })
             .collect();
         let (i, e) = gfx::pointer::band_owner(&wins, x, y)?;
-        let id = self.windows.iter().rev().filter(|w| !w.minimized).nth(i)?.id;
+        let id = self.windows.iter().rev().filter(|w| !w.minimized && w.presented).nth(i)?.id;
         Some((id, e))
     }
 
@@ -1660,62 +1735,11 @@ impl Wm {
         }
     }
 
-    fn hover_at(&self, x: i32, y: i32) -> Hover {
-        let over = self.window_at(x, y);
-        let over_popup = over.and_then(|id| self.get(id)).is_some_and(|w| w.layer() == 2);
-        if !over_popup {
-            let layout = draw::dock_layout_fx(self.w, self.h, self.dock_items().len(), if self.effects { self.dock_mag } else { 0.0 }, x);
-            if layout.launcher.contains(x, y) {
-                return Hover::Dock(0);
-            }
-            for (i, r) in layout.items.iter().enumerate() {
-                if r.contains(x, y) {
-                    return Hover::Dock(i + 1);
-                }
-            }
-            let tray = draw::tray_layout(self.w, self.h);
-            for (i, r) in tray.iter().enumerate() {
-                if r.contains(x, y) {
-                    return Hover::Tray(i as u8);
-                }
-            }
-        }
-        if let Some(id) = over {
-            let w = self.get(id).unwrap();
-            if w.msgbox.is_some() && Self::msgbox_button(w).offset(w.client().x, w.client().y).contains(x, y) {
-                return Hover::MsgButton(id);
-            }
-            if let Some(target) = w.sysmenu {
-                let n = self.get(target).map_or(0, |t| sysmenu::items(t.flags, t.maximized.is_some()).len());
-                let row = sysmenu::row_at(n, y - w.rect.y).map_or(u8::MAX, |r| r as u8);
-                return Hover::Menu(id, row);
-            }
-            if w.framed() {
-                for (k, b) in draw::caption_buttons(w.rect, w.flags).iter().enumerate() {
-                    if let Some(b) = b
-                        && b.contains(x, y)
-                    {
-                        return Hover::Caption(id, k as u8);
-                    }
-                }
-            }
-        }
-        Hover::None
-    }
-
-    fn damage_hover(&mut self, h: Hover) {
-        match h {
-            Hover::Caption(id, _) => {
-                if let Some(w) = self.get(id) {
-                    let r = Rect::new(w.rect.x, w.rect.y, w.rect.w, TITLE_H);
-                    self.add_damage(r);
-                }
-            }
-            Hover::Dock(_) | Hover::Tray(_) => self.damage_dock(),
-            Hover::MsgButton(id) => self.render_msgbox(id),
-            Hover::Menu(id, _) => self.render_sysmenu(id),
-            Hover::None => {}
-        }
+    /// The button of a title bar at a point.
+    fn caption_at(&self, x: i32, y: i32) -> Option<Caption> {
+        let w = self.get(self.window_at(x, y)?).filter(|w| w.framed())?;
+        let k = draw::caption_buttons(w.rect, w.flags).iter().position(|b| b.is_some_and(|b| b.contains(x, y)))?;
+        Some((w.id, k as u8))
     }
 
     fn move_cursor(&mut self, x: i32, y: i32) {
@@ -1748,13 +1772,13 @@ impl Wm {
                     self.glide_to(d.id, x - d.ox, y - d.oy);
                     let resizable = self.get(d.id).is_some_and(|w| w.flags & win::RESIZABLE != 0);
                     let wa = self.work_area();
-                    let zone = if !resizable {
+                    let zone = if !resizable || crate::config::get(abi::config::SNAP) == 0 {
                         None
-                    } else if x <= 4 {
+                    } else if x <= wa.x + 4 {
                         Some(Rect::new(wa.x, wa.y, wa.w / 2, wa.h))
                     } else if x >= self.w - 5 {
                         Some(Rect::new(wa.x + wa.w / 2, wa.y, wa.w - wa.w / 2, wa.h))
-                    } else if y <= 4 {
+                    } else if y <= wa.y + 4 {
                         Some(wa)
                     } else {
                         None
@@ -1774,7 +1798,7 @@ impl Wm {
                     let r = gfx::pointer::resize_rect_within(d.start, e, x - d.ox, y - d.oy, MIN_W, MIN_H, top);
                     if let Some(w) = self.get(d.id) {
                         // No larger than the window's pixel buffer holds.
-                        let max_ch = (w.frames.len() * PAGE_SIZE / 8) as i32 / w.stride.max(1);
+                        let max_ch = (w.frames.len() * PAGE_SIZE / 8) as i32 / w.stride.max(1) - w.bar();
                         let (cw, ch) = ((r.w - 2 * BORDER).min(w.stride), (r.h - TITLE_H - BORDER).min(max_ch));
                         if (cw, ch) != (w.cw, w.ch) {
                             let _ = self.resize_client(d.id, cw, ch);
@@ -1791,34 +1815,46 @@ impl Wm {
             }
             return;
         }
-        let over_dock = self.effects && y >= self.h - TASKBAR_H - 6 && {
-            let l = draw::dock_layout(self.w, self.h, self.dock_items().len());
-            x >= l.bar.x - 30 && x < l.bar.right() + 30
-        };
-        let target = if over_dock { 1.0 } else { 0.0 };
-        if target != self.dock_mag_target || (over_dock && self.dock_mag > 0.0) {
-            self.dock_mag_target = target;
-            self.damage_dock();
-        }
-        let h = self.hover_at(x, y);
-        if h != self.hover {
-            let old = self.hover;
-            self.hover = h;
-            self.damage_hover(old);
-            self.damage_hover(h);
-        }
         let target = self.capture.or_else(|| self.window_at(x, y));
         if self.hover_win != target {
             if let Some(hw) = self.hover_win {
                 self.send(hw, Event { kind: ev::MOUSE_LEAVE, ..Default::default() });
             }
             self.hover_win = target;
+            if self.buttons == 0
+                && crate::config::get(abi::config::FOCUS_FOLLOWS) == 1
+                && let Some(id) = target.filter(|&id| self.get(id).is_some_and(|w| w.framed()))
+                && !self.windows.iter().any(|w| w.flags & win::POPUP != 0 && !w.minimized)
+            {
+                self.set_focus(Some(id));
+            }
         }
+        self.look_at_corner();
         if let Some(id) = target {
-            let c = self.get(id).unwrap().client();
-            if c.contains(x, y) || self.capture == Some(id) {
+            let w = self.get(id).unwrap();
+            let c = w.client();
+            // Over the title bar `y` is negative: the program shows which button it is.
+            if w.rect.contains(x, y) || self.capture == Some(id) {
                 self.send(id, Event { kind: ev::MOUSE_MOVE, x: x - c.x, y: y - c.y, code: self.buttons, mods: input::modifiers(), ..Default::default() });
             }
+        }
+    }
+
+    /// Do what a corner of the screen is for when the pointer comes there.
+    fn look_at_corner(&mut self) {
+        use abi::config::corner;
+        let (right, bottom) = (self.cx == self.w - 1, self.cy == self.h - 1);
+        let at = ((right || self.cx == 0) && (bottom || self.cy == 0)).then_some(right as usize + 2 * bottom as usize);
+        if core::mem::replace(&mut self.corner, at) == at || self.buttons != 0 || self.lock.is_some() {
+            return;
+        }
+        let Some(i) = at else { return };
+        match crate::config::get(abi::config::CORNERS) >> (4 * i) & 0xf {
+            corner::APPS => self.send_start_menu(0),
+            corner::NOW => self.send_start_menu(1),
+            corner::DESKTOP => self.show_desktop(),
+            corner::LOCK => self.lock_screen(),
+            _ => {}
         }
     }
 
@@ -1828,6 +1864,7 @@ impl Wm {
 
     /// A wheel event of `kind` (`WHEEL` or `HWHEEL`) to the window under the pointer.
     fn wheel_event(&mut self, kind: u16, d: i32) {
+        let d = if crate::config::get(abi::config::SCROLL_NATURAL) == 1 { -d } else { d };
         if let Some(id) = self.window_at(self.cx, self.cy) {
             let c = self.get(id).unwrap().client();
             self.send(id, Event { kind, x: self.cx - c.x, y: self.cy - c.y, code: d as u32, mods: input::modifiers(), ..Default::default() });
@@ -1848,87 +1885,21 @@ impl Wm {
 
     fn mouse_down(&mut self, bit: u32) {
         let (x, y) = (self.cx, self.cy);
-        if let Some((id, action, cred)) = self.notes.hit(self.w, x, y, crate::hal::now_ns()) {
-            self.notes.dismiss(id);
-            self.add_damage(notify::Notes::area(self.w));
-            if bit == abi::button::LEFT {
-                self.run_action(&action, cred);
+        if let Some((id, k)) = self.caption_at(x, y) {
+            self.close_popups_except(Some(id));
+            self.raise(id);
+            self.set_focus(Some(id));
+            // Only the left button presses Close / Maximize / Minimize; the
+            // others act as on the rest of the title bar.
+            match bit {
+                abi::button::LEFT => self.pressed = Some((id, k)),
+                abi::button::RIGHT => self.ask_window_menu(id),
+                _ => self.lower(id),
             }
             return;
-        }
-        if let Some(sw) = self.switcher.as_mut() {
-            match sw.card_at(x, y) {
-                Some(i) => {
-                    sw.sel = i;
-                    self.close_switcher(true);
-                }
-                None => self.close_switcher(false),
-            }
-            let _ = bit;
-            return;
-        }
-        let h = self.hover_at(x, y);
-        self.pressed = h;
-        match h {
-            Hover::Dock(i) => {
-                let launcher_open = self.windows.iter().any(|w| w.flags & win::POPUP != 0 && !w.minimized);
-                self.close_popups_except(None);
-                if bit == abi::button::LEFT && !(i == 0 && launcher_open) {
-                    self.dock_click(i);
-                } else if bit == abi::button::MIDDLE && i > 0 {
-                    // A new window of the app, as other docks and taskbars do.
-                    if let Some(it) = self.dock_items().get(i - 1) {
-                        let app = it.app.clone();
-                        self.launch(app);
-                    }
-                }
-                self.damage_dock();
-                return;
-            }
-            Hover::Tray(i) => {
-                self.close_popups_except(None);
-                match i {
-                    0 => input::set_layout(input::LAYOUT.load(Ordering::Relaxed) ^ 1),
-                    _ => {
-                        // Network / volume open Quick Settings, the clock opens the calendar.
-                        let tray = draw::tray_layout(self.w, self.h);
-                        let anchor = (tray[3].right() + 2, tray[0].y - 14);
-                        self.send_quick_panel(if i == 3 { 1 } else { 0 }, anchor);
-                    }
-                }
-                self.damage_dock();
-                return;
-            }
-            Hover::MsgButton(id) => {
-                self.render_msgbox(id);
-                self.capture = Some(id);
-                return;
-            }
-            Hover::Menu(id, row) => {
-                if row != u8::MAX {
-                    self.sysmenu_choose(id, row as usize);
-                }
-                return;
-            }
-            Hover::Caption(id, _) => {
-                self.raise(id);
-                self.set_focus(Some(id));
-                self.damage_hover(h);
-                // Only the left button presses Close / Maximize / Minimize; the
-                // others act as on the rest of the title bar.
-                if bit != abi::button::LEFT {
-                    self.pressed = Hover::None;
-                    match bit {
-                        abi::button::RIGHT => self.open_sysmenu(id, x, y),
-                        abi::button::MIDDLE => self.lower(id),
-                        _ => {}
-                    }
-                }
-                return;
-            }
-            Hover::None => {}
         }
         if bit == abi::button::LEFT
+            && self.lock.is_none()
             && let Some((id, edge)) = self.band_at(x, y)
         {
             self.close_popups_except(Some(id));
@@ -1948,9 +1919,9 @@ impl Wm {
             return;
         };
         self.close_popups_except(Some(id));
-        let (rect, client, flags, framed, is_msgbox) = {
+        let (rect, client, flags, on_frame) = {
             let w = self.get(id).unwrap();
-            (w.rect, w.client(), w.flags, w.framed(), w.msgbox.is_some())
+            (w.rect, w.client(), w.flags, w.framed() && !w.gives(x, y))
         };
         if flags & win::NO_FOCUS == 0 {
             if flags & win::DESKTOP == 0 {
@@ -1958,9 +1929,9 @@ impl Wm {
             }
             self.set_focus(Some(id));
         }
-        if framed && !client.contains(x, y) {
-            if bit == abi::button::RIGHT && y < client.y && !is_msgbox {
-                self.open_sysmenu(id, x, y);
+        if on_frame {
+            if bit == abi::button::RIGHT && y < client.y {
+                self.ask_window_menu(id);
                 return;
             }
             if bit == abi::button::MIDDLE && y < client.y {
@@ -1982,9 +1953,6 @@ impl Wm {
             }
             return;
         }
-        if is_msgbox {
-            return;
-        }
         self.capture = Some(id);
         self.send(id, Event { kind: ev::MOUSE_DOWN, x: x - client.x, y: y - client.y, code: bit, mods: input::modifiers(), ..Default::default() });
     }
@@ -1997,7 +1965,7 @@ impl Wm {
             self.client_mouse_up(bit);
             return;
         }
-        let pressed = core::mem::replace(&mut self.pressed, Hover::None);
+        let pressed = self.pressed.take();
         if let Some(d) = self.drag.take() {
             if let Some(target) = self.snap.take() {
                 self.glide = None;
@@ -2015,29 +1983,13 @@ impl Wm {
             }
             return;
         }
-        if let Hover::Caption(id, k) = pressed {
-            if self.hover_at(x, y) == pressed {
+        if let Some((id, k)) = pressed {
+            if self.caption_at(x, y) == pressed {
                 match k {
-                    0 => {
-                        if self.get(id).is_some_and(|w| w.msgbox.is_some()) {
-                            self.destroy(id);
-                        } else {
-                            self.send(id, Event { kind: ev::CLOSE, ..Default::default() });
-                        }
-                    }
+                    0 => self.send(id, Event { kind: ev::CLOSE, ..Default::default() }),
                     1 => self.toggle_maximize(id),
                     _ => self.minimize(id),
                 }
-            }
-            self.damage_hover(pressed);
-            return;
-        }
-        if let Hover::MsgButton(id) = pressed {
-            self.capture = None;
-            if self.hover_at(x, y) == pressed {
-                self.destroy(id);
-            } else {
-                self.render_msgbox(id);
             }
             return;
         }
@@ -2057,23 +2009,28 @@ impl Wm {
         }
     }
 
-    fn send_quick_panel(&self, which: u32, anchor: (i32, i32)) {
-        if let Some(d) = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0)
-            && let Some(p) = proc::get(d.pid)
-        {
-            p.push_event(Event { kind: ev::QUICK_PANEL, window: d.id, code: which, x: anchor.0, y: anchor.1, ..Default::default() });
-        }
+    fn ask_window_menu(&mut self, id: u32) {
+        self.close_popups_except(None);
+        klog!("wm: window menu for {}", id);
+        self.tell_desktop(Event { kind: ev::WINDOW_MENU, code: id, x: self.cx, y: self.cy, ..Default::default() });
     }
 
-    fn send_start_menu(&self) {
-        if let Some(d) = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0)
-            && let Some(p) = proc::get(d.pid)
-        {
-            p.push_event(Event { kind: ev::START_MENU, window: d.id, x: self.w / 2, y: self.h - TASKBAR_H, ..Default::default() });
-        }
+    fn send_start_menu(&self, code: u32) {
+        self.tell_desktop(Event { kind: ev::START_MENU, code, ..Default::default() });
+    }
+
+    fn switch(&mut self, code: u32) {
+        self.switching = code == 1 || code == 2;
+        self.tell_desktop(Event { kind: ev::SWITCHER, code, ..Default::default() });
     }
 
     fn key(&mut self, code: u32, pressed: bool, m: u16, ch: u32) {
+        if self.lock.is_some() {
+            if let Some(f) = self.focus {
+                self.send(f, Event { kind: if pressed { ev::KEY_DOWN } else { ev::KEY_UP }, code, ch, mods: m, ..Default::default() });
+            }
+            return;
+        }
         let gui = code == key::LGUI || code == key::RGUI;
         if pressed && !gui {
             self.gui_alone = false;
@@ -2084,40 +2041,30 @@ impl Wm {
             return;
         }
         if gui && !pressed {
-            // The Start menu opens when the key comes up alone (not after Win+L or Win+Up).
+            if self.switching {
+                self.switch(3);
+                return;
+            }
+            // The programs show when the key comes up alone (not after Win+L or Win+Up).
             if core::mem::take(&mut self.gui_alone) {
                 let open = self.windows.iter().any(|w| w.flags & win::POPUP != 0 && !w.minimized);
                 if open {
                     self.close_popups_except(None);
                 } else {
-                    self.send_start_menu();
+                    self.send_start_menu(0);
                 }
             }
             return;
         }
-        if pressed
-            && code == key::ESCAPE
-            && let Some(f) = self.focus
-            && self.get(f).is_some_and(|w| w.sysmenu.is_some())
-        {
-            self.destroy(f);
-            return;
-        }
-        if self.switcher.is_some() {
+        if self.switching {
             match (code, pressed) {
-                (key::TAB, true) => {
-                    let back = m & mods::SHIFT != 0;
-                    self.switcher.as_mut().unwrap().step(if back { -1 } else { 1 });
-                }
-                (key::RIGHT, true) => self.switcher.as_mut().unwrap().step(1),
-                (key::LEFT, true) => self.switcher.as_mut().unwrap().step(-1),
-                (key::ENTER | key::KP_ENTER | key::SPACE, true) => self.close_switcher(true),
-                (key::ESCAPE, true) => self.close_switcher(false),
-                (key::LALT | key::RALT, false) => self.close_switcher(true),
+                (key::TAB, true) => self.switch(if m & mods::SHIFT != 0 { 2 } else { 1 }),
+                (key::RIGHT | key::DOWN, true) => self.switch(1),
+                (key::LEFT | key::UP, true) => self.switch(2),
+                (key::ENTER | key::KP_ENTER | key::SPACE, true) | (key::LALT | key::RALT, false) => self.switch(3),
+                (key::ESCAPE, true) => self.switch(0),
                 _ => {}
             }
-            self.damage_all();
-            kick();
             return;
         }
         if pressed {
@@ -2127,16 +2074,13 @@ impl Wm {
             }
             if code == key::f(4) && m & mods::ALT != 0 {
                 if let Some(f) = self.focus {
-                    if self.get(f).is_some_and(|w| w.msgbox.is_some()) {
-                        self.destroy(f);
-                    } else {
-                        self.send(f, Event { kind: ev::CLOSE, ..Default::default() });
-                    }
+                    self.send(f, Event { kind: ev::CLOSE, ..Default::default() });
                 }
                 return;
             }
-            if code == key::TAB && m & mods::ALT != 0 {
-                self.open_switcher(m & mods::SHIFT != 0);
+            if code == key::TAB && m & (mods::ALT | mods::GUI) != 0 {
+                self.close_popups_except(None);
+                self.switch(if m & mods::SHIFT != 0 { 2 } else { 1 });
                 return;
             }
             if gui {
@@ -2148,7 +2092,7 @@ impl Wm {
                 if open {
                     self.close_popups_except(None);
                 } else {
-                    self.send_start_menu();
+                    self.send_start_menu(0);
                 }
                 return;
             }
@@ -2156,22 +2100,36 @@ impl Wm {
                 let _ = proc::spawn("/sys/apps/taskmgr", &[], 0);
                 return;
             }
-            if code == key::UP && m & mods::GUI != 0 {
-                if let Some(f) = self.focus {
-                    self.toggle_maximize(f);
-                }
+            if m & mods::GUI != 0 && self.gui_key(code) {
                 return;
             }
         }
         let Some(f) = self.focus else { return };
-        if self.get(f).is_some_and(|w| w.msgbox.is_some()) {
-            if pressed && (code == key::ENTER || code == key::ESCAPE || code == key::SPACE) {
-                self.destroy(f);
-            }
-            return;
-        }
         let kind = if pressed { ev::KEY_DOWN } else { ev::KEY_UP };
         self.send(f, Event { kind, code, ch, mods: m, ..Default::default() });
+    }
+
+    /// Shortcuts with the Windows key (by position, so they work with the
+    /// Thai layout too). Returns whether it was one.
+    fn gui_key(&mut self, code: u32) -> bool {
+        let wa = self.work_area();
+        let half = wa.w / 2;
+        match (code, self.focus) {
+            (key::UP, Some(f)) => self.toggle_maximize(f),
+            (key::LEFT, Some(f)) => self.snap_to(f, Rect::new(wa.x, wa.y, half, wa.h)),
+            (key::RIGHT, Some(f)) => self.snap_to(f, Rect::new(wa.x + half, wa.y, wa.w - half, wa.h)),
+            (key::DOWN, Some(f)) if self.get(f).is_some_and(|w| w.maximized.is_some()) => self.toggle_maximize(f),
+            (key::DOWN, Some(f)) if self.get(f).is_some_and(|w| w.is_listed()) => self.minimize(f),
+            (k, _) if k == key::letter(b'a') => {
+                self.close_popups_except(None);
+                self.send_start_menu(1);
+            }
+            (k, _) if k == key::letter(b'd') => self.show_desktop(),
+            (k, _) if k == key::letter(b'e') => _ = proc::spawn("/sys/apps/files", &[], 0),
+            (k, _) if k == key::letter(b'i') => _ = proc::spawn("/sys/apps/settings", &[], 0),
+            _ => return false,
+        }
+        true
     }
 
     fn run_timers(&mut self, now: u64) {
@@ -2195,66 +2153,15 @@ impl Wm {
         }
     }
 
-    fn update_clock(&mut self) {
-        let t = crate::time::local_time();
-        let (h, m, _) = crate::time::hms(t);
-        let (y, mo, d) = crate::time::ymd(t);
-        // Short, readable date under the time: "Thu 26 Nov" / "พฤ. 26 พ.ย."
-        let days = (t / 86400) as i64;
-        let wd = ((days + 3).rem_euclid(7)) as usize; // 0 = Monday (1970-01-01 was a Thursday)
-        let _ = y;
-        let date = if self.lang == 1 {
-            const D: [&str; 7] = ["จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส.", "อา."];
-            const M: [&str; 12] = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
-            alloc::format!("{} {} {}", D[wd], d, M[(mo as usize - 1) % 12])
-        } else {
-            const D: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-            const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-            alloc::format!("{} {} {}", D[wd], d, M[(mo as usize - 1) % 12])
-        };
-        let s = if crate::config::get(abi::config::CLOCK_12H) == 1 {
-            let h12 = if h % 12 == 0 { 12 } else { h % 12 };
-            alloc::format!("{}:{:02} {}|{}", h12, m, if h < 12 { "AM" } else { "PM" }, date)
-        } else {
-            alloc::format!("{:02}:{:02}|{}", h, m, date)
-        };
-        if s != self.clock {
-            self.clock = s;
-            self.damage_dock();
-        }
-        static LAST_LAYOUT: AtomicU32 = AtomicU32::new(0);
-        let l = input::LAYOUT.load(Ordering::Relaxed);
-        if LAST_LAYOUT.swap(l, Ordering::Relaxed) != l {
-            self.damage_dock();
-        }
-    }
-
-    // ---- notifications and the lock screen ----------------------------------------------
-
-    /// Tell the desktop the notification list changed (for its panel).
-    fn notify_desktop(&self) {
-        if let Some(d) = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0)
-            && let Some(p) = proc::get(d.pid)
-        {
-            p.push_event(Event { kind: ev::NOTIFICATIONS_CHANGED, window: d.id, ..Default::default() });
-        }
-    }
-
-    /// Start a notification's action (`program [argument]`) as the user who
-    /// posted it. Bare names are programs in /sys/apps or /home/apps.
-    fn run_action(&mut self, action: &str, cred: crate::users::Cred) {
-        let mut parts = action.splitn(2, ' ');
-        let Some(prog) = parts.next().filter(|p| !p.is_empty() && !p.contains('/') && !p.contains("..")) else { return };
-        let arg: Vec<String> = parts.next().map(|a| alloc::vec![String::from(a.trim())]).unwrap_or_default();
-        let path = ["/sys/apps/", "/home/apps/"].iter().map(|d| alloc::format!("{d}{prog}")).find(|p| crate::fs::stat(p).is_ok());
-        let Some(path) = path else {
-            klog!("wm: notification action {} not found", prog);
+    /// Lock the screen when nobody has used it for as long as the settings say.
+    fn lock_when_idle(&mut self, now: u64) {
+        let minutes = crate::config::get(abi::config::LOCK_AFTER) as u64;
+        if minutes == 0 || self.lock.is_some() || self.desktop().is_none() {
             return;
-        };
-        let opts = proc::SpawnOpts { cred: Some(cred), ..Default::default() };
-        match proc::spawn_ex(&path, &arg, 0, opts) {
-            Ok(_) => klog!("wm: notification opened {}", prog),
-            Err(e) => klog!("wm: notification action {}: {}", prog, abi::err::name(e)),
+        }
+        if now.saturating_sub(self.last_input) >= minutes * 60_000_000_000 {
+            klog!("wm: idle for {} min", minutes);
+            self.lock_screen();
         }
     }
 
@@ -2264,79 +2171,46 @@ impl Wm {
             return;
         }
         self.close_popups_except(None);
-        if self.switcher.is_some() {
-            self.close_switcher(false);
+        if self.switching {
+            self.switch(0);
         }
-        self.drag = None;
+        (self.drag, self.pressed) = (None, None);
         self.capture = None;
         self.gui_alone = false;
-        let uid = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0).and_then(|d| proc::get(d.pid)).map_or(abi::user::DEFAULT_UID, |p| p.cred().uid);
+        let uid = self.desktop().and_then(|d| proc::get(d.pid)).map_or(abi::user::DEFAULT_UID, |p| p.cred().uid);
         self.lock = Some(lock::Lock::new(uid));
         // The window with the keyboard does not see the keys typed now.
-        if let Some(f) = self.focus {
-            self.send(f, Event { kind: ev::BLUR, ..Default::default() });
-        }
+        self.set_focus(None);
+        self.announce_lock();
         klog!("wm: locked");
         self.damage_all();
     }
 
-    /// Input while locked: keys go to the lock screen, the pointer moves,
-    /// clicks and the wheel go nowhere.
-    fn locked_input(&mut self, e: InputEvent) {
-        let old = self.cursor_rect();
-        match e {
-            InputEvent::MouseRel { dx, dy, .. } => {
-                self.cx = (self.cx + dx).clamp(0, self.w - 1);
-                self.cy = (self.cy + dy).clamp(0, self.h - 1);
+    /// Have the desktop show the lock screen. Whether the account has a
+    /// password is looked up on a kernel thread: reading the account file
+    /// sleeps, which the window server must not do.
+    fn announce_lock(&self) {
+        let Some(uid) = self.lock.as_ref().map(|l| l.uid) else { return };
+        sched::spawn_kernel("lockinfo", move || {
+            let has_password = crate::users::has_password(uid);
+            if let Some(wm) = WM.lock().as_ref().filter(|w| w.lock.is_some()) {
+                wm.tell_desktop(Event { kind: ev::LOCKED, code: 1, x: has_password as i32, ..Default::default() });
             }
-            InputEvent::MouseAbs { x, y, .. } => {
-                self.cx = (x as i64 * (self.w - 1) as i64 / 32767) as i32;
-                self.cy = (y as i64 * (self.h - 1) as i64 / 32767) as i32;
-            }
-            InputEvent::Buttons { buttons } => self.buttons = buttons,
-            InputEvent::Key { code, pressed: true, ch, .. } if self.lock.as_mut().is_some_and(|l| l.key(code, ch)) => self.damage_all(),
-            _ => {}
-        }
-        if self.hw_cursor {
-            self.display.move_cursor(self.cx, self.cy);
-        } else {
-            self.add_damage(old);
-            let r = self.cursor_rect();
-            self.add_damage(r);
-        }
+        });
     }
 
-    /// Finished lock screen checks, the lock screen clock, and toasts that went away.
-    fn tick_lock_and_toasts(&mut self, now: u64) {
-        if let Some(l) = self.lock.as_mut() {
-            let (redraw, result) = l.poll();
-            match result {
-                Some(true) => {
-                    let tries = l.tries();
-                    self.lock = None;
-                    klog!("wm: unlocked (after {} wrong tries)", tries);
-                    if let Some(f) = self.focus {
-                        self.send(f, Event { kind: ev::FOCUS, ..Default::default() });
-                    }
-                    self.damage_all();
-                }
-                _ if redraw => self.damage_all(),
-                _ => {}
-            }
-            // The clock on the lock screen.
-            static LAST_MIN: AtomicU32 = AtomicU32::new(u32::MAX);
-            let m = (crate::time::local_time() / 60) as u32;
-            if LAST_MIN.swap(m, Ordering::Relaxed) != m {
-                self.damage_all();
-            }
+    /// The answer of a password check.
+    fn tick_lock(&mut self) {
+        let Some(l) = self.lock.as_mut() else { return };
+        let Some(right) = l.answer() else { return };
+        if right {
+            klog!("wm: unlocked (after {} wrong tries)", l.tries);
+            self.lock = None;
+            let next = self.windows.iter().rev().find(|w| !w.minimized && w.flags & (win::DESKTOP | win::NO_FOCUS | win::LOCK) == 0).map(|w| w.id);
+            self.set_focus(next);
+            self.damage_all();
         }
-        static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(u64::MAX);
-        let next = self.notes.next_change(now).unwrap_or(u64::MAX);
-        let prev = NEXT.swap(next, Ordering::Relaxed);
-        if prev != next && prev <= now {
-            // A toast expired: redraw where the toasts were.
-            self.add_damage(notify::Notes::area(self.w));
-        }
+        self.tell_desktop(Event { kind: ev::LOCKED, code: if right { 0 } else { 2 }, ..Default::default() });
     }
 
     // ---- composition ------------------------------------------------------------------
@@ -2354,12 +2228,7 @@ impl Wm {
     }
 
     fn is_animating(&self) -> bool {
-        self.boot.is_some()
-            || self.switcher.as_ref().is_some_and(|s| s.pos != s.sel as f32 || crate::hal::now_ns() < s.opened + 300_000_000)
-            || !self.anims.is_empty()
-            || gfx::g3d::abs(self.dock_mag - self.dock_mag_target) > 0.001
-            || !self.launching.is_empty()
-            || self.glide.is_some()
+        self.boot.is_some() || !self.anims.is_empty() || self.glide.is_some() || self.bar_glide.is_some()
     }
 
     /// Advance animations: repaint where cards were and where they are now,
@@ -2396,21 +2265,6 @@ impl Wm {
         for (id, last, _) in finished {
             self.add_damage(last);
             self.damage_window(id);
-        }
-        // Dock magnification eases towards its target; launch bounces.
-        if gfx::g3d::abs(self.dock_mag - self.dock_mag_target) > 0.001 {
-            let d = self.dock_mag_target - self.dock_mag;
-            self.dock_mag = if gfx::g3d::abs(d) < 0.02 { self.dock_mag_target } else { self.dock_mag + d * 0.3 };
-            self.damage_dock();
-        }
-        if !self.launching.is_empty() {
-            self.launching.retain(|(_, t0)| now - t0 < 2_400_000_000);
-            self.damage_dock();
-        }
-        if let Some(sw) = self.switcher.as_mut()
-            && sw.tick(now)
-        {
-            self.damage_all();
         }
         self.tick_boot(now);
     }
@@ -2452,51 +2306,9 @@ impl Wm {
         }
     }
 
-    // ---- 3D window switcher -------------------------------------------------------------
-
-    fn open_switcher(&mut self, backwards: bool) {
-        // Most recently used first (top of the stack).
-        let ids: Vec<u32> = self.windows.iter().rev().filter(|w| w.on_dock()).map(|w| w.id).collect();
-        let mut snaps = Vec::new();
-        for id in ids {
-            let (title, app) = match self.get(id) {
-                Some(w) => (w.title.clone(), w.app.clone()),
-                None => continue,
-            };
-            if let Some((px, w, h)) = self.snapshot(id) {
-                let (px, w, h) = switcher::shrink(px, w, h);
-                snaps.push(switcher::Snap { id, px, w, h, title, app });
-            }
-        }
-        let n = snaps.len();
-        let sel = if n < 2 {
-            0
-        } else if backwards {
-            n - 1
-        } else {
-            1
-        };
-        let mut sw = switcher::Switcher::new(snaps, 0, crate::hal::now_ns());
-        sw.sel = sel;
-        sw.pos = 0.0;
-        self.switcher = Some(sw);
-        self.damage_all();
-        kick();
-    }
-
-    fn close_switcher(&mut self, activate: bool) {
-        if let Some(sw) = self.switcher.take() {
-            klog!("wm: switcher: {}", sw.profile());
-            if activate && let Some(id) = sw.selected_id() {
-                self.activate(id);
-            }
-        }
-        self.damage_all();
-    }
-
     /// Render window `id` (frame included, no shadow) into its own buffer.
     fn snapshot(&mut self, id: u32) -> Option<(Vec<Px>, i32, i32)> {
-        let rect = self.get(id)?.rect;
+        let rect = self.get(id).filter(|w| w.presented)?.rect;
         let (w, h) = (rect.w, rect.h);
         if w <= 0 || h <= 0 || (w as i64 * h as i64) > 16 << 20 {
             return None;
@@ -2525,7 +2337,7 @@ impl Wm {
                 (g.px.clone(), g.w, g.h, g.rad, g.high)
             } else {
                 let Some(win) = self.get(id) else { continue };
-                let (rad, high) = (win.radius(), win.layer() == 2);
+                let (rad, high) = (win.radius(), win.layer() > 1);
                 let Some((px, w, h)) = self.snapshot(id) else { continue };
                 (px, w, h, rad, high)
             };
@@ -2548,27 +2360,16 @@ impl Wm {
         gfx::g3d::textured_quad(c, &k.px, k.w, k.h, k.w, &k.quad, k.opacity);
     }
 
-    /// Dock effects for this frame: magnification and launch bounces.
-    fn dock_fx(&self, items: &[DockItem]) -> draw::DockFx {
-        let now = crate::hal::now_ns();
-        let bounce = self
-            .launching
-            .iter()
-            .filter_map(|(app, t0)| items.iter().position(|it| it.app == *app).map(|i| (i + 1, anim::bounce((now - t0) as f32 / 1e9))))
-            .collect();
-        draw::DockFx { mag: if self.effects { self.dock_mag } else { 0.0 }, cursor_x: self.cx, bounce }
-    }
-
     /// Draw window `id` clipped to `r`. `force` draws it even when
     /// minimized (for animations); `shadow` enables the drop shadow.
     fn draw_window(&mut self, c: &mut gfx::Canvas, id: u32, r: &Rect, force: bool, shadow: bool) {
-        let theme = self.theme;
+        let dark = self.dark;
         let Some(win) = self.get(id) else { return };
-        if (win.minimized && !force) || win.paint_rect().intersect(r).is_empty() {
+        if (win.minimized && !force) || !win.presented || win.paint_rect().intersect(r).is_empty() {
             return;
         }
         let focused = self.focus == Some(win.id);
-        let rad = win.radius();
+        let (body, rad) = win.body();
         let rect = win.rect;
         if win.flags & win::DESKTOP != 0 {
             let cl = win.client();
@@ -2576,32 +2377,30 @@ impl Wm {
             return;
         }
         if shadow && win.has_shadow() {
-            let (size, alpha) = if focused { (SHADOW, if theme.dark { 170 } else { 70 }) } else { (SHADOW - 8, if theme.dark { 120 } else { 40 }) };
-            c.shadow(rect, rad, size, if focused { 8 } else { 4 }, color::alpha(color::BLACK, alpha));
+            let (size, alpha) = if focused { (SHADOW, if dark { 92 } else { 54 }) } else { (SHADOW - 8, if dark { 64 } else { 32 }) };
+            let whole = c.clip();
+            // What unfolds from the bar casts no shadow on it.
+            if win.framed() {
+            } else if bar_is_at_top() && body.y == bar_height() {
+                c.set_clip(Rect::new(0, body.y, self.w, self.h).intersect(&whole));
+            } else if body.bottom() == self.h - bar_height() {
+                c.set_clip(Rect::new(0, 0, self.w, body.bottom()).intersect(&whole));
+            }
+            let alpha = (alpha * crate::config::get(abi::config::SHADOWS) / 100).clamp(0, 255) as u8;
+            c.shadow(body, rad, size, if focused { 8 } else { 4 }, color::alpha(color::BLACK, alpha));
+            c.set_clip(whole);
         }
         let glass = win.flags & win::GLASS != 0;
-        if win.framed() {
-            if glass {
-                c.glass(rect, rad, &self.backdrop, self.w, color::alpha(theme.bg, 180));
-            } else {
-                c.round_rect(rect, rad, theme.bg | color::OPAQUE);
-            }
-            let tb = Rect::new(rect.x, rect.y, rect.w, TITLE_H);
-            if focused {
-                let old = c.clip();
-                c.set_clip(tb.intersect(&old));
-                c.glass(rect, rad, &self.backdrop, self.w, color::alpha(theme.bg, if theme.dark { 200 } else { 185 }));
-                c.set_clip(old);
-            }
-        } else if glass {
-            c.glass(rect, rad, &self.backdrop, self.w, 0);
+        if glass {
+            c.glass(body, rad, &self.backdrop, self.w, 0);
         }
-        let cl = win.client();
+        let cl = rect;
         let vis = cl.intersect(r).intersect(&c.clip());
         if !vis.is_empty() {
             let px = win.pixels();
             let blend = glass || !win.framed();
-            let crad = (if win.framed() || glass { rad } else { 0 }).min(MAX_RADIUS as i32);
+            // A part of a window rounds its own corners.
+            let crad = if win.glass.is_some() { 0 } else { rad.min(MAX_RADIUS as i32) };
             for y in vis.y..vis.bottom() {
                 let sy = y - cl.y;
                 let so = (sy * win.stride + (vis.x - cl.x)) as usize;
@@ -2611,7 +2410,7 @@ impl Wm {
                 let from_top = y - cl.y;
                 let corner_dy = if crad > 0 && from_bottom < crad {
                     Some(crad - from_bottom - 1)
-                } else if crad > 0 && !win.framed() && from_top < crad {
+                } else if crad > 0 && from_top < crad {
                     Some(crad - from_top - 1)
                 } else {
                     None
@@ -2651,23 +2450,6 @@ impl Wm {
                 }
             }
         }
-        if win.framed() {
-            let w = self.get(id).unwrap();
-            let hover = match self.hover {
-                Hover::Caption(hid, k) if hid == id => Some(k),
-                _ => None,
-            };
-            let pressed = match self.pressed {
-                Hover::Caption(hid, k) if hid == id => Some(k),
-                _ => None,
-            };
-            let title = w.title.clone();
-            let app = w.app.clone();
-            let flags = w.flags;
-            draw::frame(c, &mut self.fonts, rect, rad, &title, &app, flags, focused, hover, pressed, &theme);
-        } else if glass {
-            c.round_rect_outline(rect, rad, theme.glass_edge);
-        }
     }
 
     fn compose(&mut self) {
@@ -2676,69 +2458,51 @@ impl Wm {
         let pixels: u64 = damage.iter().map(|r| r.w.max(0) as u64 * r.h.max(0) as u64).sum();
         let (w, h) = (self.w, self.h);
         let animated: Vec<u32> = self.anims.iter().filter(|a| a.ghost.is_none()).map(|a| a.win).collect();
-        let ids_low: Vec<u32> = self.windows.iter().filter(|x| x.layer() < 2 && !animated.contains(&x.id)).map(|x| x.id).collect();
-        let ids_high: Vec<u32> = self.windows.iter().filter(|x| x.layer() == 2 && !animated.contains(&x.id)).map(|x| x.id).collect();
-        let items = self.dock_items();
-        let theme = self.theme;
-        let cards = self.prepare_cards();
-        let dock_fx = self.dock_fx(&items);
+        let ids_low: Vec<u32> = self.windows.iter().filter(|x| x.layer() < 2 && (self.lock.is_none()) && !animated.contains(&x.id)).map(|x| x.id).collect();
+        let ids_high: Vec<u32> = self
+            .windows
+            .iter()
+            .filter(|x| x.layer() > 1 && (self.lock.is_none() || x.flags & win::LOCK != 0) && !animated.contains(&x.id))
+            .map(|x| x.id)
+            .collect();
+        let locked = self.lock.is_some();
+        let cards = if locked { Vec::new() } else { self.prepare_cards() };
         for r in &damage {
             let mut back = core::mem::take(&mut self.back);
             {
                 let mut c = gfx::Canvas::new(&mut back, w, h, w);
                 c.set_clip(*r);
-                // The switcher covers the whole screen with an opaque picture
-                // made from a copy of the backdrop: nothing under it is seen.
-                let under_hidden = self.switcher.is_some() || self.lock.is_some();
                 let dragged = self.drag.map(|d| d.id);
                 // Start at the topmost window that hides this whole area:
                 // the wallpaper and the windows under it would be painted
                 // over anyway.
                 let first = ids_low.iter().rposition(|&id| Some(id) != dragged && self.get(id).is_some_and(|x| x.hides(r)));
-                if under_hidden {
-                    self.stats.occluded += 1;
+                if locked && crate::config::get(abi::config::LOCK_LOOK) == 0 {
+                    c.blit(&self.backdrop, w, h, w, 0, 0);
                 } else if first.is_none() {
                     c.blit(&self.wallpaper, w, h, w, 0, 0);
                 } else {
                     self.stats.occluded += 1;
                 }
-                let low: &[u32] = if under_hidden { &[] } else { &ids_low[first.unwrap_or(0)..] };
-                for &id in low {
+                for &id in &ids_low[first.unwrap_or(0)..] {
                     if Some(id) == dragged
                         && let Some(sr) = self.snap
                     {
                         let pr = Rect::new(sr.x + 8, sr.y + 8, sr.w - 16, sr.h - 16);
                         c.shadow(pr, 14, 18, 6, color::alpha(color::BLACK, 50));
-                        c.glass(pr, 14, &self.backdrop, w, color::alpha(theme.accent, 70));
-                        c.round_rect_outline(pr, 14, color::alpha(theme.accent, 200));
+                        c.glass(pr, 14, &self.backdrop, w, color::alpha(self.accent, 70));
+                        c.round_rect_outline(pr, 14, color::alpha(self.accent, 200));
                     }
                     self.draw_window(&mut c, id, r, false, true);
                 }
-                for card in cards.iter().filter(|k| !k.high && !under_hidden) {
-                    Self::draw_card(&mut c, card, theme.dark);
+                for card in cards.iter().filter(|k| !k.high) {
+                    Self::draw_card(&mut c, card, self.dark);
                 }
-                let dock_area = Rect::new(0, h - TASKBAR_H - DOCK_EXTRA, w, TASKBAR_H + DOCK_EXTRA);
-                if !under_hidden && !dock_area.intersect(r).is_empty() {
-                    let lang = input::LAYOUT.load(Ordering::Relaxed);
-                    draw::dock(&mut c, &mut self.fonts, &theme, w, h, &self.backdrop, &items, self.hover, self.pressed, self.lang, &dock_fx);
-                    draw::tray(&mut c, &mut self.fonts, &theme, w, h, &self.backdrop, &self.clock, lang, self.hover);
-                }
-                let high: &[u32] = if under_hidden { &[] } else { &ids_high };
-                for &id in high {
+                for &id in &ids_high {
                     self.draw_window(&mut c, id, r, false, true);
                 }
-                for card in cards.iter().filter(|k| k.high && !under_hidden) {
-                    Self::draw_card(&mut c, card, theme.dark);
-                }
-                if !under_hidden && !notify::Notes::area(w).intersect(r).is_empty() {
-                    self.notes.draw(&mut c, &mut self.fonts, &theme, &self.backdrop, w, crate::hal::now_ns());
-                }
-                if let Some(l) = self.lock.as_ref() {
-                    l.draw(&mut c, &mut self.fonts, &theme, &self.wallpaper, w, h, self.lang == 1);
-                }
-                if let Some(sw) = self.switcher.as_mut() {
-                    let now = crate::hal::now_ns();
-                    sw.draw(&mut c, w, h, &self.backdrop, &mut self.fonts, theme.dark, theme.accent, now);
+                for card in cards.iter().filter(|k| k.high) {
+                    Self::draw_card(&mut c, card, self.dark);
                 }
                 let mut covered = false;
                 if let Some(b) = self.boot.as_ref() {
@@ -2752,7 +2516,18 @@ impl Wm {
             }
             self.back = back;
             let tp = crate::hal::now_ns();
-            self.display.present(&self.back, w as usize, *r);
+            if self.shade == shade::NONE {
+                self.display.present(&self.back, w as usize, *r);
+            } else {
+                self.shaded.resize(self.back.len(), 0);
+                for y in r.y..r.bottom() {
+                    let row = (y * w + r.x) as usize..(y * w + r.right()) as usize;
+                    for (to, from) in self.shaded[row.clone()].iter_mut().zip(&self.back[row]) {
+                        *to = shade::shaded(*from, &self.shade);
+                    }
+                }
+                self.display.present(&self.shaded, w as usize, *r);
+            }
             self.stats.present_ns_total += crate::hal::now_ns().saturating_sub(tp);
         }
         let tf = crate::hal::now_ns();
@@ -2767,4 +2542,36 @@ impl Wm {
         s.compose_ns_last = dt;
         s.pixels = s.pixels.saturating_add(pixels);
     }
+}
+
+/// Start a notification's action (`program [argument]`) as the user who
+/// posted it. Bare names are programs in /sys/apps or /home/apps.
+fn run_action(action: &str, cred: crate::users::Cred) {
+    let mut parts = action.splitn(2, ' ');
+    let Some(prog) = parts.next().filter(|p| !p.is_empty() && !p.contains('/') && !p.contains("..")) else { return };
+    let arg: Vec<String> = parts.next().map(|a| alloc::vec![String::from(a.trim())]).unwrap_or_default();
+    let path = ["/sys/apps/", "/home/apps/"].iter().map(|d| alloc::format!("{d}{prog}")).find(|p| crate::fs::stat(p).is_ok());
+    let Some(path) = path else {
+        klog!("wm: notification action {} not found", prog);
+        return;
+    };
+    let opts = proc::SpawnOpts { cred: Some(cred), ..Default::default() };
+    match proc::spawn_ex(&path, &arg, 0, opts) {
+        Ok(_) => klog!("wm: notification opened {}", prog),
+        Err(e) => klog!("wm: notification action {}: {}", prog, abi::err::name(e)),
+    }
+}
+
+/// A picture no larger than `mw` x `mh` (bilinear, in halving steps plus one
+/// final step so no source pixel is skipped).
+fn shrink(px: Vec<Px>, w: i32, h: i32, mw: i32, mh: i32) -> (Vec<Px>, i32, i32) {
+    let (mut px, mut w, mut h) = (px, w, h);
+    while w > mw || h > mh {
+        let f = (mw as f32 / w as f32).min(mh as f32 / h as f32).max(0.5);
+        let (nw, nh) = (((w as f32 * f) as i32).max(1), ((h as f32 * f) as i32).max(1));
+        let mut out = alloc::vec![0 as Px; (nw * nh) as usize];
+        gfx::Canvas::new(&mut out, nw, nh, nw).blit_scaled(&px, w, h, Rect::new(0, 0, nw, nh), false);
+        (px, w, h) = (out, nw, nh);
+    }
+    (px, w, h)
 }

@@ -1,11 +1,12 @@
 //! Raw disk access for the installer (`DISK_LIST`, `DISK_OPEN`) and the boot
-//! files (`BOOT_FILE`): mostly refusals. Nothing here writes to a disk: a
-//! disk that is free is only opened, read and closed.
+//! files (`BOOT_FILE`): mostly refusals. Nothing here writes to a raw disk: a
+//! disk that is free is only opened, read and closed. Also the free space of
+//! file systems (`DISK_SPACE`).
 
 use crate::check_all;
-use rt::abi::{boot_file, disk, err, open, seek};
+use rt::abi::{DiskSpace, boot_file, disk, err, fault, open, seek};
 use rt::sys;
-use rt::{proc, user};
+use rt::{fs, proc, user};
 
 fn open_raw(name: &[u8], flags: usize) -> isize {
     let r = sys::call3(sys::DISK_OPEN, name.as_ptr() as usize, name.len(), flags);
@@ -17,13 +18,67 @@ fn open_raw(name: &[u8], flags: usize) -> isize {
 }
 
 /// Every check: (name, passed).
-pub fn checks() -> [(&'static str, bool); 4] {
+pub fn checks() -> [(&'static str, bool); 6] {
     [
         ("disk: list and refusals", refusals()),
         ("disk: only root opens disks", crate::run(&["disk-user"]) == 0),
         ("disk: raw reads of a free disk", free_disk()),
         ("disk: boot files", boot_files()),
+        ("disk: free space", space()),
+        ("disk: free space to a bad pointer", crate::run(&["disk-badptr"]) == -(100 + fault::BAD_SYSCALL_POINTER)),
     ]
+}
+
+fn space() -> bool {
+    let raw = |path: &[u8]| {
+        let mut s = DiskSpace { total: 7, free: 7 };
+        let r = sys::call3(sys::DISK_SPACE, path.as_ptr() as usize, path.len(), &mut s as *mut DiskSpace as usize);
+        // Nothing is written with an error.
+        if s == (DiskSpace { total: 7, free: 7 }) { r } else { 1 }
+    };
+    let refused = check_all(
+        "free space refusals",
+        &[
+            raw(b"/") == -err::EINVAL,
+            raw(b"/sys") == -err::EINVAL,
+            raw(b"/tmp") == -err::EINVAL,
+            raw(b"/tmp/no-such-file") == -err::ENOENT,
+            raw(b"/\xff") == -err::EINVAL,
+            raw(&[b'a'; 5000]) == -err::EINVAL,
+        ],
+    );
+    if !fs::mounts().lines().any(|l| l.starts_with("/home ")) {
+        return refused;
+    }
+    const FILE: &str = "/home/.selftest-space";
+    const SIZE: usize = 1 << 20;
+    let before = fs::space("/home");
+    let wrote = fs::write(FILE, &alloc::vec![1; SIZE]).is_ok();
+    let during = fs::space(FILE);
+    let _ = fs::remove(FILE);
+    let after = fs::space("/home");
+    let (Ok(before), Ok(during), Ok(after)) = (before, during, after) else { return false };
+    refused
+        && check_all(
+            "free space",
+            &[
+                before.total > 0 && before.free <= before.total,
+                during.total == before.total && after.total == before.total,
+                // Others may write at the same time, but not as much.
+                !wrote || during.free + SIZE as u64 / 2 < before.free,
+                !wrote || after.free > during.free + SIZE as u64 / 2,
+            ],
+        )
+}
+
+/// Child: the kernel must not write the answer to its own memory.
+pub fn space_to_bad_pointer() -> i32 {
+    // Checked before the pointer is used, so only a disk gets that far.
+    if !fs::mounts().lines().any(|l| l.starts_with("/home ")) {
+        return -(100 + fault::BAD_SYSCALL_POINTER);
+    }
+    sys::call3(sys::DISK_SPACE, "/home".as_ptr() as usize, 5, usize::MAX - 7);
+    1
 }
 
 fn refusals() -> bool {

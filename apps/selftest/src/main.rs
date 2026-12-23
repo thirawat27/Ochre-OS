@@ -7,6 +7,7 @@ extern crate alloc;
 
 mod disks;
 mod edge;
+mod env;
 mod files;
 mod fonts;
 mod locals;
@@ -102,6 +103,8 @@ fn main() -> i32 {
         Some(n) if n.starts_with("pty-") => return ptys::child(n),
         Some("perm-user") => return perms::user_child(),
         Some("disk-user") => return disks::user_child(),
+        Some("disk-badptr") => return disks::space_to_bad_pointer(),
+        Some(n) if n.starts_with("env-") => return env::run_child(n),
         Some("perm-signal") => return perms::signal_child(args.get(1).and_then(|p| p.parse().ok())),
         Some("perm-elevate") => return perms::elevate_child(args.get(1).map(|s| s.as_str())),
         Some("expect") => return expect_file(args.get(1).map(|s| s.as_str()).unwrap_or(""), &args[2.min(args.len())..].join(" ")),
@@ -511,6 +514,9 @@ fn orchestrate() -> i32 {
     for (name, ok) in edge::checks() {
         check(name, ok);
     }
+    for (name, ok) in env::checks() {
+        check(name, ok);
+    }
     for (name, ok) in signals::checks() {
         check(name, ok);
     }
@@ -717,9 +723,7 @@ fn wm_stats_report() -> i32 {
 }
 
 /// Settings that must be refused without changing anything: switches set
-/// to values other than 0/1, text settings that are not single words, and
-/// default apps in settings.ini that are not among the apps for that kind
-/// of file (so an edited file can never make Files run another program).
+/// to values other than 0/1, and text settings that are not single words.
 /// Nothing valid is written: the real settings stay as they are.
 fn settings_refusals() -> bool {
     use rt::abi::{config, err};
@@ -733,12 +737,6 @@ fn settings_refusals() -> bool {
         rt::settings::store_str("a b", "x") == Err(-err::EINVAL),
         rt::settings::store_str("default.text", "x\ny") == Err(-err::EINVAL),
         rt::settings::store_str("default.text", "") == Err(-err::EINVAL),
-        ui::dialog::app_choice("text", Some("../../sys/apps/sudo")) == Some("notepad"),
-        ui::dialog::app_choice("text", Some("browser")) == Some("browser"),
-        ui::dialog::app_choice("image", Some("paint")) == Some("paint"),
-        ui::dialog::app_choice("image", Some("terminal")) == Some("imageview"),
-        ui::dialog::app_choice("nothing", Some("notepad")).is_none(),
-        ui::dialog::file_kind("A.ZIP") == Some("archive") && ui::dialog::file_kind("noext").is_none(),
     ];
     match ok.iter().position(|x| !x) {
         None => true,

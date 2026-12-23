@@ -179,6 +179,9 @@ impl Inode for Ext4Inode {
     fn sync(&self) -> FsResult<()> {
         self.vol.sync()
     }
+    fn space(&self) -> FsResult<(u64, u64)> {
+        self.vol.op(|fs| Ok((fs.total_bytes(), fs.free_bytes()))).map_err(map_err)
+    }
     fn as_any(&self) -> &dyn Any {
         self
     }

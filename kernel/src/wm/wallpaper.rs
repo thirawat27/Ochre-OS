@@ -45,6 +45,38 @@ pub fn cover64(src: &[Px], sw: i32, sh: i32, w: i32, h: i32) -> Vec<Px> {
     out
 }
 
+/// Put a picture on a w*h screen of one color: 0 covers the screen, 1 shows all of the picture, 2
+/// leaves its size as it is, and 3 repeats it.
+pub fn fitted(src: &[Px], sw: i32, sh: i32, w: i32, h: i32, fit: i64, ground: Px) -> Vec<Px> {
+    if fit == 0 || sw <= 0 || sh <= 0 {
+        return cover64(src, sw, sh, w, h);
+    }
+    let mut out = vec![ground; (w * h) as usize];
+    if fit == 1 {
+        // The largest size with the shape of the picture, which that covers exactly.
+        let wide = (sw as i64) * (h as i64) > (sh as i64) * (w as i64);
+        let (tw, th) = if wide { (w, (sh as i64 * w as i64 / sw as i64) as i32) } else { ((sw as i64 * h as i64 / sh as i64) as i32, h) };
+        let (tw, th) = (tw.max(1), th.max(1));
+        let small = cover64(src, sw, sh, tw, th);
+        let (x0, y0) = ((w - tw) / 2, (h - th) / 2);
+        for y in 0..th {
+            let (to, from) = (((y0 + y) * w + x0) as usize, (y * tw) as usize);
+            out[to..to + tw as usize].copy_from_slice(&small[from..from + tw as usize]);
+        }
+        return out;
+    }
+    let (x0, y0) = ((w - sw) / 2, (h - sh) / 2);
+    for y in 0..h {
+        for x in 0..w {
+            let (px, py) = if fit == 3 { (x % sw, y % sh) } else { (x - x0, y - y0) };
+            if (0..sw).contains(&px) && (0..sh).contains(&py) {
+                out[(y * w + x) as usize] = src[(py * sw + px) as usize] | color::OPAQUE;
+            }
+        }
+    }
+    out
+}
+
 /// Scale an 8-bit ARGB image to cover the screen (centre crop).
 pub fn from_image(img: &image::Image, w: i32, h: i32) -> Vec<Px> {
     let iw = img.width as i64;

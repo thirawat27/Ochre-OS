@@ -23,6 +23,7 @@ image = { path = "../libs/image" }
 fat = { path = "../libs/fat" }
 ext4 = { path = "../libs/ext4" }
 sha256 = { path = "../libs/sha256" }
+archive = { path = "../libs/archive" }
 aml = { path = "../libs/aml" }
 usbnet = { path = "../libs/usbnet" }
 sdcard = { path = "../libs/sdcard" }

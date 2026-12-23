@@ -73,6 +73,10 @@ pub trait Inode: Send + Sync {
     fn sync(&self) -> FsResult<()> {
         Ok(())
     }
+    /// Size and free space in bytes of the file system it is on (`EINVAL` if that is not on a disk).
+    fn space(&self) -> FsResult<(u64, u64)> {
+        Err(-err::EINVAL)
+    }
     /// The target of this symbolic link (`EINVAL` if it is not one).
     fn readlink(&self) -> FsResult<String> {
         Err(-err::EINVAL)

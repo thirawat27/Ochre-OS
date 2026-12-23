@@ -26,8 +26,16 @@ pub fn init() {
     *SPACE.lock() = Some(Space { free });
 }
 
-pub fn kernel_pt() -> PageTable {
-    PageTable::from_root(Arch::kernel_root())
+/// Guards the kernel's page table: every CPU maps stacks and buffers into it,
+/// and two that made the same missing table at once would lose the entries of
+/// one of them. The last lock taken before the frame allocator's.
+static TABLE: SpinLock<()> = SpinLock::named("kernel page table", ());
+
+/// Work on the kernel's page table. `f` must not use the heap, which may grow
+/// through here, nor wait for other CPUs.
+fn with_kernel_pt<R>(f: impl FnOnce(&PageTable) -> R) -> R {
+    let _g = TABLE.lock();
+    f(&PageTable::from_root(Arch::kernel_root()))
 }
 
 /// Reserve `pages` of virtual address space.
@@ -81,22 +89,25 @@ pub fn alloc_stack(size: usize) -> Option<KStack> {
     let pages = size.div_ceil(PAGE_SIZE);
     let va = reserve(pages + 1)?; // +1 guard
     let base = va + PAGE_SIZE;
-    let pt = kernel_pt();
     let mut frames = Vec::with_capacity(pages);
-    for i in 0..pages {
-        let pa = frame::alloc()?;
-        frames.push(pa);
-        pt.map(base + i * PAGE_SIZE, pa, flags::WRITE | flags::GLOBAL).ok()?;
-    }
+    with_kernel_pt(|pt| {
+        for i in 0..pages {
+            let pa = frame::alloc()?;
+            frames.push(pa);
+            pt.map(base + i * PAGE_SIZE, pa, flags::WRITE | flags::GLOBAL).ok()?;
+        }
+        Some(())
+    })?;
     Some(KStack { base, pages, frames })
 }
 
 impl Drop for KStack {
     fn drop(&mut self) {
-        let pt = kernel_pt();
-        for i in 0..self.pages {
-            pt.unmap(self.base + i * PAGE_SIZE);
-        }
+        with_kernel_pt(|pt| {
+            for i in 0..self.pages {
+                pt.unmap(self.base + i * PAGE_SIZE);
+            }
+        });
         crate::arch::tlb_shootdown_kernel();
         for &f in &self.frames {
             frame::free(f);
@@ -108,18 +119,16 @@ impl Drop for KStack {
 /// Map a list of frames contiguously in kernel virtual space.
 pub fn map_frames(frames: &[usize], fl: usize) -> Option<usize> {
     let va = reserve(frames.len())?;
-    let pt = kernel_pt();
-    for (i, &pa) in frames.iter().enumerate() {
-        pt.map(va + i * PAGE_SIZE, pa, fl | flags::GLOBAL).ok()?;
-    }
+    with_kernel_pt(|pt| frames.iter().enumerate().try_for_each(|(i, &pa)| pt.map(va + i * PAGE_SIZE, pa, fl | flags::GLOBAL))).ok()?;
     Some(va)
 }
 
 pub fn unmap_frames(va: usize, n: usize) {
-    let pt = kernel_pt();
-    for i in 0..n {
-        pt.unmap(va + i * PAGE_SIZE);
-    }
+    with_kernel_pt(|pt| {
+        for i in 0..n {
+            pt.unmap(va + i * PAGE_SIZE);
+        }
+    });
     crate::arch::tlb_shootdown_kernel();
     release(va, n);
 }
@@ -140,21 +149,18 @@ pub fn map_normal(pa: usize, size: usize) -> usize {
 }
 
 fn map_phys(pa: usize, size: usize, fl: usize) -> usize {
-    static LOCK: SpinLock<()> = SpinLock::named("mmio", ());
-    let _g = LOCK.lock();
     let start = align_down(pa, PAGE_SIZE);
     let end = align_up(pa + size, PAGE_SIZE);
-    let pt = kernel_pt();
-    let mut p = start;
-    while p < end {
-        let va = p2v(p);
-        match pt.translate(va) {
-            Some((mapped, f)) if mapped == p && (f & (flags::DEVICE | flags::WC)) == (fl & (flags::DEVICE | flags::WC)) => {}
-            _ => {
-                let _ = pt.map_replace(va, p, fl);
+    with_kernel_pt(|pt| {
+        for p in (start..end).step_by(PAGE_SIZE) {
+            let va = p2v(p);
+            match pt.translate(va) {
+                Some((mapped, f)) if mapped == p && (f & (flags::DEVICE | flags::WC)) == (fl & (flags::DEVICE | flags::WC)) => {}
+                _ => {
+                    let _ = pt.map_replace(va, p, fl);
+                }
             }
         }
-        p += PAGE_SIZE;
-    }
+    });
     p2v(pa)
 }

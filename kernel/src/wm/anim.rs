@@ -155,9 +155,8 @@ pub const MAXIMIZE_NS: u64 = 220_000_000;
 pub fn open_from(r: Rect, popup: bool) -> Xf {
     let mut x = Xf::rest(r);
     if popup {
-        x.cy += 18.0;
-        x.sx = 0.97;
-        x.sy = 0.97;
+        // Out of the bar.
+        x.cy += 20.0;
     } else {
         x.cy += 14.0;
         x.sx = 0.9;
@@ -172,9 +171,7 @@ pub fn open_from(r: Rect, popup: bool) -> Xf {
 pub fn close_to(r: Rect, popup: bool) -> Xf {
     let mut x = Xf::rest(r);
     if popup {
-        x.cy += 12.0;
-        x.sx = 0.98;
-        x.sy = 0.98;
+        x.cy += 14.0;
     } else {
         x.sx = 0.92;
         x.sy = 0.92;
@@ -188,32 +185,4 @@ pub fn close_to(r: Rect, popup: bool) -> Xf {
 pub fn dock_xf(r: Rect, target: Rect) -> Xf {
     let s = target.w as f32 / r.w.max(1) as f32;
     Xf { cx: target.x as f32 + target.w as f32 / 2.0, cy: target.y as f32 + target.h as f32 / 2.0, sx: s, sy: s * 0.9, rx: 0.9, ry: 0.0, opacity: 0.15 }
-}
-
-// ---- dock magnification -----------------------------------------------------------------
-
-/// Magnification factor of a dock icon at distance `d` (pixels) from the
-/// pointer, with `amount` 0..1 (eases in/out as the pointer enters/leaves).
-pub fn magnify(d: f32, cell: f32, amount: f32) -> f32 {
-    const MAX: f32 = 0.6;
-    let reach = cell * 2.6;
-    let d = g3d::abs(d);
-    if d >= reach || amount <= 0.0 {
-        return 1.0;
-    }
-    let k = (g3d::cos(d / reach * g3d::PI) + 1.0) / 2.0; // 1 at the pointer, 0 at reach
-    1.0 + MAX * amount * k
-}
-
-/// Height (pixels) of the launch bounce at time `t` seconds after launch.
-pub fn bounce(t: f32) -> f32 {
-    // Three bounces of decreasing height per 0.6 s cycle.
-    let cycle = 0.6;
-    let n = (t / cycle) as u32;
-    if n >= 3 {
-        return 0.0;
-    }
-    let ph = (t - n as f32 * cycle) / cycle;
-    let h = [16.0, 9.0, 4.0][n as usize];
-    h * g3d::sin(ph * g3d::PI)
 }

@@ -173,6 +173,9 @@ fn free_space_accounting() {
     let mut fs = fresh(40 * MB, 4);
     let root = fs.root();
     let before = fs.free_bytes().unwrap();
+    // A fresh volume: all but a little is free, and it does not say more than there is.
+    let total = fs.total_bytes();
+    assert!(before <= total && total <= 40 * MB as u64 && total - before < MB as u64);
     let d = fs.create(root, "dir", true).unwrap();
     let f = fs.create(d, "file", false).unwrap();
     fs.write(f, 0, &vec![1u8; MB]).unwrap();

@@ -272,12 +272,6 @@ pub fn sys_user_name(uid: usize, buf: usize, len: usize) -> Result<isize, isize>
     Ok(name.len() as isize)
 }
 
-/// The name of account `uid`, if there is one (for the lock screen).
-pub fn account_name(uid: u32) -> Option<String> {
-    let _g = LOCK.lock();
-    load().into_iter().find(|a| a.uid == uid).map(|a| a.name)
-}
-
 /// Whether account `uid` has a password set.
 pub fn has_password(uid: u32) -> bool {
     let _g = LOCK.lock();

@@ -99,6 +99,8 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::THREAD_CREATE => proc::thread_create(a[0], a[1], a[2]).map(|t| t as isize),
         sys::PS => sys_ps(a[0], a[1]),
         sys::GETARGS => sys_getargs(a[0], a[1]),
+        sys::GETENV => sys_getenv(a[0], a[1]),
+        sys::PROGRAM_FILE => sys_program_file(a[0], a[1], a[2]),
         sys::FUTEX_WAIT => crate::futex::wait(a[0], a[1] as u32, a[2]),
         sys::FUTEX_WAKE => crate::futex::wake(a[0], a[1]),
         // ---- memory
@@ -118,12 +120,15 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::STAT => sys_stat(a[0], a[1], a[2]),
         sys::FSYNC => sys_fsync(a[0]),
         sys::MOUNTS => sys_mounts(a[0], a[1]),
+        sys::DISK_SPACE => sys_disk_space(a[0], a[1], a[2]),
         // ---- windows
-        sys::WIN_CREATE..=sys::LOCK_SCREEN => crate::wm::syscall(num, a),
+        sys::WIN_CREATE..=sys::LOCK_SCREEN | sys::WIN_GLASS..=sys::WIN_HEADER => crate::wm::syscall(num, a),
         // ---- network
         sys::SOCKET..=sys::NET_INFO6 | sys::NET_BIND..=sys::NET_SHUTDOWN => crate::net::syscall(num, a),
         // ---- audio
         sys::AUDIO_OPEN..=sys::AUDIO_VOLUME => crate::audio::syscall(num, a),
+        // ---- graphics card
+        sys::GPU_OPEN..=sys::GPU_COPY => crate::drivers::virtio::gpu3d::syscall(num, a),
         // ---- system
         sys::TIME => Ok(crate::time::unix_ms() as isize),
         sys::UPTIME => Ok(crate::hal::now_ns() as isize),
@@ -195,7 +200,7 @@ pub fn path_arg(ptr: usize, len: usize) -> Result<String, isize> {
 }
 
 /// Program path and arguments of `SPAWN` / `SPAWN_EX`. Bare names are
-/// searched in /sys/apps and /home/apps.
+/// searched in /sys/apps and /home/apps, there also as an app file (`NAME.oapp`).
 fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(String, Vec<String>), isize> {
     let p = path_arg(path, plen)?;
     if alen > user::MAX_STR {
@@ -203,7 +208,8 @@ fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(Str
     }
     let argv: Vec<String> = if alen > 0 {
         let s = user::read_str(args, alen)?;
-        s.split('\0').filter(|x| !x.is_empty()).map(String::from).collect()
+        // Each one ends with a NUL; an empty one is an argument as well.
+        s.strip_suffix('\0').unwrap_or(&s).split('\0').map(String::from).collect()
     } else {
         Vec::new()
     };
@@ -211,7 +217,12 @@ fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(Str
         p
     } else {
         let name = p.rsplit('/').next().unwrap_or("");
-        ["/sys/apps/", "/home/apps/"].iter().map(|d| alloc::format!("{}{}", d, name)).find(|c| fs::stat(c).is_ok_and(|s| s.is_dir == 0)).ok_or(-err::ENOENT)?
+        let ending = archive::app::ENDING;
+        [("/sys/apps/", ""), ("/home/apps/", ""), ("/home/apps/", ending)]
+            .iter()
+            .map(|(d, e)| if e.is_empty() { alloc::format!("{d}{name}") } else { alloc::format!("{d}{name}.{e}") })
+            .find(|c| fs::stat(c).is_ok_and(|s| s.is_dir == 0))
+            .ok_or(-err::ENOENT)?
     };
     // The program must be reachable and executable for the caller.
     let c = cred();
@@ -244,7 +255,21 @@ fn sys_spawn_ex(path: usize, plen: usize, args: usize, alen: usize, exp: usize) 
         }
         opts.cwd = Some(c);
     }
+    opts.env = match ex.flags {
+        0 => None,
+        abi::spawn::ENV => Some(spawn_env(&user::read_val(exp)?)?),
+        _ => return Err(-err::EINVAL),
+    };
     proc::spawn_ex(&resolved, &argv, p.pid, opts).map(|pid| pid as isize)
+}
+
+/// The environment variables of `SPAWN_EX`, checked: `GETENV` gives them to the program as they are.
+fn spawn_env(ex: &abi::SpawnEnv) -> Result<String, isize> {
+    if ex.env_len > abi::env::MAX as u64 {
+        return Err(-err::E2BIG);
+    }
+    let bytes = user::read_bytes(ex.env_ptr as usize, ex.env_len as usize)?;
+    String::from_utf8(bytes).ok().filter(|s| abi::env::is_valid(s)).ok_or(-err::EINVAL)
 }
 
 fn sys_pipe(out: usize, flags: usize) -> SysResult {
@@ -282,6 +307,24 @@ fn sys_getargs(buf: usize, len: usize) -> SysResult {
     let b = s.as_bytes();
     let n = b.len().min(len);
     user::copy_to_user(buf, &b[..n])?;
+    Ok(b.len() as isize)
+}
+
+fn sys_getenv(buf: usize, len: usize) -> SysResult {
+    let p = cur();
+    let b = p.env.as_ref().ok_or(-err::ENOENT)?.as_bytes();
+    user::copy_to_user(buf, &b[..b.len().min(len)])?;
+    Ok(b.len() as isize)
+}
+
+fn sys_program_file(pid: usize, buf: usize, len: usize) -> SysResult {
+    let p = if pid == 0 { cur() } else { proc::get(pid as u32).ok_or(-err::ESRCH)? };
+    let c = cred();
+    if c.uid != 0 && c.uid != p.cred().uid {
+        return Err(-err::EPERM);
+    }
+    let b = p.path.as_bytes();
+    user::copy_to_user(buf, &b[..b.len().min(len)])?;
     Ok(b.len() as isize)
 }
 
@@ -345,7 +388,7 @@ fn sys_read(fd: usize, buf: usize, len: usize) -> SysResult {
             Ok(n as isize)
         }
         FdObj::Socket(id) => crate::net::recv(id, buf, len, None),
-        FdObj::Audio(_) | FdObj::Shm(_) => Err(-err::EINVAL),
+        FdObj::Audio(_) | FdObj::Shm(_) | FdObj::Gpu(_) => Err(-err::EINVAL),
         // A listener carries no data: LOCAL_ACCEPT gives the connections.
         FdObj::Listener(_) => Err(-err::ENOTCONN),
         FdObj::Pipe(e) => e.read_user(buf, len),
@@ -381,7 +424,7 @@ fn sys_write(fd: usize, buf: usize, len: usize) -> SysResult {
         FdObj::Local(c) => c.write_user(buf, len),
         FdObj::Pty(e) => e.write_user(buf, len),
         // Shared memory is used through MMAP_FD.
-        FdObj::Shm(_) => Err(-err::EINVAL),
+        FdObj::Shm(_) | FdObj::Gpu(_) => Err(-err::EINVAL),
         FdObj::Listener(_) => Err(-err::ENOTCONN),
     }
 }
@@ -394,7 +437,11 @@ fn sys_close(fd: usize) -> SysResult {
     {
         let _ = f.inode.sync();
     }
+    let gpu = matches!(o, FdObj::Gpu(_));
     proc::close_obj(p.pid, o);
+    if gpu {
+        crate::drivers::virtio::gpu3d::tidy();
+    }
     Ok(0)
 }
 
@@ -443,7 +490,7 @@ fn sys_fcntl(fd: usize, cmd: usize, arg: usize) -> SysResult {
                     abi::open::READ
                 }
             }
-            FdObj::Socket(_) | FdObj::Shm(_) | FdObj::Local(_) | FdObj::Listener(_) | FdObj::Pty(_) => abi::open::READ | abi::open::WRITE,
+            FdObj::Socket(_) | FdObj::Shm(_) | FdObj::Local(_) | FdObj::Listener(_) | FdObj::Pty(_) | FdObj::Gpu(_) => abi::open::READ | abi::open::WRITE,
             FdObj::Audio(_) => abi::open::WRITE,
         } as isize),
         _ => Err(-err::EINVAL),
@@ -527,6 +574,14 @@ fn sys_mounts(buf: usize, len: usize) -> SysResult {
     let n = b.len().min(len);
     user::copy_to_user(buf, &b[..n])?;
     Ok(n as isize)
+}
+
+fn sys_disk_space(path: usize, len: usize, out: usize) -> SysResult {
+    let p = path_arg(path, len)?;
+    let (total, free) = fs::lookup_as(cred(), &p)?.space()?;
+    // The free count comes from the disk and may be damaged.
+    user::write_val(out, &abi::DiskSpace { total, free: free.min(total) })?;
+    Ok(0)
 }
 
 fn sys_sysinfo(out: usize) -> SysResult {

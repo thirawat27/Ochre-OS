@@ -1,22 +1,38 @@
-//! The system's fonts (`/sys/fonts`, read through `ui` as every app does):
+//! The system's fonts (`/sys/fonts`):
 //! text in each supported script has glyphs and draws ink; characters no
 //! font has are drawn as a box without trouble.
 
 use alloc::vec;
 
+fn font(name: &str) -> &'static [u8] {
+    rt::fs::read(&alloc::format!("/sys/fonts/{name}")).map_or(&[], |v| v.leak())
+}
+
+fn load() -> text::FontSet {
+    text::FontSet::new(&text::FontData {
+        regular: font("NotoSans-Regular.ttf"),
+        bold: font("NotoSans-Bold.ttf"),
+        mono: font("NotoSansMono-Regular.ttf"),
+        thai: font("NotoSansThai-Regular.ttf"),
+        thai_bold: font("NotoSansThai-Bold.ttf"),
+        cjk: Some(|| font("NotoSansCJK-Regular.otf")),
+    })
+}
+
 /// Pixels with ink when `s` is drawn white on black.
-fn ink(s: &str, style: text::Style) -> usize {
+fn ink(f: &mut text::FontSet, s: &str, style: text::Style) -> usize {
     let (w, h) = (640, 48);
     let mut buf = vec![gfx::color::BLACK; (w * h) as usize];
     let mut c = gfx::Canvas::new(&mut buf, w, h, w);
-    ui::fonts().draw(&mut c, 4, 4, s, 20.0, style, gfx::color::WHITE);
+    f.draw(&mut c, 4, 4, s, 20.0, style, gfx::color::WHITE);
     buf.iter().filter(|&&p| p != gfx::color::BLACK).count()
 }
 
 const SAMPLES: [&str; 8] = ["Привет, мир", "Ελληνικά", "Tiếng Việt", "ภาษาไทย", "中文字体", "ひらがなカタカナ", "한국어", "Ünïcödé"];
 
 pub fn checks() -> [(&'static str, bool); 3] {
-    [("fonts: every script draws", scripts()), ("fonts: missing glyphs harmless", missing()), ("graphics: vector dither exact", dither())]
+    let f = &mut load();
+    [("fonts: every script draws", scripts(f)), ("fonts: missing glyphs harmless", missing(f)), ("graphics: vector dither exact", dither())]
 }
 
 /// The vector (SSE2 / NEON) conversion to 32-bit pixels gives exactly what
@@ -43,12 +59,11 @@ fn dither() -> bool {
     true
 }
 
-fn scripts() -> bool {
-    let f = ui::fonts();
+fn scripts(f: &mut text::FontSet) -> bool {
     let mut ok = true;
     for s in SAMPLES {
         let covered = s.chars().filter(|c| !c.is_whitespace() && *c != ',').all(|c| f.covers(c));
-        let drawn = ink(s, text::Style::Regular) > 40 && ink(s, text::Style::Bold) > 40;
+        let drawn = ink(f, s, text::Style::Regular) > 40 && ink(f, s, text::Style::Bold) > 40;
         if !covered || !drawn {
             rt::println!("selftest: fonts: {s:?} covered {covered} drawn {drawn}");
             ok = false;
@@ -57,11 +72,10 @@ fn scripts() -> bool {
     ok
 }
 
-fn missing() -> bool {
-    let f = ui::fonts();
+fn missing(f: &mut text::FontSet) -> bool {
     // Unassigned and private-use code points have no glyph; drawing them
     // and empty text must not fail.
     let none = ['\u{0378}', '\u{10FFFF}', '\u{E000}'].iter().all(|&c| !f.covers(c));
-    let _ = ink("a\u{0378}b\u{10FFFF}", text::Style::Regular);
-    none && ink("", text::Style::Regular) == 0 && f.measure("", 16.0, text::Style::Mono) == 0
+    let _ = ink(f, "a\u{0378}b\u{10FFFF}", text::Style::Regular);
+    none && ink(f, "", text::Style::Regular) == 0 && f.measure("", 16.0, text::Style::Mono) == 0
 }
