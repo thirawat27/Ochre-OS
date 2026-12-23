@@ -3,12 +3,13 @@
 
 Writes the SVG sources of every icon to art/icons/ and renders them with
 rsvg-convert into assets/icons/<name>-<size>.png (shipped in /sys/icons).
-Run from the repository root:  python3 tools/icons/gen.py
+Run from the repository root:  python3 tools/icons/gen.py [name...]
 
-Design language: superellipse ("squircle") tiles with rich two-stop
-gradients and a soft drop shadow, a faint inner rim light, and glyphs with
-their own subtle shadow. File-type icons have no tile; toolbar glyphs are
-white masks tinted at draw time.
+Design language: things cut out of slabs of pigment. Each has flat faces in
+the colors of the earth, a thick lower edge in a darker shade of the same
+color, and a thin light upper edge. There is no tile behind them: the outline
+of the thing itself is what tells one from another, also at 16 pixels.
+Toolbar glyphs are white masks tinted at draw time.
 """
 import math
 import os
@@ -23,77 +24,66 @@ OUT = os.path.join(ROOT, "assets", "icons")
 APP_SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128]
 GLYPH_SIZES = [16, 18, 20, 24, 32, 48]
 
-
-def squircle(cx=128, cy=128, r=112, n=5.0, steps=160):
-    pts = []
-    for i in range(steps):
-        t = 2 * math.pi * i / steps
-        c, s = math.cos(t), math.sin(t)
-        x = cx + r * math.copysign(abs(c) ** (2 / n), c)
-        y = cy + r * math.copysign(abs(s) ** (2 / n), s)
-        pts.append(f"{x:.2f},{y:.2f}")
-    return "M" + " L".join(pts) + " Z"
+OCHRE, AMBER, SAND, BONE = "#e0912f", "#f2bd58", "#f3dcae", "#fbf3e4"
+RUST, CLAY, ROSE, PLUM = "#b8452a", "#d9693a", "#d8587c", "#7b4590"
+INDIGO, SKY, LAGOON, MOSS = "#4b50b8", "#62aede", "#1f918b", "#74a045"
+UMBER, STONE, ASH = "#382a33", "#75697a", "#b8adb4"
+BASALT = "#54424f"  # Umber for large faces, which must not vanish on the dark bar.
 
 
-SQ = squircle()
+def mix(a, b, t):
+    a, b = ([int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in (a, b))
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b))
 
 
-def gear(cx, cy, teeth, r_out, r_in, hole):
-    pts = []
-    n = teeth * 4
-    for i in range(n):
-        a = 2 * math.pi * i / n - math.pi / 2
-        phase = i % 4
-        r = r_out if phase in (1, 2) else r_in
-        # widen tooth tips a little for a modern, chunky gear
-        da = (math.pi / n) * (0.35 if phase == 1 else -0.35 if phase == 2 else 0)
-        pts.append(f"{cx + r * math.cos(a + da):.2f},{cy + r * math.sin(a + da):.2f}")
-    outer = "M" + " L".join(pts) + " Z"
-    inner = f"M{cx + hole},{cy} A{hole},{hole} 0 1,0 {cx - hole},{cy} A{hole},{hole} 0 1,0 {cx + hole},{cy} Z"
-    return outer + " " + inner
+def dark(c, t=0.42):
+    return mix(c, "#2a1620", t)
+
+
+def light(c, t=0.45):
+    return mix(c, "#ffffff", t)
 
 
 def svg(body, defs=""):
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><defs>{defs}</defs>{body}</svg>'
 
 
-def lin(id_, c0, c1, x1=0, y1=0, x2=0.35, y2=1):
-    return f'<linearGradient id="{id_}" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}"><stop offset="0" stop-color="{c0}"/><stop offset="1" stop-color="{c1}"/></linearGradient>'
+def path(d, extra=""):
+    return f'<path d="{d}" {extra}/>'
 
 
-def lin3(id_, c0, c1, c2, x1=0, y1=0, x2=1, y2=1):
-    return (f'<linearGradient id="{id_}" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}"><stop offset="0" stop-color="{c0}"/>'
-            f'<stop offset=".55" stop-color="{c1}"/><stop offset="1" stop-color="{c2}"/></linearGradient>')
+def box(x, y, w, h, r=12, extra=""):
+    return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" {extra}/>'
 
 
-def rad(id_, c0, c1, cx=0.3, cy=0.25, r=0.9, o0=1, o1=1):
-    return (f'<radialGradient id="{id_}" cx="{cx}" cy="{cy}" r="{r}"><stop offset="0" stop-color="{c0}" stop-opacity="{o0}"/>'
-            f'<stop offset="1" stop-color="{c1}" stop-opacity="{o1}"/></radialGradient>')
+def disc(x, y, r, extra=""):
+    return f'<circle cx="{x}" cy="{y}" r="{r}" {extra}/>'
 
 
-SHADOWS = (
-    '<filter id="ds" x="-25%" y="-25%" width="150%" height="150%"><feDropShadow dx="0" dy="7" stdDeviation="7" flood-color="#0b0f19" flood-opacity=".30"/></filter>'
-    '<filter id="gs" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#0b0f19" flood-opacity=".24"/></filter>'
-    '<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="7"/></filter>'
-)
+def flat(shape, c):
+    return f'<g fill="{c}">{shape}</g>'
 
 
-def app(c0, c1, glyph, extra_defs="", angle=(0, 0, 0.35, 1)):
-    """A tile icon: gradient squircle + rim light + glyph."""
-    defs = SHADOWS + lin("bg", c0, c1, *angle) + rad("sheen", "#ffffff", "#ffffff", .28, .12, .85, .22, 0) \
-        + ('<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/>'
-           '<stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>') \
-        + f'<clipPath id="tile"><path d="{SQ}"/></clipPath>' + extra_defs
-    body = (f'<path d="{SQ}" fill="url(#bg)" filter="url(#ds)"/>'
-            f'<path d="{SQ}" fill="url(#sheen)"/>'
-            f'<path d="{SQ}" fill="none" stroke="url(#rim)" stroke-width="3" stroke-opacity=".6" clip-path="url(#tile)"/>'
-            f'<g filter="url(#gs)">{glyph}</g>')
-    return svg(body, defs)
+def line(d, c, w=12, extra=""):
+    return f'<path d="{d}" fill="none" stroke="{c}" stroke-width="{w}" stroke-linecap="round" stroke-linejoin="round" {extra}/>'
 
 
-def bare(glyph, extra_defs=""):
-    """An object icon without a tile (file types, devices)."""
-    return svg(f'<g filter="url(#ds)">{glyph}</g>', SHADOWS + extra_defs)
+def slab(shape, c, thick=16, edge=True):
+    """A shape with a thickness: the same in a darker color below it, all the way down."""
+    side = "".join(f'<g transform="translate(0 {d})">{shape}</g>' for d in range(4, thick + 1, 4))
+    top = f'<g fill="{light(c)}">{shape}</g><g fill="{c}" transform="translate(0 4)" clip-path="none">{shape}</g>' if edge else flat(shape, c)
+    if edge:
+        # The face lies four units lower than its edge, and the side goes on under it.
+        side = "".join(f'<g transform="translate(0 {d})">{shape}</g>' for d in range(8, thick + 5, 4))
+    return f'<g fill="{dark(c)}">{side}</g>{top}'
+
+
+def turn(body, a, x=128, y=128):
+    return f'<g transform="rotate({a} {x} {y})">{body}</g>'
+
+
+def at(body, x, y, s=1.0):
+    return f'<g transform="translate({x} {y}) scale({s})">{body}</g>'
 
 
 def mono(body):
@@ -101,330 +91,281 @@ def mono(body):
     return svg(f'<g transform="scale(10.6667)" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</g>')
 
 
+def gear(cx, cy, teeth, out, inn, hole):
+    """Teeth with straight sides, as one path with a hole."""
+    pts = []
+    for i in range(teeth):
+        a = 2 * math.pi * i / teeth - math.pi / 2
+        for da, r in ((-0.30, inn), (-0.19, out), (0.19, out), (0.30, inn)):
+            b = a + da * 2 * math.pi / teeth * 1.0
+            pts.append(f"{cx + r * math.cos(b):.1f},{cy + r * math.sin(b):.1f}")
+    ring = f"M{cx + hole},{cy} A{hole},{hole} 0 1,0 {cx - hole},{cy} A{hole},{hole} 0 1,0 {cx + hole},{cy} Z"
+    return path("M" + " L".join(pts) + " Z " + ring, 'fill-rule="evenodd" stroke-linejoin="round"')
+
+
+def sheet(c=BONE, x=52, y=24, w=152, h=196, fold=44):
+    """A page with its corner folded."""
+    r = 14
+    d = (f"M{x + r},{y} H{x + w - fold} L{x + w},{y + fold} V{y + h - r} Q{x + w},{y + h} {x + w - r},{y + h} H{x + r} Q{x},{y + h} {x},{y + h - r} V{y + r} Q{x},{y} {x + r},{y} Z")
+    corner = path(f"M{x + w - fold},{y + 2} V{y + fold - 8} Q{x + w - fold},{y + fold + 2} {x + w - fold + 10},{y + fold + 2} H{x + w - 2} Z")
+    return slab(path(d), c) + flat(corner, mix(c, OCHRE, 0.42))
+
+
+def star(x, y, r, inner=0.45, n=5):
+    pts = []
+    for i in range(2 * n):
+        a, k = math.pi * i / n - math.pi / 2, r if i % 2 == 0 else r * inner
+        pts.append(f"{x + k * math.cos(a):.1f},{y + k * math.sin(a):.1f}")
+    return path("M" + " L".join(pts) + " Z")
+
+
 ICONS = {}
+# Icons that are made from a picture in art/ instead of being drawn here.
+PICTURES = {"logo": "logo.png"}
 
-# ---- applications --------------------------------------------------------------------
+# ---- the system ----------------------------------------------------------------------
 
-FOLDER = ('<path d="M44 82 Q44 66 60 66 H104 Q114 66 120 74 L128 84 H196 Q212 84 212 100 V176 Q212 192 196 192 H60 Q44 192 44 176 Z" fill="url(#fback)"/>'
-          '<path d="M44 106 Q44 96 56 96 H200 Q212 96 212 108 V178 Q212 194 196 194 H60 Q44 194 44 178 Z" fill="url(#ffront)"/>'
-          '<path d="M56 100 H200" stroke="#fff6d6" stroke-opacity=".9" stroke-width="3" stroke-linecap="round"/>')
-FOLDER_DEFS = lin("fback", "#ffcb52", "#f29c1f") + lin("ffront", "#ffe39a", "#ffbd3a", 0, 0, 0, 1)
+BACK = path("M34,64 Q34,46 52,46 H96 Q106,46 112,54 L122,66 H204 Q222,66 222,84 V190 H34 Z")
+FRONT = box(26, 96, 204, 112, 18)
+ICONS["folder"] = svg(slab(BACK, CLAY) + slab(FRONT, AMBER))
 
-ICONS["files"] = app("#5aa8ff", "#1f5fe0", FOLDER, FOLDER_DEFS)
+ICONS["files"] = svg(slab(box(34, 22, 188, 196, 22), OCHRE)
+                     + "".join(flat(box(52, y, 152, 78, 12), dark(OCHRE, 0.30)) + flat(box(52, y, 152, 70, 12), AMBER)
+                               + flat(box(96, y + 26, 64, 18, 9), dark(RUST, 0.15)) for y in (42, 130)))
 
-ICONS["terminal"] = app("#454b59", "#14161b", (
-    '<rect x="58" y="70" width="140" height="116" rx="14" fill="#0b0d11" fill-opacity=".35"/>'
-    '<path d="M84 104 L112 128 L84 152" fill="none" stroke="#ffffff" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>'
-    '<rect x="124" y="146" width="52" height="13" rx="6.5" fill="#6ef0b5" filter="url(#glow)" opacity=".8"/>'
-    '<rect x="124" y="146" width="52" height="13" rx="6.5" fill="#7dffc4"/>'))
+ICONS["terminal"] = svg(slab(box(20, 38, 216, 170, 24), BASALT) + flat(path("M20,66 V62 Q20,42 44,42 H212 Q236,42 236,62 V74 H20 Z"), STONE)
+                        + "".join(flat(disc(x, 58, 7), c) for x, c in ((46, CLAY), (68, AMBER), (90, MOSS)))
+                        + line("M58,108 L88,134 L58,160", AMBER, 17) + line("M112,162 H164", BONE, 17))
 
-ICONS["notepad"] = app("#ffd75e", "#f39a1b", (
-    '<rect x="66" y="52" width="124" height="152" rx="14" fill="url(#paper)"/>'
-    + "".join(f'<rect x="86" y="{y}" width="{w}" height="8" rx="4" fill="#a7b0be"/>' for y, w in [(96, 84), (118, 84), (140, 84), (162, 52)])
-    + "".join(f'<circle cx="{x}" cy="56" r="7" fill="#3a3f4a"/><rect x="{x-3}" y="40" width="6" height="20" rx="3" fill="#5b6270"/>' for x in (94, 128, 162))
-    + '<g transform="rotate(40 170 170)"><rect x="160" y="112" width="22" height="78" rx="4" fill="#ff7a45"/><rect x="160" y="104" width="22" height="14" rx="4" fill="#ff9fb5"/>'
-      '<path d="M160 190 L182 190 L171 212 Z" fill="#ffe0b8"/><path d="M167 204 L175 204 L171 212 Z" fill="#2b2f36"/></g>'),
-    lin("paper", "#ffffff", "#eef1f6", 0, 0, 0, 1))
+ICONS["browser"] = svg(slab(disc(128, 120, 98), LAGOON)
+                       + f'<g clip-path="url(#g)">{flat(path("M20,70 C70,40 96,92 146,74 C186,60 190,26 236,40 V-10 H20 Z"), light(LAGOON, 0.32))}'
+                         f'{flat(path("M10,170 C60,140 104,190 150,164 C190,142 214,160 246,138 V240 H10 Z"), dark(LAGOON, 0.25))}</g>'
+                       + line("M128,26 C70,70 70,178 128,222 M128,26 C186,70 186,178 128,222 M31,124 H225", BONE, 9)
+                       + slab(disc(196, 188, 34), AMBER, 12) + line("M184,200 L208,176 M190,176 H208 V194", RUST, 9),
+                       '<clipPath id="g"><circle cx="128" cy="124" r="98"/></clipPath>')
 
-ICONS["browser"] = app("#38c6ff", "#5a3df0", (
-    '<circle cx="128" cy="128" r="70" fill="url(#globe)"/>'
-    '<g fill="none" stroke="#ffffff" stroke-width="7" stroke-opacity=".92">'
-    '<circle cx="128" cy="128" r="70"/><ellipse cx="128" cy="128" rx="30" ry="70"/>'
-    '<path d="M58 128 H198"/><path d="M68 94 Q128 106 188 94"/><path d="M68 162 Q128 150 188 162"/></g>'
-    '<ellipse cx="128" cy="128" rx="100" ry="34" fill="none" stroke="#ffd166" stroke-width="8" transform="rotate(-24 128 128)" stroke-dasharray="250 40"/>'),
-    rad("globe", "#ffffff", "#ffffff", .35, .3, .8, .35, .08), angle=(0, 0, 1, 1))
+ICONS["settings"] = svg(slab(gear(128, 120, 8, 108, 80, 36), STONE) + slab(path(
+    "M128,66 A54,54 0 1,1 127.9,66 Z M128,92 A28,28 0 1,0 128.1,92 Z", 'fill-rule="evenodd"'), OCHRE, 10))
 
-keys = []
-for r in range(4):
-    for c in range(4):
-        x = 62 + c * 34
-        y = 104 + r * 26
-        if c == 3:
-            col = "#ff9f0a"
-        elif r == 0:
-            col = "#c9ced8"
-        else:
-            col = "#6b717d"
-        keys.append(f'<rect x="{x}" y="{y}" width="28" height="20" rx="7" fill="{col}"/>')
-ICONS["calc"] = app("#4b505b", "#1d2026", (
-    '<rect x="60" y="52" width="136" height="40" rx="10" fill="#9ff0c4"/>'
-    '<rect x="146" y="64" width="38" height="16" rx="4" fill="#1d4d36" fill-opacity=".7"/>' + "".join(keys)))
+ICONS["taskmgr"] = svg(slab(box(26, 28, 204, 186, 26), LAGOON) + flat(box(46, 52, 164, 146, 14), dark(LAGOON, 0.62))
+                       + line("M58,134 H92 L108,92 L134,172 L154,112 L166,134 H198", AMBER, 14))
 
-ICONS["settings"] = app("#aab4c4", "#4f596b", (
-    f'<path d="{gear(128, 128, 10, 84, 66, 30)}" fill="url(#metal)" fill-rule="evenodd"/>'
-    '<circle cx="128" cy="128" r="46" fill="none" stroke="#9aa4b4" stroke-width="5" stroke-opacity=".6"/>'),
-    lin("metal", "#ffffff", "#d3d9e3", 0, 0, 0, 1))
+ICONS["disks"] = svg("".join(slab(f'<ellipse cx="128" cy="{y}" rx="100" ry="38"/>', c, 32) for y, c in ((156, RUST), (108, OCHRE), (60, SAND)))
+                     + flat('<ellipse cx="128" cy="64" rx="34" ry="13"/>', dark(SAND, 0.25)))
+ICONS["disk"] = svg(slab(box(38, 26, 180, 192, 24), ASH) + slab(disc(128, 108, 58), BONE, 8) + flat(disc(128, 112, 17), STONE)
+                    + line("M190,184 L150,132", UMBER, 13) + flat(disc(192, 186, 12), CLAY))
+ICONS["usb"] = svg(turn(slab(box(90, 16, 76, 72, 8), ASH, 12) + flat(box(106, 36, 16, 20, 3) + box(134, 36, 16, 20, 3), UMBER)
+                        + slab(box(70, 78, 116, 150, 26), INDIGO) + flat(disc(128, 170, 15), AMBER), 32))
 
-ICONS["paint"] = app("#ff8fb1", "#8b4dff", (
-    '<path d="M128 52 C178 52 214 86 214 124 C214 150 196 158 178 152 C160 146 150 160 158 176 C168 196 150 208 124 206 C80 202 44 170 44 128 C44 86 82 52 128 52 Z" fill="url(#pal)"/>'
-    '<circle cx="92" cy="104" r="15" fill="#ff5c6c"/><circle cx="130" cy="86" r="15" fill="#ffc53d"/>'
-    '<circle cx="170" cy="104" r="15" fill="#3ecf8e"/><circle cx="82" cy="146" r="15" fill="#4c8dff"/>'
-    '<circle cx="118" cy="172" r="13" fill="#b45cff"/>'),
-    lin("pal", "#ffffff", "#f1ecf7", 0, 0, 0, 1), angle=(0, 0, 1, 1))
+ICONS["archives"] = svg(slab(path("M40,92 H216 V196 Q216,214 198,214 H58 Q40,214 40,196 Z"), OCHRE) + slab(box(24, 40, 208, 58, 16), CLAY)
+                        + flat(box(108, 44, 40, 54, 0), SAND) + flat(box(108, 114, 40, 48, 8), SAND) + flat(box(118, 138, 20, 14, 5), dark(OCHRE)))
 
-ICONS["taskmgr"] = app("#2ad6b0", "#0b7c99", (
-    '<rect x="52" y="60" width="152" height="136" rx="18" fill="#ffffff" fill-opacity=".16"/>'
-    '<path d="M64 168 L96 136 L124 150 L156 102 L192 118 L192 184 L64 184 Z" fill="#ffffff" fill-opacity=".28"/>'
-    '<path d="M64 168 L96 136 L124 150 L156 102 L192 118" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>'
-    '<circle cx="156" cy="102" r="10" fill="#ffffff"/>'))
+ICONS["logs"] = svg(sheet() + "".join(flat(disc(82, y, 10), c) + flat(box(104, y - 6, w, 12, 6), ASH)
+                                      for y, c, w in ((92, MOSS, 72), (126, AMBER, 56), (160, MOSS, 72), (194, RUST, 44))))
 
-# Clock: a white face with hands.
-ICONS["clock"] = app("#ffb35c", "#e0561f", (
-    '<circle cx="128" cy="128" r="80" fill="url(#face)"/>'
-    + "".join(f'<rect x="125" y="56" width="6" height="16" rx="3" fill="#5b6270" transform="rotate({a} 128 128)"/>' for a in range(0, 360, 30))
-    + '<path d="M128 128 L128 80" stroke="#2b2f36" stroke-width="10" stroke-linecap="round"/>'
-    '<path d="M128 128 L164 146" stroke="#2b2f36" stroke-width="8" stroke-linecap="round"/>'
-    '<path d="M128 128 L96 176" stroke="#ff5a36" stroke-width="4" stroke-linecap="round"/>'
-    '<circle cx="128" cy="128" r="9" fill="#ff5a36"/>'),
-    lin("face", "#ffffff", "#eef1f6", 0, 0, 0, 1))
+ICONS["store"] = svg(line("M88,92 V66 A40,40 0 0,1 168,66 V92", dark(ROSE), 17) + slab(path("M42,82 H214 L228,198 Q229,216 210,216 H46 Q27,216 28,198 Z"), ROSE)
+                     + flat(path("M36,142 C76,120 108,164 148,144 C182,126 196,142 220,134 L228,200 Q228,220 210,220 H46 Q28,220 28,200 Z"), mix(ROSE, PLUM, 0.45))
+                     + line("M88,112 V84 M168,112 V84", BONE, 15))
 
-# Calendar: a page with a red band and a date.
-ICONS["calendar"] = app("#ff8b8b", "#d7263d", (
-    '<rect x="58" y="62" width="140" height="140" rx="18" fill="#ffffff"/>'
-    '<path d="M58 80 Q58 62 76 62 H180 Q198 62 198 80 V100 H58 Z" fill="#ff4b55"/>'
-    + "".join(f'<rect x="{x}" y="50" width="10" height="28" rx="5" fill="#5b6270"/>' for x in (88, 158))
-    + "".join(f'<rect x="{78 + c * 26}" y="{116 + r * 24}" width="18" height="14" rx="4" fill="{"#ff4b55" if (r, c) == (1, 2) else "#c9ced8"}"/>' for r in range(3) for c in range(4))))
+ICONS["recovery"] = svg(slab(path("M128,16 A106,106 0 1,1 127.9,16 Z M128,78 A44,44 0 1,0 128.1,78 Z", 'fill-rule="evenodd"'), BONE)
+                        + f'<g clip-path="url(#r)">{turn(flat(box(102, -10, 52, 270, 0) + box(-10, 100, 276, 52, 0), CLAY), 45, 128, 126)}</g>',
+                        '<clipPath id="r"><path d="M128,20 A106,106 0 1,1 127.9,20 Z M128,82 A44,44 0 1,0 128.1,82 Z" clip-rule="evenodd"/></clipPath>')
 
-# Archives: a box with a zipper.
-ICONS["archives"] = app("#c99b6d", "#7a4b2a", (
-    '<path d="M60 92 L128 64 L196 92 L196 176 L128 204 L60 176 Z" fill="url(#box)"/>'
-    '<path d="M60 92 L128 120 L196 92" fill="none" stroke="#8a5a34" stroke-width="5"/>'
-    '<path d="M128 120 V204" stroke="#8a5a34" stroke-width="5"/>'
-    + "".join(f'<rect x="{122 if i % 2 else 128}" y="{126 + i * 10}" width="6" height="6" fill="#5b3a22"/>' for i in range(7))),
-    lin("box", "#f3d6a8", "#d6a96e", 0, 0, 0, 1))
+ICONS["installer"] = svg(slab(path("M30,150 H226 V198 Q226,216 208,216 H48 Q30,216 30,198 Z"), LAGOON) + flat(box(62, 180, 60, 12, 6), light(LAGOON, 0.5))
+                         + slab(path("M104,22 H152 V94 H190 L128,160 L66,94 H104 Z"), AMBER))
 
-# Disks: a drive with a light.
-ICONS["disks"] = app("#8fa3bf", "#3c4b63", (
-    '<rect x="52" y="92" width="152" height="76" rx="16" fill="url(#drive)"/>'
-    '<rect x="68" y="146" width="80" height="8" rx="4" fill="#9aa4b4"/>'
-    '<circle cx="180" cy="150" r="7" fill="#4ade80"/>'),
-    lin("drive", "#ffffff", "#c9d1dd", 0, 0, 0, 1))
+# ---- everyday ------------------------------------------------------------------------
 
-# System Log: lines of text in a document with a magnifier.
-ICONS["logs"] = app("#7c8db5", "#2e3a5c", (
-    '<rect x="62" y="52" width="116" height="152" rx="14" fill="#ffffff"/>'
-    + "".join(f'<rect x="78" y="{y}" width="{w}" height="8" rx="4" fill="{c}"/>' for y, w, c in [(76, 70, "#a7b0be"), (96, 84, "#a7b0be"), (116, 60, "#ff6b6b"), (136, 76, "#a7b0be"), (156, 50, "#a7b0be")])
-    + '<circle cx="168" cy="166" r="26" fill="none" stroke="#2b2f36" stroke-width="10"/>'
-    '<path d="M186 184 L210 208" stroke="#2b2f36" stroke-width="12" stroke-linecap="round"/>'))
+PENCIL = (slab(path("M-15,-92 H15 V58 L0,92 L-15,58 Z"), OCHRE, 0, False) + flat(box(-15, -104, 30, 26, 6), ROSE) + flat(box(-15, -80, 30, 10, 0), ASH)
+          + flat(path("M-15,58 H15 L0,92 Z"), SAND) + flat(path("M-6,79 H6 L0,92 Z"), UMBER) + flat(box(3, -70, 12, 128, 0), dark(OCHRE, 0.22)))
+ICONS["notepad"] = svg(slab(box(36, 26, 164, 192, 18), BONE) + flat(path("M36,72 V48 Q36,30 54,30 H182 Q200,30 200,48 V72 Z"), RUST)
+                       + "".join(flat(box(58, y, w, 11, 5.5), ASH) for y, w in ((96, 116), (124, 92), (152, 70), (180, 50)))
+                       + turn(at(PENCIL, 178, 146, 1.0), 38, 178, 146))
 
-# Characters: letters of several scripts.
-ICONS["charmap"] = app("#6dd3c7", "#18807a", (
-    '<rect x="56" y="56" width="144" height="144" rx="20" fill="#ffffff" fill-opacity=".95"/>'
-    '<text x="92" y="122" font-family="DejaVu Sans, sans-serif" font-size="56" font-weight="bold" fill="#18807a" text-anchor="middle">A</text>'
-    '<text x="164" y="122" font-family="DejaVu Sans, sans-serif" font-size="56" font-weight="bold" fill="#e0561f" text-anchor="middle">Ж</text>'
-    '<text x="92" y="186" font-family="DejaVu Sans, sans-serif" font-size="52" font-weight="bold" fill="#5a3df0" text-anchor="middle">Ω</text>'
-    '<text x="164" y="186" font-family="DejaVu Sans, sans-serif" font-size="52" font-weight="bold" fill="#d7263d" text-anchor="middle">ก</text>'))
+ICONS["calc"] = svg(slab(box(44, 18, 168, 202, 26), INDIGO) + flat(box(64, 42, 128, 46, 10), SAND) + flat(box(136, 56, 40, 18, 5), dark(INDIGO))
+                    + "".join(flat(box(64 + 46 * i, 104 + 36 * j, 36, 27, 8), OCHRE if i == 2 else light(INDIGO, 0.62)) for i in range(3) for j in range(3)))
 
-# Manual (help): a book with a question mark.
-ICONS["manual"] = app("#7aa7ff", "#3a4fd6", (
-    '<path d="M64 70 Q96 58 128 72 Q160 58 192 70 V194 Q160 182 128 196 Q96 182 64 194 Z" fill="url(#pages)"/>'
-    '<path d="M128 72 V196" stroke="#c9ced8" stroke-width="4"/>'
-    '<text x="128" y="160" font-family="DejaVu Sans, sans-serif" font-size="84" font-weight="bold" fill="#3a4fd6" text-anchor="middle">?</text>'),
-    lin("pages", "#ffffff", "#e6eaf1", 0, 0, 0, 1))
+ICONS["clock"] = svg(slab(disc(128, 118, 102), RUST) + flat(disc(128, 122, 80), BONE)
+                     + "".join(turn(flat(box(122, 52, 12, 18, 5), ASH), a, 128, 122) for a in range(0, 360, 90))
+                     + line("M128,122 V74", UMBER, 14) + line("M128,122 L164,144", OCHRE, 14) + flat(disc(128, 122, 11), UMBER))
 
-# App Store: a shopping bag with a download arrow.
-ICONS["store"] = app("#5ab8ff", "#1f5fd6", (
-    '<path d="M98 92 Q98 56 128 56 Q158 56 158 92" fill="none" stroke="#ffffff" stroke-width="12" stroke-linecap="round"/>'
-    '<path d="M62 88 H194 L184 200 Q183 210 172 210 H84 Q73 210 72 200 Z" fill="url(#bag)"/>'
-    '<path d="M128 112 V172 M104 150 L128 174 L152 150" fill="none" stroke="#1f5fd6" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>'),
-    lin("bag", "#ffffff", "#e2ebf8", 0, 0, 0, 1))
+ICONS["calendar"] = svg(slab(box(28, 34, 200, 184, 24), BONE) + flat(path("M28,92 V62 Q28,38 52,38 H204 Q228,38 228,62 V92 Z"), RUST)
+                        + slab(box(70, 16, 20, 48, 10) + box(166, 16, 20, 48, 10), UMBER, 6, False)
+                        + "".join(flat(box(50 + 42 * i, 110 + 34 * j, 30, 24, 7), OCHRE if (i, j) == (2, 1) else mix(ASH, BONE, 0.35))
+                                  for i in range(4) for j in range(3) if (i, j) != (0, 0) and (i, j) != (3, 2)))
 
-# Unit Converter: a ruler and two arrows.
-ICONS["units"] = app("#ffd35c", "#e08a1f", (
-    '<rect x="52" y="76" width="152" height="52" rx="10" fill="#ffffff"/>'
-    + "".join(f'<rect x="{66 + i * 16}" y="76" width="5" height="{26 if i % 2 == 0 else 16}" rx="2" fill="#7a5a1a"/>' for i in range(9))
-    + '<path d="M70 168 H186 M166 150 L188 168 L166 186 M90 150 L68 168 L90 186" fill="none" stroke="#ffffff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>'))
+ICONS["todo"] = svg(slab(box(28, 24, 200, 194, 30), MOSS) + flat(box(50, 50, 156, 146, 18), BONE) + line("M82,124 L114,156 L176,92", MOSS, 24))
 
-# Sudoku: a 3x3 grid with a few digits.
-ICONS["sudoku"] = app("#9b8cff", "#4b32c8", (
-    '<rect x="56" y="56" width="144" height="144" rx="16" fill="#ffffff"/>'
-    '<path d="M104 56 V200 M152 56 V200 M56 104 H200 M56 152 H200" stroke="#4b32c8" stroke-width="5"/>'
-    '<text x="80" y="94" font-family="DejaVu Sans, sans-serif" font-size="34" font-weight="bold" fill="#2b2f36" text-anchor="middle">5</text>'
-    '<text x="176" y="142" font-family="DejaVu Sans, sans-serif" font-size="34" font-weight="bold" fill="#2b2f36" text-anchor="middle">3</text>'
-    '<text x="128" y="190" font-family="DejaVu Sans, sans-serif" font-size="34" font-weight="bold" fill="#e0561f" text-anchor="middle">9</text>'))
+GLASS = path("M66,44 H190 V62 C190,96 146,104 146,122 C146,140 190,150 190,184 V200 H66 V184 C66,150 110,140 110,122 C110,104 66,96 66,62 Z")
+ICONS["focus"] = svg(slab(box(44, 194, 168, 26, 12), RUST, 12) + flat(GLASS, BONE)
+                     + flat(path("M80,74 H176 C168,96 136,102 128,120 C120,102 88,96 80,74 Z"), OCHRE) + flat(path("M76,198 C80,168 112,160 128,142 C144,160 176,168 180,198 Z"), OCHRE)
+                     + slab(box(44, 20, 168, 26, 12), RUST, 12))
 
-# Chess: a knight on a two-tone board.
-ICONS["chess"] = app("#d9a066", "#8a5a2b", (
-    "".join(f'<rect x="{56 + c * 36}" y="{56 + r * 36}" width="36" height="36" fill="{"#f3e2c4" if (r + c) % 2 == 0 else "#b07a46"}"/>' for r in range(4) for c in range(4))
-    + '<path d="M96 196 Q94 168 116 150 Q108 144 96 150 Q82 152 84 140 Q88 124 110 112 L114 98 L124 108 Q160 112 164 156 Q166 180 160 196 Z" fill="#2d2925" stroke="#fbf6ea" stroke-width="5" stroke-linejoin="round"/>'
-    '<circle cx="112" cy="128" r="5" fill="#fbf6ea"/>'))
+ICONS["manual"] = svg(slab(path("M20,54 Q74,34 128,58 Q182,34 236,54 V200 Q182,184 128,206 Q74,184 20,200 Z"), LAGOON)
+                      + flat(path("M36,48 Q84,32 128,54 V188 Q84,168 36,184 Z"), BONE) + flat(path("M220,48 Q172,32 128,54 V188 Q172,168 220,184 Z"), SAND)
+                      + "".join(line(f"M54,{y} Q84,{y - 8} 108,{y + 2}", ASH, 9) for y in (82, 110, 138)) + "".join(line(f"M202,{y} Q172,{y - 8} 148,{y + 2}", mix(ASH, OCHRE, 0.35), 9) for y in (82, 110)))
 
-TXT = 'font-family="DejaVu Sans, sans-serif" font-weight="bold" text-anchor="middle"'
+ICONS["passgen"] = svg(turn(slab(path("M128,8 A56,56 0 0,1 148,116 V214 L128,234 L108,214 V198 L92,186 L108,172 L92,158 L108,146 V116 A56,56 0 0,1 128,8 Z M128,32 A19,19 0 1,0 128.1,32 Z",
+                                      'fill-rule="evenodd"'), OCHRE), 38))
 
-# 2048: four tiles, one of them 2048.
-ICONS["merge"] = app("#f6c26b", "#e0761f", (
-    '<rect x="54" y="54" width="148" height="148" rx="18" fill="#bbada0"/>'
-    '<rect x="64" y="64" width="62" height="62" rx="10" fill="#eee4da"/><rect x="130" y="64" width="62" height="62" rx="10" fill="#f2b179"/>'
-    '<rect x="64" y="130" width="62" height="62" rx="10" fill="#f59563"/><rect x="130" y="130" width="62" height="62" rx="10" fill="#edc22e"/>'
-    f'<text x="95" y="108" {TXT} font-size="30" fill="#776e65">2</text><text x="161" y="108" {TXT} font-size="30" fill="#fff">8</text>'
-    f'<text x="95" y="174" {TXT} font-size="24" fill="#fff">16</text><text x="161" y="171" {TXT} font-size="17" fill="#fff">2048</text>'))
+ICONS["units"] = svg(turn(slab(box(6, 84, 244, 78, 14), AMBER) + "".join(flat(box(28 + 28 * i, 88, 9, 40 if i % 2 == 0 else 26, 4), dark(RUST, 0.2)) for i in range(8)), -38))
 
-# Falling Blocks: an L, a T and a falling I.
-_blk = lambda x, y, c: f'<rect x="{x}" y="{y}" width="30" height="30" rx="6" fill="{c}"/>'
-ICONS["blocks"] = app("#3c4b7a", "#151a33", (
-    "".join(_blk(x, y, "#5ee0a8") for x, y in [(64, 166), (96, 166), (128, 166), (128, 134)])
-    + "".join(_blk(x, y, "#b18cff") for x, y in [(160, 166), (160, 134), (160, 102), (128, 102)])
-    + "".join(_blk(x, y, "#38c6ff") for x, y in [(80, 54), (80, 86), (80, 118)])))
+ICONS["charmap"] = svg(slab(box(24, 24, 208, 194, 34), PLUM) + line("M72,186 H106 V170 C72,150 66,112 86,86 C106,62 150,62 170,86 C190,112 184,150 150,170 V186 H184", SAND, 19))
 
-# Reversi: a board with black and white discs.
-ICONS["reversi"] = app("#3fbf7f", "#16683f", (
-    '<rect x="60" y="60" width="136" height="136" rx="14" fill="#1f5f3a"/>'
-    '<path d="M94 60 V196 M128 60 V196 M162 60 V196 M60 94 H196 M60 128 H196 M60 162 H196" stroke="#2e8b57" stroke-width="3"/>'
-    '<circle cx="111" cy="111" r="14" fill="#f4f4f0"/><circle cx="145" cy="145" r="14" fill="#f4f4f0"/>'
-    '<circle cx="145" cy="111" r="14" fill="#1b1c21"/><circle cx="111" cy="145" r="14" fill="#1b1c21"/><circle cx="179" cy="111" r="14" fill="#1b1c21"/>'))
+ICONS["typing"] = svg(slab(box(12, 62, 232, 138, 24), STONE)
+                      + "".join(slab(box(32 + 40 * i, 82, 32, 28, 7), AMBER if i == 1 else BONE, 6, False) for i in range(5))
+                      + "".join(slab(box(32 + 40 * i, 120, 32, 28, 7), CLAY if i == 3 else BONE, 6, False) for i in range(5)) + slab(box(72, 158, 112, 22, 7), BONE, 6, False))
 
-# Memory: two cards face up with the same shape, one face down.
-ICONS["memory"] = app("#ff9ab8", "#c8326b", (
-    '<rect x="44" y="70" width="64" height="88" rx="10" fill="#ffffff" transform="rotate(-10 76 114)"/>'
-    '<circle cx="76" cy="114" r="18" fill="#d7263d" transform="rotate(-10 76 114)"/>'
-    '<rect x="96" y="96" width="64" height="88" rx="10" fill="#4b6bff"/><rect x="104" y="104" width="48" height="72" rx="6" fill="none" stroke="#ffffff" stroke-opacity=".6" stroke-width="3"/>'
-    '<rect x="148" y="70" width="64" height="88" rx="10" fill="#ffffff" transform="rotate(10 180 114)"/>'
-    '<circle cx="180" cy="114" r="18" fill="#d7263d" transform="rotate(10 180 114)"/>'))
+# ---- look and make -------------------------------------------------------------------
 
-# To-do: a list with ticks.
-ICONS["todo"] = app("#5ab8ff", "#2b5fd6", (
-    '<rect x="62" y="52" width="132" height="152" rx="16" fill="#ffffff"/>'
-    + "".join(f'<rect x="78" y="{y}" width="22" height="22" rx="6" fill="{f}" stroke="#2b5fd6" stroke-width="3"/>'
-              f'<rect x="112" y="{y + 7}" width="{w}" height="8" rx="4" fill="#a7b0be"/>' for y, w, f in [(76, 64, "#2b5fd6"), (114, 54, "#2b5fd6"), (152, 60, "#ffffff")])
-    + '<path d="M83 87 L88 92 L96 81 M83 125 L88 130 L96 119" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>'))
+ICONS["paint"] = svg(slab(path("M126,22 C58,22 18,72 20,124 C22,180 66,216 112,214 C138,212 136,190 130,176 C124,160 134,146 152,148 C178,152 236,158 236,108 C236,56 186,22 126,22 Z"), SAND)
+                     + "".join(flat(disc(x, y, r), c) for x, y, r, c in ((72, 100, 18, RUST), (112, 66, 18, OCHRE), (162, 68, 18, LAGOON), (196, 106, 17, INDIGO), (70, 152, 17, MOSS))))
 
-# Focus Timer: a tomato-red ring with a hand.
-ICONS["focus"] = app("#ff8a5c", "#d23b1e", (
-    '<circle cx="128" cy="136" r="66" fill="#ffffff"/>'
-    '<path d="M128 70 A66 66 0 1 1 69 106" fill="none" stroke="#e0561f" stroke-width="14" stroke-linecap="round"/>'
-    '<path d="M128 136 V98" stroke="#2b2f36" stroke-width="9" stroke-linecap="round"/><circle cx="128" cy="136" r="8" fill="#2b2f36"/>'
-    '<path d="M112 58 Q128 44 144 58" fill="none" stroke="#3fbf7f" stroke-width="10" stroke-linecap="round"/>'))
+ICONS["imageview"] = svg(slab(box(18, 38, 220, 178, 22), BONE) + f'<g clip-path="url(#v)">{flat(box(38, 58, 180, 138, 0), SKY)}{flat(disc(172, 94, 19), BONE)}'
+                         f'{flat(path("M30,160 C70,120 98,126 130,152 C164,178 190,150 226,140 V210 H30 Z"), OCHRE)}{flat(path("M30,186 C80,156 120,186 156,188 C190,190 206,176 226,172 V210 H30 Z"), RUST)}</g>',
+                         '<clipPath id="v"><rect x="38" y="60" width="180" height="136" rx="10"/></clipPath>')
 
-# Password Maker: a key and asterisks.
-ICONS["passgen"] = app("#7c8db5", "#2e3a5c", (
-    '<circle cx="96" cy="112" r="34" fill="none" stroke="#ffd35c" stroke-width="16"/>'
-    '<path d="M126 124 L190 168 M168 152 L156 170 M184 164 L174 180" stroke="#ffd35c" stroke-width="16" stroke-linecap="round"/>'
-    f'<text x="128" y="214" {TXT} font-size="40" fill="#ffffff">* * *</text>'))
+ICONS["wavplay"] = svg(slab(disc(128, 118, 104), BASALT) + "".join(disc(128, 122, r, f'fill="none" stroke="{STONE}" stroke-width="5"') for r in (84, 68))
+                       + flat(disc(128, 122, 48), OCHRE) + flat(path("M80,122 A48,48 0 0,0 176,122 C152,108 136,140 112,126 C98,118 90,120 80,122 Z"), CLAY) + flat(disc(128, 122, 12), BONE))
 
-# Colour Picker: a colour wheel and a dropper.
-_wheel = "".join(f'<path d="M128 128 L{128 + 76 * math.cos(math.radians(a)):.1f} {128 + 76 * math.sin(math.radians(a)):.1f} A76 76 0 0 1 {128 + 76 * math.cos(math.radians(a + 60)):.1f} {128 + 76 * math.sin(math.radians(a + 60)):.1f} Z" fill="{c}"/>'
-                 for a, c in zip(range(-90, 270, 60), ["#ff5a5a", "#ffb547", "#ffe35c", "#5ee0a8", "#38a8ff", "#b18cff"]))
-ICONS["colors"] = app("#ffffff", "#dfe5ef", (_wheel + '<circle cx="128" cy="128" r="30" fill="#ffffff"/>'
-                                            '<circle cx="128" cy="128" r="18" fill="#38a8ff"/>'))
+ICONS["shot"] = svg(slab(path("M84,54 L98,32 H158 L172,54 H210 Q234,54 234,78 V188 Q234,212 210,212 H46 Q22,212 22,188 V78 Q22,54 46,54 Z"), STONE) + slab(disc(128, 128, 54), BONE, 8)
+                    + flat(disc(128, 132, 36), INDIGO) + flat(disc(116, 120, 11), light(INDIGO, 0.7)) + flat(disc(204, 84, 9), AMBER))
 
-# Hex Viewer: rows of hex digits.
-ICONS["hexview"] = app("#4b505b", "#1d2026", (
-    '<rect x="52" y="62" width="152" height="132" rx="14" fill="#0b0d11" fill-opacity=".45"/>'
-    + "".join(f'<text x="128" y="{y}" {TXT} font-size="24" fill="{c}">{s}</text>' for y, s, c in [(98, "7F 45 4C", "#7dffc4"), (134, "0A FF 2B", "#ffffff"), (170, "E1 03 9C", "#ffffff")])))
+ICONS["studio3d"] = svg(flat(path("M128,14 L230,70 L128,126 L26,70 Z"), AMBER) + flat(path("M26,70 L128,126 V244 L26,186 Z"), CLAY) + flat(path("M230,70 L128,126 V244 L230,186 Z"), dark(RUST, 0.25))
+                        + line("M30,70 L128,124 L226,70 M128,124 V240", SAND, 5))
 
-# Markdown Reader: a page with an M and a down arrow.
-ICONS["mdview"] = app("#9aa6b8", "#4a5568", (
-    '<rect x="56" y="70" width="144" height="116" rx="16" fill="#ffffff"/>'
-    '<path d="M80 160 V96 L102 122 L124 96 V160" fill="none" stroke="#2b2f36" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>'
-    '<path d="M160 98 V156 M144 140 L160 158 L176 140" fill="none" stroke="#2b2f36" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>'))
+ICONS["colors"] = svg("".join(turn(slab(box(94, 26, 68, 172, 14), c, 10) + (flat(disc(128, 176, 9), BONE) if i == 3 else ""), a, 128, 180)
+                              for i, (a, c) in enumerate(((-45, INDIGO), (-15, LAGOON), (15, OCHRE), (45, RUST)))))
 
-# Maths Practice: plus, minus, times, divide.
-ICONS["mathquiz"] = app("#5ee0a8", "#18807a", (
-    '<rect x="60" y="60" width="62" height="62" rx="14" fill="#ffffff"/><rect x="134" y="60" width="62" height="62" rx="14" fill="#ffffff"/>'
-    '<rect x="60" y="134" width="62" height="62" rx="14" fill="#ffffff"/><rect x="134" y="134" width="62" height="62" rx="14" fill="#ffd35c"/>'
-    '<path d="M91 76 V106 M76 91 H106 M150 91 H180 M80 150 L102 172 M102 150 L80 172 M150 165 H180" stroke="#18807a" stroke-width="9" stroke-linecap="round"/>'
-    '<circle cx="165" cy="151" r="5" fill="#18807a"/><circle cx="165" cy="179" r="5" fill="#18807a"/>'))
+ICONS["mdview"] = svg(sheet(BONE) + line("M100,98 L90,186 M152,98 L142,186 M78,124 H168 M74,160 H164", INDIGO, 14))
 
-# Typing Practice: a keyboard.
-ICONS["typing"] = app("#b18cff", "#5f3dd6", (
-    '<rect x="44" y="82" width="168" height="98" rx="16" fill="#ffffff"/>'
-    + "".join(f'<rect x="{60 + c * 23}" y="{96 + r * 26}" width="19" height="20" rx="5" fill="#c9c2e8"/>' for r in range(2) for c in range(6) if 60 + c * 23 + 19 <= 198)
-    + '<rect x="86" y="148" width="84" height="20" rx="5" fill="#5f3dd6"/>'))
+ICONS["showcase"] = svg(flat(path("M70,40 H186 L240,104 L128,240 L16,104 Z"), dark(ROSE)) + flat(path("M70,28 H186 L240,92 H16 Z"), SAND) + flat(path("M16,92 H88 L128,226 Z"), OCHRE)
+                        + flat(path("M240,92 H168 L128,226 Z"), PLUM) + flat(path("M88,92 H168 L128,226 Z"), ROSE) + flat(path("M70,28 L88,92 H16 Z"), AMBER) + flat(path("M186,28 L168,92 H240 Z"), mix(ROSE, BONE, 0.45))
+                        + flat(path("M128,28 L88,92 H168 Z"), BONE))
 
-# Repair & Recovery: a shield with a wrench.
-ICONS["recovery"] = app("#5ee0a8", "#14806a", (
-    '<path d="M128 44 L196 70 V124 C196 168 166 198 128 214 C90 198 60 168 60 124 V70 Z" fill="url(#shield)"/>'
-    '<path d="M128 58 L182 79 V124 C182 159 159 184 128 198 Z" fill="#ffffff" fill-opacity=".35"/>'
-    '<g transform="rotate(-45 128 128)">'
-    '<rect x="119" y="112" width="18" height="70" rx="9" fill="#14806a"/>'
-    '<path d="M108 84 A26 26 0 1 0 148 84 L148 102 L138 110 H118 L108 102 Z" fill="#14806a"/>'
-    '<rect x="121" y="72" width="14" height="26" rx="3" fill="url(#shield)"/>'
-    '</g>'),
-    lin("shield", "#ffffff", "#d9f3ea", 0, 0, 0, 1), angle=(0, 0, 1, 1))
+# ---- learn and play ------------------------------------------------------------------
 
-ICONS["wavplay"] = app("#ff7a8f", "#d81e5b", (
-    '<path d="M102 74 L178 58 V158" fill="none" stroke="#ffffff" stroke-width="14" stroke-linejoin="round"/>'
-    '<path d="M102 74 V172" fill="none" stroke="#ffffff" stroke-width="14"/>'
-    '<ellipse cx="84" cy="174" rx="24" ry="19" fill="#ffffff" transform="rotate(-18 84 174)"/>'
-    '<ellipse cx="160" cy="160" rx="24" ry="19" fill="#ffffff" transform="rotate(-18 160 160)"/>'), angle=(0, 0, 1, 1))
+ICONS["mathquiz"] = svg("".join(slab(box(x, y, 98, 90, 20), c, 12) for x, y, c in ((24, 20, OCHRE), (134, 20, LAGOON), (24, 126, RUST), (134, 126, INDIGO)))
+                        + line("M73,48 V90 M52,69 H94", BONE, 14) + line("M162,69 H204", BONE, 14) + line("M57,159 L89,191 M89,159 L57,191", BONE, 14)
+                        + line("M162,175 H204", BONE, 13) + flat(disc(183, 153, 8) + disc(183, 197, 8), BONE))
 
-petals = []
-cols = ["#ff9f43", "#feca57", "#1dd1a1", "#48dbfb", "#54a0ff", "#7d5fff", "#ff6b6b", "#ff9ff3"]
-for i, col in enumerate(cols):
-    petals.append(f'<ellipse cx="128" cy="88" rx="24" ry="40" fill="{col}" fill-opacity=".85" transform="rotate({i * 45} 128 128)"/>')
-ICONS["imageview"] = app("#ffffff", "#e6eaf1", "".join(petals))
+ICONS["chess"] = svg(slab(path("M62,206 V186 Q62,174 78,170 C98,150 96,130 92,112 H164 C160,130 158,150 178,170 Q194,174 194,186 V206 Z"), BONE)
+                     + slab(path("M74,36 Q74,24 86,24 H102 V46 H116 V24 H140 V46 H154 V24 H170 Q182,24 182,36 V82 Q182,104 164,112 H92 Q74,104 74,82 Z"), BONE, 12)
+                     + flat(box(82, 86, 92, 11, 5), OCHRE) + flat(box(84, 184, 88, 11, 5), OCHRE))
 
-ICONS["shot"] = app("#9b8cff", "#5536d6", (
-    '<g fill="none" stroke="#ffffff" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">'
-    '<path d="M60 96 V70 Q60 60 70 60 H96"/><path d="M160 60 H186 Q196 60 196 70 V96"/>'
-    '<path d="M196 160 V186 Q196 196 186 196 H160"/><path d="M96 196 H70 Q60 196 60 186 V160"/></g>'
-    '<circle cx="128" cy="128" r="30" fill="#ffffff"/><circle cx="128" cy="128" r="16" fill="#6c4cf0"/>'), angle=(0, 0, 1, 1))
+ICONS["sudoku"] = svg(slab(box(22, 18, 212, 202, 26), INDIGO) + "".join(
+    flat(box(40 + 61 * i, 38 + 58 * j, 54, 50, 10), {(0, 0): AMBER, (1, 1): ROSE, (2, 1): AMBER, (2, 2): LAGOON}.get((i, j), BONE)) for i in range(3) for j in range(3)))
 
-ICONS["mines"] = app("#86e05f", "#23944a", (
-    '<path d="M150 82 Q168 60 186 66" fill="none" stroke="#e7d3a6" stroke-width="7" stroke-linecap="round"/>'
-    '<circle cx="190" cy="64" r="16" fill="#ffd23f" filter="url(#glow)"/><circle cx="190" cy="64" r="7" fill="#fff6c2"/>'
-    '<circle cx="118" cy="144" r="58" fill="url(#bomb)"/>'
-    '<rect x="132" y="76" width="30" height="22" rx="5" fill="#3a3f48" transform="rotate(35 147 87)"/>'
-    '<ellipse cx="96" cy="120" rx="16" ry="10" fill="#ffffff" fill-opacity=".45" transform="rotate(-35 96 120)"/>'),
-    rad("bomb", "#5b616b", "#0d0f12", .35, .3, .85))
+ICONS["merge"] = svg("".join(slab(box(x, y, w, h, 20), c, 12) for x, y, w, h, c in ((22, 26, 62, 58, SAND), (96, 26, 62, 58, AMBER), (22, 98, 136, 124, CLAY), (172, 26, 62, 58, OCHRE), (172, 98, 62, 124, RUST)))
+                     + line("M66,164 H112 M94,142 L116,164 L94,186", BONE, 15))
 
-ICONS["snake"] = app("#5ee7a0", "#0f9f6e", (
-    # a classic snake-game body on a faint grid: segments, head with eye, apple
-    "".join(f'<rect x="{x}" y="{y}" width="34" height="34" rx="10" fill="#ffffff" fill-opacity=".10"/>' for x in (54, 92, 130, 168) for y in (54, 92, 130, 168))
-    + '<path d="M71 185 H109 V147 H185 V109" fill="none" stroke="#0a6b48" stroke-opacity=".35" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 4)"/>'
-    + '<path d="M71 185 H109 V147 H185 V109" fill="none" stroke="url(#body)" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>'
-    + '<circle cx="185" cy="98" r="19" fill="#ffffff"/><circle cx="191" cy="93" r="5" fill="#0a6b48"/>'
-    + '<circle cx="109" cy="71" r="17" fill="#ff4d5e"/><path d="M109 54 Q114 44 124 46" fill="none" stroke="#1f7a3f" stroke-width="5" stroke-linecap="round"/>'
-    + '<circle cx="103" cy="65" r="5" fill="#ffffff" fill-opacity=".55"/>'),
-    lin("body", "#ffffff", "#d7ffe9", 0, 0, 1, 1))
+CELL = 62
+ICONS["blocks"] = svg("".join(slab(box(4 + CELL * i, 22 + CELL * j, CELL - 4, CELL - 6, 11), c, 8) for i, j, c in
+                              ((0, 2, LAGOON), (1, 2, LAGOON), (2, 2, LAGOON), (1, 1, LAGOON), (3, 0, OCHRE), (3, 1, OCHRE), (3, 2, OCHRE), (2, 0, OCHRE), (0, 0, ROSE), (0, 1, ROSE))))
 
-ICONS["studio3d"] = app("#2c3350", "#0b0d18", (
-    '<circle cx="128" cy="132" r="70" fill="#ff9a4d" fill-opacity=".35" filter="url(#glow)"/>'
-    '<path d="M128 54 L196 92 L128 130 L60 92 Z" fill="url(#ctop)"/>'
-    '<path d="M60 92 L128 130 V208 L60 170 Z" fill="url(#cleft)"/>'
-    '<path d="M196 92 L128 130 V208 L196 170 Z" fill="url(#cright)"/>'
-    '<path d="M128 130 V208" stroke="#ffffff" stroke-opacity=".35" stroke-width="2"/>'),
-    lin("ctop", "#ffe3b0", "#ffc266", 0, 0, 0, 1) + lin("cleft", "#ff9a4d", "#e85d12", 0, 0, 0, 1) + lin("cright", "#c2410c", "#7c2a06", 0, 0, 0, 1),
-    angle=(0, 0, 1, 1))
+ICONS["reversi"] = svg(slab(box(20, 18, 216, 202, 28), MOSS) + line("M128,30 V214 M28,122 H228", dark(MOSS, 0.3), 8)
+                       + "".join(slab(disc(x, y, 35), c, 8) for x, y, c in ((76, 66, BONE), (180, 66, UMBER), (76, 162, UMBER), (180, 162, BONE))))
 
-ICONS["launcher"] = app("#ffb547", "#d8641a", (
-    '<circle cx="124" cy="132" r="54" fill="none" stroke="#ffffff" stroke-width="22"/>'
-    '<circle cx="168" cy="88" r="20" fill="#fff4d6"/>'), angle=(0, 0, 1, 1))
+ICONS["memory"] = svg(turn(slab(box(28, 44, 114, 160, 20), LAGOON) + flat(box(46, 66, 78, 124, 10), light(LAGOON, 0.35)), -10, 85, 124)
+                      + turn(slab(box(114, 40, 114, 160, 20), BONE) + flat(star(171, 126, 40), OCHRE), 9, 171, 120))
 
-ICONS["app"] = app("#b18cff", "#5f3dd6", "".join(
-    f'<rect x="{x}" y="{y}" width="56" height="56" rx="16" fill="#ffffff" fill-opacity="{o}"/>'
-    for (x, y, o) in [(66, 66, 1), (134, 66, .8), (66, 134, .8), (134, 134, .6)]), angle=(0, 0, 1, 1))
+ICONS["mines"] = svg("".join(turn(flat(box(117, 10, 22, 220, 9), mix(BASALT, STONE, 0.3)), a, 128, 130) for a in (0, 45, 90, 135)) + slab(disc(128, 126, 76), BASALT, 12)
+                     + flat(disc(102, 104, 17), STONE) + flat(path("M128,130 m-26,0 a26,26 0 1,0 52,0 a26,26 0 1,0 -52,0"), RUST) + flat(disc(128, 130, 13), AMBER))
 
-# ---- brand mark (no tile) --------------------------------------------------------------------
-ICONS["logo"] = svg(
-    '<circle cx="122" cy="134" r="78" fill="none" stroke="url(#ring)" stroke-width="34"/>'
-    '<circle cx="182" cy="72" r="30" fill="url(#sun)"/>',
-    lin("ring", "#ffc35c", "#c2561a", 0, 0, 1, 1) + rad("sun", "#fff8e6", "#ffc24d", .4, .35, .7))
+SNAKE = "M44,196 H150 Q194,196 194,160 Q194,126 150,126 H104 Q62,126 62,92 Q62,54 104,54 H176"
+ICONS["snake"] = svg(line(SNAKE, dark(MOSS), 48, 'transform="translate(0 14)"') + line(SNAKE, MOSS, 48) + line("M60,196 H150 Q194,196 194,160 Q194,126 150,126 H104 Q62,126 62,92 Q62,54 104,54 H128", light(MOSS, 0.3), 10, 'stroke-dasharray="2 26"')
+                     + slab(path("M150,20 H192 Q234,20 234,54 Q234,88 192,88 H150 Z"), MOSS, 10) + flat(disc(196, 44, 9), UMBER) + line("M234,60 H248", RUST, 8))
 
-# ---- file types and devices (no tile) ---------------------------------------------------------------
-ICONS["folder"] = bare('<g transform="translate(-8 -8) scale(1.06)">' + FOLDER + '</g>', FOLDER_DEFS)
-ICONS["document"] = bare(
-    '<path d="M64 36 H152 L200 84 V208 Q200 222 186 222 H70 Q56 222 56 208 V50 Q56 36 70 36 Z" fill="url(#doc)"/>'
-    '<path d="M152 36 L200 84 H166 Q152 84 152 70 Z" fill="#d5dbe6"/>'
-    + "".join(f'<rect x="80" y="{y}" width="{w}" height="9" rx="4.5" fill="{c}"/>' for y, w, c in [(110, 96, "#4c8dff"), (134, 96, "#b6bfcc"), (156, 96, "#b6bfcc"), (178, 60, "#b6bfcc")]),
-    lin("doc", "#ffffff", "#eef1f6", 0, 0, 0, 1))
-ICONS["disk"] = bare(
-    '<rect x="40" y="76" width="176" height="104" rx="22" fill="url(#dk)"/>'
-    '<rect x="56" y="140" width="144" height="4" rx="2" fill="#000" fill-opacity=".15"/>'
-    '<circle cx="184" cy="160" r="7" fill="#3ee08a"/>', lin("dk", "#e3e7ee", "#9ba5b5", 0, 0, 0, 1))
-ICONS["usb"] = bare(
-    '<rect x="100" y="36" width="56" height="54" rx="6" fill="url(#mt)"/><rect x="114" y="52" width="10" height="10" fill="#6b7280"/><rect x="132" y="52" width="10" height="10" fill="#6b7280"/>'
-    '<rect x="84" y="86" width="88" height="134" rx="20" fill="url(#ub)"/><circle cx="128" cy="190" r="6" fill="#3ee08a"/>',
-    lin("mt", "#f1f3f6", "#b8bfca", 0, 0, 0, 1) + lin("ub", "#4c8dff", "#2453c8", 0, 0, 0, 1))
-ICONS["info"] = bare('<circle cx="128" cy="128" r="96" fill="url(#ib)"/><rect x="116" y="112" width="24" height="76" rx="12" fill="#fff"/><circle cx="128" cy="80" r="14" fill="#fff"/>',
-                    lin("ib", "#5aa8ff", "#1f5fe0", 0, 0, 0, 1))
-ICONS["warning"] = bare('<path d="M128 34 Q140 34 147 46 L228 190 Q234 202 228 212 Q222 222 208 222 H48 Q34 222 28 212 Q22 202 28 190 L109 46 Q116 34 128 34 Z" fill="url(#wb)"/>'
-                       '<rect x="116" y="92" width="24" height="74" rx="12" fill="#3a2600"/><circle cx="128" cy="190" r="14" fill="#3a2600"/>',
-                       lin("wb", "#ffd75e", "#f39a1b", 0, 0, 0, 1))
-ICONS["error"] = bare('<circle cx="128" cy="128" r="96" fill="url(#eb)"/><path d="M96 96 L160 160 M160 96 L96 160" stroke="#fff" stroke-width="22" stroke-linecap="round"/>',
-                     lin("eb", "#ff7a7a", "#d42a3a", 0, 0, 0, 1))
+# ---- other programs and files --------------------------------------------------------
 
-# ---- monochrome glyphs (24-unit grid, tinted at runtime) ------------------------------------------
+HEXAGON = "M128,14 L226,68 V178 L128,232 L30,178 V68 Z"
+ICONS["hexview"] = svg(f'<g transform="translate(0 -4)">{slab(path(HEXAGON), PLUM)}</g>' + "".join(
+    flat(box(66 + 46 * i, 76 + 36 * j, 32, 24, 7), AMBER if (i, j) == (1, 1) else light(PLUM, 0.66)) for i in range(3) for j in range(3)))
+
+ICONS["app"] = svg(slab(box(30, 24, 196, 194, 36), ASH) + flat(path("M30,120 C74,94 112,150 156,122 C186,104 204,116 226,104 V186 Q226,222 190,222 H66 Q30,222 30,186 Z"), OCHRE)
+                   + flat(path("M30,166 C78,144 116,190 160,170 C190,156 206,164 226,156 V186 Q226,222 190,222 H66 Q30,222 30,186 Z"), RUST))
+
+ICONS["document"] = svg(sheet() + "".join(flat(box(76, y, w, 12, 6), ASH) for y, w in ((92, 104), (122, 104), (152, 104), (182, 62))))
+
+ICONS["info"] = svg(slab(disc(128, 118, 104), INDIGO) + flat(disc(128, 74, 15), BONE) + line("M128,112 V174", BONE, 26))
+ICONS["warning"] = svg(slab(path("M128,20 Q140,20 147,32 L238,188 Q250,214 222,214 H34 Q6,214 18,188 L109,32 Q116,20 128,20 Z"), AMBER) + line("M128,86 V140", UMBER, 24) + flat(disc(128, 180, 15), UMBER))
+ICONS["error"] = svg(slab(path("M86,16 H170 L234,78 V160 L170,220 H86 L22,160 V78 Z"), RUST) + line("M92,88 L164,160 M164,88 L92,160", BONE, 24))
+
+# ---- tools ---------------------------------------------------------------------------
+
+
+def bar(d, c, w, thick=16):
+    """A line with a thickness, lit and shaded like a slab."""
+    side = "".join(line(d, dark(c), w, f'transform="translate(0 {y})"') for y in range(8, thick + 5, 4))
+    return side + line(d, light(c), w) + line(d, c, w, 'transform="translate(0 4)"')
+
+
+def person(x, y, s, c, thick=16):
+    """Head and shoulders."""
+    return at(slab(path("M-62,84 V62 Q-62,14 0,14 Q62,14 62,62 V84 Q62,96 50,96 H-50 Q-62,96 -62,84 Z"), c, thick) + slab(disc(0, -34, 38), c, 8), x, y, s)
+
+
+ICONS["network"] = svg(line("M128,70 V128 M58,184 V146 Q58,128 76,128 H180 Q198,128 198,146 V184", STONE, 18)
+                       + slab(box(84, 14, 88, 78, 20), INDIGO) + slab(box(16, 146, 84, 74, 20), LAGOON) + slab(box(156, 146, 84, 74, 20), OCHRE))
+
+ICONS["usage"] = svg(slab(path("M118,30 V128 L187,197 A98,98 0 1,1 118,30 Z"), LAGOON) + slab(path("M138,144 H230 A94,94 0 0,1 203,207 Z"), RUST, 12)
+                     + slab(path("M140,14 A98,98 0 0,1 238,112 H140 Z"), AMBER))
+
+ICONS["compare"] = svg("".join(slab(box(x, 28, 102, 190, 14), c) + "".join(flat(box(x + 18, y, w, 13, 6.5), ASH) for y, w in ((56, 66), (84, 48), (166, 66), (190, 40)))
+                                + flat(box(x, 112, 102, 38, 0), m) for x, c, m in ((20, BONE, RUST), (134, SAND, MOSS)))
+                       + line("M56,131 H86", BONE, 11) + line("M170,131 H200 M185,118 V144", BONE, 11))
+
+ICONS["magnifier"] = svg(bar("M168,160 L212,202", RUST, 40) + slab(disc(108, 102, 88), STONE) + flat(disc(108, 106, 64), SKY)
+                         + line("M68,102 A42,42 0 0,1 104,66", BONE, 15))
+
+ICONS["piano"] = svg(slab(box(18, 34, 220, 184, 22), RUST) + slab(path("M34,88 H222 V194 Q222,204 212,204 H44 Q34,204 34,194 Z"), BONE, 0, False)
+                     + "".join(flat(box(x - 3, 88, 6, 116, 0), ASH) for x in (81, 128, 175)) + "".join(flat(path(f"M{x - 15},80 H{x + 15} V152 Q{x + 15},160 {x + 7},160 H{x - 7} Q{x - 15},160 {x - 15},152 Z"), UMBER) for x in (81, 128, 175))
+                     + flat(box(34, 56, 188, 26, 6), dark(RUST)) + flat(disc(204, 69, 7), AMBER))
+
+ICONS["qr"] = svg(slab(box(24, 18, 208, 202, 22), BONE)
+                  + "".join(flat(box(x, y, 68, 68, 12), UMBER) + flat(box(x + 14, y + 14, 40, 40, 5), BONE) + flat(box(x + 23, y + 23, 22, 22, 4), OCHRE) for x, y in ((44, 40), (144, 40), (44, 138)))
+                  + "".join(flat(box(x, y, 28, 28, 5), UMBER) for x, y in ((140, 134), (188, 134), (164, 158), (140, 182), (188, 182))))
+
+ICONS["notes"] = svg(turn(slab(box(34, 34, 176, 172, 12), ROSE), -9, 122, 120)
+                     + slab(path("M52,36 H216 Q228,36 228,48 V164 L172,220 H52 Q40,220 40,208 V48 Q40,36 52,36 Z"), AMBER) + flat(path("M228,168 L172,224 V180 Q172,168 184,168 Z"), dark(AMBER, 0.25))
+                     + "".join(line(f"M70,{y} H{x}", dark(AMBER, 0.45), 13) for y, x in ((84, 198), (120, 198), (156, 140))))
+
+ICONS["contacts"] = svg("".join(slab(box(196, y, 40, 44, 10), c, 8) for y, c in ((40, AMBER), (94, CLAY), (148, MOSS))) + slab(box(26, 20, 186, 200, 22), SKY)
+                        + flat(path("M48,24 H62 V224 H48 Q26,224 26,202 V46 Q26,24 48,24 Z"), dark(SKY, 0.3)) + flat(disc(137, 92, 31), BONE) + flat(path("M83,184 V174 Q83,134 137,134 Q191,134 191,174 V184 Z"), BONE))
+
+ICONS["ledger"] = svg(slab(box(34, 18, 172, 202, 20), MOSS) + flat(path("M54,22 H68 V224 H54 Q34,224 34,204 V42 Q34,22 54,22 Z"), dark(MOSS, 0.35)) + flat(box(88, 48, 96, 44, 8), BONE)
+                      + flat(box(102, 64, 58, 12, 6), ASH) + slab(disc(180, 168, 56), AMBER, 12) + flat(disc(180, 172, 40), OCHRE) + line("M180,152 V192", BONE, 15))
+
+WHEEL = "M128,54 V170 M70,112 H186"
+ICONS["vault"] = svg(slab(box(48, 186, 44, 34, 8) + box(164, 186, 44, 34, 8), UMBER, 16, False) + slab(box(22, 18, 212, 186, 26), PLUM)
+                     + flat(box(44, 44, 168, 142, 16), dark(PLUM, 0.62)) + "".join(flat(box(36, y, 16, 34, 6), ASH) for y in (64, 132))
+                     + "".join(turn(line(WHEEL, c, 15) + disc(128, 112, 34, f'fill="none" stroke="{c}" stroke-width="17"'), 45, 128, 112).join((f'<g transform="translate(0 {y})">', "</g>"))
+                               for y, c in ((9, dark(AMBER)), (5, dark(AMBER)), (0, AMBER))) + flat(disc(128, 112, 13), RUST))
+
+ICONS["json"] = svg(bar("M94,32 H86 Q62,32 62,56 V96 Q62,120 34,120 Q62,120 62,144 V184 Q62,208 86,208 H94", INDIGO, 28, 12)
+                    + bar("M162,32 H170 Q194,32 194,56 V96 Q194,120 222,120 Q194,120 194,144 V184 Q194,208 170,208 H162", INDIGO, 28, 12)
+                    + slab(disc(128, 82, 19) + disc(128, 154, 19), OCHRE, 8))
+
+ICONS["regex"] = svg(slab(disc(54, 182, 34), AMBER) + bar("M154,34 V174 M93.4,69 L214.6,139 M214.6,69 L93.4,139", ROSE, 40))
+
+# Two arrows that go round a letter; the second is the first, turned.
+ROUND, HEAD = "M41,103 A88,88 0 0,1 185,51", "M205,26 L217,78 L164,75 Z"
+ROUND_BACK, HEAD_BACK = "M215,133 A88,88 0 0,1 71,185", "M51,210 L39,158 L92,161 Z"
+LETTER = "M102,146 L128,80 L154,146 M112,124 H144"
+ICONS["convert"] = svg("".join(bar(d, c, 28, 12) + slab(path(h), c, 12) for d, h, c in ((ROUND, HEAD, LAGOON), (ROUND_BACK, HEAD_BACK, OCHRE)))
+                       + line(LETTER, dark(ROSE), 18, 'transform="translate(0 7)"') + line(LETTER, ROSE, 18))
+
+ICONS["accounts"] = svg(person(178, 92, 0.92, AMBER) + person(92, 110, 1.12, LAGOON))
+
+ICONS["sysinfo"] = svg("".join(slab(box(x, 12, 20, 212, 6), ASH, 8, False) for x in (70, 118, 166)) + "".join(slab(box(14, y, 228, 20, 6), ASH, 8, False) for y in (62, 108, 154))
+                       + slab(box(38, 32, 180, 174, 22), MOSS) + flat(box(66, 62, 124, 122, 14), dark(MOSS, 0.62)) + flat(disc(128, 90, 14), BONE) + line("M128,122 V160", BONE, 24))
+
+ICONS["opener"] = svg(flat(path("M42,112 H214 V160 H42 Z"), dark(CLAY, 0.6)) + slab(box(72, 14, 112, 130, 22), LAGOON, 0) + line("M128,42 V98 M100,70 H156", BONE, 20)
+                      + slab(path("M42,130 H214 V202 Q214,218 198,218 H58 Q42,218 42,202 Z"), CLAY)
+                      + slab(path("M42,128 H122 L98,164 H14 Z") + path("M214,128 H134 L158,164 H242 Z"), SAND, 8))
+
+# ---- toolbar glyphs (white, tinted at draw time) -------------------------------------
+
 GLYPHS = {
     "g-search": '<circle cx="11" cy="11" r="7"/><path d="M20 20 L16 16"/>',
     "g-network": '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12 H20.5"/><path d="M12 3.5 C9 6.5 9 17.5 12 20.5"/><path d="M12 3.5 C15 6.5 15 17.5 12 20.5"/>',
@@ -445,13 +386,13 @@ GLYPHS = {
 for k, v in GLYPHS.items():
     ICONS[k] = mono(v)
 
-# ---- mouse pointer (32x32, hot spot at (5, 3)) ---------------------------------------------
-# Drawn on a 32-unit grid scaled to 256: a crisp dark arrow with a white
-# outline and a soft shadow, like current desktop pointers.
+# ---- mouse pointer (32x32, hot spot at (5, 3)) ---------------------------------------
+# A splinter of the same rock: no tail, so that it stays clear at any size.
+POINTER = "M5 3 L5 24.6 L11.6 18.9 L20.8 18.5 Z"
 ICONS["cursor"] = svg(
     '<g transform="scale(8)">'
-    '<path d="M5 3 L5 24 L10.2 19.3 L13.6 27 L17.2 25.4 L13.9 17.9 L21 17.6 Z" fill="#000" fill-opacity=".35" transform="translate(0.6 1.4)" filter="url(#cs)"/>'
-    '<path d="M5 3 L5 24 L10.2 19.3 L13.6 27 L17.2 25.4 L13.9 17.9 L21 17.6 Z" fill="#16181d" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/>'
+    f'<path d="{POINTER}" fill="#000" fill-opacity=".35" stroke="#000" stroke-opacity=".35" stroke-width="1.6" transform="translate(0.6 1.4)" filter="url(#cs)"/>'
+    f'<path d="{POINTER}" fill="#2b1f27" stroke="#ffffff" stroke-width="1.7" stroke-linejoin="round"/>'
     '</g>',
     '<filter id="cs" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation=".9"/></filter>')
 SPECIAL_SIZES = {"cursor": [32, 64]}
@@ -489,6 +430,13 @@ def main():
     os.makedirs(SRC, exist_ok=True)
     os.makedirs(OUT, exist_ok=True)
     only = set(sys.argv[1:])
+    for name, file in PICTURES.items():
+        if only and name not in only:
+            continue
+        im = Image.open(os.path.join(ROOT, "art", file)).convert("RGBA")
+        for s in APP_SIZES:
+            bleed(im.resize((s, s), Image.LANCZOS)).save(os.path.join(OUT, f"{name}-{s}.png"), optimize=True)
+        print("icon", name)
     for name, data in ICONS.items():
         if only and name not in only:
             continue
