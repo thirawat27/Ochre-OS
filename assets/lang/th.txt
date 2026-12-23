@@ -1992,3 +1992,5 @@ Show value = แสดงค่า
 No password = ไม่มีรหัสผ่าน
 Data (.json) = ข้อมูล (.json)
 Contacts (.vcf) = รายชื่อติดต่อ (.vcf)
+Also cookies, which signs you out of most sites = ลบคุกกี้ด้วย ซึ่งทำให้ออกจากระบบของเว็บส่วนใหญ่
+Also kept pictures and files = ลบรูปภาพและไฟล์ที่เก็บไว้ด้วย

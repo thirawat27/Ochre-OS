@@ -1,0 +1,9 @@
+[package]
+name = "opener"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+alovira = { workspace = true }
+rt = { workspace = true }

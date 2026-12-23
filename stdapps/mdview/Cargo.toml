@@ -1,0 +1,20 @@
+[package]
+name = "mdview"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+alovira = { workspace = true }
+notepad = { path = "../notepad" }
+rt = { workspace = true }
+
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "Markdown Reader"
+title-th = "อ่านมาร์กดาวน์"
+summary = "Read Markdown notes and READMEs with headings, lists, quotes, code blocks and bold text laid out"
+summary-th = "อ่านโน้ตและไฟล์ README แบบมาร์กดาวน์ จัดหัวข้อ รายการ คำพูดอ้างอิง โค้ด และตัวหนาให้"
+category = "office"

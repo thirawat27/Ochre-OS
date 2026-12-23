@@ -1,0 +1,258 @@
+//! Finds single settings, and shows where they are on their page.
+
+use alovira::Id;
+use alovira::prelude::*;
+
+use crate::Section;
+
+/// A setting: its page, its title there, and more words to find it by.
+type Entry = (Section, &'static str, &'static str);
+
+/// All that has a title on a page. The test below looks for each title in the source.
+#[rustfmt::skip]
+pub const ENTRIES: [Entry; 84] = {
+    use Section::*;
+    [
+        (Look, "Looks", "theme style preset"),
+        (Look, "Mode", "dark light black white"),
+        (Look, "Dark in the evening", "night automatic schedule"),
+        (Look, "Accent color", "highlight colour"),
+        (Look, "Take it from the picture", "accent wallpaper colour"),
+        (Look, "Made of", "material glass paper ceramic fabric"),
+        (Look, "Tint of glass", "transparency"),
+        (Look, "Round corners", "radius"),
+        (Look, "Font", "letters typeface"),
+        (Look, "Text size", "scale zoom bigger dpi"),
+        (Look, "Stronger lines and text", "contrast accessibility"),
+        (Look, "Animations and transparency", "effects motion"),
+        (Look, "Speed", "animation motion fast slow"),
+        (Look, "Bounce", "animation spring"),
+        (Desktop, "Picture", "wallpaper background"),
+        (Desktop, "Only a color", "wallpaper background plain"),
+        (Desktop, "Darker", "wallpaper dim"),
+        (Desktop, "Another picture after", "slideshow wallpaper"),
+        (Desktop, "Time", "clock"),
+        (Desktop, "Files", "icons"),
+        (Desktop, "Corners of the screen", "hot corner"),
+        (Bar, "Edge of the screen", "taskbar top bottom"),
+        (Bar, "Size", "taskbar height"),
+        (Bar, "Apps in the bar", "taskbar center left"),
+        (Bar, "Color", "taskbar dark"),
+        (Bar, "Hide it while it is not used", "taskbar autohide"),
+        (Bar, "Names of the apps", "taskbar labels"),
+        (Bar, "Language of the keyboard", "taskbar layout"),
+        (Bar, "Battery", "taskbar power"),
+        (Bar, "Date", "taskbar clock"),
+        (Bar, "Seconds", "taskbar clock"),
+        (Windows, "Buttons of windows", "close minimize left right"),
+        (Windows, "Shadows", ""),
+        (Windows, "What is behind shines through", "transparency glass"),
+        (Windows, "Fill a half when dragged to an edge", "snap tile"),
+        (Windows, "The keyboard follows the pointer", "focus mouse"),
+        (Display, "Brightness", "dark light"),
+        (Display, "Warm colors", "night light blue"),
+        (Display, "Warm colors are on", "night light schedule"),
+        (Display, "Resolution", "pixels size monitor"),
+        (Sound, "Volume", "loud quiet mute"),
+        (Sound, "Music when Ochre starts", "startup"),
+        (Sound, "Listen", "test"),
+        (Sound, "Sounds of the system", "events beep"),
+        (Notifications, "Do not disturb", "quiet focus"),
+        (Notifications, "How long they show", "seconds toast"),
+        (Notifications, "Corner", "place toast"),
+        (Notifications, "Sound", "toast tone"),
+        (Network, "IPv4 address", "ip"),
+        (Network, "Default gateway", "router"),
+        (Network, "DNS server", "name"),
+        (Network, "Physical address (MAC)", "hardware"),
+        (Time, "Time zone", "utc city clock"),
+        (Time, "12-hour clock", "am pm 24"),
+        (Time, "Years in Thai", "era buddhist common"),
+        (Time, "Language of the system", "thai english"),
+        (Input, "Pointer speed", "mouse"),
+        (Input, "Pointer size", "mouse cursor"),
+        (Input, "Main button", "mouse left handed right"),
+        (Input, "Wheel speed", "mouse scroll"),
+        (Input, "The page follows the wheel", "natural scroll mouse"),
+        (Input, "Layout", "keyboard thai kedmanee"),
+        (Input, "A held key repeats after", "keyboard delay"),
+        (Input, "How often in a second", "keyboard repeat rate"),
+        (Input, "Shortcuts", "keyboard keys"),
+        (Account, "Name that is shown", "user account"),
+        (Account, "Your picture", "avatar photo user account"),
+        (Account, "Password", "security change account"),
+        (Account, "Lock after", "idle minutes screen security"),
+        (Account, "Picture", "lock screen blur"),
+        (Account, "A message for everybody who sees it", "lock screen text note"),
+        (Programs, "Open files with", "default program"),
+        (Backup, "Save all settings", "export backup file"),
+        (Backup, "Take settings from a file", "import restore"),
+        (About, "Processor", "cpu cores"),
+        (About, "Memory", "ram"),
+        (About, "Graphics", "screen gpu display"),
+        (About, "Disks", "drive ssd"),
+        (About, "Versions", "kernel system"),
+        (About, "Uptime", "time since start"),
+        (About, "Processes", "programs running"),
+        (About, "Restart", "reboot"),
+        (About, "Shut down", "power off"),
+        (About, "Repair & recovery", "fix"),
+    ]
+};
+
+pub fn place(section: Section) -> usize {
+    Section::ALL.iter().position(|s| s.0 == section).unwrap_or(0)
+}
+
+/// What fits all words of a search: the page, and the title of the setting on it unless the page
+/// itself is meant. The best ones come first.
+pub fn search(text: &str) -> Vec<(usize, Option<&'static str>)> {
+    let low = text.trim().to_lowercase();
+    if low.is_empty() {
+        return Vec::new();
+    }
+    // 0 is best: the title begins so, a word in it, or anything else that belongs to it.
+    let rank = |title: &str, more: &str| {
+        let titles = [tr(title).to_lowercase(), title.to_lowercase()];
+        let all = format!("{} {} {}", titles[0], titles[1], more.to_lowercase());
+        low.split_whitespace().all(|w| all.contains(w)).then(|| match () {
+            () if titles.iter().any(|t| t.starts_with(&low)) => 0,
+            () if titles.iter().any(|t| t.contains(&low)) => 1,
+            () => 2,
+        })
+    };
+    let pages = Section::ALL.iter().enumerate().filter_map(|(i, s)| Some((rank(s.2, s.4)?, i, None)));
+    let single = ENTRIES.iter().filter_map(|e| {
+        let i = place(e.0);
+        let page = Section::ALL[i].2;
+        Some((rank(e.1, &format!("{} {page} {}", e.2, tr(page)))?, i, Some(e.1)))
+    });
+    let mut all: Vec<_> = pages.chain(single).collect();
+    all.sort_by_key(|a| a.0);
+    all.into_iter().map(|a| (a.1, a.2)).collect()
+}
+
+/// The setting that the user looked for, until it has been shown.
+#[derive(Clone)]
+struct Wanted {
+    title: String,
+    /// How far down it is on its page.
+    down: Option<f32>,
+    scrolled: bool,
+    /// When its mark is gone.
+    until: f64,
+    frames: u32,
+}
+
+const SHOWN: f64 = 2.0;
+
+fn id() -> Id {
+    Id::new("wanted setting")
+}
+
+/// Goes to a setting once its page is there. The title is the one on the screen.
+pub fn want(ui: &mut Ui, title: &str) {
+    ui.ctx.set(id(), Wanted { title: title.into(), down: None, scrolled: false, until: 0.0, frames: 0 });
+    ui.ctx.request_repaint();
+}
+
+/// Call it before [`alovira::kit::page`] with the same key.
+pub fn before_page(ui: &mut Ui, key: &str) {
+    let Some(mut w) = ui.ctx.try_get::<Wanted>(id()) else { return };
+    w.frames += 1;
+    if let Some(down) = w.down.filter(|_| !w.scrolled) {
+        w.scrolled = true;
+        Scroll::vertical().id(("page", key)).scroll_to(ui, vec2(0.0, down - 40.0));
+    }
+    let over = if w.down.is_some() { ui.ctx.time() > w.until } else { w.frames > 4 };
+    if over {
+        ui.ctx.take::<Wanted>(id());
+    } else {
+        ui.ctx.set(id(), w);
+        ui.ctx.request_repaint();
+    }
+}
+
+/// The page begins here.
+pub fn top(ui: &mut Ui) {
+    let y = ui.cursor().y;
+    ui.ctx.set(id(), y);
+}
+
+/// A row of a page, or the title of a group, that [`want`] can find.
+pub fn mark(ui: &mut Ui, title: &str, from: f32, height: f32) {
+    let Some(mut w) = ui.ctx.try_get::<Wanted>(id()).filter(|w| w.title == title) else { return };
+    let (now, top) = (ui.ctx.time(), ui.ctx.try_get::<f32>(id()).unwrap_or(from));
+    if w.down.is_none() {
+        (w.down, w.until) = (Some(from - top), now + SHOWN);
+        ui.ctx.set(id(), w.clone());
+        ui.ctx.request_repaint();
+    }
+    let strength = ((w.until - now) / 0.6).clamp(0.0, 1.0) as f32;
+    let place = rect(ui.area().min.x - 8.0, from, ui.area().width() + 16.0, height);
+    let (accent, corners) = (ui.ctx.theme.accent, ui.ctx.theme.corners(10.0, place.size()));
+    ui.painter().fill(place, corners, accent.alpha(0.2 * strength));
+}
+
+/// A setting with its title and its controls.
+pub fn row<R>(ui: &mut Ui, title: &str, controls: impl FnOnce(&mut Ui) -> R) -> R {
+    let from = ui.cursor().y;
+    let r = ui.setting(title, controls);
+    mark(ui, title, from, 40.0);
+    r
+}
+
+/// The same for controls that need some width: without room next to the title they go below it.
+pub fn wide_row<R>(ui: &mut Ui, title: &str, need: f32, controls: impl FnOnce(&mut Ui) -> R) -> R {
+    let own = ui.layout_text(title, &ui.ctx.theme.body(), None).size.x;
+    if own + 16.0 + need <= ui.available_width() {
+        return row(ui, title, controls);
+    }
+    group(ui, title);
+    ui.label(title);
+    ui.keyed(("below", title), |ui| ui.row(controls).inner).inner
+}
+
+/// The title of a group of settings comes next.
+pub fn group(ui: &mut Ui, title: &str) {
+    let from = ui.cursor().y;
+    mark(ui, title, from, 40.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_title_is_on_a_page() {
+        let source = [
+            include_str!("look.rs"),
+            include_str!("desktop.rs"),
+            include_str!("system.rs"),
+            include_str!("backup.rs"),
+            include_str!("startup.rs"),
+            include_str!("account.rs"),
+            include_str!("lib.rs"),
+            include_str!("about.rs"),
+        ]
+        .concat();
+        for (_, title, _) in ENTRIES {
+            assert!(source.contains(&format!("\"{title}\"")), "{title}");
+        }
+    }
+
+    #[test]
+    fn the_title_counts_more_than_other_words() {
+        let first = |t: &str| search(t).first().map(|f| (Section::ALL[f.0].1, f.1));
+        assert_eq!(first("volume"), Some(("sound", Some("Volume"))));
+        assert_eq!(first("  TIME zone "), Some(("time", Some("Time zone"))));
+        assert_eq!(first("network"), Some(("network", None)));
+        assert_eq!(first("wallpaper slideshow"), Some(("desktop", Some("Another picture after"))));
+        assert_eq!(first("autostart"), Some(("startup", None)));
+    }
+
+    #[test]
+    fn a_search_without_words_or_results_is_empty() {
+        assert!(search("  ").is_empty() && search("xyzzy").is_empty() && search("volume xyzzy").is_empty());
+    }
+}

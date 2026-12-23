@@ -38,6 +38,20 @@ pub fn run(check: &mut dyn FnMut(&str, bool)) {
     // Working directory of the child.
     let o = Command::new("hello").arg("--pwd").current_dir("/tmp").output();
     check("child working directory", o.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "/tmp"));
+    // Environment of the child: what this program has, and what the command changes.
+    unsafe { env::set_var("OCHRE_TEST", "สวัสดี") };
+    let sees = |c: &mut Command, text: &str| c.output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout) == text);
+    let ask = || {
+        let mut c = Command::new("hello");
+        c.args(["--env", "HOME", "OCHRE_TEST"]);
+        c
+    };
+    check("child inherits the environment", sees(&mut ask(), "HOME: Some(\"/home\")\nOCHRE_TEST: Some(\"สวัสดี\")\n"));
+    check("child environment changed", sees(ask().env_remove("HOME").env("OCHRE_TEST", "a=b "), "HOME: None\nOCHRE_TEST: Some(\"a=b \")\n"));
+    check("child environment cleared", sees(ask().env_clear(), "HOME: None\nOCHRE_TEST: None\n"));
+    unsafe { env::remove_var("OCHRE_TEST") };
+    let out = Command::new("hello").args(["--echo", "", "a", ""]).output();
+    check("empty arguments", out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout) == "echo: [\"\", \"a\", \"\"]\n"));
     // try_wait and kill.
     let mut c = Command::new("hello").arg("--sleep").spawn().unwrap();
     let running = c.try_wait().is_ok_and(|s| s.is_none());
@@ -48,10 +62,11 @@ pub fn run(check: &mut dyn FnMut(&str, bool)) {
     // Refusals.
     let e = Command::new("no-such-program").status().err().map(|e| e.kind());
     check("missing program is NotFound", e == Some(ErrorKind::NotFound));
-    let e = Command::new("hello").env("X", "1").status().err().map(|e| e.kind());
-    check("child environment refused", e == Some(ErrorKind::Unsupported));
-    let e = Command::new("hello").arg("").status().err().map(|e| e.kind());
-    check("empty argument refused", e == Some(ErrorKind::InvalidInput));
+    for (name, value) in [("", "1"), ("A=B", "1"), ("A\0", "1"), ("A", "1\0")] {
+        let e = ask().env(name, value).status().err().map(|e| e.kind());
+        check("impossible variable refused", e == Some(ErrorKind::InvalidInput));
+    }
+    check("too large environment refused", ask().env("A", "x".repeat(40_000)).status().is_err());
     let e = Command::new("hello").current_dir("/nowhere").status();
     check("missing working directory refused", e.is_err() || e.is_ok_and(|s| !s.success()));
 }

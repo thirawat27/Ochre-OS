@@ -202,3 +202,38 @@ fn link_properties_reflect_to_attributes() {
     assert_eq!(eval(&mut h, "document.querySelector('link').getAttribute('rel')"), "stylesheet");
     assert_eq!(h.doc().stylesheet_links(), vec!["/s.css".to_string()]);
 }
+
+#[test]
+fn form_state_and_listeners_are_shared_with_the_browser() {
+    let mut h = page(r#"<body><input id=i value=first><input id=c type=checkbox><textarea id=t>text</textarea><div id=d></div></body>"#);
+    let id = |h: &ScriptHost, id: &str| h.doc().descendants(0).find(|&n| h.doc().attr(n, "id") == Some(id)).unwrap();
+    let (i, c) = (id(&h, "i"), id(&h, "c"));
+    assert_eq!(eval(&mut h, "document.getElementById('i').value + document.getElementById('t').value"), "firsttext");
+    h.take_dirty();
+    // What the user does reaches scripts and does not ask for a new layout.
+    h.set_value(i, "ไทย");
+    h.set_checked(c, true);
+    assert!(!h.take_dirty());
+    assert_eq!((h.value(i), h.checked(c)), (None, None));
+    assert_eq!(eval(&mut h, "document.getElementById('i').value + document.getElementById('c').checked"), "ไทยtrue");
+    // What a script does reaches the browser; the attribute stays the default.
+    eval(&mut h, "document.getElementById('i').value = 'x'; document.getElementById('c').checked = false");
+    assert!(h.take_dirty());
+    assert_eq!((h.value(i).as_deref(), h.checked(c)), (Some("x"), Some(false)));
+    assert_eq!(h.doc().attr(i, "value"), Some("first"));
+
+    assert!(!h.listens("mousemove") && !h.listens("click"));
+    eval(&mut h, "document.getElementById('d').addEventListener('mousemove', () => 0); window.onclick = () => 0");
+    assert!(h.listens("mousemove") && h.listens("click") && !h.listens("keydown"));
+}
+
+#[test]
+fn cookies_come_from_the_browser() {
+    use std::sync::Mutex;
+    static JAR: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut h = page("<p>");
+    assert_eq!(eval(&mut h, "document.cookie = 'a=1'; document.cookie"), "");
+    h.dom().cookies =
+        Some(web::script::Cookies { read: |_| JAR.lock().unwrap().join("; "), write: |url, line| JAR.lock().unwrap().push(format!("{line}@{}", &url[7..14])) });
+    assert_eq!(eval(&mut h, "document.cookie = 'a=1'; document.cookie = 'b=2'; document.cookie"), "a=1@example; b=2@example");
+}

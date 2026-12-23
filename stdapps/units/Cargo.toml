@@ -1,0 +1,19 @@
+[package]
+name = "units"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+alovira = { workspace = true }
+rt = { workspace = true }
+
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "Unit Converter"
+title-th = "แปลงหน่วย"
+summary = "Length, mass, temperature, volume, area, speed, data and time"
+summary-th = "ความยาว น้ำหนัก อุณหภูมิ ปริมาตร พื้นที่ ความเร็ว ข้อมูล และเวลา"
+category = "utilities"

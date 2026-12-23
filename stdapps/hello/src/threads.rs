@@ -124,7 +124,16 @@ pub fn run(check: &mut dyn FnMut(&str, bool)) {
     // OnceLock raced by many threads.
     static ONCE: OnceLock<u32> = OnceLock::new();
     static RUNS: AtomicUsize = AtomicUsize::new(0);
-    let hs: Vec<_> = (0..6).map(|i| thread::spawn(move || *ONCE.get_or_init(|| { RUNS.fetch_add(1, Ordering::SeqCst); i }))).collect();
+    let hs: Vec<_> = (0..6)
+        .map(|i| {
+            thread::spawn(move || {
+                *ONCE.get_or_init(|| {
+                    RUNS.fetch_add(1, Ordering::SeqCst);
+                    i
+                })
+            })
+        })
+        .collect();
     let vals: Vec<u32> = hs.into_iter().map(|h| h.join().unwrap()).collect();
     check("OnceLock initialised once", RUNS.load(Ordering::SeqCst) == 1 && vals.windows(2).all(|w| w[0] == w[1]));
 

@@ -1,0 +1,20 @@
+[package]
+name = "todo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+alovira = { workspace = true }
+notepad = { path = "../notepad" }
+rt = { workspace = true }
+
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "To-do"
+title-th = "รายการสิ่งที่ต้องทำ"
+summary = "Keep a list of things to do: add, tick off, remove and clear what is done; saved as you go"
+summary-th = "จดสิ่งที่ต้องทำ เพิ่ม ทำเครื่องหมายว่าเสร็จ ลบ และล้างรายการที่เสร็จแล้ว บันทึกให้อัตโนมัติ"
+category = "office"

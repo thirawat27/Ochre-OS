@@ -1,0 +1,49 @@
+[package]
+name = "system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+archives = { path = "../archives" }
+browser = { path = "../browser" }
+calc = { path = "../calc" }
+calendar = { path = "../calendar" }
+charmap = { path = "../charmap" }
+clock = { path = "../clock" }
+compare = { path = "../compare" }
+contacts = { path = "../contacts" }
+convert = { path = "../convert" }
+desktop = { path = "../desktop" }
+disks = { path = "../disks" }
+files = { path = "../files" }
+imageview = { path = "../imageview" }
+installer = { path = "../installer" }
+json = { path = "../json" }
+ledger = { path = "../ledger" }
+logs = { path = "../logs" }
+magnifier = { path = "../magnifier" }
+manual = { path = "../manual" }
+mines = { path = "../mines" }
+network = { path = "../network" }
+notepad = { path = "../notepad" }
+notes = { path = "../notes" }
+opener = { path = "../opener" }
+paint = { path = "../paint" }
+piano = { path = "../piano" }
+qr = { path = "../qr" }
+recovery = { path = "../recovery" }
+regex = { path = "../regex" }
+rt = { workspace = true }
+settings = { path = "../settings" }
+shot = { path = "../shot" }
+showcase = { path = "../showcase" }
+snake = { path = "../snake" }
+store = { path = "../store" }
+studio3d = { path = "../studio3d" }
+taskmgr = { path = "../taskmgr" }
+terminal = { path = "../terminal" }
+tools = { path = "../tools" }
+usage = { path = "../usage" }
+vault = { path = "../vault" }
+wavplay = { path = "../wavplay" }

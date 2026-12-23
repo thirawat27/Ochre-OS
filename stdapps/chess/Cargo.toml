@@ -1,0 +1,21 @@
+[package]
+name = "chess"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+alovira = { workspace = true }
+chess-rules = { path = "../../libs/chess-rules" }
+image = { path = "../../libs/image" }
+rt = { workspace = true }
+
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "Chess"
+title-th = "หมากรุก"
+summary = "Thai chess (makruk) and international chess against the computer, with a friend, or computer against computer"
+summary-th = "หมากรุกไทยและหมากรุกสากล เล่นกับคอมพิวเตอร์ เล่นสองคน หรือให้ AI เล่นกันเอง"
+category = "games"

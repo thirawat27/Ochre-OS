@@ -31,12 +31,34 @@ const MAX_LISTENERS: usize = 10_000;
 const MAX_NODES: usize = 200_000;
 /// Largest `localStorage` (bytes of keys and values).
 const MAX_STORAGE: usize = 1 << 20;
+/// What `navigator.userAgent` says: the same as `rt::http::user_agent`.
+const USER_AGENT: &str =
+    if cfg!(target_arch = "aarch64") { "Mozilla/5.0 (Ochre OS; aarch64) Ochre/0.1.0" } else { "Mozilla/5.0 (Ochre OS; x86_64) Ochre/0.1.0" };
 
 struct Listener {
     target: NodeId,
     kind: String,
     f: Value,
     once: bool,
+}
+
+/// What a form control holds now (its attributes only give the default).
+#[derive(Default)]
+struct Control {
+    value: Option<String>,
+    checked: Option<bool>,
+    /// A script wrote the value / the check mark last (not the user).
+    value_by_script: bool,
+    checked_by_script: bool,
+}
+
+/// The cookies of the browser, by the address of the page.
+#[derive(Clone, Copy)]
+pub struct Cookies {
+    /// All that scripts may see, as `document.cookie` shows them.
+    pub read: fn(&str) -> String,
+    /// One, as it is written to `document.cookie`.
+    pub write: fn(&str, &str),
 }
 
 /// The page state the DOM functions work on.
@@ -51,7 +73,10 @@ pub struct Dom {
     pub dirty: bool,
     pub alerts: Vec<String>,
     pub navigate: Option<String>,
+    /// Where `document.cookie` comes from. Without it there are none.
+    pub cookies: Option<Cookies>,
     storage: Vec<(String, String)>,
+    controls: BTreeMap<NodeId, Control>,
     /// Laid-out boxes (x, y, w, h) by node, for getBoundingClientRect.
     pub rects: BTreeMap<NodeId, (i32, i32, i32, i32)>,
     protos: Protos,
@@ -351,7 +376,9 @@ impl ScriptHost {
             dirty: false,
             alerts: Vec::new(),
             navigate: None,
+            cookies: None,
             storage: Vec::new(),
+            controls: BTreeMap::new(),
             rects: BTreeMap::new(),
             protos: Protos { node, element, text, document, class_list, event },
         }));
@@ -536,6 +563,44 @@ impl ScriptHost {
             self.it.put(e, k, v.clone());
         }
         Ok(Value::Obj(e))
+    }
+
+    /// Tell scripts what the user typed into a control (the document stays clean).
+    pub fn set_value(&mut self, node: NodeId, value: &str) {
+        let c = self.dom().controls.entry(node).or_default();
+        c.value = Some(String::from(value));
+        c.value_by_script = false;
+    }
+
+    /// Tell scripts that the user checked or unchecked a box (the document stays clean).
+    pub fn set_checked(&mut self, node: NodeId, checked: bool) {
+        let c = self.dom().controls.entry(node).or_default();
+        c.checked = Some(checked);
+        c.checked_by_script = false;
+    }
+
+    /// The value a script gave a control since the user last changed it.
+    pub fn value(&mut self, node: NodeId) -> Option<String> {
+        self.dom().controls.get(&node).filter(|c| c.value_by_script).and_then(|c| c.value.clone())
+    }
+
+    /// The check mark a script gave a control since the user last changed it.
+    pub fn checked(&mut self, node: NodeId) -> Option<bool> {
+        self.dom().controls.get(&node).filter(|c| c.checked_by_script).and_then(|c| c.checked)
+    }
+
+    /// Whether any script listens for events of `kind` (so others need no dispatch).
+    pub fn listens(&mut self, kind: &str) -> bool {
+        let prop = format!("on{kind}");
+        let window = self.it.global;
+        let d = self.dom();
+        if d.listeners.iter().any(|l| l.kind == kind)
+            || d.doc.nodes.iter().any(|n| matches!(&n.data, NodeData::Element { attrs, .. } if attrs.iter().any(|a| a.name == prop)))
+        {
+            return true;
+        }
+        let objs: Vec<ObjId> = d.wrappers.values().copied().chain([window]).collect();
+        objs.into_iter().any(|o| self.it.obj(o).props.get(&prop).is_some())
     }
 
     /// Run due timers; true if the document changed.
@@ -884,7 +949,33 @@ fn install_element(it: &mut Interp, p: ObjId, cl: ObjId) {
     attr_prop!("placeholder", "placeholder");
     attr_prop!("alt", "alt");
     attr_prop!("type", "type");
-    attr_prop!("value", "value");
+    acc(
+        it,
+        p,
+        "value",
+        |it, this, _, _| {
+            let n = node_of(it, &this)?;
+            let d = dom(it);
+            if let Some(v) = d.controls.get(&n).and_then(|c| c.value.as_ref()) {
+                return Ok(Value::str(v));
+            }
+            Ok(Value::str(&if d.doc.is_element(n, "textarea") { d.doc.text_content(n) } else { get_attr(d, n, "value").unwrap_or_default() }))
+        },
+        Some(|it, this, a, _| {
+            let n = node_of(it, &this)?;
+            let v = it.to_display_string(&arg(&a, 0));
+            let d = dom(it);
+            if matches!(d.doc.tag(n), Some("input" | "textarea" | "select")) {
+                let c = d.controls.entry(n).or_default();
+                c.value = Some(v);
+                c.value_by_script = true;
+                d.dirty = true;
+            } else {
+                set_attr(d, n, "value", &v);
+            }
+            Ok(Value::Undefined)
+        }),
+    );
     acc(
         it,
         p,
@@ -909,15 +1000,17 @@ fn install_element(it: &mut Interp, p: ObjId, cl: ObjId) {
         "checked",
         |it, this, _, _| {
             let n = node_of(it, &this)?;
-            Ok(Value::Bool(get_attr(dom(it), n, "checked").is_some()))
+            let d = dom(it);
+            let now = d.controls.get(&n).and_then(|c| c.checked);
+            Ok(Value::Bool(now.unwrap_or_else(|| get_attr(d, n, "checked").is_some())))
         },
         Some(|it, this, a, _| {
             let n = node_of(it, &this)?;
-            if arg(&a, 0).truthy() {
-                set_attr(dom(it), n, "checked", "")
-            } else {
-                remove_attr(dom(it), n, "checked")
-            }
+            let d = dom(it);
+            let c = d.controls.entry(n).or_default();
+            c.checked = Some(arg(&a, 0).truthy());
+            c.checked_by_script = true;
+            d.dirty = true;
             Ok(Value::Undefined)
         }),
     );
@@ -1364,7 +1457,23 @@ fn install_document(it: &mut Interp, p: ObjId) {
         }),
     );
     acc(it, p, "readyState", |_, _, _, _| Ok(Value::str("complete")), None);
-    acc(it, p, "cookie", |_, _, _, _| Ok(Value::str("")), Some(|_, _, _, _| Ok(Value::Undefined)));
+    acc(
+        it,
+        p,
+        "cookie",
+        |it, _, _, _| {
+            let d = dom(it);
+            Ok(Value::str(&d.cookies.map(|c| (c.read)(&d.url)).unwrap_or_default()))
+        },
+        Some(|it, _, a, _| {
+            let line = it.to_display_string(&arg(&a, 0));
+            let d = dom(it);
+            if let Some(c) = d.cookies {
+                (c.write)(&d.url, &line);
+            }
+            Ok(Value::Undefined)
+        }),
+    );
     acc(
         it,
         p,
@@ -1493,12 +1602,12 @@ fn install_window(it: &mut Interp) {
         }),
     );
     let nav = it.new_object().expect("startup");
-    it.put(nav, "userAgent", Value::str("Mozilla/5.0 (Ochre OS) OchreBrowser/1.0"));
+    it.put(nav, "userAgent", Value::str(USER_AGENT));
     it.put(nav, "language", Value::str("th-TH"));
     let langs = it.new_array(vec![Value::str("th-TH"), Value::str("en")]).expect("startup");
     it.put(nav, "languages", langs);
     it.put(nav, "onLine", Value::Bool(true));
-    it.put(nav, "cookieEnabled", Value::Bool(false));
+    it.put(nav, "cookieEnabled", Value::Bool(true));
     it.define(g, "navigator", Value::Obj(nav));
     let hist = it.new_object().expect("startup");
     it.method(hist, "pushState", 3, |_, _, _, _| Ok(Value::Undefined));

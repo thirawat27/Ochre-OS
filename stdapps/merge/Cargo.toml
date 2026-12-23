@@ -1,0 +1,19 @@
+[package]
+name = "merge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+alovira = { workspace = true }
+rt = { workspace = true }
+
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "2048"
+title-th = "2048"
+summary = "Slide the tiles and merge equal numbers until one reaches 2048; undo and best score"
+summary-th = "เลื่อนแผ่นตัวเลขให้รวมกันจนถึง 2048 ย้อนกลับได้ และจำคะแนนสูงสุด"
+category = "games"

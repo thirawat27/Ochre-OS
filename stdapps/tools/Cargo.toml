@@ -1,0 +1,11 @@
+[package]
+name = "tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+archive = { workspace = true }
+rt = { workspace = true }
+sha256 = { path = "../../libs/sha256" }

@@ -1,0 +1,11 @@
+[package]
+name = "manual"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+alovira = { workspace = true }
+notepad = { path = "../notepad" }
+rt = { workspace = true }

@@ -33,7 +33,10 @@ fn net_more(host: &str, udp_port: u16, check: &mut impl FnMut(&str, bool)) {
     let mut buf = [0u8; 64];
     let sent = u.send_to(b"ping-ochre", to);
     let got = u.recv_from(&mut buf);
-    check("UDP send_to / recv_from round trip", sent.is_ok_and(|n| n == 10) && got.as_ref().is_ok_and(|&(n, from)| &buf[..n] == b"echo:ping-ochre" && from == to));
+    check(
+        "UDP send_to / recv_from round trip",
+        sent.is_ok_and(|n| n == 10) && got.as_ref().is_ok_and(|&(n, from)| &buf[..n] == b"echo:ping-ochre" && from == to),
+    );
     // Cut to the buffer: the rest of the datagram is dropped.
     let mut small = [0u8; 4];
     let _ = u.send_to(b"longer", to);
@@ -77,6 +80,12 @@ fn main() {
     match args.get(1).map(|s| s.as_str()) {
         Some("--echo") => {
             println!("echo: {:?}", &args[2..]);
+            return;
+        }
+        Some("--env") => {
+            for name in &args[2..] {
+                println!("{name}: {:?}", std::env::var(name).ok());
+            }
             return;
         }
         Some("--exit") => std::process::exit(args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1)),
@@ -124,7 +133,10 @@ fn main() {
                 let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
                 // Half-close: the request, then shutdown(Write); the answer still arrives.
                 let mut page = String::new();
-                let half = s.write_all(b"GET / HTTP/1.0\r\nHost: test\r\n\r\n").and_then(|_| s.shutdown(std::net::Shutdown::Write)).and_then(|_| s.read_to_string(&mut page));
+                let half = s
+                    .write_all(b"GET / HTTP/1.0\r\nHost: test\r\n\r\n")
+                    .and_then(|_| s.shutdown(std::net::Shutdown::Write))
+                    .and_then(|_| s.read_to_string(&mut page));
                 check("reading after shutdown(Write)", half.is_ok() && page.contains("ochre-http-ok"));
                 check("writing after shutdown(Write) refused", s.write(b"x").is_err());
             }
@@ -223,7 +235,11 @@ fn main() {
     // Refusals.
     let kind = |r: std::io::Result<()>| r.err().map(|e| e.kind());
     check("missing file is NotFound", kind(fs::File::open("/nowhere/x").map(|_| ())) == Some(ErrorKind::NotFound), f);
-    check("create_new on an existing file", kind(fs::OpenOptions::new().write(true).create_new(true).open("c.txt").map(|_| ())) == Some(ErrorKind::AlreadyExists), f);
+    check(
+        "create_new on an existing file",
+        kind(fs::OpenOptions::new().write(true).create_new(true).open("c.txt").map(|_| ())) == Some(ErrorKind::AlreadyExists),
+        f,
+    );
     check("remove_file of a folder", fs::remove_file(&dir).is_err(), f);
     check("remove_dir of a file", fs::remove_dir("c.txt").is_err(), f);
     check("read_dir of a file", fs::read_dir("c.txt").is_err(), f);

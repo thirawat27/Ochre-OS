@@ -58,7 +58,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Notepad | tabs, undo / redo, find and replace, line numbers, zoom, word wrap |
 | Terminal | shell with tabs, pipes, redirection, variables, aliases and completion (`help` lists the commands; `sudo`, `passwd`, `chmod`, `chown`, `ls -l` for users and permissions); a program typed by name runs in the foreground with live output and input (<kbd>Ctrl</kbd>+<kbd>D</kbd> ends input, <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it) |
 | Command-line tools | `grep`, `sed`, `find`, `sort`, `xargs`, `tar`, `zip`, `gzip`, `curl`, `wget`, `nc`, `less`, `top`, `diff` and more, in `stdapps/tools` |
-| Browser | HTML, CSS, images and JavaScript over HTTP and HTTPS; tabs, pages that load in the background, select and copy text, find in page, zoom, back / forward, history, bookmarks, suggestions while typing an address, downloads to `/home/Downloads` |
+| Browser | pages laid out and drawn by [Blitz](https://github.com/DioxusLabs/blitz) (grid, flexbox, floats, sticky, gradients, shadows, transforms, web fonts, SVG), forms, cookies, a cache and our own JavaScript, over HTTP and HTTPS; tabs, pages that load in the background, select and copy text, find in page, zoom, back / forward, history, bookmarks, suggestions while typing an address, downloads to `/home/Downloads` |
 | Photos, Paint, Music | PNG, JPEG, GIF and BMP viewer, paint with PNG save, WAV player |
 | Piano, 3D Studio | keys for the pointer and the keyboard with a recorder; 3D shapes drawn by the CPU |
 | Settings, Task Manager | looks, desktop, display, sound, network, time, language, startup, default apps; CPU and memory of each process |
@@ -194,7 +194,10 @@ use alovira::prelude::*;
 fn main() {
     let mut volume = 0.6;
     App::new("Hello").size(420.0, 300.0).run(move |ui: &mut Ui| {
-        ui.slider("Volume", &mut volume, 0.0..=1.0);
+        ui.padded(24.0, |ui| {
+            ui.heading("Hello, Ochre!");
+            ui.slider("Volume", &mut volume, 0.0..=1.0);
+        });
     });
 }
 ```

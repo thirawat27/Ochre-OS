@@ -5,3 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+
+[package.metadata.ochre]
+title = "Hello"
+summary = "Checks Rust's standard library"
+category = "development"

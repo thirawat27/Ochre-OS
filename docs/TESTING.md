@@ -8,7 +8,8 @@ cargo gom suite --arch all
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
    `text`, `image`, `fat`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
-   `chess-rules`, `web`, `tls`, `usbnet`, `sdcard`, `browserdata`, `hostcmd`, `gom`).
+   `chess-rules`, `web`, `js`, `tls`, `usbnet`, `sdcard`, `browserdata`, `rt`, `virgl`,
+   `alovira-soft`, `alovira-ochre`, `hostcmd`, `gom`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
    screenshot and, after the guest stops, the disk images.

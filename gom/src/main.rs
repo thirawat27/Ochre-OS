@@ -19,7 +19,7 @@
 //!                                            compile a C program for Ochre (docs/C.md)
 //!   app     [--arch A] [-o OUT] NAME|FOLDER  build a program as an app in one file (.oapp, docs/APPS.md)
 //!   pack    [-o OUT] FOLDER                  make an .oapp from programs that something else built
-//!   registry check|refresh|verify            the registry of apps (its own repository)
+//!   registry check|try|review|refresh|verify the registry of apps (its own repository)
 //!   clean
 //!
 //! Environment for `run` / `test` (see `qemu::Machine` and `qemu::Check`):

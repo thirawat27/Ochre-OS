@@ -1,0 +1,19 @@
+[package]
+name = "passgen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+alovira = { workspace = true }
+rt = { workspace = true }
+
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "Password Maker"
+title-th = "สร้างรหัสผ่าน"
+summary = "Strong random passwords and passphrases from the system's random source, with their strength in bits"
+summary-th = "สร้างรหัสผ่านและวลีรหัสผ่านแบบสุ่มที่ปลอดภัย พร้อมบอกความแข็งแรงเป็นบิต"
+category = "utilities"

@@ -48,7 +48,7 @@ listed in `Cargo.lock`.
 | `libs/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider) |
 | `libs/sha256` | SHA-256 (system file manifest), HMAC and PBKDF2 (passwords) |
 | `libs/archive`, `libs/pkg` | zip, tar and gzip, and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
-| `libs/web`, `libs/js`, `libs/browserdata` | The Browser's HTML and CSS engine, its JavaScript interpreter, its history and bookmarks |
+| `libs/web`, `libs/js`, `libs/browserdata` | The document that the scripts of a page see, the JavaScript interpreter, history and bookmarks of the Browser. Layout and drawing are Blitz's (`stdapps/browser/src/page.rs`) |
 | `libs/aml`, `libs/usbnet`, `libs/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters, SD cards |
 | `libs/chess-rules` | Rules and engine of Chess |
 | `stdapps/` | The programs, one crate each, on Rust's standard library (a workspace of its own): the desktop, Files, Terminal, Browser, ... `stdapps/system` links those of the system into one file, `stdapps/tools` has the command-line tools |
