@@ -36,7 +36,8 @@ listed in `Cargo.lock`.
 | `libs/std-ochre` | Ochre's platform in Rust's standard library, and its targets `<arch>-unknown-ochre` |
 | `libs/alovira-ochre` | Windows, widgets, dialogs, title bars, themes and sounds for programs: connects [Alovira](https://github.com/thirawat27/Alovira) (from crates.io) to the window server. Programs use it under the name `alovira` |
 | `libs/alovira-soft` | Alovira's renderer for the CPU: paints what changed since the last frame |
-| `libs/virgl` | Shaders and commands for a 3D graphics card that QEMU offers through virgl; no program uses it yet |
+| `libs/alovira-virgl` | Lets `wgpu`, and so Alovira's own renderer, draw on a 3D graphics card that QEMU offers through virgl |
+| `libs/virgl` | Translates the shaders for such a card |
 | `libs/gfx` | What the kernel draws with: 64-bit canvas, blending, blur, shadows, pointer shapes, wallpapers to fall back on, software 3D (`g3d`, also for 3D Studio) |
 | `libs/text` | Glyph rasterizer (TrueType and CFF outlines read on demand), font fallback (Latin/Greek/Cyrillic, Thai, CJK loaded on first use), Thai shaping; for the kernel's own screens |
 | `libs/image` | PNG (8/16-bit, interlaced), JPEG, GIF and BMP decoders, PNG encoders, scaling |
@@ -48,7 +49,7 @@ listed in `Cargo.lock`.
 | `libs/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider) |
 | `libs/sha256` | SHA-256 (system file manifest), HMAC and PBKDF2 (passwords) |
 | `libs/archive`, `libs/pkg` | zip, tar and gzip, and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
-| `libs/web`, `libs/js`, `libs/browserdata` | The document that the scripts of a page see, the JavaScript interpreter, history and bookmarks of the Browser. Layout and drawing are Blitz's (`stdapps/browser/src/page.rs`) |
+| `libs/web`, `libs/js`, `libs/browserdata` | The document that the scripts of a page see, the JavaScript engine, history and bookmarks of the Browser. Layout and drawing are Blitz's (`stdapps/browser/src/page.rs`) |
 | `libs/aml`, `libs/usbnet`, `libs/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters, SD cards |
 | `libs/chess-rules` | Rules and engine of Chess |
 | `stdapps/` | The programs, one crate each, on Rust's standard library (a workspace of its own): the desktop, Files, Terminal, Browser, ... `stdapps/system` links those of the system into one file, `stdapps/tools` has the command-line tools |
@@ -61,9 +62,11 @@ listed in `Cargo.lock`.
 | `assets/` | Fonts, dictionary, translations, icons, wallpapers, sounds (packed into the initrd) |
 | `art/` | The logo and the SVG sources of the icons |
 
-The `libs/*` crates are `no_std` (+ `alloc`), except `alovira-ochre`, `alovira-soft` and `virgl`.
-They depend on each other only like this: `alovira-ochre → alovira-soft, rt, abi, archive, image,
-pkg`, `rt → abi, tls, archive`, `libc → rt, abi, cmath`, `pkg → archive, sha256`, `web → js`,
+The `libs/*` crates are `no_std` (+ `alloc`), except `alovira-ochre`, `alovira-soft`,
+`alovira-virgl` and `virgl`.
+They depend on each other only like this: `alovira-ochre → alovira-soft, alovira-virgl, rt, abi,
+archive, image, pkg`, `alovira-virgl → virgl, rt, abi`, `rt → abi, tls, archive`,
+`libc → rt, abi, cmath`, `pkg → archive, sha256`, `web → js`,
 `js → cmath`, `text → gfx`, `gfx → abi`. The file system and image
 libraries know nothing about the kernel; the kernel adapts them (`kernel/src/fs`).
 
@@ -310,6 +313,14 @@ While the screen is locked the server shows and serves only the window with `win
 A program describes its window anew for each frame. Alovira turns that into a list of things to
 draw, `alovira-soft` paints what is different from the last frame into the window's buffer, and
 `alovira-ochre` presents those rectangles. Nothing runs while nothing changes.
+
+A program that is started with `OCHRE_DRAW=gpu` draws with `alovira-wgpu` instead, where the kernel
+hands out a 3D graphics card (`libs/alovira-ochre/src/painter.rs`). A thread opens the card and
+draws a test picture on it while the processor draws the first frames. Each picture comes back into
+memory that the card and the program share, and what has changed goes into the window's buffer.
+After any error the processor goes on with the same frame. The card is not the default because the
+whole picture comes back each time: it is much faster when everything changes, but much slower for
+the small changes that are most of what programs draw.
 
 Colour is `0xAAAA_RRRR_GGGG_BBBB` (16 bits per channel, straight alpha) everywhere;
 only the final step to the display reduces depth, with 4×4 ordered dithering.

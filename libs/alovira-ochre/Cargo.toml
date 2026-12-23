@@ -15,3 +15,11 @@ archive = { path = "../archive" }
 image = { path = "../image" }
 pkg = { path = "../pkg" }
 rt = { path = "../rt" }
+
+# Only Ochre hands out its graphics card like this.
+[target.'cfg(target_os = "ochre")'.dependencies]
+alovira-virgl = { path = "../alovira-virgl" }
+alovira-wgpu = "0.7.1"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("ochre"))'] }

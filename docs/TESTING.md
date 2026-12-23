@@ -74,7 +74,7 @@ the whole suite.
 | `browser-hostile` | security | 20000 nested elements, unclosed tags, a 5000-selector rule and an unterminated CSS string: the Browser lays the page out and still opens the next one |
 | `screenshot` | core | PrintScreen saves a PNG |
 | `app-crash` | incident | an app writing through a null pointer is stopped with a crash report; the system goes on |
-| `app-file` | core | apps in one file: a damaged `.oapp` is refused, one from outside asks before its first start and then starts at once |
+| `app-file` | core | apps in one file: a damaged `.oapp` is refused, one from outside asks before its first start and then starts at once; among the apps, it opens its kind of file |
 | `recovery-boot` | core | the recovery boot entry starts Repair & Recovery |
 | `safe-mode` | core | the safe-mode entry runs on one CPU |
 | `disk-nvme`, `disk-ahci` | compatibility | `/home` on NVMe and SATA; virtio-net; firmware framebuffer |
@@ -369,6 +369,11 @@ To look at a program without booting: `cargo gom preview` ([APPS.md](APPS.md#pre
   packet messages with MessageLength 0, data outside the message or overflowing offsets
   end the transfer, frames under 14 or over 1514 bytes are dropped; MAC address strings
   (not hex, too short, multicast); ECM notifications; how frames end with a short packet.
+- `libs/alovira-virgl`: against a card that only checks the commands: everything they name
+  is there, nothing stays after 20 frames, a card that has stopped or has no memory left and
+  everything that is not supported give an error, never a panic. What a real card draws is not
+  covered by any automatic test: that needs QEMU with `virtio-gpu-gl-pci` and a display with
+  OpenGL.
 - `libs/archive`: zip, tar, tar.gz and gzip written by `zip`, `tar` and `gzip` read
   back; ours accepted by `unzip -t`, `tar` and `gzip -t`; names with `..`, absolute
   paths and drive letters refused (also from archives made by Python's zipfile and

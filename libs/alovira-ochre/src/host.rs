@@ -9,14 +9,13 @@ use alovira_core::context::{Command, Repaint, Viewport, Waker};
 use alovira_core::input::Event;
 use alovira_core::paint::Op;
 use alovira_core::{Color, Context, NewWindow, Surface, TextEngine, Theme, Ui, vec2};
-use alovira_soft::{Area, Renderer};
 use rt::win::RawWindow;
 
 use crate::dialog::{self, Picker};
 use crate::events::{Translator, frames, shape_of};
 use crate::field::FieldMenu;
 use crate::lang::{self, tr};
-use crate::pixels::pack_row;
+use crate::painter::{Painter, Target};
 use crate::{Program, frame, pictures, theme_of};
 
 /// Time between two frames while something moves.
@@ -180,7 +179,7 @@ thread_local! {
 struct Shown {
     raw: RawWindow,
     ctx: Context,
-    renderer: Renderer,
+    painter: Painter,
     translator: Translator,
     events: Vec<Event>,
     field_menu: FieldMenu,
@@ -231,7 +230,7 @@ impl Shown {
             size,
             raw,
             ctx,
-            renderer: Renderer::new(),
+            painter: Painter::new(ground != Ground::Solid),
             translator: Translator::default(),
             events: Vec::new(),
             field_menu: FieldMenu::default(),
@@ -344,10 +343,13 @@ impl Shown {
                 self.taken = taken;
             }
         }
-        commands.retain(|c| !self.renderer.apply(c));
-        let areas = self.renderer.render(view, &out, &mut self.ctx.text);
-        for a in &areas {
-            self.show(*a);
+        commands.retain(|c| !self.painter.apply(c));
+        // SAFETY: the system shares `cap` bytes from `buf` with this program until the window is
+        // destroyed, and nothing else in the program holds on to them.
+        let pixels = unsafe { std::slice::from_raw_parts_mut(self.raw.buf, self.raw.cap / 8) };
+        let mut target = Target { pixels, stride: self.raw.stride as usize };
+        for a in self.painter.render(view, &out, &mut self.ctx.text, &mut target) {
+            rt::win::present(self.raw.id, abi::Rect::new(a.x0, a.y0, a.width() as i32, a.height() as i32));
         }
         self.moving = matches!(out.repaint, Repaint::Now);
         match out.repaint {
@@ -355,7 +357,7 @@ impl Shown {
             Repaint::After(wait) => self.wake_at = Some(now + wait.as_nanos() as u64),
             Repaint::Wait => {}
         }
-        self.needed |= self.renderer.hand_measurements(&mut self.ctx);
+        self.needed |= self.painter.hand_measurements(&mut self.ctx);
         let cursor = shape_of(out.cursor);
         if cursor != self.cursor {
             self.cursor = cursor;
@@ -366,25 +368,6 @@ impl Shown {
             self.needed = true;
         }
         commands
-    }
-
-    /// Copies a part of the picture into the window.
-    fn show(&mut self, a: Area) {
-        let from = self.renderer.surface();
-        let (stride, all) = (self.raw.stride as usize, self.raw.cap / 8);
-        // The window may be smaller than the picture for a moment.
-        let a = a.intersect(&Area::new(0, 0, stride as i32, all.checked_div(stride).unwrap_or(0) as i32));
-        if a.is_empty() {
-            return;
-        }
-        // SAFETY: the system shares `cap` bytes from `buf` with this program until the window is
-        // destroyed, and nothing else in the program holds on to them.
-        let to = unsafe { std::slice::from_raw_parts_mut(self.raw.buf, all) };
-        for y in a.y0 as usize..a.y1 as usize {
-            let (x0, x1) = (a.x0 as usize, a.x1 as usize);
-            pack_row(&from.data[y * from.width + x0..y * from.width + x1], &mut to[y * stride + x0..y * stride + x1]);
-        }
-        rt::win::present(self.raw.id, abi::Rect::new(a.x0, a.y0, a.width() as i32, a.height() as i32));
     }
 
     /// When it draws next, if it wants to.
@@ -511,7 +494,7 @@ impl<P: Program> Host<P> {
             }
             let id = w.raw.id;
             SHOWN.with_borrow_mut(|s| s.iter_mut().filter(|s| s.0.is_empty()).for_each(|s| s.1 = id));
-            w.renderer.forget();
+            w.painter.forget();
         }
         if w.ctx.window() == dialog::NAME {
             if e.kind == ev::CLOSE {

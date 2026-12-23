@@ -13,10 +13,13 @@
 //! }
 //! ```
 
+#[cfg(target_os = "ochre")]
+mod card;
 mod events;
 mod field;
 mod frame;
 mod look;
+mod painter;
 mod pixels;
 
 mod dialog;
