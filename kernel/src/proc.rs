@@ -33,7 +33,7 @@ pub enum FdObj {
     Gpu(Arc<crate::drivers::virtio::gpu3d::Context>),
 }
 
-/// Options for [`spawn_image_ex`].
+/// Options for [`spawn_ex`].
 #[derive(Default)]
 pub struct SpawnOpts {
     /// Descriptors 0, 1 and 2 of the new process.
@@ -221,12 +221,16 @@ impl archive::app::Source for Parts {
 }
 
 /// The ELF image in a file: all of it, or the one for this processor in an app file.
-fn read_program(path: &str) -> Result<Vec<u8>, isize> {
+fn read_program(path: &str) -> Result<crate::elf::Image, isize> {
+    use crate::elf::Image;
     use archive::app::{App, MAGIC, MAX_PROGRAM, PROGRAMS, Source};
     let file = Parts(crate::fs::lookup(path)?);
+    if let Some(b) = file.0.bytes().filter(|b| !b.starts_with(&MAGIC)) {
+        return Ok(Image::Kept(b));
+    }
     let mut first = [0u8; 4];
     if file.0.stat().is_dir != 0 || !file.read(0, &mut first) || first != MAGIC {
-        return crate::fs::read_file(path);
+        return crate::fs::read_file(path).map(Image::Read);
     }
     let refuse = |why: &dyn core::fmt::Display| {
         klog!("proc: cannot start {}: {}", path, why);
@@ -235,30 +239,20 @@ fn read_program(path: &str) -> Result<Vec<u8>, isize> {
     let app = App::open(&file).map_err(|e| refuse(&e))?;
     let wanted = alloc::format!("{}{}", PROGRAMS, crate::arch::NAME);
     let program = app.part(&wanted).ok_or_else(|| refuse(&"it has no program for this processor"))?;
-    app.read(&file, program, MAX_PROGRAM).map_err(|e| refuse(&e))
+    app.read(&file, program, MAX_PROGRAM).map(Image::Read).map_err(|e| refuse(&e))
 }
 
 /// Load a program from the VFS and start it.
 pub fn spawn(path: &str, args: &[String], ppid: u32) -> Result<u32, isize> {
-    let image = read_program(path)?;
-    spawn_image(path, &image, args, ppid)
-}
-
-pub fn spawn_image(path: &str, image: &[u8], args: &[String], ppid: u32) -> Result<u32, isize> {
-    spawn_image_ex(path, image, args, ppid, SpawnOpts::default())
+    spawn_ex(path, args, ppid, SpawnOpts::default())
 }
 
 /// Like [`spawn`] with stdio descriptors and a working directory.
 pub fn spawn_ex(path: &str, args: &[String], ppid: u32, opts: SpawnOpts) -> Result<u32, isize> {
     let image = read_program(path)?;
-    spawn_image_ex(path, &image, args, ppid, opts)
-}
-
-/// Start a program from an ELF image.
-pub fn spawn_image_ex(path: &str, image: &[u8], args: &[String], ppid: u32, opts: SpawnOpts) -> Result<u32, isize> {
     let mut aspace = AddressSpace::new().ok_or(-err::ENOMEM)?;
     let cwd = opts.cwd.unwrap_or_else(|| if path.starts_with("/home") { String::from("/home") } else { String::from("/") });
-    let entry = crate::elf::load(image, &mut aspace)?;
+    let entry = crate::elf::load(&image, &mut aspace)?;
     // Main thread stack (guard page below is simply left unmapped).
     let stack_base = layout::STACK_TOP - layout::STACK_SIZE;
     aspace.add_vma(stack_base, layout::STACK_SIZE, flags::WRITE, VmaKind::Anon).map_err(|_| -err::ENOMEM)?;

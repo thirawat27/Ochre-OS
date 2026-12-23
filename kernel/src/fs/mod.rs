@@ -73,6 +73,10 @@ pub trait Inode: Send + Sync {
     fn sync(&self) -> FsResult<()> {
         Ok(())
     }
+    /// The whole file, if it is in memory for good and never changes.
+    fn bytes(&self) -> Option<&'static [u8]> {
+        None
+    }
     /// Size and free space in bytes of the file system it is on (`EINVAL` if that is not on a disk).
     fn space(&self) -> FsResult<(u64, u64)> {
         Err(-err::EINVAL)

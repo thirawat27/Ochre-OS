@@ -69,6 +69,12 @@ impl Inode for InitrdInode {
             Node::Dir { .. } => Err(-err::EISDIR),
         }
     }
+    fn bytes(&self) -> Option<&'static [u8]> {
+        match self.node.get() {
+            Node::File { data, .. } => Some(data),
+            _ => None,
+        }
+    }
     fn readlink(&self) -> FsResult<String> {
         match self.node.get() {
             Node::Link { target, .. } => Ok(target.clone()),

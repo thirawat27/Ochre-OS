@@ -1,9 +1,45 @@
 //! Static ELF64 loader.
 
 use crate::mm::paging::flags;
-use crate::mm::vmm::{AddressSpace, VmaKind};
+use crate::mm::vmm::{AddressSpace, VmError, VmaKind};
 use crate::mm::{PAGE_SIZE, align_down, align_up};
+use crate::sync::SpinLock;
 use abi::err;
+use alloc::vec::Vec;
+
+/// The bytes of a program file.
+pub enum Image {
+    /// In memory for good: processes share the pages that they cannot write.
+    Kept(&'static [u8]),
+    Read(Vec<u8>),
+}
+
+impl core::ops::Deref for Image {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Kept(b) => b,
+            Self::Read(v) => v,
+        }
+    }
+}
+
+/// Code of kept images that instruction fetch sees already (needed once on real ARM cores).
+static SYNCED: SpinLock<Vec<usize>> = SpinLock::named("elf", Vec::new());
+
+/// The frames of `len` bytes of the image from `off`, if they lie on whole pages.
+fn frames_of(image: &'static [u8], off: usize, len: usize, exec: bool) -> Option<Vec<usize>> {
+    let va = image.as_ptr() as usize + off;
+    let base = va.checked_sub(crate::mm::hhdm())?;
+    if !base.is_multiple_of(PAGE_SIZE) {
+        return None;
+    }
+    if exec && !SYNCED.lock().contains(&base) {
+        crate::arch::sync_icache(va, len);
+        SYNCED.lock().push(base);
+    }
+    Some((0..len.div_ceil(PAGE_SIZE)).map(|i| base + i * PAGE_SIZE).collect())
+}
 
 const PT_LOAD: u32 = 1;
 const ET_EXEC: u16 = 2;
@@ -44,7 +80,7 @@ fn header(image: &[u8]) -> Result<(u16, usize, usize, usize), isize> {
 }
 
 /// Load a static executable (`ET_EXEC`) into `aspace`; returns the entry point.
-pub fn load(image: &[u8], aspace: &mut AddressSpace) -> Result<usize, isize> {
+pub fn load(image: &Image, aspace: &mut AddressSpace) -> Result<usize, isize> {
     let (etype, phoff, phentsize, phnum) = header(image)?;
     if etype != ET_EXEC {
         return Err(-err::ENOEXEC); // only static executables
@@ -87,8 +123,22 @@ pub fn load(image: &[u8], aspace: &mut AddressSpace) -> Result<usize, isize> {
         }
         let start = align_down(vaddr, PAGE_SIZE);
         let end = align_up(vaddr + memsz, PAGE_SIZE);
+        loaded += 1;
+        // The rest of the last page is what follows in the file, which holds nothing secret.
+        if let Image::Kept(kept) = image
+            && pflags & PF_W == 0
+            && filesz == memsz
+            && let Some(first) = off.checked_sub(vaddr - start)
+            && let Some(frames) = frames_of(kept, first, vaddr + memsz - start, pflags & PF_X != 0)
+        {
+            aspace.map_frames(start, &frames, fl).map_err(|e| if e == VmError::NoMemory { -err::ENOMEM } else { -err::ENOEXEC })?;
+            continue;
+        }
         aspace.add_vma(start, end - start, fl, VmaKind::Anon).map_err(|_| -err::ENOEXEC)?;
-        aspace.populate(start, end - start, &image[off..off + filesz], vaddr - start).map_err(|_| -err::ENOMEM)?;
+        if filesz > 0 {
+            // What is behind the file's bytes comes on demand.
+            aspace.populate(start, vaddr + filesz - start, &image[off..off + filesz], vaddr - start).map_err(|_| -err::ENOMEM)?;
+        }
         if fl & flags::EXEC != 0 {
             // Code was written through the kernel's alias: make it visible to
             // instruction fetch (needed on real ARM cores).
@@ -100,7 +150,6 @@ pub fn load(image: &[u8], aspace: &mut AddressSpace) -> Result<usize, isize> {
                 va += PAGE_SIZE;
             }
         }
-        loaded += 1;
     }
     if loaded == 0 {
         return Err(-err::ENOEXEC);

@@ -61,10 +61,31 @@ impl Tar {
 
     pub fn add_file(&mut self, name: &str, data: &[u8]) {
         self.files.push((name.trim_start_matches('/').to_string(), data.len(), sha256::digest(data)));
+        if data.starts_with(b"\x7fELF") && data.len() >= 64 << 10 {
+            self.align();
+        }
         self.header(name, data.len(), b'0', 0o644);
         self.data.extend_from_slice(data);
         let pad = (512 - data.len() % 512) % 512;
         self.data.extend(std::iter::repeat_n(0u8, pad));
+    }
+
+    /// Fills up with a comment, so that the next file begins on a whole page: the kernel lets
+    /// every process use the pages of a program where they are, instead of copies.
+    fn align(&mut self) {
+        let mut gap = (4096 - (self.data.len() + 512) % 4096) % 4096;
+        if gap == 0 {
+            return;
+        }
+        if gap == 512 {
+            gap += 4096;
+        }
+        let len = gap - 512;
+        self.header("pad", len, b'g', 0o644);
+        let start = format!("{len} comment=");
+        self.data.extend_from_slice(start.as_bytes());
+        self.data.extend(std::iter::repeat_n(b' ', len - start.len() - 1));
+        self.data.push(b'\n');
     }
 
     /// A symbolic link to a file that was added before. The manifest has the file's hash under the
@@ -84,4 +105,38 @@ impl Tar {
 fn write_octal(dst: &mut [u8], v: u64) {
     let s = format!("{:0width$o}\0", v, width = dst.len() - 1);
     dst.copy_from_slice(s.as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn programs_begin_on_a_page() {
+        let mut elf = vec![1u8; 70_000];
+        elf[..4].copy_from_slice(b"\x7fELF");
+        for before in 0..9 {
+            let mut t = Tar::new();
+            (0..before).for_each(|i| t.add_dir(&format!("d{i}")));
+            t.add_file("a", &elf);
+            t.add_file("text", b"x");
+            t.add_file("b", &elf);
+            let (data, mut off, mut names) = (t.finish(), 0, Vec::new());
+            while data[off] != 0 {
+                let h = &data[off..off + 512];
+                let size = usize::from_str_radix(std::str::from_utf8(&h[124..135]).unwrap(), 8).unwrap();
+                let body = &data[off + 512..][..size];
+                if h[156] == b'0' {
+                    names.push(h[0]);
+                    assert!(size < 9 || (off + 512) % 4096 == 0, "{before}: {off}");
+                    assert!(size < 9 || body == elf);
+                } else if h[156] == b'g' {
+                    let len: usize = std::str::from_utf8(body).unwrap().split(' ').next().unwrap().parse().unwrap();
+                    assert_eq!(len, size);
+                }
+                off += 512 + size.div_ceil(512) * 512;
+            }
+            assert_eq!(names, b"atb");
+        }
+    }
 }

@@ -131,13 +131,13 @@ fn llvm_objcopy() -> Option<PathBuf> {
     fs::read_dir(sysroot.join("lib/rustlib")).ok()?.flatten().map(|e| e.path().join("bin").join(exe)).find(|p| p.is_file())
 }
 
-/// Strip debug info from an app (they are ~10x smaller without it); None if
+/// Strip debug info and symbols from an app (they are ~10x smaller without them); None if
 /// no objcopy works.
 pub fn strip(path: &Path) -> Option<Vec<u8>> {
     let out = path.with_extension("stripped");
     let tools: Vec<PathBuf> = llvm_objcopy().into_iter().chain(["llvm-objcopy", "objcopy"].map(PathBuf::from)).collect();
     tools.iter().find_map(|tool| {
-        let ok = Command::new(tool).arg("--strip-debug").arg(path).arg(&out).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+        let ok = Command::new(tool).arg("--strip-all").arg(path).arg(&out).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
         if ok { fs::read(&out).ok() } else { None }
     })
 }

@@ -18,7 +18,7 @@ use abi::layout;
 pub enum VmaKind {
     /// Zero-filled on demand; frames owned by the area.
     Anon,
-    /// Frames supplied by someone else (window buffers); not freed on unmap.
+    /// Frames supplied by someone else (window buffers, system programs); not freed on unmap.
     Shared,
     /// Frames of a shared memory object, kept alive by `Vma::owner`; mapped
     /// eagerly, never freed by the area itself.
@@ -166,13 +166,18 @@ impl AddressSpace {
 
     /// Map caller-supplied frames (e.g. a window buffer).
     pub fn map_shared(&mut self, frames: &[usize], fl: usize) -> Result<usize, VmError> {
-        let len = frames.len() * PAGE_SIZE;
-        let addr = self.find_gap(len).ok_or(VmError::NoMemory)?;
-        self.add_vma(addr, len, fl, VmaKind::Shared)?;
+        let addr = self.find_gap(frames.len() * PAGE_SIZE).ok_or(VmError::NoMemory)?;
+        self.map_frames(addr, frames, fl)?;
+        Ok(addr)
+    }
+
+    /// The same at a given address.
+    pub fn map_frames(&mut self, addr: usize, frames: &[usize], fl: usize) -> Result<(), VmError> {
+        self.add_vma(addr, frames.len() * PAGE_SIZE, fl, VmaKind::Shared)?;
         for (i, &pa) in frames.iter().enumerate() {
             self.pt.map(addr + i * PAGE_SIZE, pa, fl | flags::USER).map_err(|_| VmError::NoMemory)?;
         }
-        Ok(addr)
+        Ok(())
     }
 
     /// Change the permissions of [start, start+len) inside one anonymous area

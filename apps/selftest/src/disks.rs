@@ -29,6 +29,11 @@ pub fn checks() -> [(&'static str, bool); 6] {
     ]
 }
 
+/// Without a formatted disk `/home` is in memory.
+fn home_is_a_disk() -> bool {
+    fs::mounts().lines().any(|l| l.starts_with("/home ") && !l.contains("ramfs"))
+}
+
 fn space() -> bool {
     let raw = |path: &[u8]| {
         let mut s = DiskSpace { total: 7, free: 7 };
@@ -44,10 +49,10 @@ fn space() -> bool {
             raw(b"/tmp") == -err::EINVAL,
             raw(b"/tmp/no-such-file") == -err::ENOENT,
             raw(b"/\xff") == -err::EINVAL,
-            raw(&[b'a'; 5000]) == -err::EINVAL,
+            raw(&[b'a'; 5000]) == -err::ENAMETOOLONG,
         ],
     );
-    if !fs::mounts().lines().any(|l| l.starts_with("/home ")) {
+    if !home_is_a_disk() {
         return refused;
     }
     const FILE: &str = "/home/.selftest-space";
@@ -74,7 +79,7 @@ fn space() -> bool {
 /// Child: the kernel must not write the answer to its own memory.
 pub fn space_to_bad_pointer() -> i32 {
     // Checked before the pointer is used, so only a disk gets that far.
-    if !fs::mounts().lines().any(|l| l.starts_with("/home ")) {
+    if !home_is_a_disk() {
         return -(100 + fault::BAD_SYSCALL_POINTER);
     }
     sys::call3(sys::DISK_SPACE, "/home".as_ptr() as usize, 5, usize::MAX - 7);
