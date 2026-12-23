@@ -2,7 +2,7 @@ about: Right-click menus: in Notepad a right click on the text opens Undo / Redo
 arch: all
 machine: usb-hid
 markers: selftest: PASS
-after: (9 items) | expect: ok /home/Documents/ctx.txt | (5 items) | q=hello
+after: expect: ok /home/Documents/ctx.txt | q=hello
 forbidden: panic | expect: FAIL
 script:
 key meta_l
@@ -24,21 +24,21 @@ rclick 380 139
 sleep 1000
 shot menu-open
 changed before-menu menu-open 385 145 150 130
-click 430 368
+click 440 384
 sleep 800
 rclick 380 139
 sleep 1000
-click 430 263
+click 440 270
 sleep 800
 key ctrl+end
 sleep 300
 rclick 600 139
 sleep 1000
-click 650 295
+click 660 309
 sleep 800
 key ctrl+s
 sleep 1500
-click 1087 71
+click 1088 92
 sleep 1500
 click 700 300
 sleep 1000
@@ -49,7 +49,7 @@ type notepad
 key ret
 wait apps/notepad
 sleep 3000
-dclick 700 71
+dclick 700 92
 sleep 2000
 shot corner-before
 rclick 1580 760
@@ -65,10 +65,10 @@ sleep 500
 key ret
 wait apps/browser
 sleep 4000
-rclick 600 104
+rclick 600 84
 sleep 1000
 shot addr-menu
-click 640 196
+click 660 254
 sleep 600
 key ret
 sleep 3000

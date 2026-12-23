@@ -7,7 +7,7 @@
 //! screen format with dithering, at up to 60 frames per second.
 //!
 //! It draws nothing of a user interface. A window's buffer holds its title
-//! bar too, and the dock, menus, notifications, the window switcher and the
+//! bar too, and the bar, menus, notifications, the window switcher and the
 //! lock screen are windows of the desktop program (`/sys/apps/desktop`),
 //! which hears about them in events. What must hold when a program does not
 //! answer stays here: windows are moved, sized and closed by the window

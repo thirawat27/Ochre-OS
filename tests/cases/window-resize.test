@@ -46,29 +46,29 @@ up
 sleep 1500
 shot after-left
 changed before after-left 200 250 100 100
-move 1091 569
+move 1091 583
 sleep 600
 shot band-corner
 down
-move 1107 581
+move 1107 595
 sleep 16
-move 1123 593
+move 1123 607
 sleep 16
-move 1139 605
+move 1139 619
 sleep 16
-move 1155 617
+move 1155 631
 sleep 16
-move 1171 629
+move 1171 643
 sleep 16
-move 1187 641
+move 1187 655
 sleep 16
-move 1203 653
+move 1203 667
 sleep 16
-move 1219 665
+move 1219 679
 sleep 16
-move 1235 677
+move 1235 691
 sleep 16
-move 1251 689
+move 1251 703
 sleep 16
 up
 sleep 1500

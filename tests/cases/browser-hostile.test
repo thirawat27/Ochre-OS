@@ -15,7 +15,8 @@ key ctrl+l
 sleep 300
 type http://${HOST_IP}:${HTTP_PORT}/deep.html
 key ret
-sleep 8000
+wait browser: loaded http://${HOST_IP}:${HTTP_PORT}/deep.html
+sleep 2000
 key end
 sleep 1000
 key ctrl+l

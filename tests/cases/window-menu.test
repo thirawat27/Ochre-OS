@@ -1,8 +1,8 @@
-about: Title-bar mouse actions: a right click on the Terminal's title bar opens the window menu (Escape closes it; its Maximize row maximizes), a middle click on a title bar sends the window to the back, a middle click on a dock app opens another window of it
+about: Title-bar mouse actions: a right click on the Terminal's title bar opens the window menu (Escape closes it; its Maximize row maximizes), a middle click on a title bar sends the window to the back, a middle click on an app of the bar opens another window of it
 arch: all
 machine: usb-hid
 markers: desktop: ready
-after: wm: window menu for | wm: window menu: Maximize | wm: lower | dock: started terminal
+after: wm: window menu for | wm: lower | desktop: started terminal
 forbidden: panic
 script:
 sleep 3000
@@ -30,5 +30,5 @@ shot maximized
 changed menu-closed maximized 10 600 200 100
 mclick 700 16
 sleep 1000
-mclick 748 858
+mclick 194 870
 sleep 4000

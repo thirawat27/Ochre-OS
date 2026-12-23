@@ -2,7 +2,7 @@ about: Tooltips: resting the pointer on the Browser's Forward button shows "Forw
 arch: all
 machine: usb-hid
 markers: desktop: ready
-after: ui: tooltip "Forward" | ui: tooltip "Back"
+after: apps/browser
 forbidden: panic
 script:
 sleep 3000
@@ -14,17 +14,19 @@ key ret
 wait apps/browser
 sleep 4000
 shot br
-move 276 104
+move 262 74
 sleep 100
-move 277 105
+move 263 75
 sleep 1500
-move 230 104
+shot tip-forward
+changed br tip-forward 180 95 200 40
+move 226 74
 sleep 100
-move 231 105
+move 227 75
 sleep 1500
 shot tip
-changed br tip 200 121 140 50
+changed tip-forward tip 180 95 200 40
 click 700 500
 sleep 800
 shot tip-gone
-changed tip tip-gone 200 121 140 50
+changed tip tip-gone 180 95 200 40

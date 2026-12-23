@@ -1,4 +1,4 @@
-about: Notifications: refused when empty or too long, listed newest first, removed one by one or all, at most 10 a minute from one program; a toast appears in the top-right corner and a click on it starts its action (the Calculator); with Do Not Disturb a post is kept without a toast
+about: Notifications: refused when empty or too long, listed newest first, removed one by one or all, at most 10 a minute from one program; a toast appears in the bottom-right corner and a click on it starts its action (the Calculator); with Do Not Disturb a post is kept without a toast
 arch: all
 machine: usb-hid
 markers: selftest: PASS
@@ -22,8 +22,8 @@ key ret
 wait wm: notify "Hello
 sleep 1000
 shot toast
-changed before-toast toast 1224 16 360 84
-click 1400 58
+changed before-toast toast 1228 748 360 82
+click 1400 790
 wait wm: notification opened calc
 wait apps/calc
 sleep 2000

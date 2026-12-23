@@ -19,7 +19,7 @@ type notepad /home/Documents/select.txt
 key ret
 wait apps/notepad
 sleep 3000
-dclick 437 139
+dclick 416 130
 sleep 600
 type X
 sleep 400
@@ -27,7 +27,7 @@ key end
 key ret
 type zeta eta theta
 sleep 600
-dclick 470 160
+dclick 470 149
 click
 sleep 600
 type omega
@@ -39,7 +39,7 @@ sleep 400
 key ctrl+s
 sleep 1500
 shot saved
-click 1087 71
+click 1088 92
 sleep 1500
 click 700 300
 sleep 1000

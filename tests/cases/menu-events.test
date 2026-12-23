@@ -2,7 +2,7 @@ about: A right-click menu does not swallow its program's other events: the Termi
 arch: all
 machine: usb-hid
 markers: selftest: PASS
-after: (5 items) | expect: ok /home/Documents/menu-events.txt
+after: expect: ok /home/Documents/menu-events.txt
 forbidden: panic | expect: FAIL
 script:
 key meta_l

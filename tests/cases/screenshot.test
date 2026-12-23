@@ -4,4 +4,4 @@ after: shot: saved /home/Pictures/
 script:
 sleep 1000
 key print
-sleep 5000
+wait shot: saved

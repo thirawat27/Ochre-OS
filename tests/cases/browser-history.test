@@ -27,7 +27,7 @@ key ctrl+d
 sleep 500
 rclick 700 22
 sleep 800
-click 760 138
+click 760 146
 sleep 2000
 key meta_l
 sleep 1500
@@ -37,7 +37,7 @@ key ret
 waitn 2 apps/browser
 sleep 4000
 shot bar
-click 260 151
+click 260 113
 waitn 2 browser: loaded http://${HOST_IP}:${HTTP_PORT}/next.html
 sleep 500
 key ctrl+h

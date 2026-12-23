@@ -1,4 +1,4 @@
-about: Settings' new pages: Accounts, Storage (space of each volume), Default apps, Power, and Date & time with the 12-hour clock and era switches; the self-test checks that bad switch values, odd text settings and foreign default apps are refused
+about: Pages of Settings: Account and lock (two different new passwords are refused), Storage (space of each volume), Default apps, and Time and language; the list of pages scrolls; the self-test checks that bad switch values, odd text settings and foreign default apps are refused
 arch: all
 machine: usb-hid
 markers: selftest: PASS | selftest: settings: refusals
@@ -16,32 +16,25 @@ type settings accounts
 key ret
 sleep 4000
 shot settings-accounts
-move 950 280
-click
-sleep 300
-move 950 324
-click
+# The two new passwords differ.
+click 700 550
 type abc
-move 950 368
-click
+click 700 598
 type abd
-move 1060 415
-click
+click 598 674
 sleep 1500
 shot settings-password
-move 333 456
-click
+click 333 612
 sleep 6000
 shot settings-storage
-move 333 494
-click
+click 333 652
 sleep 1500
 shot settings-apps
-move 333 532
-click
-sleep 1500
-shot settings-power
-move 333 304
-click
+click 333 453
 sleep 1500
 shot settings-time
+move 333 600
+wheel 10
+sleep 1000
+shot settings-list-end
+changed settings-time settings-list-end 290 120 170 540
