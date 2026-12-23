@@ -116,6 +116,7 @@ the whole suite.
 | `window-menu` | core | a right click on a title bar opens the window menu (Escape closes it, Maximize maximizes); a middle click on a title bar sends the window back; a middle click on a program in the bar opens another window |
 | `text-select` | core | in Notepad a double click selects a word (replaced by typing) and a triple click a line; the saved file shows both |
 | `context-menu` | core | Notepad's right-click menu: Select all, Copy and Paste double the text (checked in the saved file); a menu at the screen's bottom-right corner opens above-left; the Browser's address field menu pastes |
+| `terminal-tools` | core | `top` fills the window and ends with `q`; `sed`, `xargs`, `printf`, `bc`, `paste` and `nc` over the loopback write what they should |
 | `app-menus` | core | right-click menus of the desktop (Open Terminal), the Terminal (Clear) and a Files folder (New folder) |
 | `tooltip` | core | resting on the Browser's Forward button shows "Forward"; moving straight onto Back shows "Back"; a click hides it |
 | `caption-buttons` | core | a right click on a window's Close button opens the window menu and the window stays open |
@@ -169,6 +170,8 @@ that is not UTF-8; symbolic links on `/tmp` and ext4 (relative, absolute, chaine
 shared memory (`apps/selftest/src/shm.rs`): an object shared with a child, kept while mapped
 and freed after, a file mapping is a private copy; and the negative cases: past the end,
 misaligned offsets, W+X, a pipe, a write-only file, sizes of 0, 2^40 and more than memory;
+the machine to itself (`apps/selftest/src/netcalls.rs`): 300 KB over 127.0.0.1 and `::1`, a closed
+port, a datagram and a ping;
 local sockets (`apps/selftest/src/locals.rs`): a pair both ways, a client process talking to
 a server (each sees the other's pid), data before a close then end of file and `EPIPE`, names
 taken (`EADDRINUSE`) and freed when the listener closes (a waiting client reads end of file),

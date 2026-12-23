@@ -314,7 +314,8 @@ A program describes its window anew for each frame. Alovira turns that into a li
 draw, `alovira-soft` paints what is different from the last frame into the window's buffer, and
 `alovira-ochre` presents those rectangles. Nothing runs while nothing changes.
 
-A program that is started with `OCHRE_DRAW=gpu` draws with `alovira-wgpu` instead, where the kernel
+If the user has chosen it in Settings (*Display*), or with `OCHRE_DRAW=gpu` in the environment, a
+program draws with `alovira-wgpu` instead, where the kernel
 hands out a 3D graphics card (`libs/alovira-ochre/src/painter.rs`). A thread opens the card and
 draws a test picture on it while the processor draws the first frames. Each picture comes back into
 memory that the card and the program share, and what has changed goes into the window's buffer.
@@ -327,7 +328,9 @@ only the final step to the display reduces depth, with 4×4 ordered dithering.
 
 ## Networking and HTTPS
 
-`kernel/src/net` runs smoltcp in a thread and exposes sockets as descriptors. In user
+`kernel/src/net` runs smoltcp in a thread and exposes sockets as descriptors. What the machine
+sends to itself (127.0.0.1, `::1`, its own addresses) goes around in memory and never reaches the
+card, but there has to be one. In user
 space, `rt::http` speaks HTTP/1.1 (redirects, `Content-Length`, chunked, gzip, deflate, brotli,
 connections that are used again, and cookies and a cache for a client that wants them; bodies
 are capped at 16 MiB and every size from the server is checked before arithmetic) and

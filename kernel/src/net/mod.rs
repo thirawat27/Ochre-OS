@@ -19,6 +19,10 @@
 //! router solicitations itself). DNS goes to the DHCP server's resolver; a
 //! name with no A record may resolve to its AAAA record.
 //!
+//! What this machine sends to itself (127.0.0.0/8, `::1` and its own addresses) never reaches the
+//! card: the frames go around in memory ([`Phy`]). As everything here belongs to the interface of
+//! a card, that needs one as well, but no cable and no address.
+//!
 //! Sockets are identified by a global id stored in the process's fd table
 //! (`FdObj::Socket`) and remember their owning pid. Closing a TCP socket
 //! starts a graceful shutdown that the network thread finishes (or aborts
@@ -27,7 +31,7 @@
 pub mod device;
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
@@ -68,6 +72,9 @@ const SLAAC_WAIT_MS: u64 = 6_000;
 /// Poll interval for cards without interrupts while traffic is flowing / idle.
 const POLL_BUSY_MS: u64 = 2;
 const POLL_IDLE_MS: u64 = 10;
+/// Most frames from this machine to itself that wait. TCP sends again what is dropped.
+const MOST_AROUND: usize = 256;
+const LOCAL: Ipv4Cidr = Ipv4Cidr::new(Ipv4Address::LOCALHOST, 8);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -135,6 +142,9 @@ struct Stack {
     leased: bool,
     rx_packets: u64,
     tx_packets: u64,
+    /// Frames from this machine to itself, and its addresses.
+    around: VecDeque<Vec<u8>>,
+    own: Vec<IpAddress>,
     next_port: u16,
     started_ns: u64,
     /// Time (ns) of the last frame sent or received, for the polling interval.
@@ -170,13 +180,43 @@ struct Phy<'a> {
     dev: &'a mut dyn NetDevice,
     rx: &'a mut u64,
     tx: &'a mut u64,
+    around: &'a mut VecDeque<Vec<u8>>,
+    own: &'a [IpAddress],
 }
 
 struct RxTok(Vec<u8>);
 
-struct TxTok<'a> {
-    dev: &'a mut dyn NetDevice,
-    tx: &'a mut u64,
+struct TxTok<'a>(Phy<'a>);
+
+/// The addresses in an IPv4 or ARP frame: from whom, and to whom or about whom.
+fn v4_ends(frame: &[u8]) -> Option<(Ipv4Address, Ipv4Address)> {
+    let (from, to) = match frame.get(12..14)? {
+        [0x08, 0x00] => (26, 30),
+        [0x08, 0x06] => (28, 38),
+        _ => return None,
+    };
+    let at = |i: usize| Some(Ipv4Address::from(<[u8; 4]>::try_from(frame.get(i..i + 4)?).ok()?));
+    Some((at(from)?, at(to)?))
+}
+
+/// The address that an IPv6 neighbor solicitation asks for.
+fn v6_asked(frame: &[u8]) -> Option<Ipv6Address> {
+    let asks = frame.get(12..14)? == [0x86, 0xdd] && *frame.get(20)? == 58 && *frame.get(54)? == 135;
+    if asks { Some(Ipv6Address::from(<[u8; 16]>::try_from(frame.get(62..78)?).ok()?)) } else { None }
+}
+
+impl Phy<'_> {
+    /// Whether a frame is for this machine itself: sent to its own card, or asking which card has
+    /// one of its own addresses.
+    fn is_own(&self, frame: &[u8]) -> bool {
+        frame.starts_with(&self.dev.mac())
+            || v4_ends(frame).is_some_and(|(_, to)| LOCAL.contains_addr(&to) || self.own.contains(&IpAddress::Ipv4(to)))
+            || v6_asked(frame).is_some_and(|ip| self.own.contains(&IpAddress::Ipv6(ip)))
+    }
+
+    fn reborrow(&mut self) -> Phy<'_> {
+        Phy { dev: &mut *self.dev, rx: &mut *self.rx, tx: &mut *self.tx, around: &mut *self.around, own: self.own }
+    }
 }
 
 impl phy::RxToken for RxTok {
@@ -189,8 +229,13 @@ impl phy::TxToken for TxTok<'_> {
     fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
         let mut buf = vec![0u8; len];
         let r = f(&mut buf);
-        if self.dev.transmit(&buf) {
-            *self.tx += 1;
+        let phy = self.0;
+        if phy.is_own(&buf) {
+            if phy.around.len() < MOST_AROUND {
+                phy.around.push_back(buf);
+            }
+        } else if phy.dev.transmit(&buf) {
+            *phy.tx += 1;
         }
         r
     }
@@ -207,13 +252,21 @@ impl phy::Device for Phy<'_> {
         Self: 'b;
 
     fn receive(&mut self, _t: Instant) -> Option<(RxTok, TxTok<'_>)> {
-        let frame = self.dev.receive()?;
-        *self.rx += 1;
-        Some((RxTok(frame), TxTok { dev: &mut *self.dev, tx: &mut *self.tx }))
+        if let Some(frame) = self.around.pop_front() {
+            return Some((RxTok(frame), TxTok(self.reborrow())));
+        }
+        loop {
+            let frame = self.dev.receive()?;
+            *self.rx += 1;
+            // Nobody else can have these addresses.
+            if !v4_ends(&frame).is_some_and(|(from, to)| LOCAL.contains_addr(&from) || LOCAL.contains_addr(&to)) {
+                return Some((RxTok(frame), TxTok(self.reborrow())));
+            }
+        }
     }
 
     fn transmit(&mut self, _t: Instant) -> Option<TxTok<'_>> {
-        if self.dev.can_transmit() { Some(TxTok { dev: &mut *self.dev, tx: &mut *self.tx }) } else { None }
+        if self.dev.can_transmit() { Some(TxTok(self.reborrow())) } else { None }
     }
 
     fn capabilities(&self) -> DeviceCapabilities {
@@ -239,8 +292,9 @@ impl Stack {
         let m = u64::from_le_bytes([mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], 0, 0]);
         config.random_seed = now_ns().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ m;
         config.slaac = true;
-        let (mut rx, mut tx) = (0, 0);
-        let mut iface = Interface::new(config, &mut Phy { dev: &mut *dev, rx: &mut rx, tx: &mut tx }, now());
+        let (mut rx, mut tx, mut around) = (0, 0, VecDeque::new());
+        let mut iface = Interface::new(config, &mut Phy { dev: &mut *dev, rx: &mut rx, tx: &mut tx, around: &mut around, own: &[] }, now());
+        iface.update_ip_addrs(|a| _ = a.push(IpCidr::Ipv4(LOCAL)));
         // The link-local address (fe80::/64 + EUI-64 of the MAC). SLAAC's
         // router solicitations are sent from it, so it must exist before
         // the first poll.
@@ -267,6 +321,8 @@ impl Stack {
             leased: false,
             rx_packets: rx,
             tx_packets: tx,
+            around,
+            own: Vec::new(),
             next_port: 49152 + (t % 16000) as u16,
             started_ns: t,
             last_traffic: t,
@@ -352,8 +408,11 @@ impl Stack {
     fn poll(&mut self) -> (bool, Option<u64>) {
         let (rx0, tx0) = (self.rx_packets, self.tx_packets);
         let t = now();
+        if !self.iface.ip_addrs().iter().map(IpCidr::address).eq(self.own.iter().copied()) {
+            self.own = self.iface.ip_addrs().iter().map(IpCidr::address).collect();
+        }
         let r = {
-            let mut phy = Phy { dev: &mut *self.dev, rx: &mut self.rx_packets, tx: &mut self.tx_packets };
+            let mut phy = Phy { dev: &mut *self.dev, rx: &mut self.rx_packets, tx: &mut self.tx_packets, around: &mut self.around, own: &self.own };
             self.iface.poll(t, &mut phy, &mut self.sockets)
         };
         let mut changed = r == PollResult::SocketStateChanged || rx0 != self.rx_packets || tx0 != self.tx_packets;
@@ -411,7 +470,8 @@ impl Stack {
             }
         }
 
-        let delay = self.iface.poll_delay(now(), &self.sockets).map(|d| d.total_millis());
+        // What this machine has sent to itself is there already.
+        let delay = if self.around.is_empty() { self.iface.poll_delay(now(), &self.sockets).map(|d| d.total_millis()) } else { Some(0) };
         (changed, delay)
     }
 
@@ -422,6 +482,8 @@ impl Stack {
             if let Some(c) = &cfg {
                 let _ = a.push(IpCidr::Ipv4(c.addr));
             }
+            // The first one is the source for everything that is far away.
+            let _ = a.push(IpCidr::Ipv4(LOCAL));
         });
         let routes = self.iface.routes_mut();
         routes.remove_default_ipv4_route();
@@ -599,12 +661,21 @@ fn wait_configured(until: u64) -> Result<(), isize> {
 /// IPv4, a suitable source address for IPv6 (SLAAC may still be running).
 fn wait_route(dst: IpAddress, until: u64) -> Result<(), isize> {
     match dst {
+        IpAddress::Ipv4(ip) if ip.is_loopback() => Ok(()),
         IpAddress::Ipv4(_) => wait_configured(until),
         IpAddress::Ipv6(v6) => {
             let until = until.min(deadline(SLAAC_WAIT_MS));
             wait_for(until, |s| s.v6_ready(v6).then_some(Ok(()))).map_err(|e| if e == -err::ETIMEDOUT { -err::EHOSTUNREACH } else { e })
         }
     }
+}
+
+/// All names for this machine itself are 127.0.0.1.
+fn plain(ip: IpAddress) -> IpAddress {
+    if matches!(ip, IpAddress::Ipv4(v) if v.is_loopback()) || ip == IpAddress::Ipv6(Ipv6Address::LOCALHOST) {
+        return IpAddress::Ipv4(Ipv4Address::LOCALHOST);
+    }
+    ip
 }
 
 // ---- kernel-level socket API (used by the syscalls and NTP) ----------------------------
@@ -632,6 +703,7 @@ fn open(kind: usize, pid: u32) -> Result<u32, isize> {
 
 fn connect(id: u32, pid: u32, ip: IpAddress, port: u16) -> Result<(), isize> {
     let until = deadline(CONNECT_TIMEOUT_MS);
+    let ip = plain(ip);
     wait_route(ip, until)?;
     let remote = IpEndpoint::new(ip, port);
     let kind = with_stack(|s| -> Result<Kind, isize> {
@@ -907,6 +979,7 @@ fn send_to(id: u32, pid: u32, data: &[u8], to: IpEndpoint) -> Result<usize, isiz
         return Err(-err::EINVAL);
     }
     let until = deadline(SEND_TIMEOUT_MS);
+    let to = IpEndpoint::new(plain(to.addr), to.port);
     wait_route(to.addr, until)?;
     with_stack(|s| -> Result<(), isize> {
         let sk = s.sock(id, pid)?;
@@ -1076,6 +1149,7 @@ fn query(name: &str, qtype: DnsQueryType, until: u64) -> Result<IpAddress, isize
 /// returns the RTT in µs.
 fn ping(ip: IpAddress, seq: u16, timeout_ms: u64) -> Result<u64, isize> {
     let until = deadline(timeout_ms);
+    let ip = plain(ip);
     wait_route(ip, until)?;
     let ident = NEXT_IDENT.fetch_add(1, Ordering::Relaxed);
     let caps = ChecksumCapabilities::default();

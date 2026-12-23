@@ -42,7 +42,7 @@ fn out_ptr<T>(v: &mut T) -> usize {
 }
 
 /// Every check: (name, passed).
-pub fn checks() -> [(&'static str, bool); 4] {
+pub fn checks() -> [(&'static str, bool); 5] {
     let up = rt::net::info().up != 0;
     if !up {
         rt::log("selftest: net calls: no network card, skipped");
@@ -52,7 +52,62 @@ pub fn checks() -> [(&'static str, bool); 4] {
         ("net: datagram refusals", !up || datagrams()),
         ("net: calls on other descriptors", !up || other_fds()),
         ("net: option and shutdown refusals", !up || options()),
+        ("net: this machine to itself", !up || itself().is_some()),
     ]
+}
+
+/// 127.0.0.1 and `::1`: a connection with more data than fits into its buffers, a closed port, a
+/// datagram and a ping.
+fn itself() -> Option<()> {
+    use rt::net::{Addr, TcpStream};
+    const ME: [u8; 4] = [127, 0, 0, 1];
+    let step = |name: &str, ok: bool| {
+        if !ok {
+            rt::log(&alloc::format!("selftest: net to itself: {name} failed"));
+        }
+        ok.then_some(())
+    };
+    let mut one = [0; 16];
+    one[15] = 1;
+    let data: alloc::vec::Vec<u8> = (0..300_000_u32).map(|i| (i ^ (i >> 8)) as u8).collect();
+
+    let s = socket(sock::TCP)?;
+    let port = u16::try_from(call2(sys::NET_BIND, s, 0)).ok()?;
+    step("listen", call2(sys::NET_LISTEN, s, 2) == 0)?;
+    for to in [Addr::V4(ME), Addr::V6(one)] {
+        let c = TcpStream::connect_addr(to, port);
+        step("connect", c.is_ok())?;
+        let c = c.ok()?;
+        let mut peer = SockAddr::default();
+        let a = call3(sys::NET_ACCEPT, s, out_ptr(&mut peer), 5000);
+        step("accept", a >= 0 && peer.ip[..4] == ME)?;
+        let a = a as usize;
+        let (mut sent, mut got) = (0, 0);
+        let mut buf = [0; 4096];
+        while got < data.len() {
+            // Never more on the way than the buffers hold: nobody else reads.
+            if sent < data.len() && sent - got < 32 * 1024 {
+                sent += c.send(&data[sent..data.len().min(sent + 8192)]).ok()?;
+            }
+            let n = call3(sys::RECV, a, buf.as_mut_ptr() as usize, buf.len());
+            step("data", n > 0 && buf[..n as usize] == data[got..got + n as usize])?;
+            got += n as usize;
+        }
+        drop(c);
+        step("end", call3(sys::RECV, a, buf.as_mut_ptr() as usize, buf.len()) == 0)?;
+        close(a);
+    }
+    close(s);
+    step("closed port", TcpStream::connect(ME, port).err() == Some(-err::ECONNREFUSED))?;
+
+    let u = socket(sock::UDP)?;
+    let port = u16::try_from(call2(sys::NET_BIND, u, 0)).ok()?;
+    let (to, mut from, mut buf) = (addr(sock::AF_INET, ME, port), SockAddr::default(), [0; 8]);
+    step("send", unsafe { rt::sys::syscall6(sys::NET_SENDTO, u, b"itself".as_ptr() as usize, 6, ptr(&to), 0, 0) } == 6)?;
+    let n = call5(sys::NET_RECVFROM, u, buf.as_mut_ptr() as usize, buf.len(), out_ptr(&mut from), 5000);
+    step("datagram", n == 6 && &buf[..6] == b"itself" && from == to)?;
+    close(u);
+    step("ping", rt::net::ping(ME, 1, 5000).is_ok() && rt::net::ping6(one, 1, 5000).is_ok())
 }
 
 fn listener() -> bool {
