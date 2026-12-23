@@ -6,11 +6,11 @@
 
 use abi::config;
 use alovira::prelude::*;
+use alovira::startup::{self, Entry};
 use alovira::{ACCENTS, FileDialog, WALLPAPERS, files, icons};
 use rt::settings::{get_str, key_of, store_str};
 
 use crate::looks;
-use crate::startup::{self, Entry};
 use crate::{Section, account, get, set};
 
 const HEAD: &str = "ochre-settings";
@@ -242,10 +242,10 @@ impl Backup {
             _ = store_str(&format!("default.{kind}"), p);
         }
         if let Some(n) = &self.name {
-            account::write(account::NAME, n)?;
+            files::replace(account::NAME, n)?;
         }
         if let Some(m) = &self.message {
-            account::write(account::MESSAGE, m)?;
+            files::replace(account::MESSAGE, m)?;
         }
         self.startup.as_ref().map_or(Ok(()), |s| startup::write(s))
     }

@@ -35,18 +35,11 @@ pub fn load() -> Vec<Task> {
     std::fs::read(FILE).map(|b| parse(&String::from_utf8_lossy(&b))).unwrap_or_default()
 }
 
-/// Writes a new file and then puts it in place of the old one, so that one of them is always whole.
 pub fn save(tasks: &[Task]) -> Result<(), String> {
-    let new = format!("{FILE}.new");
-    std::fs::write(&new, write(tasks))
-        .and_then(|()| {
-            _ = std::fs::remove_file(FILE);
-            std::fs::rename(&new, FILE)
-        })
-        .map_err(|e| {
-            rt::log("todo: cannot save the list");
-            e.to_string()
-        })
+    alovira::files::replace(FILE, write(tasks)).map_err(|e| {
+        rt::log("todo: cannot save the list");
+        e.to_string()
+    })
 }
 
 #[cfg(test)]

@@ -120,6 +120,31 @@ fn latin(code: u32) -> Option<Key> {
     Some(Key::Char(c.into()))
 }
 
+/// Splits what happened into frames. A frame only knows that a key was pressed and not how often,
+/// so the second press of the same key belongs to the next one: otherwise a slow computer would
+/// miss it. Letters are typed as text, unless `command` or an event tells that they are shortcuts.
+pub fn frames(events: impl IntoIterator<Item = Event>, mut command: bool) -> Vec<Vec<Event>> {
+    let mut all = vec![Vec::new()];
+    for e in events {
+        let repeats = match &e {
+            Event::Modifiers(m) => {
+                command = m.command || m.alt;
+                false
+            }
+            Event::Key(Key::Char(_)) if !command => false,
+            Event::Key(_) => all.last().is_some_and(|f: &Vec<Event>| f.contains(&e)),
+            _ => false,
+        };
+        if repeats {
+            all.push(Vec::new());
+        }
+        if let Some(f) = all.last_mut() {
+            f.push(e);
+        }
+    }
+    all
+}
+
 /// The pointer of the system with this shape.
 pub fn shape_of(c: Cursor) -> u32 {
     match c {
@@ -197,6 +222,24 @@ mod tests {
         let (out, _) = all(&[e(ev::MOUSE_DOWN, button::LEFT), e(ev::MOUSE_UP, button::LEFT), e(ev::MOUSE_DOWN, button::RIGHT), e(ev::MOUSE_UP, button::RIGHT)]);
         let at = Event::PointerMoved(vec2(7.0, 9.0));
         assert_eq!(out, [at.clone(), Event::PointerDown, at.clone(), Event::PointerUp, at.clone(), Event::SecondaryClick, at]);
+    }
+
+    #[test]
+    fn a_key_that_is_pressed_twice_counts_twice() {
+        let (down, up) = (Event::Key(Key::Down), Event::Key(Key::Up));
+        let split = frames([down.clone(), down.clone(), up.clone(), down.clone()], false);
+        assert_eq!(split, [vec![down.clone()], vec![down.clone(), up], vec![down]]);
+        assert_eq!(frames([], false), [vec![]], "there is always a frame");
+    }
+
+    #[test]
+    fn typing_the_same_letter_twice_is_one_frame_but_shortcuts_are_not() {
+        let z = Event::Key(Key::Char('z'));
+        let typed = [z.clone(), Event::Text("z".into()), z.clone(), Event::Text("z".into())];
+        assert_eq!(frames(typed, false).len(), 1);
+        assert_eq!(frames([z.clone(), z.clone()], true).len(), 2);
+        let ctrl = Event::Modifiers(Modifiers { ctrl: true, command: true, ..Default::default() });
+        assert_eq!(frames([ctrl, z.clone(), z], false).len(), 2);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! name.
 
 use alovira::prelude::*;
-use alovira::{FileDialog, ImageId, Picture, decode, icons};
+use alovira::{FileDialog, ImageId, Picture, decode, files, icons};
 
 pub const NAME: &str = "/home/.desktop/name";
 /// The file that the desktop reads for the lock screen.
@@ -32,16 +32,6 @@ pub fn shown_name() -> String {
 
 pub fn message() -> String {
     read(MESSAGE, MOST_MESSAGE)
-}
-
-/// Writes a new file first, so that a failed write leaves the old one.
-pub fn write(file: &str, text: impl AsRef<[u8]>) -> std::io::Result<()> {
-    std::fs::create_dir_all("/home/.desktop")?;
-    let new = format!("{file}.new");
-    std::fs::write(&new, text)?;
-    // The file systems of Ochre do not replace a file.
-    _ = std::fs::remove_file(file);
-    std::fs::rename(&new, file)
 }
 
 /// The middle of a picture as a small square one, in the format BMP.
@@ -123,7 +113,7 @@ impl Person {
                 let width = ui.available_width().clamp(100.0, 220.0);
                 let r = ui.add(TextField::new(account, name).max_length(MOST_NAME).width(width));
                 if r.changed
-                    && let Err(e) = write(NAME, clean(name, MOST_NAME))
+                    && let Err(e) = files::replace(NAME, clean(name, MOST_NAME))
                 {
                     self.wrong = Some(format!("{}: {e}", tr("Cannot keep it")));
                 }
@@ -158,7 +148,7 @@ fn keep_face(file: &std::path::Path) -> Result<(), String> {
         return Err(tr("The file is too large.").into());
     }
     let picture = decode(&std::fs::read(file).map_err(cannot)?).ok_or_else(no_picture)?;
-    write(FACE, square(&picture).ok_or_else(no_picture)?).map_err(|e| format!("{}: {e}", tr("Cannot keep the picture")))
+    files::replace(FACE, square(&picture).ok_or_else(no_picture)?).map_err(|e| format!("{}: {e}", tr("Cannot keep the picture")))
 }
 
 #[cfg(test)]

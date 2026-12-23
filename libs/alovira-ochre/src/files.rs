@@ -1,5 +1,7 @@
 //! Which program opens a file, and how files are shown.
 
+use std::io::Write;
+
 /// Kinds of files that have a default program, and the programs that can open each. The first is
 /// the default. The setting for it is `default.<kind>`.
 pub const KINDS: [(&str, &[&str]); 7] = [
@@ -86,6 +88,25 @@ pub fn size(bytes: u64) -> String {
 }
 
 /// Whether a file is of a kind, which is given by the ends of names, without dots.
+/// Writes a whole file in place of the old one, which stays as it was if that fails. Makes the
+/// folder if there is none.
+pub fn replace(path: &str, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    if let Some((folder, _)) = path.rsplit_once('/').filter(|(f, _)| !f.is_empty()) {
+        std::fs::create_dir_all(folder)?;
+    }
+    let new = format!("{path}.new");
+    let done = std::fs::File::create(&new).and_then(|mut f| {
+        f.write_all(bytes.as_ref())?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&new, path)
+    });
+    if done.is_err() {
+        _ = std::fs::remove_file(&new);
+    }
+    done
+}
+
 pub(crate) fn has_ending(name: &str, endings: &[String]) -> bool {
     endings.is_empty() || name.rsplit_once('.').is_some_and(|(stem, e)| !stem.is_empty() && endings.iter().any(|w| w.eq_ignore_ascii_case(e)))
 }
@@ -109,6 +130,21 @@ mod tests {
         assert!(!has_ending("png", &png) && !has_ending(".png", &png) && !has_ending("a.txt", &png));
         assert_eq!(["a", "a.png", "a.BMP", "a.txt"].map(|n| with_ending(n, &png)), ["a.png", "a.png", "a.BMP", "a.txt.png"]);
         assert_eq!(with_ending("notes", &[]), "notes");
+    }
+
+    #[test]
+    fn a_file_is_replaced_whole_or_not_at_all() {
+        let folder = std::env::temp_dir().join(format!("ochre-replace-{}", std::process::id()));
+        let place = |n: &str| folder.join(n).to_str().expect("a plain name").replace('\\', "/");
+        let path = place("deep/list");
+        replace(&path, "one").expect("a new file");
+        replace(&path, "two").expect("in place of the old one");
+        assert_eq!(std::fs::read_to_string(&path).expect("the file"), "two");
+        // A folder cannot be replaced by a file, and nothing is left behind.
+        assert!(replace(&place("deep"), "three").is_err());
+        let left = std::fs::read_dir(&folder).expect("the folder").count();
+        std::fs::remove_dir_all(&folder).expect("cleaned up");
+        assert_eq!(left, 1);
     }
 
     #[test]

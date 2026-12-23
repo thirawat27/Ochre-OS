@@ -1,6 +1,7 @@
 //! What the parts of the desktop show.
 
 use abi::{WinInfo, config};
+use alovira::startup::is_name;
 use alovira::{CalendarNames, Date, is_thai, tr};
 use rt::win::Notification;
 
@@ -87,11 +88,9 @@ impl State {
         news
     }
 
-    /// The programs that start with the computer: a name in each line, as the Task Manager writes
-    /// them. `#` turns one off.
+    /// The programs that start with the computer.
     pub fn startup(&self) -> Vec<String> {
-        let list = std::fs::read_to_string("/home/.desktop/startup").unwrap_or_default();
-        list.lines().map(str::trim).filter(|n| is_app_name(n)).filter_map(|n| self.app(n)).take(32).map(|a| a.path.clone()).collect()
+        alovira::startup::read().iter().filter(|e| e.on).filter_map(|e| self.app(&e.name)).map(|a| a.path.clone()).collect()
     }
 
     pub fn app(&self, name: &str) -> Option<&App> {
@@ -106,7 +105,7 @@ impl State {
 
     /// Keeps a program in the bar, or not any more.
     pub fn pin(&mut self, name: &str, on: bool) {
-        if !is_app_name(name) || self.pins.iter().any(|p| p == name) == on {
+        if !is_name(name) || self.pins.iter().any(|p| p == name) == on {
             return;
         }
         let before = self.pins.clone();
@@ -115,7 +114,7 @@ impl State {
         } else {
             self.pins.retain(|p| p != name);
         }
-        match write_pins(&self.pins) {
+        match alovira::files::replace(PINS, self.pins.iter().map(|p| format!("{p}\n")).collect::<String>()) {
             Ok(()) => rt::println!("desktop: {} {name}", if on { "pinned" } else { "unpinned" }),
             Err(e) => {
                 rt::println!("desktop: cannot save pinned apps: {e}");
@@ -125,26 +124,11 @@ impl State {
     }
 }
 
-fn is_app_name(n: &str) -> bool {
-    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.');
-    !n.is_empty() && n.len() <= 64 && n.bytes().all(plain) && !n.starts_with('.')
-}
-
 fn read_pins() -> Vec<String> {
     match std::fs::read_to_string(PINS) {
-        Ok(t) => t.lines().map(str::trim).filter(|n| is_app_name(n)).map(Into::into).collect(),
+        Ok(t) => t.lines().map(str::trim).filter(|n| is_name(n)).map(Into::into).collect(),
         Err(_) => FIRST_PINS.map(Into::into).to_vec(),
     }
-}
-
-/// Writes a new file first, so that a failed write leaves the old one.
-fn write_pins(pins: &[String]) -> std::io::Result<()> {
-    std::fs::create_dir_all("/home/.desktop")?;
-    let new = format!("{PINS}.new");
-    std::fs::write(&new, pins.iter().map(|p| format!("{p}\n")).collect::<String>())?;
-    // The file systems of Ochre do not replace a file.
-    _ = std::fs::remove_file(PINS);
-    std::fs::rename(&new, PINS)
 }
 
 impl Status {

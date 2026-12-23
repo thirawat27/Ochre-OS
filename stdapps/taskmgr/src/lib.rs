@@ -3,10 +3,9 @@
 
 mod pages;
 mod sample;
-mod startup;
 
 use alovira::prelude::*;
-use alovira::{Key, files, icons, is_thai, kit, program_icon, programs};
+use alovira::{Key, files, icons, is_thai, kit, program_icon, programs, startup};
 
 use sample::{Row, Stats};
 

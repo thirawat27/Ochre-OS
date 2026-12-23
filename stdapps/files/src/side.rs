@@ -143,7 +143,8 @@ impl Side {
         Some(match self.spaces.get(&p.path)? {
             None => tr("Measuring…").into(),
             Some(Ok((free, _))) => format!("{} {}", files::size(*free), tr("free")),
-            Some(Err(())) => tr("Free space unknown").into(),
+            // It is in memory, or cannot be asked.
+            Some(Err(())) => return None,
         })
     }
 

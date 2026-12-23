@@ -13,7 +13,8 @@ use alovira_soft::{Area, Renderer};
 use rt::win::RawWindow;
 
 use crate::dialog::{self, Picker};
-use crate::events::{Translator, shape_of};
+use crate::events::{Translator, frames, shape_of};
+use crate::field::FieldMenu;
 use crate::lang::{self, tr};
 use crate::pixels::pack_row;
 use crate::{Program, frame, pictures, theme_of};
@@ -182,6 +183,7 @@ struct Shown {
     renderer: Renderer,
     translator: Translator,
     events: Vec<Event>,
+    field_menu: FieldMenu,
     /// Of what is below the title bar, in pixels.
     size: (i32, i32),
     title: String,
@@ -232,6 +234,7 @@ impl Shown {
             renderer: Renderer::new(),
             translator: Translator::default(),
             events: Vec::new(),
+            field_menu: FieldMenu::default(),
             title: tr(&o.title).to_owned(),
             english: Some(o.title.clone()),
             icon: own_icon(),
@@ -298,7 +301,12 @@ impl Shown {
         if ground != Ground::Solid {
             self.ctx.clear = ground.color(&self.ctx.theme);
         }
-        let out = self.ctx.run(view, self.clock, self.events.drain(..), |ctx| {
+        let held = self.ctx.input.modifiers;
+        let mut parts = frames(self.events.drain(..), held.command || held.alt);
+        let last = parts.pop().unwrap_or_default();
+        let (menu, chosen) = (&mut self.field_menu, &mut self.events);
+        let mut describe = |ctx: &mut Context| {
+            menu.begin(ctx);
             alovira_widgets::run(ctx, |ui| {
                 let mut all = |ui: &mut Ui| {
                     if bar == 0 {
@@ -317,8 +325,18 @@ impl Shown {
                     let dark = ui.ctx.theme.content().darkness;
                     ui.on_surface(Surface::glass(dark), all);
                 }
+                chosen.extend(menu.show(ui));
             });
-        });
+        };
+        // Only the last of them is drawn.
+        let mut commands = Vec::new();
+        for events in parts {
+            commands.append(&mut self.ctx.run(view, self.clock, events, &mut describe).commands);
+        }
+        let out = self.ctx.run(view, self.clock, last, describe);
+        commands.extend(out.commands.iter().cloned());
+        self.needed |= !self.events.is_empty();
+        self.field_menu.end(&mut self.ctx, out.access.clone());
         if bar > 0 {
             let taken = shell.taken(&self.ctx, width, scale);
             if taken != self.taken {
@@ -326,7 +344,7 @@ impl Shown {
                 self.taken = taken;
             }
         }
-        let commands: Vec<Command> = out.commands.iter().filter(|c| !self.renderer.apply(c)).cloned().collect();
+        commands.retain(|c| !self.renderer.apply(c));
         let areas = self.renderer.render(view, &out, &mut self.ctx.text);
         for a in &areas {
             self.show(*a);
