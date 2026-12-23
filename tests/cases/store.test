@@ -105,30 +105,27 @@ type store sudoku
 key ret
 sleep 6000
 shot store
-# Fifteen apps: find each with the search field instead of a list position.
-click 1030 77
+# Fifteen apps: find each with the search field, and install on its own page, where the button is
+# at the same place whether the registry answers or not.
+click 980 32
 sleep 500
 type unit
 sleep 1000
-move 348 173
-click
-sleep 800
-move 735 269
-click
+click 650 210
+sleep 1000
+click 637 232
 sleep 5000
 shot store-installed
-changed store store-installed 240 100 980 560
-click 1030 77
+changed store store-installed 250 10 960 684
+click 980 32
 sleep 500
 key ctrl+a
 sleep 200
 type sudoku
 sleep 1000
-move 348 173
-click
-sleep 800
-move 719 269
-click
+click 650 210
+sleep 1000
+click 637 232
 sleep 6000
 shot sudoku
-changed store-installed sudoku 240 100 980 560
+changed store-installed sudoku 250 10 960 684

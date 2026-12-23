@@ -66,18 +66,21 @@ type chess
 key ret
 sleep 6000
 shot chess-start
-move 605 535
+move 654 556
 click
 sleep 500
-move 605 391
+move 654 410
 click
 sleep 8000
 shot chess-played
-changed chess-start chess-played 281 68 576 576
-move 1135 178
+changed chess-start chess-played 326 82 584 584
+move 702 42
+click
+sleep 800
+move 691 130
 click
 sleep 12000
 shot chess-aivsai
 sleep 6000
 shot chess-aivsai2
-changed chess-aivsai chess-aivsai2 281 68 576 576
+changed chess-aivsai chess-aivsai2 326 82 584 584

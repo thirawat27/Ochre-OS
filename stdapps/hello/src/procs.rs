@@ -46,7 +46,9 @@ pub fn run(check: &mut dyn FnMut(&str, bool)) {
         c.args(["--env", "HOME", "OCHRE_TEST"]);
         c
     };
-    check("child inherits the environment", sees(&mut ask(), "HOME: Some(\"/home\")\nOCHRE_TEST: Some(\"สวัสดี\")\n"));
+    // The child prints them with {:?}, which writes Thai marks as codes.
+    let inherited = format!("HOME: {:?}\nOCHRE_TEST: {:?}\n", Some("/home"), Some("สวัสดี"));
+    check("child inherits the environment", sees(&mut ask(), &inherited));
     check("child environment changed", sees(ask().env_remove("HOME").env("OCHRE_TEST", "a=b "), "HOME: None\nOCHRE_TEST: Some(\"a=b \")\n"));
     check("child environment cleared", sees(ask().env_clear(), "HOME: None\nOCHRE_TEST: None\n"));
     unsafe { env::remove_var("OCHRE_TEST") };
