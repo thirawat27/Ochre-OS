@@ -19,7 +19,7 @@ pub mod heap;
 mod host;
 pub mod http;
 pub mod local;
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(all(target_arch = "x86_64", target_env = "musl"))]
 mod mem;
 pub mod net;
 pub mod proc;

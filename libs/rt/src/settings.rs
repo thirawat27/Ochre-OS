@@ -59,6 +59,7 @@ pub fn key_of(name: &str) -> Option<usize> {
         "scroll_natural" => SCROLL_NATURAL,
         "key_delay" => KEY_DELAY,
         "key_rate" => KEY_RATE,
+        "keyboard" => KBD_LAYOUT,
         "lock_look" => LOCK_LOOK,
         "sound_events" => SOUND_EVENTS,
         "notify_sound" => NOTIFY_SOUND,
