@@ -221,6 +221,9 @@ impl Catalog {
 /// The apps of a registry for this computer. `taken`: names that no app from outside can have.
 fn listed_apps(text: &str, source: &str, taken: &dyn Fn(&str) -> bool) -> Result<Vec<Available>, String> {
     let (apps, wrong) = pkg::read_listing(text).map_err(|e| e.to_string())?;
+    if let (true, Some(e)) = (apps.is_empty(), wrong.first()) {
+        return Err(e.to_string());
+    }
     for e in wrong.iter().take(8) {
         rt::println!("pkg: an app of {source} is left out: {e}");
     }
