@@ -31,6 +31,7 @@ pub mod paint;
 pub mod script;
 pub mod select;
 pub mod style;
+pub mod url;
 
 pub use css::values::Color;
 pub use css::{Stylesheet, parse_declarations, parse_stylesheet, parse_stylesheet_with};

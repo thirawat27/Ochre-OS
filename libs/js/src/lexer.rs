@@ -1,22 +1,27 @@
-//! Tokens of ECMAScript source, with the line breaks automatic semicolon
-//! insertion needs. Regular expression literals are recognised where an
-//! operand is expected.
+//! Tokens of ECMAScript source, read on demand: the parser says whether a
+//! `/` may start a regular expression and when a template goes on.
 
 use alloc::string::String;
-use alloc::vec::Vec;
+
+use crate::value::{JsStr, StrBuf};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
     Num(f64),
-    Str(String),
-    /// A template literal: the cooked string parts and the source of each
-    /// `${...}` expression between them.
-    Template(Vec<String>, Vec<String>),
-    Ident(String),
-    /// Reserved words and punctuators.
+    /// Digits (with a radix prefix) of a BigInt literal.
+    BigInt(String),
+    Str(JsStr),
+    /// A piece of a template: cooked (none for a bad escape) and raw text;
+    /// `true` at the closing backquote.
+    Template(Option<JsStr>, JsStr, bool),
+    /// A name that is not reserved; `true` if written with escapes.
+    Ident(JsStr, bool),
+    Private(JsStr),
+    /// `%name` in the interpreter's own library.
+    Intrinsic(String),
     Kw(&'static str),
     Punct(&'static str),
-    Regex(String, String),
+    Regex(JsStr, JsStr),
     Eof,
 }
 
@@ -25,13 +30,13 @@ pub struct Token {
     pub tok: Tok,
     /// A line break comes before this token.
     pub nl: bool,
-    /// Byte offset in the source (for messages).
+    /// Byte offsets in the source.
     pub pos: usize,
+    pub end: usize,
 }
 
 const KEYWORDS: &[&str] = &[
     "var",
-    "let",
     "const",
     "function",
     "return",
@@ -47,10 +52,8 @@ const KEYWORDS: &[&str] = &[
     "typeof",
     "instanceof",
     "in",
-    "of",
     "this",
     "null",
-    "undefined",
     "true",
     "false",
     "throw",
@@ -64,127 +67,397 @@ const KEYWORDS: &[&str] = &[
     "class",
     "extends",
     "super",
-    "async",
-    "await",
-    "yield",
-    "get",
-    "set",
-    "static",
+    "with",
+    "debugger",
+    "import",
+    "export",
+    "enum",
 ];
 
-/// Keywords that may still be used as identifiers (property names always may).
-pub const CONTEXTUAL: &[&str] = &["of", "get", "set", "static", "async", "await", "yield", "undefined"];
-
+/// Longest first for each first character.
 const PUNCTS: &[&str] = &[
     ">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "??=", "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "++", "--", "+=", "-=",
     "*=", "/=", "%=", "&=", "|=", "^=", "**", "<<", ">>", "{", "}", "(", ")", "[", "]", ";", ",", "<", ">", "+", "-", "*", "/", "%", "&", "|", "^", "!", "~",
-    "?", ":", "=", ".", "#", "@",
+    "?", ":", "=", ".", "@",
 ];
 
-pub fn lex(src: &str) -> Result<Vec<Token>, String> {
-    let b = src.as_bytes();
-    let mut out: Vec<Token> = Vec::new();
-    let mut i = 0;
-    let mut nl = false;
-    while i < b.len() {
-        let c = b[i];
-        // White space and line terminators (including U+2028/2029 and NBSP, BOM).
-        if c == b'\n' || c == b'\r' {
-            nl = true;
-            i += 1;
-            continue;
-        }
-        if c == b' ' || c == b'\t' || c == 0x0b || c == 0x0c {
-            i += 1;
-            continue;
-        }
-        if c >= 0x80 {
-            let ch = src[i..].chars().next().unwrap_or(' ');
-            if ch == '\u{2028}' || ch == '\u{2029}' {
-                nl = true;
-                i += ch.len_utf8();
-                continue;
+type R<T> = Result<T, String>;
+
+#[derive(Clone)]
+pub struct Lexer<'a> {
+    pub src: &'a str,
+    pub i: usize,
+    /// Accepts `%name`.
+    pub library: bool,
+    /// HTML-like comments are only for scripts.
+    pub module: bool,
+}
+
+impl<'a> Lexer<'a> {
+    fn byte(&self, k: usize) -> u8 {
+        self.src.as_bytes().get(self.i + k).copied().unwrap_or(0)
+    }
+    fn rest(&self) -> &'a str {
+        &self.src[self.i..]
+    }
+    fn char(&self) -> char {
+        self.rest().chars().next().unwrap_or('\0')
+    }
+
+    /// Skip white space and comments; whether a line break was among them.
+    fn space(&mut self) -> R<bool> {
+        let mut nl = self.i == 0;
+        loop {
+            match self.byte(0) {
+                b' ' | b'\t' | 0x0b | 0x0c => self.i += 1,
+                b'\n' | b'\r' => {
+                    nl = true;
+                    self.i += 1;
+                }
+                b'/' if self.byte(1) == b'/' => self.line(),
+                b'/' if self.byte(1) == b'*' => {
+                    let end = self.src[self.i + 2..].find("*/").ok_or("unterminated comment")?;
+                    let c = &self.src[self.i + 2..self.i + 2 + end];
+                    nl |= c.contains(['\n', '\r', '\u{2028}', '\u{2029}']);
+                    self.i += end + 4;
+                }
+                b'#' if self.i == 0 && self.byte(1) == b'!' => self.line(),
+                // Old pages wrap scripts in HTML comments.
+                b'<' if !self.module && self.rest().starts_with("<!--") => self.line(),
+                b'-' if !self.module && nl && self.rest().starts_with("-->") => self.line(),
+                c if c >= 0x80 => {
+                    let c = self.char();
+                    if matches!(c, '\u{2028}' | '\u{2029}') {
+                        nl = true;
+                    } else if !c.is_whitespace() && c != '\u{feff}' {
+                        return Ok(nl);
+                    }
+                    self.i += c.len_utf8();
+                }
+                _ => return Ok(nl),
             }
-            if ch.is_whitespace() || ch == '\u{feff}' {
-                i += ch.len_utf8();
-                continue;
-            }
         }
-        // Comments.
-        if c == b'/' && b.get(i + 1) == Some(&b'/') {
-            while i < b.len() && b[i] != b'\n' && b[i] != b'\r' {
-                i += 1;
+    }
+    fn line(&mut self) {
+        self.i += self.rest().find(['\n', '\r', '\u{2028}', '\u{2029}']).unwrap_or(self.rest().len());
+    }
+
+    pub fn next(&mut self, regex: bool) -> R<Token> {
+        let nl = self.space()?;
+        let pos = self.i;
+        let c = self.byte(0);
+        let tok = match c {
+            _ if self.i >= self.src.len() => Tok::Eof,
+            b'0'..=b'9' => self.number()?,
+            b'.' if self.byte(1).is_ascii_digit() => self.number()?,
+            b'"' | b'\'' => self.string()?,
+            b'`' => {
+                self.i += 1;
+                self.template()?
             }
-            continue;
-        }
-        if c == b'/' && b.get(i + 1) == Some(&b'*') {
-            let end = src[i + 2..].find("*/").ok_or("unterminated comment")?;
-            if src[i + 2..i + 2 + end].contains(['\n', '\r']) {
-                nl = true;
+            b'/' if regex => self.regex()?,
+            b'#' => {
+                self.i += 1;
+                Tok::Private(self.ident()?.0)
             }
-            i += end + 4;
-            continue;
-        }
-        // HTML-like comment openers at the start are ignored (old pages wrap scripts in them).
-        if src[i..].starts_with("<!--") || (nl || out.is_empty()) && src[i..].starts_with("-->") {
-            while i < b.len() && b[i] != b'\n' {
-                i += 1;
+            b'%' if self.library && self.byte(1).is_ascii_alphabetic() => {
+                self.i += 1;
+                Tok::Intrinsic(String::from(self.ident()?.0.as_str()))
             }
-            continue;
-        }
-        let pos = i;
-        let tok = if c.is_ascii_digit() || (c == b'.' && b.get(i + 1).is_some_and(|d| d.is_ascii_digit())) {
-            let (v, n) = number(&src[i..])?;
-            i += n;
-            Tok::Num(v)
-        } else if c == b'"' || c == b'\'' {
-            let (s, n) = string(&src[i..])?;
-            i += n;
-            Tok::Str(s)
-        } else if c == b'`' {
-            let (parts, exprs, n) = template(&src[i..])?;
-            i += n;
-            Tok::Template(parts, exprs)
-        } else if c == b'/' && regex_allowed(out.last()) {
-            let (pat, flags, n) = regex(&src[i..])?;
-            i += n;
-            Tok::Regex(pat, flags)
-        } else if is_id_start(src[i..].chars().next().unwrap_or(' ')) || c == b'\\' {
-            let (name, n) = ident(&src[i..])?;
-            i += n;
-            match KEYWORDS.iter().find(|k| **k == name) {
-                Some(k) => Tok::Kw(k),
-                None => Tok::Ident(name),
+            b'\\' => {
+                let (s, esc) = self.ident()?;
+                Tok::Ident(s, esc)
             }
-        } else {
-            let p = PUNCTS
-                .iter()
-                .find(|p| src[i..].starts_with(**p))
-                .ok_or_else(|| alloc::format!("unexpected character {:?}", src[i..].chars().next().unwrap_or(' ')))?;
-            // `?.` followed by a digit is `?` then a number (`a?.5:b`).
-            if *p == "?." && b.get(i + 2).is_some_and(|d| d.is_ascii_digit()) {
-                i += 1;
+            _ if is_id_start(self.char()) => {
+                let (s, esc) = self.ident()?;
+                match KEYWORDS.iter().find(|k| ***k == *s) {
+                    Some(_) if esc => return Err(String::from("keyword must not contain escapes")),
+                    Some(k) => Tok::Kw(k),
+                    None => Tok::Ident(s, esc),
+                }
+            }
+            // `a?.5:b` is a condition.
+            b'?' if self.byte(1) == b'.' && self.byte(2).is_ascii_digit() => {
+                self.i += 1;
                 Tok::Punct("?")
-            } else {
-                i += p.len();
+            }
+            _ => {
+                let p = PUNCTS.iter().find(|p| self.rest().starts_with(**p)).ok_or_else(|| alloc::format!("unexpected character {:?}", self.char()))?;
+                self.i += p.len();
                 Tok::Punct(p)
             }
         };
-        out.push(Token { tok, nl, pos });
-        nl = false;
+        Ok(Token { tok, nl, pos, end: self.i })
     }
-    out.push(Token { tok: Tok::Eof, nl: true, pos: src.len() });
-    Ok(out)
-}
 
-/// A `/` starts a regular expression unless it follows an operand.
-fn regex_allowed(prev: Option<&Token>) -> bool {
-    match prev.map(|t| &t.tok) {
-        None => true,
-        Some(Tok::Num(_) | Tok::Str(_) | Tok::Template(..) | Tok::Ident(_) | Tok::Regex(..)) => false,
-        Some(Tok::Kw(k)) => !matches!(*k, "this" | "null" | "undefined" | "true" | "false" | "super"),
-        Some(Tok::Punct(p)) => !matches!(*p, ")" | "]" | "}" | "++" | "--"),
-        Some(Tok::Eof) => true,
+    fn ident(&mut self) -> R<(JsStr, bool)> {
+        let start = self.i;
+        // Almost every name is plain ASCII.
+        while matches!(self.byte(0), b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | b'0'..=b'9') {
+            self.i += 1;
+        }
+        if self.byte(0) < 0x80 && self.byte(0) != b'\\' {
+            if start == self.i {
+                return Err(String::from("name expected"));
+            }
+            return Ok((JsStr::from(&self.src[start..self.i]), false));
+        }
+        let mut out = String::from(&self.src[start..self.i]);
+        let mut esc = false;
+        while self.i < self.src.len() {
+            let c = if self.byte(0) == b'\\' {
+                if self.byte(1) != b'u' {
+                    return Err(String::from("bad escape in name"));
+                }
+                self.i += 2;
+                esc = true;
+                let c = self.unicode().and_then(char::from_u32).ok_or("bad escape in name")?;
+                if !is_id_part(c) {
+                    return Err(String::from("bad escape in name"));
+                }
+                c
+            } else {
+                let c = self.char();
+                if !(if out.is_empty() { is_id_start(c) } else { is_id_part(c) }) {
+                    break;
+                }
+                self.i += c.len_utf8();
+                c
+            };
+            out.push(c);
+        }
+        if out.is_empty() {
+            return Err(String::from("name expected"));
+        }
+        Ok((JsStr::from_string(out), esc))
+    }
+
+    fn hex(&mut self, n: usize) -> Option<u32> {
+        let h = self.src.get(self.i..self.i + n).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        self.i += n;
+        u32::from_str_radix(h, 16).ok()
+    }
+    /// After `\u`: `XXXX` or `{X...}`.
+    fn unicode(&mut self) -> Option<u32> {
+        if self.byte(0) != b'{' {
+            return self.hex(4);
+        }
+        let end = self.rest().find('}')?;
+        let h = &self.rest()[1..end];
+        if h.is_empty() || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let v = u32::from_str_radix(h.trim_start_matches('0'), 16).or_else(|_| if h.bytes().all(|b| b == b'0') { Ok(0) } else { Err(()) }).ok()?;
+        self.i += end + 1;
+        (v <= 0x10ffff).then_some(v)
+    }
+
+    fn number(&mut self) -> R<Tok> {
+        let radix = match (self.byte(0), self.byte(1) | 0x20) {
+            (b'0', b'x') => 16,
+            (b'0', b'o') => 8,
+            (b'0', b'b') => 2,
+            _ => 10,
+        };
+        let start = self.i;
+        let tok = if radix != 10 {
+            self.i += 2;
+            let mut v = 0f64;
+            let mut text = String::from(&self.src[start..start + 2]);
+            while let Some(d) = (self.byte(0) as char).to_digit(radix).or((self.byte(0) == b'_').then_some(99)) {
+                if d != 99 {
+                    v = v * radix as f64 + d as f64;
+                    text.push(self.byte(0) as char);
+                }
+                self.i += 1;
+            }
+            if text.len() == 2 {
+                return Err(String::from("bad number"));
+            }
+            if self.byte(0) == b'n' {
+                self.i += 1;
+                Tok::BigInt(text)
+            } else {
+                Tok::Num(v)
+            }
+        } else {
+            let mut text = String::new();
+            self.digits(&mut text);
+            if self.byte(0) == b'n' {
+                self.i += 1;
+                Tok::BigInt(text)
+            } else if text.len() > 1 && text.starts_with('0') && text.bytes().all(|b| (b'0'..b'8').contains(&b)) && self.byte(0) != b'.' {
+                // Old octal numbers.
+                Tok::Num(text.bytes().fold(0.0, |v, b| v * 8.0 + (b - b'0') as f64))
+            } else {
+                if self.byte(0) == b'.' {
+                    text.push('.');
+                    self.i += 1;
+                    self.digits(&mut text);
+                }
+                if self.byte(0) | 0x20 == b'e' {
+                    let sign = matches!(self.byte(1), b'+' | b'-');
+                    if self.byte(1 + sign as usize).is_ascii_digit() {
+                        text.push('e');
+                        if sign {
+                            text.push(self.byte(1) as char);
+                        }
+                        self.i += 1 + sign as usize;
+                        self.digits(&mut text);
+                    }
+                }
+                Tok::Num(alloc::format!("0{text}").parse().map_err(|_| "bad number")?)
+            }
+        };
+        if is_id_part(self.char()) && self.i < self.src.len() {
+            return Err(String::from("identifier directly after number"));
+        }
+        Ok(tok)
+    }
+    fn digits(&mut self, out: &mut String) {
+        while self.byte(0).is_ascii_digit() || self.byte(0) == b'_' {
+            if self.byte(0) != b'_' {
+                out.push(self.byte(0) as char);
+            }
+            self.i += 1;
+        }
+    }
+
+    /// An escape, after the backslash.
+    fn escape(&mut self, out: &mut StrBuf, template: bool) -> R<()> {
+        if self.i >= self.src.len() {
+            return Err(String::from("unterminated string"));
+        }
+        let c = self.char();
+        self.i += c.len_utf8();
+        match c {
+            'n' => out.push_unit(10),
+            't' => out.push_unit(9),
+            'r' => out.push_unit(13),
+            'b' => out.push_unit(8),
+            'f' => out.push_unit(12),
+            'v' => out.push_unit(11),
+            '0'..='7' if !template => {
+                let mut v = c as u32 - 48;
+                for _ in 0..2 {
+                    let d = self.byte(0);
+                    if !(b'0'..b'8').contains(&d) || v * 8 + (d - 48) as u32 > 255 {
+                        break;
+                    }
+                    v = v * 8 + (d - 48) as u32;
+                    self.i += 1;
+                }
+                out.push_code(v);
+            }
+            '0' if !self.byte(0).is_ascii_digit() => out.push_unit(0),
+            '0'..='9' if template => return Err(String::from("octal escape in template")),
+            'x' => out.push_code(self.hex(2).ok_or("bad \\x escape")?),
+            'u' => out.push_code(self.unicode().ok_or("bad \\u escape")?),
+            // A line continuation.
+            '\n' | '\u{2028}' | '\u{2029}' => {}
+            '\r' => {
+                if self.byte(0) == b'\n' {
+                    self.i += 1;
+                }
+            }
+            c => out.push_code(c as u32),
+        }
+        Ok(())
+    }
+
+    fn string(&mut self) -> R<Tok> {
+        let q = self.byte(0);
+        self.i += 1;
+        let mut out = StrBuf::default();
+        loop {
+            let run = self.rest().find([q as char, '\\', '\n', '\r']).ok_or("unterminated string")?;
+            out.push_str(&self.rest()[..run]);
+            self.i += run + 1;
+            match self.src.as_bytes()[self.i - 1] {
+                b'\\' => self.escape(&mut out, false)?,
+                c if c == q => return Ok(Tok::Str(out.finish())),
+                _ => return Err(String::from("unterminated string")),
+            }
+        }
+    }
+
+    /// A template piece, after the opening backquote or the `}` of a value.
+    pub fn template(&mut self) -> R<Tok> {
+        let (mut cooked, mut raw) = (Some(StrBuf::default()), StrBuf::default());
+        loop {
+            let run = self.rest().find(['`', '\\', '$', '\r']).ok_or("unterminated template")?;
+            let mut text = &self.rest()[..run];
+            self.i += run + 1;
+            match self.src.as_bytes()[self.i - 1] {
+                c @ (b'`' | b'$') => {
+                    let end = c == b'`' || self.byte(0) == b'{';
+                    if !end {
+                        text = &self.src[self.i - 1 - run..self.i];
+                    }
+                    raw.push_str(text);
+                    if let Some(s) = &mut cooked {
+                        s.push_str(text);
+                    }
+                    if end {
+                        self.i += (c == b'$') as usize;
+                        return Ok(Tok::Template(cooked.map(|s| s.finish()), raw.finish(), c == b'`'));
+                    }
+                }
+                b'\r' => {
+                    // Line ends are normalised to \n.
+                    if self.byte(0) == b'\n' {
+                        self.i += 1;
+                    }
+                    for s in [Some(&mut raw), cooked.as_mut()].into_iter().flatten() {
+                        s.push_str(text);
+                        s.push_unit(10);
+                    }
+                }
+                _ => {
+                    raw.push_str(text);
+                    let at = self.i - 1;
+                    let mut piece = StrBuf::default();
+                    match (self.escape(&mut piece, true), &mut cooked) {
+                        (Ok(()), Some(s)) => {
+                            s.push_str(text);
+                            s.push(&piece.finish());
+                        }
+                        // Allowed in tagged templates, which see the raw text.
+                        (Err(_), _) => cooked = None,
+                        _ => {}
+                    }
+                    raw.push_str(&self.src[at..self.i].replace("\r\n", "\n").replace('\r', "\n"));
+                }
+            }
+        }
+    }
+
+    fn regex(&mut self) -> R<Tok> {
+        let start = self.i + 1;
+        let mut class = false;
+        let mut esc = false;
+        let end = self.src[start..]
+            .char_indices()
+            .find_map(|(k, c)| {
+                match c {
+                    '\n' | '\r' | '\u{2028}' | '\u{2029}' => return Some(None),
+                    _ if esc => esc = false,
+                    '\\' => esc = true,
+                    '[' => class = true,
+                    ']' => class = false,
+                    '/' if !class => return Some(Some(k)),
+                    _ => {}
+                }
+                None
+            })
+            .flatten()
+            .ok_or("unterminated regular expression")?;
+        self.i = start + end + 1;
+        let f = self.i;
+        while self.byte(0).is_ascii_alphanumeric() {
+            self.i += 1;
+        }
+        Ok(Tok::Regex(JsStr::from(&self.src[start..start + end]), JsStr::from(&self.src[f..self.i])))
     }
 }
 
@@ -196,314 +469,75 @@ fn is_id_part(c: char) -> bool {
     is_id_start(c) || c.is_alphanumeric() || c == '\u{200c}' || c == '\u{200d}' || is_mark(c)
 }
 
-/// Combining marks (Thai vowels and tones among them) continue identifiers.
+/// Combining marks (Thai vowels and tones among them) continue names.
 fn is_mark(c: char) -> bool {
     matches!(c as u32, 0x0300..=0x036f | 0x0e31 | 0x0e34..=0x0e3a | 0x0e47..=0x0e4e)
-}
-
-fn ident(s: &str) -> Result<(String, usize), String> {
-    let mut out = String::new();
-    let mut n = 0;
-    let mut first = true;
-    let b = s.as_bytes();
-    while n < s.len() {
-        let c = if b[n] == b'\\' {
-            if !s[n..].starts_with("\\u") {
-                return Err("bad escape in name".into());
-            }
-            let (c, len) = unicode_escape(&s[n + 2..])?;
-            n += 2 + len;
-            c
-        } else {
-            let c = s[n..].chars().next().unwrap();
-            if !(if first { is_id_start(c) } else { is_id_part(c) }) {
-                break;
-            }
-            n += c.len_utf8();
-            c
-        };
-        out.push(c);
-        first = false;
-    }
-    Ok((out, n))
-}
-
-/// After `\u`: `XXXX` or `{X...}`; the char and the bytes used.
-fn unicode_escape(s: &str) -> Result<(char, usize), String> {
-    if let Some(rest) = s.strip_prefix('{') {
-        let end = rest.find('}').ok_or("bad \\u{} escape")?;
-        let v = u32::from_str_radix(&rest[..end], 16).map_err(|_| "bad \\u{} escape")?;
-        return Ok((char::from_u32(v).unwrap_or('\u{fffd}'), end + 2));
-    }
-    let h = s.get(..4).ok_or("bad \\u escape")?;
-    let v = u32::from_str_radix(h, 16).map_err(|_| "bad \\u escape")?;
-    // A surrogate pair written as two escapes.
-    if (0xd800..0xdc00).contains(&v)
-        && let Some(lo) = s.get(4..10).filter(|t| t.starts_with("\\u")).and_then(|t| u32::from_str_radix(&t[2..], 16).ok())
-        && (0xdc00..0xe000).contains(&lo)
-    {
-        let c = 0x10000 + ((v - 0xd800) << 10) + (lo - 0xdc00);
-        return Ok((char::from_u32(c).unwrap_or('\u{fffd}'), 10));
-    }
-    Ok((char::from_u32(v).unwrap_or('\u{fffd}'), 4))
-}
-
-fn number(s: &str) -> Result<(f64, usize), String> {
-    let b = s.as_bytes();
-    let radix = if b.len() > 1 && b[0] == b'0' {
-        match b[1] | 0x20 {
-            b'x' => 16,
-            b'o' => 8,
-            b'b' => 2,
-            _ => 10,
-        }
-    } else {
-        10
-    };
-    if radix != 10 {
-        let mut n = 2;
-        let mut v = 0f64;
-        let mut any = false;
-        while n < b.len() {
-            if b[n] == b'_' {
-                n += 1;
-                continue;
-            }
-            let Some(d) = (b[n] as char).to_digit(radix) else { break };
-            v = v * radix as f64 + d as f64;
-            any = true;
-            n += 1;
-        }
-        if !any {
-            return Err("bad number".into());
-        }
-        if b.get(n) == Some(&b'n') {
-            n += 1; // BigInt suffix: kept as a number
-        }
-        return Ok((v, n));
-    }
-    let mut n = 0;
-    let mut text = String::new();
-    let digits = |n: &mut usize, text: &mut String| {
-        while *n < b.len() && (b[*n].is_ascii_digit() || b[*n] == b'_') {
-            if b[*n] != b'_' {
-                text.push(b[*n] as char);
-            }
-            *n += 1;
-        }
-    };
-    digits(&mut n, &mut text);
-    if b.get(n) == Some(&b'n') {
-        return Ok((text.parse().map_err(|_| "bad number")?, n + 1));
-    }
-    if b.get(n) == Some(&b'.') {
-        text.push('.');
-        n += 1;
-        digits(&mut n, &mut text);
-    }
-    if b.get(n).is_some_and(|&c| c | 0x20 == b'e') {
-        let mut m = n + 1;
-        let mut e = String::from("e");
-        if b.get(m).is_some_and(|&c| c == b'+' || c == b'-') {
-            e.push(b[m] as char);
-            m += 1;
-        }
-        let start = m;
-        while m < b.len() && b[m].is_ascii_digit() {
-            e.push(b[m] as char);
-            m += 1;
-        }
-        if m > start {
-            text.push_str(&e);
-            n = m;
-        }
-    }
-    if b.get(n).is_some_and(|&c| is_id_start(c as char) || c.is_ascii_digit()) {
-        return Err("identifier directly after number".into());
-    }
-    let t = if text.starts_with('.') { alloc::format!("0{text}") } else { text };
-    Ok((t.parse().map_err(|_| "bad number")?, n))
-}
-
-/// An escape after `\` in a string or template; the text and bytes used.
-fn escape(s: &str, out: &mut String) -> Result<usize, String> {
-    let c = s.chars().next().ok_or("unterminated string")?;
-    let n = c.len_utf8();
-    match c {
-        'n' => out.push('\n'),
-        't' => out.push('\t'),
-        'r' => out.push('\r'),
-        'b' => out.push('\u{8}'),
-        'f' => out.push('\u{c}'),
-        'v' => out.push('\u{b}'),
-        '0' if !s[1..].starts_with(|d: char| d.is_ascii_digit()) => out.push('\0'),
-        'x' => {
-            let h = s.get(1..3).ok_or("bad \\x escape")?;
-            out.push(char::from(u8::from_str_radix(h, 16).map_err(|_| "bad \\x escape")?));
-            return Ok(3);
-        }
-        'u' => {
-            let (ch, len) = unicode_escape(&s[1..])?;
-            out.push(ch);
-            return Ok(1 + len);
-        }
-        // Line continuation.
-        '\n' | '\u{2028}' | '\u{2029}' => {}
-        '\r' => return Ok(if s[1..].starts_with('\n') { 2 } else { 1 }),
-        c => out.push(c),
-    }
-    Ok(n)
-}
-
-fn string(s: &str) -> Result<(String, usize), String> {
-    let q = s.as_bytes()[0];
-    let mut out = String::new();
-    let mut n = 1;
-    loop {
-        let c = s[n..].chars().next().ok_or("unterminated string")?;
-        n += c.len_utf8();
-        match c {
-            c if c as u32 == q as u32 => return Ok((out, n)),
-            '\\' => n += escape(&s[n..], &mut out)?,
-            '\n' | '\r' => return Err("unterminated string".into()),
-            c => out.push(c),
-        }
-    }
-}
-
-fn template(s: &str) -> Result<(Vec<String>, Vec<String>, usize), String> {
-    let mut parts = Vec::new();
-    let mut exprs = Vec::new();
-    let mut cur = String::new();
-    let mut n = 1;
-    loop {
-        let c = s[n..].chars().next().ok_or("unterminated template")?;
-        n += c.len_utf8();
-        match c {
-            '`' => {
-                parts.push(cur);
-                return Ok((parts, exprs, n));
-            }
-            '\\' => n += escape(&s[n..], &mut cur)?,
-            '$' if s[n..].starts_with('{') => {
-                n += 1;
-                // Find the matching `}`, skipping nested strings, templates and braces.
-                let start = n;
-                let mut depth = 0usize;
-                loop {
-                    let c = s[n..].chars().next().ok_or("unterminated template")?;
-                    match c {
-                        '{' => depth += 1,
-                        '}' if depth == 0 => break,
-                        '}' => depth -= 1,
-                        '"' | '\'' => {
-                            let (_, len) = string(&s[n..])?;
-                            n += len;
-                            continue;
-                        }
-                        '`' => {
-                            let (_, _, len) = template(&s[n..])?;
-                            n += len;
-                            continue;
-                        }
-                        _ => {}
-                    }
-                    n += c.len_utf8();
-                }
-                exprs.push(String::from(&s[start..n]));
-                n += 1;
-                parts.push(core::mem::take(&mut cur));
-            }
-            '\r' => {
-                // Template line ends are normalised to \n.
-                cur.push('\n');
-                if s[n..].starts_with('\n') {
-                    n += 1;
-                }
-            }
-            c => cur.push(c),
-        }
-    }
-}
-
-fn regex(s: &str) -> Result<(String, String, usize), String> {
-    let mut n = 1;
-    let mut class = false;
-    loop {
-        let c = s[n..].chars().next().ok_or("unterminated regular expression")?;
-        n += c.len_utf8();
-        match c {
-            '\\' => {
-                let c2 = s[n..].chars().next().ok_or("unterminated regular expression")?;
-                n += c2.len_utf8();
-            }
-            '[' => class = true,
-            ']' => class = false,
-            '/' if !class => break,
-            '\n' | '\r' => return Err("unterminated regular expression".into()),
-            _ => {}
-        }
-    }
-    let pat = String::from(&s[1..n - 1]);
-    let fstart = n;
-    while n < s.len() && s.as_bytes()[n].is_ascii_alphabetic() {
-        n += 1;
-    }
-    Ok((pat, String::from(&s[fstart..n]), n))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloc::vec;
+    use alloc::vec::Vec;
 
+    fn lex(s: &str) -> R<Vec<Token>> {
+        let mut l = Lexer { src: s, i: 0, library: false, module: false };
+        let mut out: Vec<Token> = Vec::new();
+        loop {
+            let operand = matches!(out.last().map(|t| &t.tok), Some(Tok::Num(_) | Tok::Ident(..) | Tok::Punct(")")));
+            out.push(l.next(!operand)?);
+            if out.last().unwrap().tok == Tok::Eof {
+                return Ok(out);
+            }
+        }
+    }
     fn toks(s: &str) -> Vec<Tok> {
         lex(s).unwrap().into_iter().map(|t| t.tok).collect()
+    }
+    fn id(s: &str) -> Tok {
+        Tok::Ident(JsStr::from(s), false)
     }
 
     #[test]
     fn numbers_strings_names() {
         assert_eq!(
-            toks("0x1F 1_000 .5 1e3 2.5e-2 0b101 0o17"),
-            vec![Tok::Num(31.0), Tok::Num(1000.0), Tok::Num(0.5), Tok::Num(1000.0), Tok::Num(0.025), Tok::Num(5.0), Tok::Num(15.0), Tok::Eof]
-        );
-        assert_eq!(toks(r#"'a\nก\u{1F600}\x41' "q\"""#), vec![Tok::Str("a\nก😀A".into()), Tok::Str("q\"".into()), Tok::Eof]);
-        assert_eq!(toks("ตัวแปร $x _y"), vec![Tok::Ident("ตัวแปร".into()), Tok::Ident("$x".into()), Tok::Ident("_y".into()), Tok::Eof]);
-        assert_eq!(
-            toks("a >>>= b ?. c ?? d"),
+            toks("0x1F 1_000 .5 1e3 2.5e-2 0b101 0o17 017 10n"),
             vec![
-                Tok::Ident("a".into()),
-                Tok::Punct(">>>="),
-                Tok::Ident("b".into()),
-                Tok::Punct("?."),
-                Tok::Ident("c".into()),
-                Tok::Punct("??"),
-                Tok::Ident("d".into()),
+                Tok::Num(31.0),
+                Tok::Num(1000.0),
+                Tok::Num(0.5),
+                Tok::Num(1000.0),
+                Tok::Num(0.025),
+                Tok::Num(5.0),
+                Tok::Num(15.0),
+                Tok::Num(15.0),
+                Tok::BigInt("10".into()),
                 Tok::Eof
             ]
         );
-        assert_eq!(toks("a?.5:1"), vec![Tok::Ident("a".into()), Tok::Punct("?"), Tok::Num(0.5), Tok::Punct(":"), Tok::Num(1.0), Tok::Eof]);
+        assert_eq!(toks(r#"'a\nก\u{1F600}\x41' "q\"""#), vec![Tok::Str("a\nก😀A".into()), Tok::Str("q\"".into()), Tok::Eof]);
+        assert_eq!(toks("ตัวแปร $x _y"), vec![id("ตัวแปร"), id("$x"), id("_y"), Tok::Eof]);
+        assert_eq!(toks("a >>>= b ?. c ?? d"), vec![id("a"), Tok::Punct(">>>="), id("b"), Tok::Punct("?."), id("c"), Tok::Punct("??"), id("d"), Tok::Eof]);
+        assert_eq!(toks("a?.5:1"), vec![id("a"), Tok::Punct("?"), Tok::Num(0.5), Tok::Punct(":"), Tok::Num(1.0), Tok::Eof]);
+        assert_eq!(toks(r"\u0061b"), vec![Tok::Ident("ab".into(), true), Tok::Eof]);
     }
 
     #[test]
     fn templates_regexes_comments() {
-        assert_eq!(toks("`a${x + `in${y}`}b`"), vec![Tok::Template(vec!["a".into(), "b".into()], vec!["x + `in${y}`".into()]), Tok::Eof]);
-        assert_eq!(toks("x = /a[/]b/gi; y = a / b / c"), toks("x = /a[/]b/gi; y = a / b / c"));
-        assert!(matches!(&toks("x = /a[/]b/gi")[2], Tok::Regex(p, f) if p == "a[/]b" && f == "gi"));
+        assert_eq!(toks("`a$b\\n`"), vec![Tok::Template(Some("a$b\n".into()), "a$b\\n".into(), true), Tok::Eof]);
+        assert!(matches!(&toks("`a${")[..1], [Tok::Template(_, _, false)]));
+        assert!(matches!(&toks("`\\u`")[0], Tok::Template(None, _, true)));
+        assert!(matches!(&toks("x = /a[/]b/gi")[2], Tok::Regex(p, f) if **p == *"a[/]b" && **f == *"gi"));
         assert!(matches!(&toks("a / b")[1], Tok::Punct("/")));
         let t = lex("a // c\n/* x\n */ b").unwrap();
         assert!(t[1].nl);
+        assert_eq!(toks("<!-- x\na\n--> y\nb").len(), 3);
     }
 
     #[test]
     fn errors() {
-        for bad in ["'abc", "`abc", "/* x", "3in", "a # b \u{1}", "/abc", "'\\u12'", "0x"] {
-            let _ = lex(bad); // must not panic
+        for bad in ["'abc", "`abc", "/* x", "3in", "a \u{1}", "/abc", "'\\u12'", "0x", "'\\u{110000}'", "#", "\\x"] {
+            assert!(lex(bad).is_err(), "{bad}");
         }
-        assert!(lex("'abc").is_err());
-        assert!(lex("`abc").is_err());
-        assert!(lex("/* x").is_err());
-        assert!(lex("3in").is_err());
-        assert!(lex("\u{1}").is_err());
     }
 }

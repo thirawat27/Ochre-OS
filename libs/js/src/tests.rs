@@ -303,7 +303,6 @@ fn syntax_and_runtime_errors() {
         ("1 +", "!SyntaxError: unexpected end of input"),
         ("let x = ;", "!SyntaxError: unexpected ';' at 8"),
         ("return 1", "!SyntaxError: return outside a function"),
-        ("function* g() {}", "!SyntaxError: generator functions are not supported"),
         ("const z;", "!SyntaxError: const without a value"),
         ("a b", "!SyntaxError: unexpected 'b' at 2"),
         ("null.x", "!TypeError: cannot read properties of null (reading 'x')"),
@@ -371,7 +370,6 @@ fn hostile_scripts_are_stopped() {
                 "function g(n) { return [n].map(x => g(x + 1)) } try { g(0) } catch (e) { e.name }",
                 "const o = { toString() { return '' + this } }; try { '' + o } catch (e) { e.name }",
                 "function h(n) { return JSON.parse('1', () => h(n + 1)) } try { h(0) } catch (e) { e.name }",
-                "let a = []; a.push(a); try { String(a) } catch (e) { e.name }",
             ];
             srcs.iter().map(|s| it.run(s).map(|v| it.to_display_string(&v)).unwrap_or_else(|e| it.describe_error(&e))).collect::<Vec<_>>()
         })
@@ -399,7 +397,9 @@ fn hostile_scripts_are_stopped() {
     check(&[
         ("let s = 'x'; try { while (true) s += s } catch (e) { e.name }", "RangeError"),
         ("try { new Array(1e9) } catch (e) { e.name }", "RangeError"),
-        ("const a = []; a[7e6] = 1; a[1e10] = 2; [a.length, a[7e6], a[1e10]].join()", "0,1,2"),
+        // As in browsers an array inside itself is empty text.
+        ("let a = [1]; a.push(a); String(a)", "1,"),
+        ("const a = []; a[7e6] = 1; a[1e10] = 2; [a.length, a[7e6], a[1e10]].join()", "7000001,1,2"),
         ("try { 'ab'.padStart(1e9) } catch (e) { e.name }", "RangeError"),
     ]);
     let mut it = Interp::new();
@@ -459,4 +459,601 @@ fn realistic_page_script() {
         `${v.render()}|${v.remaining}|${JSON.stringify(counts)}`
     "#;
     assert_eq!(run(src), "<ul><li class=\"\" data-i=\"0\">ซื้อนม</li><li class=\"done\" data-i=\"1\">Write tests</li></ul>|1|{\"open\":1,\"done\":1}");
+}
+
+// Results of the following tables were compared with those of V8.
+
+#[test]
+fn generators_and_iterators() {
+    check(&[
+        ("function* g(){yield 1; yield 2} [...g()].join()", "1,2"),
+        ("async function f(){return await 1} f() instanceof Promise", "true"),
+        ("async function f(){for await (const x of [1]) x} typeof f", "function"),
+        ("[...{*[Symbol.iterator](){yield 7}}].join()", "7"),
+        (
+            "function* g(){try{yield 1;yield 2}finally{yield 9}} const i=g(); i.next(); JSON.stringify([i.return(5),i.next(),i.next()])",
+            r#"[{"value":9,"done":false},{"value":5,"done":true},{"done":true}]"#,
+        ),
+        (
+            "function* g(){try{yield 1}catch(e){yield 'c'+e}} const i=g(); i.next(); JSON.stringify([i.throw('x'),i.next()])",
+            r#"[{"value":"cx","done":false},{"done":true}]"#,
+        ),
+        ("function* a(){const r=yield* b(); yield r} function* b(){yield 1; return 2} [...a()].join()", "1,2"),
+        ("function* g(){const x=1+(yield 'a')*2; yield x} const i=g(); i.next(); i.next(5).value", "11"),
+        ("function* g({a,b=2},...r){yield a+b+r.length} g({a:1},1,1).next().value", "5"),
+        ("var f=[];for(let i=0;i<3;i++)f.push(()=>i);f.map(g=>g()).join()", "0,1,2"),
+        ("var f=[];for(let i=0;i<3;i++){f.push(()=>i);i+=0}f.map(g=>g()).join()", "0,1,2"),
+        ("let c=0;const o={[Symbol.iterator](){return{next(){return{value:1,done:false}},return(){c++;return{}}}}};for(const x of o)break;const [q]=o;c", "2"),
+        ("[1,2,3,4].values().filter(x=>x%2).map(x=>x*10).toArray().join()+[1,2,3].values().drop(1).take(1).toArray().join()", "10,302"),
+        ("const f=async x=>x;const g=async(a,b)=>a;typeof f(1).then+typeof g().then", "functionfunction"),
+    ]);
+}
+
+#[test]
+fn destructuring_scope_and_control_flow() {
+    check(&[
+        ("eval('1+1')", "2"),
+        ("new Function('a','return a+1')(1)", "2"),
+        ("a:{ break a }1", "1"),
+        ("let o={set x(v){this.y=v}};o.x=3;o.y", "3"),
+        ("(function(){return Array.prototype.slice.call(arguments,1).join()})(1,2,3)", "2,3"),
+        ("(({a:{b=2}={}}={})=>b)()", "2"),
+        ("const {a=1,b:{c=2}={},...r}={d:4,e:5};[a,c,JSON.stringify(r)].join()", r#"1,2,{"d":4,"e":5}"#),
+        ("let a=1,b=2;[a,b]=[b,a];a+','+b", "2,1"),
+        ("const o={};({x:o.a,y:[o.b]}={x:1,y:[2]});JSON.stringify(o)", r#"{"a":1,"b":2}"#),
+        ("const k='z';JSON.stringify({[k+1]:1,get [k](){return 2}})", r#"{"z1":1,"z":2}"#),
+        ("try{x;let x=1}catch(e){e.name}", "ReferenceError"),
+        ("function f(){return y}let r;try{f()}catch(e){r=e.name}let y=1;r+f()", "ReferenceError1"),
+        ("typeof h+h();function h(){return 1}", "function1"),
+        ("(function(){if(true){function q(){return 3}}return q()})()", "3"),
+        ("const f=function g(n){return n?g(n-1)+1:0};f(5)", "5"),
+        ("const f=()=>{};const o={g(){},h:function(){}};[f.name,o.g.name,o.h.name,(class{}).name].join()", "f,g,h,"),
+        ("let x=1;function f(a=x,b=()=>a){let x=2;a=3;return b()+x}f()", "5"),
+        ("(function(a){'use strict';arguments[0]=9;return a})(1)", "1"),
+        ("(function(){return typeof this})()", "object"),
+        ("(function(){'use strict';return typeof this})()", "undefined"),
+        ("(function(){'use strict';try{undeclared1=1}catch(e){return e.name}})()", "ReferenceError"),
+        (
+            "const r=[];for(const x of [1,2,3,9])switch(x){case 1:r.push('a');case 2:r.push('b');break;default:r.push('d');case 3:r.push('c')}r.join('')",
+            "abbcdc",
+        ),
+        ("let s='';a:for(let i=0;i<3;i++){for(let j=0;j<3;j++){if(j==1)continue a;s+=i+''+j+' '}}s", "00 10 20 "),
+        ("(function(){try{return 1}finally{return 2}})()", "2"),
+        ("let n=0;for(;;){try{break}finally{n=5}}n", "5"),
+        ("const l=[];(function(){try{try{l.push(1);throw 2}finally{l.push(3)}}catch(e){l.push(e)}})();l.join()", "1,3,2"),
+        ("try{throw {a:1,b:[2]}}catch({a,b:[c]}){a+c}", "3"),
+        ("const o={a:{b(){return this.c},c:4}};[o?.a?.b(),o.x?.y.z.w,o.x?.(),o.a?.['c'],delete o?.a.c].join()", "4,,,4,true"),
+        ("let a=null,b=0,c=1;a??=5;b||=6;c&&=7;[a,b,c].join()", "5,6,7"),
+        ("(-2)**2+2**-1", "4.5"),
+        ("`a${`b${1+1}`}c`", "ab2c"),
+        ("var ge=5;(0,eval)('ge+1')+eval('var gz=3;gz*2')+gz", "15"),
+        ("Function('a','b','return a+b')(1,2)+new Function('return this===globalThis')()", "4"),
+        ("(function  a ( x ){ return x }).toString()+(x=>x+1)+String(class Q{ })", "function  a ( x ){ return x }x=>x+1class Q{ }"),
+        ("((a,b=1,...c)=>{}).length+(function(a,b){}).length+Function.prototype.bind.call(function(a,b){},null,1).length", "4"),
+        ("function F(a,b){this.s=a+b}const B=F.bind(null,1);new B(2).s+(new B(1) instanceof F)", "4"),
+        ("let a=(1,2,3);a", "3"),
+        ("typeof undeclaredX+void 0+typeof null+typeof class{}", "undefinedundefinedobjectfunction"),
+        ("('x' in {x:1})+''+(0 in [1])+('length' in [])", "truetruetrue"),
+        ("const o={a:1};delete o.a+''+('a' in o)+delete o.zzz", "truefalsetrue"),
+        ("let a=1", "undefined"),
+        (r#"var ก=5,\u0061b=2;ก+ab"#, "7"),
+        ("1 <!-- x", "1"),
+        ("let let1=1,async=2,of=3,get=4,set=5,static1=6;async+of+get+set", "14"),
+        ("({class:1,if:2,new:3}).new+({default:4}).default", "7"),
+    ]);
+}
+
+#[test]
+fn classes_in_depth() {
+    check(&[
+        ("class A{#x=3; get(){return this.#x} static has(o){return #x in o}} new A().get()+String(A.has({}))", "3false"),
+        ("class A{static x; static {this.x=5}} A.x", "5"),
+        ("function F(){return new.target===F} String(new F() instanceof F)", "true"),
+        ("({}) instanceof ({[Symbol.hasInstance](){return true}, __proto__:Function.prototype})", "true"),
+        ("class A{static #n=0;#v=1;get v(){return this.#v}set v(x){this.#v=x;A.#n++}static n(){return A.#n}} const a=new A;a.v=5;a.v+=1;a.v+','+A.n()", "6,2"),
+        ("class A{#m(){return 7}static s(a){return a.#m()}} A.s(new A)", "7"),
+        ("class A{#x;static s(a){return a.#x}} try{A.s({})}catch(e){e.name}", "TypeError"),
+        ("class A{f(){return 'A'}static s(){return 'S'}}class B extends A{f(){return super.f()+'B'}static s(){return super.s()+'B'}}new B().f()+B.s()", "ABSB"),
+        ("const p={x(){return 1}};const o={__proto__:p,x(){return super.x()+1}};o.x()", "2"),
+        (
+            "class M extends Array{sum(){return this.reduce((a,b)=>a+b,0)}}const m=M.from([1,2,3]);m.push(4);[m.sum(),m.length,m instanceof M,m.map(x=>x*2) instanceof M].join()",
+            "10,4,true,true",
+        ),
+        (
+            "class E extends Error{constructor(m){super(m);this.name='E'}}try{throw new E('hi')}catch(e){[e+'',e instanceof E,e instanceof Error].join()}",
+            "E: hi,true,true",
+        ),
+        ("class A extends null{static x=1};A.x", "1"),
+        ("class A{constructor(){return {z:1}}}class B extends A{y=2}JSON.stringify(new B)", r#"{"z":1,"y":2}"#),
+        ("const l=[];class A{[(l.push('k1'),'a')]=l.push('v1');static [(l.push('k2'),'b')]=l.push('v2')}new A;l.join()", "k1,k2,v2,v1"),
+        ("class A{x=1;f=()=>this.x}const {f}=new A;f()", "1"),
+        ("class A{constructor(){this.n=new.target.name}}class B extends A{}new B().n", "B"),
+        ("class A{static get x(){return 1}static async *g(){yield 1}async m(){}*q(){yield 3}}A.x+typeof A.g+[...new A().q()].join()", "1function3"),
+    ]);
+}
+
+#[test]
+fn objects_proxies_symbols() {
+    check(&[
+        ("typeof Symbol.iterator", "symbol"),
+        ("({get a(){return 1}}).a", "1"),
+        ("new Proxy({}, {get:(t,k)=>k}).foo", "foo"),
+        ("Reflect.ownKeys({a:1}).join()", "a"),
+        ("structuredClone({a:[1]}).a[0]", "1"),
+        ("new Error('x',{cause:1}).cause", "1"),
+        ("typeof new Error('x').stack", "string"),
+        ("typeof AggregateError", "function"),
+        ("Symbol('x').toString()+Symbol('y').description+(Symbol.for('q')===Symbol.for('q'))+Symbol.keyFor(Symbol.for('q'))", "Symbol(x)ytrueq"),
+        ("const o={[Symbol.toPrimitive](h){return h=='number'?1:h}};[+o,`${o}`,o+''].join()", "1,string,default"),
+        (
+            "String({get [Symbol.toStringTag](){return 'Q'}})+Object.prototype.toString.call(null)+Object.prototype.toString.call([])",
+            "[object Q][object Null][object Array]",
+        ),
+        ("Object.keys({b:1,2:1,a:1,1:1}).join()", "1,2,b,a"),
+        (
+            "const o=Object.defineProperty({},'x',{value:1});let r;try{(function(){'use strict';o.x=2})()}catch(e){r=e.name}[o.x,r,Object.keys(o).length].join()",
+            "1,TypeError,0",
+        ),
+        ("const o=Object.freeze({a:1,b:[1]});o.a=2;o.b.push(2);JSON.stringify(o)+Object.isFrozen(o)", r#"{"a":1,"b":[1,2]}true"#),
+        ("const o=Object.create({get x(){return this.y}},{y:{value:3}});o.x", "3"),
+        ("JSON.stringify(Object.entries({a:1,b:2}))+JSON.stringify(Object.fromEntries([['q',1]]))", r#"[["a",1],["b",2]]{"q":1}"#),
+        ("JSON.stringify({...{a:1,b:2},...null,b:3,...'hi'})", r#"{"0":"h","1":"i","a":1,"b":3}"#),
+        ("Math.max(...[1,5,3],...new Set([9]))", "9"),
+        (
+            "const l=[];const p=new Proxy({a:1},{get(t,k,r){l.push('g'+String(k));return Reflect.get(t,k,r)},set(t,k,v){l.push('s'+k);t[k]=v;return true},has(t,k){l.push('h'+k);return k in t},deleteProperty(t,k){l.push('d'+k);return delete t[k]},ownKeys(t){l.push('o');return Reflect.ownKeys(t)},getOwnPropertyDescriptor(t,k){l.push('w'+k);return Reflect.getOwnPropertyDescriptor(t,k)}});p.a;p.b=2;'a' in p;delete p.a;Object.keys(p);l.join()",
+            "ga,sb,ha,da,o,wb",
+        ),
+        ("const p=new Proxy(function(){},{apply:(t,th,a)=>a.length,construct:(t,a)=>({n:a[0]})});p(1,2)+new p(5).n", "7"),
+        ("const p=new Proxy([1,2],{});p.push(3);Array.isArray(p)+p.join()+JSON.stringify(p)", "true1,2,3[1,2,3]"),
+        ("const {proxy,revoke}=Proxy.revocable({},{});revoke();try{proxy.a}catch(e){e.name}", "TypeError"),
+        ("class A{constructor(){this.t=new.target.name}}class B{};Reflect.construct(A,[],B).t", "B"),
+        (
+            "const o={d:new Date(5),m:new Map([[1,{a:1}]]),s:new Set([1]),r:/x/g,u:new Uint8Array([1,2])};o.me=o;const c=structuredClone(o);[c.me===c,c.d.getTime(),c.m.get(1).a,c.s.has(1),c.r.flags,c.u.join(),c!==o].join()",
+            "true,5,1,true,g,1,2,true",
+        ),
+        (
+            "const e=new Error('m',{cause:5});[e.cause,'cause' in new Error('q'),Object.keys(e).length,e.message,new TypeError('t').name,Object.prototype.toString.call(e),typeof e.stack].join()",
+            "5,false,0,m,TypeError,[object Error],string",
+        ),
+        ("const e=new AggregateError([1,2],'m');e.errors.length+e.message+e.name", "2mAggregateError"),
+        ("const o={'a b':1,3:2,get 'q'(){return 5},async *'z'(){}};o['a b']+o[3]+o.q", "8"),
+        ("Object.fromEntries([['a',1]]).a", "1"),
+        ("typeof Object.groupBy", "function"),
+        ("typeof Promise.any", "function"),
+        ("typeof queueMicrotask", "function"),
+        ("class A extends Array{} new A(1,2,3).length", "3"),
+        ("undefined?.x()", "undefined"),
+        ("let a;a??=1;a", "1"),
+        ("(function f(n){return n?f(n-1):'ok'})(5000)", "ok"),
+    ]);
+}
+
+#[test]
+fn arrays_and_collections() {
+    check(&[
+        ("new WeakMap([[{},1]]) instanceof WeakMap", "true"),
+        ("typeof WeakRef", "function"),
+        ("typeof Map.groupBy", "function"),
+        ("0 in [,1]", "false"),
+        ("[3,1].toSorted().join()", "1,3"),
+        ("[1,2].at(-1)", "2"),
+        ("[,1,,2].map(x=>x*2).length+[,1].indexOf(undefined)+JSON.stringify([,1])+[1,,3].join('-')", "3[null,1]1--3"),
+        ("[[1,'a'],[0,'b'],[1,'c'],[0,'d']].sort((x,y)=>x[0]-y[0]).map(x=>x[1]).join('')", "bdac"),
+        ("[10,9,1,undefined,'b',null].sort().map(String).join()", "1,10,9,b,null,undefined"),
+        ("Array.from({length:500},(_, i)=>(i*7919)%503).sort((a,b)=>a-b).every((v,i,a)=>!i||a[i-1]<=v)", "true"),
+        ("JSON.stringify([1,[2,[3,[4]]]].flat(2))+[1,2].flatMap(x=>[x,[x]]).length", "[1,2,3,[4]]4"),
+        ("const a=[1,2,3,4,5];const r=a.splice(1,2,'x');a.join()+'|'+r.join()+a.splice(-1).join()", "1,x,4,5|2,35"),
+        ("const a=[1,2,3];a.length=1;a[3]=4;a.length+','+(2 in a)+a.join()", "4,false1,,,4"),
+        ("[1,2,3,4,5].copyWithin(0,3).join()+[1,2,3].fill(0,1).join()", "4,5,3,4,51,0,0"),
+        ("Array.from(new Map([[1,2]]),([k,v])=>k+v).join()+Array.from({length:2}).length+Array.of(7).length", "321"),
+        ("[1,2,1].lastIndexOf(1)+[1,2,1].lastIndexOf(1,-2)+''+[NaN].includes(NaN)+[NaN].indexOf(NaN)", "2true-1"),
+        ("[1,2,3].reduceRight((a,b)=>a+'-'+b)", "3-2-1"),
+        ("const a=[1,2,3];a.toSpliced(0,1).join()+a.with(0,9).join()+a.toReversed().join()+a.findLast(x=>x<3)", "2,39,2,33,2,12"),
+        ("JSON.stringify(Object.groupBy([1,2,3],x=>x%2?'o':'e'))", r#"{"o":[1,3],"e":[2]}"#),
+        ("const m=new Map([[NaN,1],[0,2]]);m.set(-0,3);m.delete(NaN);m.set(NaN,4);JSON.stringify([...m])+m.size", "[[0,3],[null,4]]2"),
+        ("const m=new Map([[1,1],[2,2]]);const r=[];for(const [k] of m){r.push(k);if(k<5)m.set(k+2,0);m.delete(k)}r.join()", "1,2,3,4,5,6"),
+        (
+            "[...new Set([1,2,3]).union(new Set([4]))].join()+[...new Set([1,2]).intersection(new Set([2,3]))].join()+new Set([1]).isSubsetOf(new Set([1,2]))",
+            "1,2,3,42true",
+        ),
+        ("const w=new WeakMap,k={};w.set(k,1);w.get(k)+''+w.has({})+w.delete(k)+w.has(k)", "1falsetruefalse"),
+    ]);
+}
+
+#[test]
+fn text_and_patterns() {
+    check(&[
+        ("((s,...v)=>s.raw[0]+v[0])`a${1}b`", "a1"),
+        (r#"/(?<=\$)\d+/.exec('$42')[0]"#, "42"),
+        (r#"/(?<y>\d+)/.exec('2024').groups.y"#, "2024"),
+        (r#"/\p{L}+/u.exec('--ไทย')[0].length"#, "3"),
+        ("/a/y.test('ba')", "false"),
+        (r#"[...'a1b2'.matchAll(/\d/g)].map(m=>m[0]).join()"#, "1,2"),
+        (r#"String.raw`\n`"#, r#"\n"#),
+        (r#"'e\u0301'.normalize('NFC').length"#, "1"),
+        (r#"((s)=>s===s&&s.raw.join('|')+s.length)`a\n${1}\u0041`"#, r#"a\n|\u00412"#),
+        (r#"'a-b-c'.replace(/-(\w)/g,(m,c,i)=>c.toUpperCase()+i)"#, "aB1C3"),
+        (r#"'2024-05'.replace(/(?<y>\d+)-(?<m>\d+)/,'$<m>/$<y>$$')"#, "05/2024$"),
+        (
+            r#"JSON.stringify('a1b2c'.split(/(\d)/))+'abc'.split('').length+JSON.stringify('a,b,'.split(','))+JSON.stringify(''.split(','))+JSON.stringify(''.split(''))"#,
+            r#"["a","1","b","2","c"]3["a","b",""][""][]"#,
+        ),
+        ("const r=/a/g;r.test('aa');const i=r.lastIndex;r.test('aa');r.test('aa');i+','+r.lastIndex", "1,0"),
+        ("/a/gimsuy.flags+/a/.source+String(new RegExp('/','g'))+new RegExp(/x/g,'i').flags", r#"gimsuya/\//gi"#),
+        (r#"/a.b/.test('a\nb')+''+/a.b/s.test('a\nb')"#, "falsetrue"),
+        ("/a(b)/d.exec('xab').indices[1].join()", "2,3"),
+        ("'aXbX'.match(/X/g).length+'abc'.match(/z/)+'abc'.search(/c/)+'x'.match(/(y)?/)[1]", "NaN"),
+        (r#"/ÀÉ/i.test('àé')+''+/[a-z]+/i.exec('ABC')[0]+/\u{61}/u.test('a')"#, "trueABCtrue"),
+        (
+            "['abc'.at(-1),'abc'.padStart(5,'12'),'a'.padEnd(3)+'|',' x '.trim(),'abcabc'.lastIndexOf('c',4),'abc'.substring(2,0),'abc'.substr(-2,1),'abc'.slice(-2),'aXbX'.replaceAll('X','$&$&')].join()",
+            "c,12abc,a  |,x,2,ab,b,bc,aXXbXX",
+        ),
+        ("'😀'.codePointAt(0)+[...'a😀'].length+String.fromCodePoint(128512)+'😀'.length", "128514😀2"),
+        ("'straße'.toUpperCase()+'İ'.toLowerCase().length+'ΑΣ'.toLowerCase()", "STRASSE2ας"),
+        ("['b','a','C','A'].sort((a,b)=>a.localeCompare(b)).join('')+['ไก่','กา','เก','ขา'].sort((a,b)=>a.localeCompare(b,'th')).join()", "aAbCกา,เก,ไก่,ขา"),
+        ("String.raw({raw:['a','b']},1)+'x'.concat(1,null)+'abc'.includes('b',2)", "a1bx1nullfalse"),
+        (
+            "encodeURIComponent('ก &/é')+decodeURIComponent('%E0%B8%81')+encodeURI('a b?x=1&y=ก')+decodeURI('%26%20')+escape('ก é')+unescape('%u0E01%20')",
+            "%E0%B8%81%20%26%2F%C3%A9กa%20b?x=1&y=%E0%B8%81%26 %u0E01%20%E9ก ",
+        ),
+        (r#"let g=2,i=1;4/g/i+[/\//.source].join()"#, r#"2\/"#),
+    ]);
+}
+
+#[test]
+fn numbers_dates_locales() {
+    check(&[
+        ("String(2n**70n)", "1180591620717411303424"),
+        ("new Uint8Array([1,2,300]).join()", "1,2,44"),
+        ("new DataView(new ArrayBuffer(8)).getInt16(0)", "0"),
+        ("new Intl.NumberFormat('en-US').format(1234.5)", "1,234.5"),
+        ("new Date(0).toLocaleDateString('th-TH')", "1/1/2513"),
+        (r#"JSON.parse('{"a":1}',(k,v)=>typeof v=='number'?v+1:v).a"#, "2"),
+        ("1_000", "1000"),
+        (
+            "[7n/2n,-7n%3n,2n**64n,1n<<65n,-5n>>1n,5n&3n,~5n,-(-3n),BigInt('0xff'),BigInt.asIntN(8,255n)].join()",
+            "3,-1,18446744073709551616,36893488147419103232,-3,1,-6,3,255,-1",
+        ),
+        ("[1n==1,1n===1,2n>1,1n<1.5,typeof 1n,0n?1:2,[3n,1,2n].sort().join('')].join()", "true,false,true,true,bigint,2,123"),
+        ("try{1n+1}catch(e){e.name+e.message.length*0}", "TypeError0"),
+        (
+            "JSON.stringify({a:[1,{b:2}],c:undefined,d:()=>1,e:null,f:NaN},null,2)",
+            "{\n  \"a\": [\n    1,\n    {\n      \"b\": 2\n    }\n  ],\n  \"e\": null,\n  \"f\": null\n}",
+        ),
+        ("JSON.stringify({a:1,b:{a:2,c:3}},['a','b'])+JSON.stringify({a:1,b:2},(k,v)=>k=='a'?undefined:v)", r#"{"a":1,"b":{"a":2}}{"b":2}"#),
+        ("JSON.stringify({d:new Date(0),x:{toJSON(k){return k+'!'}}})", r#"{"d":"1970-01-01T00:00:00.000Z","x":"x!"}"#),
+        (r#"JSON.stringify(JSON.parse(' {"a":[1,2.5e3,-0,"\\u0041\\n"],"__proto__":1} '))"#, r#"{"a":[1,2500,0,"A\n"],"__proto__":1}"#),
+        ("try{JSON.stringify(1n)}catch(e){e.name}", "TypeError"),
+        (
+            "[(1.005).toFixed(2),(2.5).toFixed(0),(-2.5).toFixed(0),(1e21).toFixed(2),(0.000001234).toPrecision(2),(123.456).toPrecision(4),(1234).toExponential(2),(0).toFixed(2),(1.45).toFixed(1),(25).toPrecision(1),(0.5).toFixed(0),(1.5).toFixed(0)].join()",
+            "1.00,3,-3,1e+21,0.0000012,123.5,1.23e+3,0.00,1.4,3e+1,1,2",
+        ),
+        (
+            "[(255).toString(16),(0.5).toString(2),(-255).toString(36),(3.14159).toString(8).slice(0,10),parseInt('0x1f'),parseInt('12px'),parseFloat('3.14abc'),Number('0b101'),Number(''),Number(' 12 '),Number('1_0')].join()",
+            "ff,0.1,-73,3.11037476,31,12,3.14,5,0,12,NaN",
+        ),
+        (
+            "[Number.MAX_SAFE_INTEGER,0.1+0.2,1/3,1e300*1e10,-0,Object.is(-0,0),5e-324,1.7976931348623157e308,123456789012345680000,1e-7].join()",
+            "9007199254740991,0.30000000000000004,0.3333333333333333,Infinity,0,false,5e-324,1.7976931348623157e+308,123456789012345680000,1e-7",
+        ),
+        ("1_000_000+0b11+0o17+0xFF+.5", "1000273.5"),
+        (
+            "[Math.round(-0.5),Math.round(2.5),Math.round(-2.5),Math.sign(-3),Math.hypot(3,4),Math.cbrt(27),Math.trunc(-4.7),Math.clz32(1),Math.fround(5.5),Math.imul(0xffffffff,5),Math.max(),Math.min(),Math.atan2(1,1),Math.log2(8),Math.expm1(0)].join()",
+            "0,3,-2,-1,5,3,-4,31,5.5,-5,-Infinity,Infinity,0.7853981633974483,3,0",
+        ),
+        ("[1<<31,1>>>0,-1>>>0,5^3,~~3.7,2**32|0,-5>>1,1<<33].join()", "-2147483648,1,4294967295,6,3,0,-3,2"),
+        (
+            "new Date(Date.UTC(2024,1,29,12,30,45,123)).toISOString()+new Date('2024-02-30').getTime()+new Date('2024-01-01').getTime()",
+            "2024-02-29T12:30:45.123Z17092512000001704067200000",
+        ),
+        (
+            "[Date.parse('2024-01-02T03:04:05Z'),Date.parse('2024-01-02T03:04:05+07:00'),Date.parse('Tue, 02 Jan 2024 03:04:05 GMT'),Date.parse('Jan 2, 2024 03:04:05 GMT+0700'),Date.parse('+002024-01-02T00:00:00.000Z'),Date.parse('garbage')].join()",
+            "1704164645000,1704139445000,1704164645000,1704139445000,1704153600000,NaN",
+        ),
+        (
+            "const d=new Date(Date.UTC(2024,0,31));d.setUTCMonth(1);const e=new Date(0);e.setUTCHours(25,61);d.toISOString()+e.toISOString()+new Date(NaN).getTime()",
+            "2024-03-02T00:00:00.000Z1970-01-02T02:01:00.000ZNaN",
+        ),
+        ("JSON.stringify(new Date(NaN))+typeof Date.now()+new Date(2024,0).getMonth()+(new Date(5)-new Date(2))", "nullnumber03"),
+        ("String(new Date('x'))+(()=>{try{new Date(NaN).toISOString()}catch(e){return e.name}})()", "Invalid DateRangeError"),
+        (
+            "const f=new Float32Array([1.1]);const u=new Uint8ClampedArray([300,-5,1.5,2.5]);const i=new Int16Array(new Uint8Array([1,2,3,4]).buffer);[f[0],u.join(),i.join(),new Uint8Array(3).fill(2).map(x=>x*200).join(),new Uint16Array([1,2,3]).subarray(1).length,Uint8Array.from([1,2]).length,i.byteLength].join()",
+            "1.100000023841858,255,0,2,2,513,1027,144,144,144,2,2,4",
+        ),
+        (
+            "const a=new Uint8Array([5,1,4]);a.sort();a.set([9],1);[a.join(),a.slice(1).join(),a.indexOf(9),[...a.entries()].length,Object.keys(a).join(),a[10],a.at(-1),String(a),Object.prototype.toString.call(a),a.toSorted().join()].join('|')",
+            "1,9,5|9,5|1|3|0,1,2||5|1,9,5|[object Uint8Array]|1,5,9",
+        ),
+        ("const b=new BigInt64Array(1);b[0]=-1n;new BigUint64Array(b.buffer)[0]+''", "18446744073709551615"),
+        (
+            "const d=new DataView(new ArrayBuffer(16));d.setFloat64(0,Math.PI);d.setInt16(8,-2,true);d.setBigUint64(8,5n);[d.getFloat64(0),d.getUint8(15),d.getUint16(8,true),d.getInt32(12)].join()",
+            "3.141592653589793,5,0,5",
+        ),
+        (
+            "['a10','a2','A1'].sort(new Intl.Collator('en',{numeric:true}).compare).join()+new Intl.PluralRules('en',{type:'ordinal'}).select(22)",
+            "A1,a2,a10two",
+        ),
+    ]);
+}
+
+#[test]
+fn dates_in_english_and_thai() {
+    let cases = [
+        ("en-US", "{}", "1/2/2024"),
+        ("en-US", r#"{"dateStyle":"full"}"#, "Tuesday, January 2, 2024"),
+        ("en-US", r#"{"dateStyle":"long"}"#, "January 2, 2024"),
+        ("en-US", r#"{"dateStyle":"medium"}"#, "Jan 2, 2024"),
+        ("en-US", r#"{"dateStyle":"short"}"#, "1/2/24"),
+        ("en-US", r#"{"timeStyle":"full"}"#, "3:04:05 AM Coordinated Universal Time"),
+        ("en-US", r#"{"timeStyle":"long"}"#, "3:04:05 AM UTC"),
+        ("en-US", r#"{"timeStyle":"medium"}"#, "3:04:05 AM"),
+        ("en-US", r#"{"timeStyle":"short"}"#, "3:04 AM"),
+        ("en-US", r#"{"dateStyle":"full","timeStyle":"short"}"#, "Tuesday, January 2, 2024 at 3:04 AM"),
+        ("en-US", r#"{"dateStyle":"medium","timeStyle":"short"}"#, "Jan 2, 2024, 3:04 AM"),
+        ("en-US", r#"{"dateStyle":"short","timeStyle":"medium"}"#, "1/2/24, 3:04:05 AM"),
+        ("en-US", r#"{"weekday":"long","year":"numeric","month":"long","day":"numeric"}"#, "Tuesday, January 2, 2024"),
+        ("en-US", r#"{"year":"numeric","month":"long","day":"numeric"}"#, "January 2, 2024"),
+        ("en-US", r#"{"year":"numeric","month":"short","day":"numeric"}"#, "Jan 2, 2024"),
+        ("en-US", r#"{"year":"numeric","month":"long"}"#, "January 2024"),
+        ("en-US", r#"{"year":"numeric","month":"short"}"#, "Jan 2024"),
+        ("en-US", r#"{"month":"long","day":"numeric"}"#, "January 2"),
+        ("en-US", r#"{"month":"short","day":"numeric"}"#, "Jan 2"),
+        ("en-US", r#"{"weekday":"short","day":"numeric","month":"short"}"#, "Tue, Jan 2"),
+        ("en-US", r#"{"weekday":"long"}"#, "Tuesday"),
+        ("en-US", r#"{"weekday":"short"}"#, "Tue"),
+        ("en-US", r#"{"month":"long"}"#, "January"),
+        ("en-US", r#"{"year":"numeric"}"#, "2024"),
+        ("en-US", r#"{"year":"2-digit","month":"2-digit","day":"2-digit"}"#, "01/02/24"),
+        ("en-US", r#"{"year":"numeric","month":"2-digit","day":"2-digit"}"#, "01/02/2024"),
+        ("en-US", r#"{"hour":"2-digit","minute":"2-digit"}"#, "03:04 AM"),
+        ("en-US", r#"{"hour":"numeric","minute":"2-digit","hour12":false}"#, "03:04"),
+        ("en-US", r#"{"hour":"numeric"}"#, "3 AM"),
+        ("en-US", r#"{"year":"numeric","month":"long","day":"numeric","hour":"2-digit","minute":"2-digit"}"#, "January 2, 2024 at 03:04 AM"),
+        ("en-US", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"2-digit","minute":"2-digit"}"#, "1/2/2024, 03:04 AM"),
+        ("en-US", r#"{"month":"numeric","day":"numeric"}"#, "1/2"),
+        ("en-US", r#"{"year":"numeric","month":"numeric"}"#, "1/2024"),
+        ("en-US", r#"{"day":"numeric"}"#, "2"),
+        ("en-US", r#"{"weekday":"short","year":"numeric","month":"short","day":"numeric"}"#, "Tue, Jan 2, 2024"),
+        ("en-US", r#"{"hour":"numeric","minute":"numeric","second":"numeric","timeZoneName":"short"}"#, "3:04:05 AM UTC"),
+        ("en-US", r#"{"weekday":"long","day":"numeric","month":"long"}"#, "Tuesday, January 2"),
+        ("en-US", r#"{"weekday":"long","hour":"numeric","minute":"numeric"}"#, "Tuesday 3:04 AM"),
+        ("th-TH", "{}", "2/1/2567"),
+        ("th-TH", r#"{"dateStyle":"full"}"#, "วันอังคารที่ 2 มกราคม พ.ศ. 2567"),
+        ("th-TH", r#"{"dateStyle":"long"}"#, "2 มกราคม 2567"),
+        ("th-TH", r#"{"dateStyle":"medium"}"#, "2 ม.ค. 2567"),
+        ("th-TH", r#"{"dateStyle":"short"}"#, "2/1/67"),
+        ("th-TH", r#"{"timeStyle":"full"}"#, "3 นาฬิกา 04 นาที 05 วินาที เวลาสากลเชิงพิกัด"),
+        ("th-TH", r#"{"timeStyle":"long"}"#, "3 นาฬิกา 04 นาที 05 วินาที UTC"),
+        ("th-TH", r#"{"timeStyle":"medium"}"#, "03:04:05"),
+        ("th-TH", r#"{"timeStyle":"short"}"#, "03:04"),
+        ("th-TH", r#"{"dateStyle":"full","timeStyle":"short"}"#, "วันอังคารที่ 2 มกราคม พ.ศ. 2567 เวลา 03:04"),
+        ("th-TH", r#"{"dateStyle":"medium","timeStyle":"short"}"#, "2 ม.ค. 2567 03:04"),
+        ("th-TH", r#"{"dateStyle":"short","timeStyle":"medium"}"#, "2/1/67 03:04:05"),
+        ("th-TH", r#"{"weekday":"long","year":"numeric","month":"long","day":"numeric"}"#, "วันอังคารที่ 2 มกราคม 2567"),
+        ("th-TH", r#"{"year":"numeric","month":"long","day":"numeric"}"#, "2 มกราคม 2567"),
+        ("th-TH", r#"{"year":"numeric","month":"short","day":"numeric"}"#, "2 ม.ค. 2567"),
+        ("th-TH", r#"{"year":"numeric","month":"long"}"#, "มกราคม 2567"),
+        ("th-TH", r#"{"year":"numeric","month":"short"}"#, "ม.ค. 2567"),
+        ("th-TH", r#"{"month":"long","day":"numeric"}"#, "2 มกราคม"),
+        ("th-TH", r#"{"month":"short","day":"numeric"}"#, "2 ม.ค."),
+        ("th-TH", r#"{"weekday":"short","day":"numeric","month":"short"}"#, "อังคาร 2 ม.ค."),
+        ("th-TH", r#"{"weekday":"long"}"#, "วันอังคาร"),
+        ("th-TH", r#"{"weekday":"short"}"#, "อังคาร"),
+        ("th-TH", r#"{"month":"long"}"#, "มกราคม"),
+        ("th-TH", r#"{"year":"numeric"}"#, "พ.ศ. 2567"),
+        ("th-TH", r#"{"year":"2-digit","month":"2-digit","day":"2-digit"}"#, "02/01/67"),
+        ("th-TH", r#"{"year":"numeric","month":"2-digit","day":"2-digit"}"#, "02/01/2567"),
+        ("th-TH", r#"{"hour":"2-digit","minute":"2-digit"}"#, "03:04"),
+        ("th-TH", r#"{"hour":"numeric","minute":"2-digit","hour12":false}"#, "3:04"),
+        ("th-TH", r#"{"hour":"numeric"}"#, "03"),
+        ("th-TH", r#"{"year":"numeric","month":"long","day":"numeric","hour":"2-digit","minute":"2-digit"}"#, "2 มกราคม 2567 เวลา 03:04"),
+        ("th-TH", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"2-digit","minute":"2-digit"}"#, "2/1/2567 03:04"),
+        ("th-TH", r#"{"month":"numeric","day":"numeric"}"#, "2/1"),
+        ("th-TH", r#"{"year":"numeric","month":"numeric"}"#, "1/2567"),
+        ("th-TH", r#"{"day":"numeric"}"#, "2"),
+        ("th-TH", r#"{"weekday":"short","year":"numeric","month":"short","day":"numeric"}"#, "อังคาร 2 ม.ค. 2567"),
+        ("th-TH", r#"{"hour":"numeric","minute":"numeric","second":"numeric","timeZoneName":"short"}"#, "3 นาฬิกา 04 นาที 05 วินาที UTC"),
+        ("th-TH", r#"{"weekday":"long","day":"numeric","month":"long"}"#, "วันอังคารที่ 2 มกราคม"),
+        ("th-TH", r#"{"weekday":"long","hour":"numeric","minute":"numeric"}"#, "วันอังคาร 03:04"),
+        ("en-GB", "{}", "02/01/2024"),
+        ("en-GB", r#"{"dateStyle":"full"}"#, "Tuesday, 2 January 2024"),
+        ("en-GB", r#"{"dateStyle":"long"}"#, "2 January 2024"),
+        ("en-GB", r#"{"dateStyle":"medium"}"#, "2 Jan 2024"),
+        ("en-GB", r#"{"dateStyle":"short"}"#, "02/01/2024"),
+        ("en-GB", r#"{"timeStyle":"full"}"#, "03:04:05 Coordinated Universal Time"),
+        ("en-GB", r#"{"timeStyle":"long"}"#, "03:04:05 UTC"),
+        ("en-GB", r#"{"timeStyle":"medium"}"#, "03:04:05"),
+        ("en-GB", r#"{"timeStyle":"short"}"#, "03:04"),
+        ("en-GB", r#"{"dateStyle":"full","timeStyle":"short"}"#, "Tuesday, 2 January 2024 at 03:04"),
+        ("en-GB", r#"{"dateStyle":"medium","timeStyle":"short"}"#, "2 Jan 2024, 03:04"),
+        ("en-GB", r#"{"dateStyle":"short","timeStyle":"medium"}"#, "02/01/2024, 03:04:05"),
+        ("en-GB", r#"{"weekday":"long","year":"numeric","month":"long","day":"numeric"}"#, "Tuesday, 2 January 2024"),
+        ("en-GB", r#"{"year":"numeric","month":"long","day":"numeric"}"#, "2 January 2024"),
+        ("en-GB", r#"{"year":"numeric","month":"short","day":"numeric"}"#, "2 Jan 2024"),
+        ("en-GB", r#"{"year":"numeric","month":"long"}"#, "January 2024"),
+        ("en-GB", r#"{"year":"numeric","month":"short"}"#, "Jan 2024"),
+        ("en-GB", r#"{"month":"long","day":"numeric"}"#, "2 January"),
+        ("en-GB", r#"{"month":"short","day":"numeric"}"#, "2 Jan"),
+        ("en-GB", r#"{"weekday":"short","day":"numeric","month":"short"}"#, "Tue 2 Jan"),
+        ("en-GB", r#"{"weekday":"long"}"#, "Tuesday"),
+        ("en-GB", r#"{"weekday":"short"}"#, "Tue"),
+        ("en-GB", r#"{"month":"long"}"#, "January"),
+        ("en-GB", r#"{"year":"numeric"}"#, "2024"),
+        ("en-GB", r#"{"year":"2-digit","month":"2-digit","day":"2-digit"}"#, "02/01/24"),
+        ("en-GB", r#"{"year":"numeric","month":"2-digit","day":"2-digit"}"#, "02/01/2024"),
+        ("en-GB", r#"{"hour":"2-digit","minute":"2-digit"}"#, "03:04"),
+        ("en-GB", r#"{"hour":"numeric","minute":"2-digit","hour12":false}"#, "3:04"),
+        ("en-GB", r#"{"hour":"numeric"}"#, "03"),
+        ("en-GB", r#"{"year":"numeric","month":"long","day":"numeric","hour":"2-digit","minute":"2-digit"}"#, "2 January 2024 at 03:04"),
+        ("en-GB", r#"{"year":"numeric","month":"numeric","day":"numeric","hour":"2-digit","minute":"2-digit"}"#, "02/01/2024, 03:04"),
+        ("en-GB", r#"{"month":"numeric","day":"numeric"}"#, "02/01"),
+        ("en-GB", r#"{"year":"numeric","month":"numeric"}"#, "01/2024"),
+        ("en-GB", r#"{"day":"numeric"}"#, "2"),
+        ("en-GB", r#"{"weekday":"short","year":"numeric","month":"short","day":"numeric"}"#, "Tue, 2 Jan 2024"),
+        ("en-GB", r#"{"hour":"numeric","minute":"numeric","second":"numeric","timeZoneName":"short"}"#, "3:04:05 UTC"),
+        ("en-GB", r#"{"weekday":"long","day":"numeric","month":"long"}"#, "Tuesday 2 January"),
+        ("en-GB", r#"{"weekday":"long","hour":"numeric","minute":"numeric"}"#, "Tuesday 03:04"),
+        ("th-TH-u-ca-gregory", r#"{"dateStyle":"full"}"#, "วันอังคารที่ 2 มกราคม ค.ศ. 2024"),
+        ("th-TH-u-ca-gregory", r#"{"dateStyle":"long"}"#, "2 มกราคม ค.ศ. 2024"),
+        ("th-TH-u-ca-gregory", r#"{"dateStyle":"medium"}"#, "2 ม.ค. 2024"),
+        ("th-TH-u-ca-gregory", r#"{"dateStyle":"short"}"#, "2/1/24"),
+        ("th-TH-u-ca-gregory", r#"{"dateStyle":"full","timeStyle":"short"}"#, "วันอังคารที่ 2 มกราคม ค.ศ. 2024 เวลา 03:04"),
+        ("th-TH-u-ca-gregory", r#"{"dateStyle":"medium","timeStyle":"short"}"#, "2 ม.ค. 2024 03:04"),
+        ("th-TH-u-ca-gregory", r#"{"dateStyle":"short","timeStyle":"medium"}"#, "2/1/24 03:04:05"),
+        ("sv-SE", "{}", "2024-01-02"),
+    ];
+    let mut it = Interp::new();
+    for (locale, options, want) in cases {
+        let v = it.run(&format!("new Intl.DateTimeFormat('{locale}', {{timeZone: 'UTC', ...{options}}}).format(Date.UTC(2024, 0, 2, 3, 4, 5))")).unwrap();
+        assert_eq!(it.to_display_string(&v), want, "{locale} {options}");
+    }
+}
+
+#[test]
+fn numbers_in_english_and_thai() {
+    let cases = [
+        ("en-US", r#"{"style":"currency","currency":"THB"}"#, "-THB 1,234,567.89 THB 1,250.00"),
+        ("en-US", r#"{"style":"currency","currency":"USD"}"#, "-$1,234,567.89 $1,250.00"),
+        ("en-US", r#"{"style":"currency","currency":"JPY"}"#, "-¥1,234,568 ¥1,250"),
+        ("en-US", r#"{"style":"currency","currency":"EUR"}"#, "-€1,234,567.89 €1,250.00"),
+        ("en-US", r#"{"style":"currency","currency":"THB","currencyDisplay":"name"}"#, "-1,234,567.89 Thai baht 1,250.00 Thai baht"),
+        ("en-US", r#"{"style":"currency","currency":"THB","currencyDisplay":"code"}"#, "-THB 1,234,567.89 THB 1,250.00"),
+        ("en-US", r#"{"style":"currency","currency":"THB","currencyDisplay":"narrowSymbol"}"#, "-฿1,234,567.89 ฿1,250.00"),
+        ("en-US", r#"{"style":"percent"}"#, "-123,456,789% 125,000%"),
+        ("en-US", r#"{"notation":"compact"}"#, "-1.2M 1.3K"),
+        ("en-US", r#"{"notation":"compact","compactDisplay":"long"}"#, "-1.2 million 1.3 thousand"),
+        ("en-US", r#"{"maximumSignificantDigits":3}"#, "-1,230,000 1,250"),
+        ("en-US", r#"{"style":"unit","unit":"kilometer"}"#, "-1,234,567.891 km 1,250 km"),
+        ("en-US", r#"{"signDisplay":"always"}"#, "-1,234,567.891 +1,250"),
+        ("th-TH", r#"{"style":"currency","currency":"THB"}"#, "-฿1,234,567.89 ฿1,250.00"),
+        ("th-TH", r#"{"style":"currency","currency":"USD"}"#, "-US$1,234,567.89 US$1,250.00"),
+        ("th-TH", r#"{"style":"currency","currency":"JPY"}"#, "-¥1,234,568 ¥1,250"),
+        ("th-TH", r#"{"style":"currency","currency":"EUR"}"#, "-€1,234,567.89 €1,250.00"),
+        ("th-TH", r#"{"style":"currency","currency":"THB","currencyDisplay":"name"}"#, "-1,234,567.89 บาทไทย 1,250.00 บาทไทย"),
+        ("th-TH", r#"{"style":"currency","currency":"THB","currencyDisplay":"code"}"#, "-THB 1,234,567.89 THB 1,250.00"),
+        ("th-TH", r#"{"style":"currency","currency":"THB","currencyDisplay":"narrowSymbol"}"#, "-฿1,234,567.89 ฿1,250.00"),
+        ("th-TH", r#"{"style":"percent"}"#, "-123,456,789% 125,000%"),
+        ("th-TH", r#"{"notation":"compact"}"#, "-1.2M 1.3K"),
+        ("th-TH", r#"{"notation":"compact","compactDisplay":"long"}"#, "-1.2 ล้าน 1.3 พัน"),
+        ("th-TH", r#"{"maximumSignificantDigits":3}"#, "-1,230,000 1,250"),
+        ("th-TH", r#"{"style":"unit","unit":"kilometer"}"#, "-1,234,567.891 กม. 1,250 กม."),
+        ("th-TH", r#"{"signDisplay":"always"}"#, "-1,234,567.891 +1,250"),
+    ];
+    let mut it = Interp::new();
+    for (locale, options, want) in cases {
+        let v = it.run(&format!("[-1234567.891, 1250].map(new Intl.NumberFormat('{locale}', {options}).format).join(' ')")).unwrap();
+        assert_eq!(it.to_display_string(&v), want, "{locale} {options}");
+    }
+}
+
+#[test]
+fn order_of_jobs_and_timers() {
+    let src = r#"
+        const log=[];const p=x=>log.push(x);
+        (async()=>{p('a0');await null;p('a1');await new Promise(r=>r());p('a2');try{await Promise.reject('z')}catch(e){p('a'+e)}finally{p('af')}})();
+        Promise.resolve().then(()=>p('t1')).then(()=>p('t2')).then(()=>p('t3')).then(()=>p('t4')).then(()=>p('t5'));
+        queueMicrotask(()=>p('q'));
+        (async()=>{const r=await (async()=>{return Promise.resolve('ret')})();p(r)})();
+        Promise.resolve({then(r){p('th');r('thv')}}).then(p);
+        async function* ag(){try{yield 1;const x=yield Promise.resolve(2);p('x'+x);yield 3}finally{p('agf')}}
+        (async()=>{for await(const v of ag()){p('v'+v);if(v==3)break}for await(const v of [Promise.resolve('s1'),'s2'])p(v)})();
+        const g=ag();g.next().then(r=>p('g'+JSON.stringify(r)));g.next().then(r=>p('g'+JSON.stringify(r)));g.return('R').then(r=>p('g'+JSON.stringify(r)));g.next().then(r=>p('g'+JSON.stringify(r)));
+        Promise.all([1,Promise.resolve(2)]).then(v=>p('all'+v));Promise.allSettled([1,Promise.reject(3)]).then(v=>p(JSON.stringify(v)));
+        Promise.race([new Promise(()=>{}),5]).then(v=>p('race'+v));Promise.any([Promise.reject(1),6]).then(v=>p('any'+v));Promise.any([Promise.reject(1)]).catch(e=>p(e.name+e.errors));
+        Promise.reject(1).finally(()=>p('fin')).catch(e=>p('fc'+e));Promise.resolve(8).finally(()=>9).then(v=>p('fv'+v));
+        class MP extends Promise{};p(String(MP.resolve(1).then(()=>{}) instanceof MP));
+        const w=Promise.withResolvers();w.promise.then(v=>p('w'+v));w.resolve(1);w.reject(2);
+        (async()=>{try{await (async()=>{throw new TypeError('q')})()}catch(e){p(e.name)}})();
+        setTimeout(()=>{p('T1');Promise.resolve().then(()=>p('T1m'))},0);setTimeout(()=>p('T2'),0);
+    "#;
+    let mut it = Interp::new();
+    it.run(src).unwrap();
+    it.run_timers(5.0, 10);
+    let v = it.run("log.join(' ')").unwrap();
+    let want = r#"a0 true a1 t1 q th fin w1 TypeError a2 t2 thv v1 g{"value":1,"done":false} all1,2 [{"status":"fulfilled","value":1},{"status":"rejected","reason":3}] race5 any6 AggregateError1 az af t3 ret g{"value":2,"done":false} agf t4 v2 xundefined g{"value":"R","done":true} g{"done":true} fc1 fv8 t5 v3 agf s1 s2 T1 T1m T2"#;
+    assert_eq!(it.to_display_string(&v), want);
+    assert!(it.console.is_empty(), "{:?}", it.console);
+}
+
+#[test]
+fn local_time_and_thai_default_dates() {
+    let mut it = Interp::new();
+    it.tz_minutes = 420;
+    let mut run = |s: &str| {
+        let v = it.run(s).unwrap();
+        it.to_display_string(&v)
+    };
+    assert_eq!(run("new Date(0).toString()"), "Thu Jan 01 1970 07:00:00 GMT+0700 (Indochina Time)");
+    assert_eq!(run("[new Date(0).getHours(), new Date(0).getUTCHours(), new Date(0).getTimezoneOffset()].join()"), "7,0,-420");
+    // Times without a zone are local, dates alone are UTC.
+    assert_eq!(run("[new Date(1970, 0, 1).getTime(), Date.parse('1970-01-01T00:00'), Date.parse('1970-01-01')].join()"), "-25200000,-25200000,0");
+    assert_eq!(run("new Date(0).toLocaleString('th-TH')"), "1/1/2513 07:00:00");
+    assert_eq!(run("new Date(0).toLocaleTimeString('th-TH', {hour: '2-digit', minute: '2-digit'})"), "07:00");
+    assert_eq!(run("Intl.DateTimeFormat().resolvedOptions().timeZone"), "Asia/Bangkok");
+}
+
+#[test]
+fn modules_import_each_other() {
+    let mut it = Interp::new();
+    it.resolve_url = |_, s| String::from(s.trim_start_matches("./"));
+    let need = it.add_module("a.js", "import d, {n as m, inc} from './b.js'; import * as all from './b.js'; inc(); globalThis.out = [d, m, Object.keys(all).join('')].join(); import('./c.js').then(c => out += c.default)").unwrap();
+    assert_eq!(need, ["b.js"]);
+    it.add_module("b.js", "export let n = 1; export function inc() { n++ } export default 'def'; export * from './a.js'").unwrap();
+    it.run_module("a.js").unwrap();
+    // Imports are live: `m` shows the change made by `inc`.
+    let v = it.run("out").unwrap();
+    assert_eq!(it.to_display_string(&v), "def,2,defaultincn");
+    assert_eq!(it.wanted_modules(), ["c.js"]);
+    it.add_module("c.js", "export default '!' + import.meta.url").unwrap();
+    it.finish_imports(&[]);
+    it.run_microtasks();
+    let v = it.run("out").unwrap();
+    assert_eq!(it.to_display_string(&v), "def,2,defaultincn!c.js");
+}
+
+#[test]
+fn objects_go_while_a_script_runs() {
+    // Far more objects than may live at once: they are collected in time.
+    let mut it = Interp::new();
+    it.run("let s = 0; for (let i = 0; i < 1000000; i++) { const o = {i}; s += o.i & 1 } var r = s").unwrap();
+    let v = it.run("r").unwrap();
+    assert_eq!(it.to_display_string(&v), "500000");
+    // Recursion as deep as pages use it.
+    let v = it.run("(function f(n) { return n ? f(n - 1) + 1 : 0 })(9000)").unwrap();
+    assert_eq!(it.to_display_string(&v), "9000");
+}
+
+#[test]
+fn hostile_library_calls_are_stopped() {
+    let h = std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(|| {
+            check(&[
+                ("let a = []; for (let i = 0; i < 1e5; i++) a = [a]; try { a.flat(Infinity).length } catch (e) { e.name }", "RangeError"),
+                ("let a = []; for (let i = 0; i < 1e5; i++) a = [a]; try { JSON.stringify(a) } catch (e) { e.name }", "RangeError"),
+                ("try { JSON.parse('['.repeat(1e6)) } catch (e) { e.name }", "RangeError"),
+                ("let p = {}; for (let i = 0; i < 1e5; i++) p = new Proxy(p, {}); try { p.x } catch (e) { e.name }", "RangeError"),
+                ("let f = () => 1; for (let i = 0; i < 1e5; i++) f = f.bind(null); try { f() } catch (e) { e.name }", "RangeError"),
+                ("let f = function () {}; for (let i = 0; i < 1e5; i++) f = f.bind(null); try { new f() } catch (e) { e.name }", "RangeError"),
+                ("let f = function () {}; for (let i = 0; i < 1e5; i++) f = f.bind(null); try { ({}) instanceof f } catch (e) { e.name }", "RangeError"),
+                ("try { new Uint8Array(1e12) } catch (e) { e.name }", "RangeError"),
+                ("try { 2n ** 100000000n } catch (e) { e.name }", "RangeError"),
+                ("const o = {get then() { return this.then }}; Promise.resolve(o); 1", "1"),
+                ("let s = 'a'; for (let i = 0; i < 1e5; i++) s = s + 'b' + i; s.length", "588891"),
+                ("const x = []; try { x.length = 4e9 } catch (e) { e.name }", "RangeError"),
+            ]);
+        })
+        .unwrap();
+    h.join().unwrap();
+    for src in [
+        "new Array(1e6).fill(0).map(function f(x) { return new Array(1e6).fill(x) })",
+        "const l = []; for (;;) l.push('x'.repeat(1e6) + l.length)",
+        "[].concat(...Array(1e5).fill(Array(1e5).fill(1)))",
+    ] {
+        let mut it = Interp::new();
+        it.step_limit = 20_000_000;
+        assert!(it.run(src).is_err(), "{src}");
+        it.steps = 0;
+        assert!(it.run("1").is_ok());
+    }
 }

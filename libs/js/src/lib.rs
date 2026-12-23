@@ -1,35 +1,52 @@
-//! A JavaScript interpreter for Ochre OS, written from the ECMAScript
-//! language specification: a lexer with automatic semicolon insertion, a
-//! parser to a syntax tree, and a tree-walking evaluator over a heap that is
-//! collected between tasks.
+//! A JavaScript engine for Ochre OS, written from the ECMAScript language
+//! specification: a lexer, a parser to a syntax tree, a compiler to
+//! instructions of a stack machine, and that machine over a heap with a
+//! mark-and-sweep collector that also runs in the middle of long scripts.
 //!
-//! Language: ES5 and the common parts of later editions (`let`/`const`,
-//! arrow functions, classes with `extends`/`super`, fields and accessors,
-//! template literals, destructuring, spread and rest, default parameters,
-//! `for ... of`, optional chaining, `??`, exponentiation, labelled loops).
-//! Not supported: generators, `async` functions that wait for pending
-//! promises, tagged templates, symbols, proxies, `eval`, `with`.
+//! Language: ECMAScript 2023 as pages use it, with modules, generators,
+//! async functions, proxies, typed arrays, BigInt and the basics of `Intl`
+//! (English and Thai). Missing: `with`, direct `eval` (it always runs in the
+//! global scope), the `v` flag of regular expressions, shared memory.
 //!
-//! Every run is bounded: a step budget ([`Interp::step_limit`]), the call
-//! depth ([`interp::MAX_CALL_DEPTH`]), the parser's nesting limit, object,
-//! array and string size limits, and a step limit for each regular
-//! expression match. Running out stops the script with an error that it
+//! Every run is bounded: a step budget ([`Interp::step_limit`]), the depth of
+//! calls and of nested syntax, the number of objects, the memory behind them,
+//! array and string sizes, and the steps of each regular expression match.
+//! Running out of steps or memory stops the script with an error that it
 //! cannot catch; the embedding program keeps running.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
+mod array;
 pub mod ast;
-pub mod builtins;
+pub mod bigint;
+mod builtins;
+mod code;
+mod collections;
+mod compile;
+mod date;
+pub mod heap;
 pub mod interp;
+mod json;
+mod jsstr;
 pub mod lexer;
+mod module;
+mod names;
+mod normalize;
+mod number;
+mod object;
 pub mod parser;
 pub mod regex;
+mod text;
+mod typed;
+mod unidata;
 pub mod value;
+mod vm;
 
-pub use interp::{Ctl, Interp, Kind, NativeCall, NativeFn, Res, Slot};
-pub use value::{ObjId, Value};
+pub use heap::{Kind, Marker, PropKey};
+pub use interp::{Ctl, Host, Interp, NativeCall, NativeFn, Res, arg};
+pub use value::{JsStr, ObjId, Value};
 
 #[cfg(test)]
 mod tests;

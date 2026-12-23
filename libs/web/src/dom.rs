@@ -303,10 +303,21 @@ impl Document {
 const VOID: &[&str] = &["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
 
 impl Document {
-    /// Markup for the children of `id` (no recursion; text escaped).
+    /// Markup for the children of `id`.
     pub fn serialize(&self, id: NodeId) -> String {
+        let mut kids: Vec<(NodeId, bool)> = self.children(id).map(|c| (c, false)).collect();
+        kids.reverse();
+        self.markup(kids)
+    }
+
+    /// Markup for `id` itself with its children.
+    pub fn serialize_node(&self, id: NodeId) -> String {
+        self.markup(alloc::vec![(id, false)])
+    }
+
+    /// Markup of the nodes on `stack`, topmost first (no recursion; text escaped).
+    fn markup(&self, mut stack: Vec<(NodeId, bool)>) -> String {
         let mut out = String::new();
-        let mut stack: Vec<(NodeId, bool)> = self.children(id).collect::<Vec<_>>().into_iter().rev().map(|c| (c, false)).collect();
         while let Some((n, closing)) = stack.pop() {
             if closing {
                 if let Some(t) = self.tag(n) {

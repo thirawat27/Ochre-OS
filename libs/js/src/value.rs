@@ -2,23 +2,38 @@
 
 use alloc::format;
 use alloc::rc::Rc;
-use alloc::string::{String, ToString};
+use alloc::string::String;
+use core::cell::RefCell;
+
+pub use crate::jsstr::{Flat, JsStr, StrBuf};
 
 pub type ObjId = u32;
+/// No object (in accessor halves).
+pub const NONE: ObjId = u32::MAX;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub enum Value {
+    #[default]
     Undefined,
     Null,
     Bool(bool),
     Num(f64),
-    Str(Rc<str>),
+    Str(JsStr),
     Obj(ObjId),
+    /// A symbol (its id in the atom table).
+    Sym(u32),
+    BigInt(Rc<crate::bigint::BigInt>),
+    /// Internal, never seen by scripts: a hole or an uninitialised binding.
+    Empty,
+    /// Internal: getter and setter of a property.
+    Accessor(ObjId, ObjId),
+    /// Internal: a variable shared with closures.
+    Cell(Rc<RefCell<Value>>),
 }
 
 impl Value {
     pub fn str(s: &str) -> Value {
-        Value::Str(Rc::from(s))
+        Value::Str(JsStr::from(s))
     }
     pub fn is_nullish(&self) -> bool {
         matches!(self, Value::Undefined | Value::Null)
@@ -29,24 +44,31 @@ impl Value {
             _ => None,
         }
     }
+    /// A hole reads as undefined.
+    pub fn unhole(self) -> Value {
+        if matches!(self, Value::Empty) { Value::Undefined } else { self }
+    }
     /// ToBoolean.
     pub fn truthy(&self) -> bool {
         match self {
-            Value::Undefined | Value::Null => false,
             Value::Bool(b) => *b,
             Value::Num(n) => *n != 0.0 && !n.is_nan(),
             Value::Str(s) => !s.is_empty(),
-            Value::Obj(_) => true,
+            Value::BigInt(b) => !b.is_zero(),
+            Value::Undefined | Value::Null | Value::Empty => false,
+            _ => true,
         }
     }
     /// Same value for `===` (objects by identity).
     pub fn strict_eq(&self, o: &Value) -> bool {
         match (self, o) {
-            (Value::Undefined, Value::Undefined) | (Value::Null, Value::Null) => true,
-            (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Num(a), Value::Num(b)) => a == b,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Obj(a), Value::Obj(b)) => a == b,
+            (Value::Undefined, Value::Undefined) | (Value::Null, Value::Null) => true,
+            (Value::Bool(a), Value::Bool(b)) => a == b,
+            (Value::Sym(a), Value::Sym(b)) => a == b,
+            (Value::BigInt(a), Value::BigInt(b)) => a == b,
             _ => false,
         }
     }
@@ -54,6 +76,13 @@ impl Value {
     pub fn same_value_zero(&self, o: &Value) -> bool {
         match (self, o) {
             (Value::Num(a), Value::Num(b)) if a.is_nan() && b.is_nan() => true,
+            _ => self.strict_eq(o),
+        }
+    }
+    /// SameValue (`Object.is`): also tells 0 from -0.
+    pub fn same_value(&self, o: &Value) -> bool {
+        match (self, o) {
+            (Value::Num(a), Value::Num(b)) => a.to_bits() == b.to_bits() || a.is_nan() && b.is_nan(),
             _ => self.strict_eq(o),
         }
     }
@@ -211,52 +240,29 @@ pub fn array_index(s: &str) -> Option<usize> {
     s.parse::<u64>().ok().filter(|&v| v < u32::MAX as u64).map(|v| v as usize)
 }
 
-/// JSON / source form of a string.
-pub fn quote(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
+/// JSON / source form of a string (lone surrogates are escaped).
+pub fn quote(s: &JsStr, out: &mut StrBuf) {
+    out.push_unit(34);
+    let u = s.to_units();
+    for (i, &c) in u.iter().enumerate() {
+        let lone = match c {
+            0xd800..=0xdbff => !u.get(i + 1).is_some_and(|n| (0xdc00..0xe000).contains(n)),
+            0xdc00..=0xdfff => i == 0 || !(0xd800..0xdc00).contains(&u[i - 1]),
+            _ => false,
+        };
         match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
+            34 => out.push_str("\\\""),
+            92 => out.push_str("\\\\"),
+            10 => out.push_str("\\n"),
+            13 => out.push_str("\\r"),
+            9 => out.push_str("\\t"),
+            8 => out.push_str("\\b"),
+            12 => out.push_str("\\f"),
+            _ if c < 32 || lone => out.push_str(&format!("\\u{c:04x}")),
+            _ => out.push_unit(c),
         }
     }
-    out.push('"');
-    out
-}
-
-/// Length in UTF-16 code units (JavaScript's string length).
-pub fn utf16_len(s: &str) -> usize {
-    if s.is_ascii() { s.len() } else { s.encode_utf16().count() }
-}
-
-/// UTF-16 units of a string.
-pub fn utf16(s: &str) -> alloc::vec::Vec<u16> {
-    s.encode_utf16().collect()
-}
-
-/// A string from UTF-16 units (lone surrogates become U+FFFD).
-pub fn from_utf16(u: &[u16]) -> String {
-    char::decode_utf16(u.iter().copied()).map(|r| r.unwrap_or('\u{fffd}')).collect()
-}
-
-/// A substring by UTF-16 positions (clamped).
-pub fn utf16_slice(s: &str, start: usize, end: usize) -> String {
-    if s.is_ascii() {
-        let e = end.min(s.len());
-        let st = start.min(e);
-        return s[st..e].to_string();
-    }
-    let u = utf16(s);
-    let e = end.min(u.len());
-    from_utf16(&u[start.min(e)..e])
+    out.push_unit(34);
 }
 
 #[cfg(test)]
@@ -315,7 +321,5 @@ mod tests {
         assert_eq!(array_index("012"), None);
         assert_eq!(array_index("-1"), None);
         assert_eq!(array_index("4294967295"), None);
-        assert_eq!(utf16_len("a😀ก"), 4);
-        assert_eq!(utf16_slice("a😀ก", 1, 3), "😀");
     }
 }

@@ -62,8 +62,8 @@ fn inner_html_and_tree_changes() {
     eval(&mut h, "const c = document.getElementById('d').cloneNode(true); c.id = 'copy'; document.body.appendChild(c)");
     assert_eq!(eval(&mut h, "document.querySelectorAll('i.q').length"), "2");
     // A node cannot be inserted into itself.
-    assert!(eval(&mut h, "const d = document.getElementById('d'); d.appendChild(d)").starts_with("!TypeError"));
-    assert!(eval(&mut h, "document.body.removeChild(document.createElement('p'))").starts_with("!TypeError"));
+    assert!(eval(&mut h, "const d = document.getElementById('d'); d.appendChild(d)").starts_with("!HierarchyRequestError"));
+    assert!(eval(&mut h, "document.body.removeChild(document.createElement('p'))").starts_with("!NotFoundError"));
     assert!(eval(&mut h, "document.querySelector('[[[')").starts_with("!SyntaxError"));
     assert!(eval(&mut h, "document.createElement('bad name')").starts_with("!TypeError"));
     assert!(eval(&mut h, "document.body.setAttribute('a b', 1)").starts_with("!TypeError"));
