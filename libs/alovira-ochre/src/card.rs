@@ -27,10 +27,13 @@ thread_local! {
     static CARD: RefCell<Shared> = const { RefCell::new(Shared::Untried) };
 }
 
-/// Only with `OCHRE_DRAW=gpu`: the whole picture has to come back from the card, and most of the
+/// Only if the user has chosen it, or with `OCHRE_DRAW=gpu`: the whole picture has to come back from the card, and most of the
 /// time the processor has painted the little that changed long before.
 fn wanted() -> bool {
-    std::env::var("OCHRE_DRAW").as_deref() == Ok("gpu")
+    match std::env::var("OCHRE_DRAW").as_deref() {
+        Ok(way) => way == "gpu",
+        Err(_) => rt::config_get(abi::config::DRAW_ON_CARD) == 1,
+    }
 }
 
 fn open() -> Shared {

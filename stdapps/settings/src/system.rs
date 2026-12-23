@@ -128,6 +128,10 @@ impl System {
                 }
             }
         });
+        ui.section(tr("Drawing"), |ui| {
+            switch(ui, tr("Draw on the 3D graphics card"), "draw_on_card", config::DRAW_ON_CARD);
+            ui.caption(tr("For programs that start from now on, if this computer has such a card. Faster when much moves at once, slower for small changes."));
+        });
     }
 
     fn sound(&mut self, ui: &mut Ui) {

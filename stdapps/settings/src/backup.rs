@@ -40,7 +40,7 @@ pub fn names(section: Section) -> &'static [&'static str] {
         Section::Desktop => &["wallpaper", "ground", "picture_fit", "picture_dim", "slides", "desk_clock", "desk_icons", "corners"],
         Section::Bar => &["bar_top", "bar_size", "bar_centered", "bar_follows", "bar_hides", "bar_shows"],
         Section::Windows => &["buttons_left", "shadows", "window_glass", "snap", "focus_follows"],
-        Section::Display => &["brightness", "night_light", "night_times"],
+        Section::Display => &["brightness", "night_light", "night_times", "draw_on_card"],
         Section::Sound => &["volume", "startup_sound", "sounds", "sound_events"],
         Section::Notifications => &["dnd", "toast_time", "toast_place", "notify_sound"],
         Section::Time => &["timezone", "clock_12h", "era_ce"],

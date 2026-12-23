@@ -1455,6 +1455,8 @@ pub mod config {
     pub const FOCUS_FOLLOWS: usize = 57;
     /// Windows let shine through what is behind them (1).
     pub const WINDOW_GLASS: usize = 58;
+    /// Programs that start from now on draw on the 3D graphics card, if there is one (1).
+    pub const DRAW_ON_CARD: usize = 59;
     /// Number of settings the kernel keeps.
     pub const COUNT: usize = 64;
 
@@ -1531,7 +1533,7 @@ pub mod config {
         match key {
             CLOCK_12H | ERA_CE | EFFECTS | DND | CONTRAST | BAR_CENTERED | BAR_FOLLOWS | SOUNDS | STARTUP_SOUND => (0, 1),
             BAR_TOP | BAR_HIDES | ACCENT_FOLLOWS | BUTTONS_LEFT | LEFT_HANDED | SCROLL_NATURAL | LOCK_LOOK | SNAP => (0, 1),
-            FOCUS_FOLLOWS | WINDOW_GLASS => (0, 1),
+            FOCUS_FOLLOWS | WINDOW_GLASS | DRAW_ON_CARD => (0, 1),
             ACCENT => (0, OWN_COLOR | 0xff_ffff),
             GROUND => (0, 0xff_ffff),
             MATERIAL => (0, 6),

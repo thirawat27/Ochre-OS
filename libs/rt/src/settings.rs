@@ -69,6 +69,7 @@ pub fn key_of(name: &str) -> Option<usize> {
         "snap" => SNAP,
         "focus_follows" => FOCUS_FOLLOWS,
         "window_glass" => WINDOW_GLASS,
+        "draw_on_card" => DRAW_ON_CARD,
         _ => return None,
     })
 }
