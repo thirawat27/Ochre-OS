@@ -27,7 +27,7 @@ pub struct Picture {
 impl Picture {
     pub fn new(width: u32, height: u32, rgba: &[u8]) -> Self {
         let (width, height) = (width as usize, height as usize);
-        let mut data: Vec<u32> = rgba.chunks_exact(4).map(|p| premultiplied([p[0], p[1], p[2], p[3]])).collect();
+        let mut data: Vec<u32> = rgba.as_chunks::<4>().0.iter().map(|p| premultiplied(*p)).collect();
         data.resize(width * height, 0);
         let is_opaque = data.iter().all(|p| p >> 24 == 255);
         Self { levels: vec![Level { width, height, data }], is_opaque }

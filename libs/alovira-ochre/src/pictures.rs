@@ -74,7 +74,7 @@ impl Picture {
     pub fn accent(&self) -> Option<Color> {
         const HUES: usize = 24;
         let mut sums = [[0.0f32; 4]; HUES];
-        for p in self.rgba.chunks_exact(4).step_by((self.rgba.len() / 4 / 20_000).max(1)) {
+        for p in self.rgba.as_chunks::<4>().0.iter().step_by((self.rgba.len() / 4 / 20_000).max(1)) {
             let c = [p[0], p[1], p[2]].map(|v| f32::from(v) / 255.0);
             let (most, least) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
             let range = most - least;

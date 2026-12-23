@@ -5,6 +5,8 @@
 //! Only what changed since the last frame is painted. Emulated machines count slowly with
 //! fractions, so everything that is done for each pixel uses whole numbers where it can.
 
+#![allow(clippy::too_many_arguments, reason = "what is drawn has a place, a color, an opacity and more")]
+
 mod area;
 mod blur;
 mod canvas;
@@ -326,7 +328,7 @@ fn operate(
     // Rows get their opacity from `l`, single colors have it already.
     let flat = Limits { fade: 255, ..*l };
     let source = |p: &Paint, ramp: &Option<Ramp>| match p {
-        Paint::Solid(p) => Some(Source::Flat(color(*p, opacity))).filter(|_| ramp.is_none()),
+        Paint::Solid(p) => ramp.is_none().then_some(Source::Flat(color(*p, opacity))),
         Paint::Linear { .. } => None,
     };
     match op {

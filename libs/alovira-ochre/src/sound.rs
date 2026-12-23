@@ -98,7 +98,7 @@ fn samples(file: &[u8]) -> Option<Vec<i16>> {
         let len = u32::from_le_bytes(head[4..].try_into().ok()?) as usize;
         if &head[..4] == b"data" {
             let data = &body[..len.min(body.len())];
-            return Some(data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect());
+            return Some(data.as_chunks().0.iter().map(|b| i16::from_le_bytes(*b)).collect());
         }
         rest = body.get(len.next_multiple_of(2)..)?;
     }

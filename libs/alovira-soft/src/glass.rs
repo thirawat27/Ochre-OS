@@ -110,15 +110,15 @@ impl Tone {
         let l = brightness(p) as i32;
         let part = |shift: u32| {
             let c = (p >> shift & 255) as i32;
-            let c = (l + ((c - l) * self.saturation >> 8)).clamp(0, 255);
+            let c = (l + (((c - l) * self.saturation) >> 8)).clamp(0, 255);
             (((self.low + c * self.range + self.light) >> 8).clamp(0, 255) as u32) << shift
         };
         let c = 0xff00_0000 | part(16) | part(8) | part(0);
         let c = mix(c, self.ground.0, self.ground.1);
         let Some((tint, strength)) = self.tint else { return c };
         // Up to a quarter darker or brighter, as what is behind.
-        let k = 256 + ((brightness(c) as i32 - 128) * self.follow >> 9);
-        let part = |shift: u32| (((tint >> shift & 255) as i32 * k >> 8).min(255) as u32) << shift;
+        let k = 256 + (((brightness(c) as i32 - 128) * self.follow) >> 9);
+        let part = |shift: u32| (((((tint >> shift) & 255) as i32 * k) >> 8).min(255) as u32) << shift;
         mix(c, 0xff00_0000 | part(16) | part(8) | part(0), strength)
     }
 }

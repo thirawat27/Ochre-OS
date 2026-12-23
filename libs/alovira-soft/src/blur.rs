@@ -158,8 +158,8 @@ fn reciprocal(n: usize) -> u64 {
 /// A sum of pixels divided by their number.
 fn share(sum: u64, k: u64) -> u32 {
     let wide = 0x0000_ffff_0000_ffff;
-    let low = (sum & wide) * k >> 16 & wide;
-    let high = (sum >> 16 & wide) * k >> 16 & wide;
+    let low = (((sum & wide) * k) >> 16) & wide;
+    let high = ((((sum >> 16) & wide) * k) >> 16) & wide;
     let part = |v: u64| v.min(255) as u32;
     part(high >> 32) << 24 | part(low >> 32) << 16 | part(high & 0xffff) << 8 | part(low & 0xffff)
 }
@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn no_blur_changes_nothing() {
-        let mut data: Vec<u32> = (0..400).map(|i| 0xff00_0000 | i * 7919).collect();
+        let mut data: Vec<u32> = (0..400).map(|i| 0xff00_0000 | (i * 7919)).collect();
         let copy = data.clone();
         let c = canvas(&mut data, 20, 20);
         let s = Soft::new(&c, &Area::new(3, 3, 9, 9), 0.0);
