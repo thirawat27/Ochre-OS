@@ -6,7 +6,7 @@
 //! family fail with `ENOSYS`.
 
 use alloc::vec::Vec;
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use core::ptr::null_mut;
 
 use crate::{EBADF, EINVAL, ENOSYS, ERANGE, Global, cstr, errno, path, set_errno, sysret};
@@ -805,6 +805,38 @@ pub extern "C" fn isatty(fd: c_int) -> c_int {
     }
     set_errno(if fd >= 0 && fcntl_getfl(fd) >= 0 { abi::err::ENOTTY as c_int } else { EBADF });
     0
+}
+
+/// `struct winsize` of `sys/ioctl.h`.
+#[repr(C)]
+pub struct WinSize {
+    rows: u16,
+    cols: u16,
+    /// In pixels: not known, 0.
+    width: u16,
+    height: u16,
+}
+
+const TIOCGWINSZ: c_ulong = 0x5413;
+const TIOCSWINSZ: c_ulong = 0x5414;
+
+/// Reads or sets the size of a terminal. Other requests fail with `ENOTTY`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ioctl(fd: c_int, request: c_ulong, mut args: ...) -> c_int {
+    if !fd_ok(fd) || fcntl_getfl(fd) < 0 {
+        return -1;
+    }
+    let done = match request {
+        TIOCGWINSZ => rt::pty::size(fd as usize).map(|(rows, cols)| unsafe {
+            args.next_arg::<*mut WinSize>().write(WinSize { rows, cols, width: 0, height: 0 });
+        }),
+        TIOCSWINSZ => {
+            let s = unsafe { args.next_arg::<*const WinSize>().read() };
+            rt::pty::set_size(fd as usize, s.rows, s.cols)
+        }
+        _ => Err(abi::err::ENOTTY),
+    };
+    sysret(done.map_or_else(|e| e, |()| 0)) as c_int
 }
 
 // ---- users -------------------------------------------------------------------------------

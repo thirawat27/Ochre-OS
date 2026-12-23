@@ -27,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <syslog.h>
 #include <sys/time.h>
@@ -333,6 +334,11 @@ static void posix_files(void) {
     CHECK(REFUSED(lseek(fd, LLONG_MAX, SEEK_END), -1, EINVAL) && REFUSED(lseek(fd, LLONG_MIN, SEEK_CUR), -1, EINVAL));
     CHECK(REFUSED(write(fd, "x", 1), -1, EBADF) && REFUSED(ftruncate(fd, -1), -1, EINVAL));
     CHECK(REFUSED(fcntl(fd, 12345), -1, EINVAL) && REFUSED(dup2(fd, -1), -1, EBADF));
+    struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+    CHECK(REFUSED(fcntl(fd, F_SETLK, &lock), -1, EINVAL) && REFUSED(fcntl(fd, F_GETLK, &lock), -1, EINVAL));
+    struct winsize size;
+    CHECK(REFUSED(ioctl(fd, TIOCGWINSZ, &size), -1, ENOTTY) && REFUSED(ioctl(fd, 12345), -1, ENOTTY));
+    CHECK(REFUSED(ioctl(-1, TIOCGWINSZ, &size), -1, EBADF) && REFUSED(ioctl(9999, TIOCGWINSZ, &size), -1, EBADF));
     close(fd);
     int pfd[2];
     CHECK(pipe(pfd) == 0 && write(pfd[1], "ping", 4) == 4 && read(pfd[0], buf, 4) == 4 && memcmp(buf, "ping", 4) == 0);

@@ -77,7 +77,8 @@ limits to the compiler's.
   (`signal`, `sigaction`, `sigprocmask`, `raise`, `kill`, signal sets).
 - POSIX files and processes: `unistd.h`, `fcntl.h`, `sys/stat.h`,
   `dirent.h`, `poll.h`, `sys/uio.h`, `sys/wait.h`, `spawn.h`, `libgen.h`,
-  `sys/utsname.h`, `getopt`, `sys/random.h`, `syslog.h` (to the kernel log).
+  `sys/utsname.h`, `sys/ioctl.h` (the size of a terminal), `getopt`,
+  `sys/random.h`, `syslog.h` (to the kernel log).
 - `ochre.h`, Ochre's own calls: `ochre_expect_crash()` marks a program that may
   crash on purpose (a test), so there is neither a notification nor a crash report for it.
 
@@ -101,8 +102,9 @@ limits to the compiler's.
   is derived from the path; access and change times are the modification
   time; `O_CLOEXEC`/`FD_CLOEXEC` change nothing (only descriptors 0..2
   reach a new program anyway); `F_SETFL` cannot change `O_NONBLOCK` or
-  `O_APPEND`. `O_EXCL` is checked before the file is created, not
-  atomically.
+  `O_APPEND`. There are no record locks: `F_SETLK` and its relatives are
+  declared and fail with `EINVAL`. `O_EXCL` is checked before the file is
+  created, not atomically.
 - **Signals:** `sa_mask` and the `SA_*` flags are ignored (the handled
   signal is blocked while its handler runs); there is no `alarm` timer and
   no job control.
