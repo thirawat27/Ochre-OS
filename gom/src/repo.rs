@@ -17,6 +17,8 @@ use crate::{Arch, build_dir, root};
 /// What an app's `[package.metadata.ochre]` table says about its package.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreMeta {
+    /// Packed for the App Store of the image.
+    pub store: bool,
     pub version: String,
     pub title: String,
     pub title_th: Option<String>,
@@ -28,6 +30,11 @@ pub struct StoreMeta {
 /// Read `[package.metadata.ochre]` from a Cargo.toml text: `None` unless it
 /// has `store = true`.
 pub fn parse_meta(toml: &str) -> Option<StoreMeta> {
+    parse_table(toml).filter(|m| m.store)
+}
+
+/// Read `[package.metadata.ochre]` from a Cargo.toml text: `None` without a title.
+pub fn parse_table(toml: &str) -> Option<StoreMeta> {
     let mut in_table = false;
     let mut kv: Vec<(String, String)> = Vec::new();
     for line in toml.lines().map(str::trim) {
@@ -40,11 +47,9 @@ pub fn parse_meta(toml: &str) -> Option<StoreMeta> {
         }
     }
     let get = |k: &str| kv.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone());
-    if get("store").as_deref() != Some("true") {
-        return None;
-    }
     Some(StoreMeta {
-        version: get("version").unwrap_or_else(|| "1.0.0".into()),
+        store: get("store").as_deref() == Some("true"),
+        version: get("version").or_else(|| crate_version(toml)).unwrap_or_else(|| "1.0.0".into()),
         title: get("title")?,
         title_th: get("title-th"),
         summary: get("summary").unwrap_or_default(),
@@ -53,9 +58,16 @@ pub fn parse_meta(toml: &str) -> Option<StoreMeta> {
     })
 }
 
+/// The `version` in `[package]`, unless a workspace has it.
+fn crate_version(toml: &str) -> Option<String> {
+    let own = toml.split("\n[").find(|t| t.trim_start_matches('[').starts_with("package]"))?;
+    let v = own.lines().find_map(|l| l.trim().strip_prefix("version")?.trim().strip_prefix('=').map(str::trim))?;
+    v.strip_prefix('"')?.strip_suffix('"').map(str::to_string)
+}
+
 /// The store metadata of app crate `name`, if it is a store app.
 pub fn store_meta(name: &str) -> Option<StoreMeta> {
-    parse_meta(&fs::read_to_string(root().join("apps").join(name).join("Cargo.toml")).ok()?)
+    ["stdapps", "apps"].iter().find_map(|dir| parse_meta(&fs::read_to_string(root().join(dir).join(name).join("Cargo.toml")).ok()?))
 }
 
 /// The signing seed (made on first use).
@@ -148,6 +160,9 @@ mod tests {
         assert_eq!(m.category, "utilities");
         assert_eq!(parse_meta("[package.metadata.ochre]\nstore = false\ntitle = \"x\"\n"), None);
         assert_eq!(parse_meta("[package]\nname = \"x\"\n"), None);
+        let own = "[package]\nname = \"x\"\nversion = \"0.3.1\"\n\n[package.metadata.ochre]\ntitle = \"X\"\n";
+        assert_eq!(parse_table(own).unwrap().version, "0.3.1");
+        assert_eq!(parse_meta(own), None);
         // A store app without a title is a mistake, not a package.
         assert_eq!(parse_meta("[package.metadata.ochre]\nstore = true\n"), None);
     }

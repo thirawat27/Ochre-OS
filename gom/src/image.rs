@@ -56,6 +56,18 @@ pub fn build_apps(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
     if names.is_empty() {
         return vec![];
     }
+    let out = build_crates(arch, release, &names);
+    let dir = root().join("apps");
+    names.into_iter().flat_map(|n| bin_names(&dir.join(&n), &n)).map(|b| (b.clone(), out.join(&b))).collect()
+}
+
+/// Build one program of a crate in `apps/`.
+pub fn build_app(arch: Arch, release: bool, krate: &str, program: &str) -> PathBuf {
+    build_crates(arch, release, &[krate.to_string()]).join(program)
+}
+
+/// Build crates of `apps/`; returns the folder with the programs.
+fn build_crates(arch: Arch, release: bool, names: &[String]) -> PathBuf {
     let r = root();
     let target = arch.user_target();
     let mut c = Command::new("cargo");
@@ -63,20 +75,19 @@ pub fn build_apps(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
     if release {
         c.arg("--release");
     }
-    for n in &names {
+    for n in names {
         c.arg("-p").arg(n);
     }
     // The C library (libc.a) for the C programs.
     c.arg("-p").arg("clib");
     c.env("RUSTFLAGS", user_rustflags(arch));
     run_cmd(&mut c);
-    let out = target_dir().join(target).join(profile(release));
-    names.into_iter().flat_map(|n| bin_names(&r.join("apps").join(&n), &n)).map(|b| (b.clone(), out.join(&b))).collect()
+    target_dir().join(target).join(profile(release))
 }
 
 /// Programs a crate in `apps/` builds: its `[[bin]]` targets, or one named
 /// after the crate. (One crate can hold several small command-line tools.)
-fn bin_names(dir: &Path, krate: &str) -> Vec<String> {
+pub fn bin_names(dir: &Path, krate: &str) -> Vec<String> {
     let toml = fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
     let mut bins = Vec::new();
     let mut in_bin = false;
@@ -122,7 +133,7 @@ fn llvm_objcopy() -> Option<PathBuf> {
 
 /// Strip debug info from an app (they are ~10x smaller without it); None if
 /// no objcopy works.
-fn strip(path: &Path) -> Option<Vec<u8>> {
+pub fn strip(path: &Path) -> Option<Vec<u8>> {
     let out = path.with_extension("stripped");
     let tools: Vec<PathBuf> = llvm_objcopy().into_iter().chain(["llvm-objcopy", "objcopy"].map(PathBuf::from)).collect();
     tools.iter().find_map(|tool| {
@@ -141,7 +152,13 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
             // Offered by the App Store instead of being part of the system.
             store.push((name.clone(), path.clone(), data));
         } else {
-            tar.add_file(&format!("apps/{name}"), &data);
+            let part = if name == crate::stdport::SYSTEM { name.clone() } else { format!("apps/{name}") };
+            tar.add_file(&part, &data);
+            if name == crate::stdport::SYSTEM {
+                for linked in crate::stdport::linked_names() {
+                    tar.add_link(&format!("apps/{linked}"), name);
+                }
+            }
         }
     }
     // The built-in package repository and the key that signs it.
@@ -665,7 +682,7 @@ fn ext4_exists(disk: &Path, path: &str) -> bool {
 
 /// Create the /home data disk: an MBR with one Linux partition at 1 MiB
 /// holding an ext4 file system made by the host's mkfs.ext4, populated from
-/// a staging directory (initial folders, welcome text, chime).
+/// a staging directory (initial folders, welcome text, a song).
 pub fn make_data_disk(arch: Arch, force: bool) {
     let p = data_disk_path(arch);
     if p.exists() && !force {
@@ -689,9 +706,9 @@ pub fn make_data_disk(arch: Arch, force: bool) {
         "Welcome to Ochre OS!\r\n\r\nFiles in /home are stored on disk and survive a reboot.\r\nยินดีต้อนรับสู่ Ochre OS\r\n",
     )
     .unwrap();
-    let wav = root().join("assets/sounds/chime.wav");
+    let wav = root().join("assets/sounds/startup.wav");
     if wav.exists() {
-        fs::copy(&wav, stage.join("Music/chime.wav")).unwrap();
+        fs::copy(&wav, stage.join("Music/Ochre.wav")).unwrap();
     }
     let kib = (size - DATA_PART_OFFSET) / 1024;
     run_cmd(
@@ -741,6 +758,10 @@ pub fn put_files(arch: Arch, srcs: &[PathBuf], dst: &str) {
             cmds.push_str(&format!("rm \"{target}\"\n"));
         }
         cmds.push_str(&format!("write \"{}\" \"{target}\"\n", hostcmd::path(src)));
+        if parent == "/apps" {
+            // Programs have to be allowed to run, whatever the file system here thinks of them.
+            cmds.push_str(&format!("set_inode_field \"{target}\" mode 0100755\n"));
+        }
     }
     let script = build_dir().join(format!("put-{}.debugfs", arch.name()));
     fs::write(&script, cmds).unwrap();
@@ -769,63 +790,6 @@ pub fn cat_file(arch: Arch, path: &str) -> bool {
     use std::io::Write;
     let _ = std::io::stdout().write_all(&out.stdout);
     out.status.success() && !String::from_utf8_lossy(&out.stderr).contains("not found")
-}
-
-pub fn new_app(name: &str) {
-    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        eprintln!("invalid app name");
-        std::process::exit(2);
-    }
-    let dir = root().join("apps").join(name);
-    if dir.exists() {
-        eprintln!("apps/{name} already exists");
-        std::process::exit(1);
-    }
-    fs::create_dir_all(dir.join("src")).unwrap();
-    fs::write(
-        dir.join("Cargo.toml"),
-        format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nlicense = \"MIT\"\n\n[[bin]]\nname = \"{name}\"\npath = \"src/main.rs\"\ntest = false\nbench = false\n\n[dependencies]\nrt = {{ path = \"../../libs/rt\" }}\nui = {{ path = \"../../libs/ui\" }}\n"
-        ),
-    )
-    .unwrap();
-    fs::write(
-        dir.join("src/main.rs"),
-        format!(
-            r#"#![no_std]
-#![no_main]
-
-extern crate alloc;
-
-use ui::{{Button, Style, Window}};
-
-rt::entry!(main);
-
-fn main() -> i32 {{
-    let mut win = Window::new("{name}", 360, 220);
-    let mut button = Button::new(24, 120, 140, 36, "Click me").primary();
-    let mut clicks = 0u32;
-    ui::App::run(&mut win, |win, e| {{
-        if button.event(e) {{
-            clicks += 1;
-        }}
-        let t = win.theme;
-        win.clear();
-        let mut c = win.canvas();
-        ui::text_styled(&mut c, 24, 24, "Hello from {name}!", 20.0, Style::Bold, t.text);
-        ui::text(&mut c, 24, 64, &alloc::format!("Clicked {{}} times", clicks), t.text2);
-        button.draw(&mut c, &t);
-        true
-    }})
-}}
-"#
-        ),
-    )
-    .unwrap();
-    println!("created apps/{name}.");
-    println!("  * `cargo gom build --arch <arch>` builds it and packs it into /sys/apps (it shows up in the Start menu).");
-    println!("  * To install it on a running system instead, copy target/<arch-target>/release/{name}");
-    println!("    (x86_64-unknown-linux-musl or aarch64-unknown-none) into /home/apps on the data disk or a USB stick.");
 }
 
 #[cfg(test)]

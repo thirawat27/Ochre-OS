@@ -6,6 +6,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
+archive = { path = "../libs/archive" }
 sha256 = { path = "../libs/sha256" }
 pkg = { path = "../libs/pkg" }
 hostcmd = { workspace = true }
+serde_json = { version = "1.0", features = ["preserve_order"] }

@@ -1,18 +1,18 @@
 # Ochre OS
 
 A desktop operating system written in Rust: a monolithic kernel with its own
-compositing window server, 16-bit-per-channel colour, Thai-first text, a set of native
-apps, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
+compositing window server, 16-bit-per-channel colour, Thai-first text, its own
+programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 
 ![Desktop](docs/screenshots/desktop.jpg)
 
 | | |
 |---|---|
 | ![Windows](docs/screenshots/windows.jpg) | ![Window switcher](docs/screenshots/switcher.jpg) |
-| ![Start menu](docs/screenshots/launcher.jpg) | ![Quick settings](docs/screenshots/quick.jpg) |
+| ![Apps](docs/screenshots/launcher.jpg) | ![Now](docs/screenshots/quick.jpg) |
 
-> **Status:** a hobby OS under active development. Everything described here is
-> tested in QEMU (x86_64 q35 + OVMF, AArch64 virt + AAVMF). It has not been tested on
+> **Status:** a hobby OS under active development. It is developed
+> and tested in QEMU (x86_64 q35 + OVMF, AArch64 virt + AAVMF), and has not been tested on
 > real hardware; see [Limitations](#limitations).
 
 ## What it has
@@ -20,15 +20,18 @@ apps, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 - **Kernel**: SMP with per-CPU run queues and preemption, processes and threads,
   futexes, pipes, W^X everywhere, SMEP/SMAP (x86) and PAN/PXN/UXN (ARM), guard-paged
   kernel stacks, a crash in one app never takes the system down.
-- **Window server** in the kernel: glass panels, shadows, light and dark themes, 3D
-  window animations, an Alt+Tab carousel, dock magnification, edge snapping,
-  notifications (toasts that open their app, a list in Quick Settings, Do Not Disturb),
-  a lock screen (<kbd>Win</kbd>+<kbd>L</kbd>). Colour is 16 bits per channel end to end,
+- **Window server** in the kernel: blurred glass, shadows, 3D window animations, edge
+  snapping, notifications, a lock screen. Colour is 16 bits per channel end to end,
   dithered for 8-bit displays.
-- **Thai**: Noto Sans Thai with correct mark placement, dictionary word break, the
-  Kedmanee layout (<kbd>~</kbd> switches), Thai UI, Buddhist-era dates.
+- **Desktop**: a bar along the lower edge, and three sheets that stand on it: the programs
+  with a search, what is going on now (notifications, month, volume, switches), and the open
+  windows. Light and dark, seven materials, any accent colour, whole looks to choose from or
+  to make; see [docs/DESIGN.md](docs/DESIGN.md). The desktop and the programs are drawn with
+  [Alovira](https://github.com/thirawat27/Alovira).
+- **Thai**: Noto Sans Thai with correct mark placement, word break by a dictionary (Notepad,
+  Browser), the Kedmanee layout (<kbd>~</kbd> switches), Thai UI, Buddhist-era dates.
 - **Other scripts**: Latin, Greek, Cyrillic and Vietnamese (Noto Sans), Chinese,
-  Japanese and Korean (Noto Sans CJK), drawn by the system's own glyph rasterizer.
+  Japanese and Korean (Noto Sans CJK).
 - **Storage**: `/home` on **ext4** (extents, metadata checksums, jbd2 journal replayed
   after a crash), USB sticks on **FAT32** or ext4, a read-only system image, RAM `/tmp`.
   Damaged volumes are checked and repaired at mount.
@@ -51,37 +54,41 @@ apps, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 
 | App | |
 |---|---|
-| Files | folders, search, copy / cut / paste, rename, delete, USB drives |
-| Notepad | menus, undo / redo, find, zoom, Thai-aware word wrap |
-| Terminal | shell (`help` lists the commands; `sudo`, `passwd`, `chmod`, `chown`, `ls -l` for users and permissions); a program typed by name runs in the foreground with live output and input (<kbd>Ctrl</kbd>+<kbd>D</kbd> ends input, <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it), `http get` speaks HTTPS |
-| Browser | HTML, CSS, images and JavaScript over HTTP and HTTPS; tabs, pages that load in the background (Stop, progress), select and copy text, find in page, zoom, back / forward, history, bookmarks, suggestions while typing an address, downloads to /home/Downloads |
-| Photos, Paint, Music | PNG/BMP viewer, paint with PNG save, WAV player |
-| Settings, Task Manager | appearance, display, sound, network, time, language; per-process CPU and memory |
-| Calculator, Mines, Snake, 3D Studio | |
+| Files | folders, search, copy / cut / paste, drag and drop, rename, trash, USB drives |
+| Notepad | tabs, undo / redo, find and replace, line numbers, zoom, word wrap |
+| Terminal | shell with tabs, pipes, redirection, variables, aliases and completion (`help` lists the commands; `sudo`, `passwd`, `chmod`, `chown`, `ls -l` for users and permissions); a program typed by name runs in the foreground with live output and input (<kbd>Ctrl</kbd>+<kbd>D</kbd> ends input, <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it) |
+| Command-line tools | `grep`, `sed`, `find`, `sort`, `xargs`, `tar`, `zip`, `gzip`, `curl`, `wget`, `nc`, `less`, `top`, `diff` and more, in `stdapps/tools` |
+| Browser | HTML, CSS, images and JavaScript over HTTP and HTTPS; tabs, pages that load in the background, select and copy text, find in page, zoom, back / forward, history, bookmarks, suggestions while typing an address, downloads to `/home/Downloads` |
+| Photos, Paint, Music | PNG, JPEG, GIF and BMP viewer, paint with PNG save, WAV player |
+| Piano, 3D Studio | keys for the pointer and the keyboard with a recorder; 3D shapes drawn by the CPU |
+| Settings, Task Manager | looks, desktop, display, sound, network, time, language, startup, default apps; CPU and memory of each process |
+| Clock, Calendar | world clocks, alarms, stopwatch, timers; month and week with events (Buddhist era in Thai) |
+| Sticky Notes, Contacts, Money Book, Password Vault | notes, people (vCard), income and spending, passwords behind a master password |
+| Calculator, QR Maker, Characters, Magnifier | |
+| JSON Viewer, Pattern Tester, Text Converter, Compare Files, Network Tools | for people who write programs |
+| Mines, Snake | |
 | Screenshot | <kbd>PrintScreen</kbd> saves a 16-bit PNG to `/home/Pictures` |
-| Repair & Recovery | see above |
-| Clock, Calendar | time and date (Buddhist era in Thai), world clocks, alarm, stopwatch, timer; month view with events |
-| Archives | zip, tar, tar.gz: list, extract into a new folder, pack a folder |
-| Disks, System Log | disks and volumes with a check; the kernel log and crash reports with a filter |
-| Characters, Help | every character of a Unicode block, copy one; help pages with search (English and Thai) |
+| Archives, Disk Usage | zip, tar, tar.gz: list, extract, pack a folder; what takes the space |
+| Disks, System Log, Repair & Recovery | disks and volumes with a check; the kernel log and crash reports with a filter; see above |
+| Help, Showcase | help pages with search (English and Thai); the widgets a program can use |
 | App Store, `pkg` | install, update and remove apps from signed repositories (the one built into the system, or `http://` / `https://` sources); fifteen apps come from it: 2048, Falling Blocks, Reversi, Memory, Sudoku, Chess (games), To-do, Markdown Reader (office), Focus Timer, Password Maker, Unit Converter (utilities), Colour Picker (graphics), Hex Viewer (development), Maths Practice, Typing Practice (education) |
 | Chess | Thai chess (makruk) and international chess: against the computer (three levels), two players, or computer against computer |
 
-Keys: <kbd>Win</kbd> Start (type to search, arrow keys choose, <kbd>Enter</kbd> opens) ·
-<kbd>Win</kbd>+<kbd>L</kbd> lock · <kbd>Alt</kbd>+<kbd>Tab</kbd> switcher ·
-<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd> Task Manager · <kbd>Win</kbd>+<kbd>↑</kbd>
-maximise · <kbd>~</kbd> Thai / English.
+Keys: <kbd>Win</kbd> the programs (type to search, arrow keys choose, <kbd>Enter</kbd> opens) ·
+<kbd>Win</kbd>+<kbd>A</kbd> notifications and switches · <kbd>Win</kbd>+<kbd>L</kbd> lock ·
+<kbd>Alt</kbd>+<kbd>Tab</kbd> open windows · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd>
+Task Manager · <kbd>Win</kbd>+<kbd>↑</kbd> maximise · <kbd>~</kbd> Thai / English. All of
+them are in [docs/DESIGN.md](docs/DESIGN.md#keys).
 
-Start and the desktop: the app grid scrolls (wheel, scroll bar); a right click on an app
-pins it to the desktop, a right click on a desktop icon removes it.
+The bar has the pinned programs and those with an open window. A right click on a program
+there or in the list pins or unpins it. The files of `/home/Desktop` lie on the desktop.
 
 Mouse: windows resize from every edge and corner, and the pointer changes to show what
-a press will do (resize, text, link). A right click opens a menu almost everywhere: the
-desktop, text fields (cut, copy, paste, select all), Notepad, the Terminal, Files, the
-Browser, Photos, and a window's title bar (minimise, maximise, always on top, close). A
-double click selects a word (Thai words by the dictionary), a triple click a line. A
-middle click on a title bar sends the window to the back; on a dock icon it opens another
-window of the app. Icon buttons show a tooltip when the pointer rests on them.
+a press will do (resize, text, link). A right click opens a menu on the desktop, in the bar,
+in text, in Files, and on a window's title bar (minimise, maximise, always on top, close). A
+double click selects a word (in Notepad Thai words by the dictionary), a triple click a line. A middle
+click on a title bar sends the window to the back; on a program in the bar it opens another
+window of it.
 
 ## Build and run
 
@@ -117,7 +124,7 @@ cargo gom run --arch aarch64
 ### Commands
 
 ```sh
-cargo gom build  --arch all              # kernel + apps + initrd + boot images
+cargo gom build  --arch all              # kernel + programs + initrd + boot images
 cargo gom run    --arch x86_64 --smp 4 --mem 1G
 cargo gom test   --arch all              # one headless boot test
 cargo gom suite  --arch all              # the whole test suite (see docs/TESTING.md)
@@ -127,7 +134,7 @@ cargo gom disk   --arch x86_64 --force   # recreate the ext4 /home disk
 cargo gom put    --arch x86_64 a.txt /Documents/   # copy files into /home
 cargo gom cat    --arch x86_64 /Documents/a.txt
 cargo gom image  --board rpi4            # Raspberry Pi 4 SD image (experimental)
-cargo gom new-app hello                  # scaffold an app
+cargo gom new-app ../hello               # a new app; then preview, app (docs/APPS.md)
 cargo gom cc     --arch x86_64 hello.c   # compile a C program (docs/C.md)
 ```
 
@@ -173,86 +180,61 @@ this has not been tried on real PCs.
 ## Writing an app
 
 ```sh
-cargo gom new-app hello
-cargo gom build --arch aarch64     # packs every crate under apps/ into /sys/apps
+cargo gom new-app ../stars     # a project of its own
+cargo gom preview ../stars     # a picture of its window, without booting
+cargo gom app ../stars         # one file (.oapp) for both processors
 ```
 
-An app is a `no_std` crate using `rt` (runtime), `ui` (widgets) and `gfx` (drawing):
+Apps are written in Rust with [Alovira](https://crates.io/crates/alovira) and Rust's standard
+library (`<arch>-unknown-ochre`, Ochre's own platform in `libs/std-ochre`):
 
 ```rust
-#![no_std]
-#![no_main]
-extern crate alloc;
-rt::entry!(main);
+use alovira::prelude::*;
 
-fn main() -> i32 {
-    let mut win = ui::Window::new("Hello", 360, 220);
-    ui::App::run(&mut win, |win, _e| {
-        let t = win.theme;
-        win.clear();
-        let mut c = win.canvas();
-        ui::text(&mut c, 24, 24, "Hello, Ochre!", t.text);
-        true
-    })
+fn main() {
+    let mut volume = 0.6;
+    App::new("Hello").size(420.0, 300.0).run(move |ui: &mut Ui| {
+        ui.slider("Volume", &mut volume, 0.0..=1.0);
+    });
 }
 ```
 
-To install an app on a running system, copy its ELF into `/home/apps` (for example from
-a USB stick with Files); the Start menu picks it up within a few seconds.
+The guide, from the first line to the App Store: [docs/APPS.md](docs/APPS.md). Publishing:
+[ochre-registry](https://github.com/thirawat27/ochre-registry). Programs in C: [docs/C.md](docs/C.md).
 
-To offer an app through the App Store instead, add to its Cargo.toml:
-
-```toml
-[package.metadata.ochre]
-store = true
-version = "1.0.0"
-title = "Hello"
-title-th = "สวัสดี"
-summary = "Says hello"
-category = "utilities"   # games, utilities, education, graphics, office, development, other
-```
-
-The build then packs it as `hello-1.0.0-<arch>.opk` into the repository it ships in
-`/sys/pkg/repo` (and leaves `build/repo-<arch>/` to serve over HTTP) instead of `/sys/apps`.
-Packages and indexes: `libs/pkg`. The index is signed with Ed25519; the key is
-`build/pkg-signing.seed` (made on the first build; `OCHRE_PKG_KEY=<file>` uses another),
-and the system trusts the public keys in `/sys/pkg/keys`. On the device:
-`pkg list | install NAME | remove NAME | upgrade | source add URL`.
-
-Programs can also use Rust's standard library: put a crate in `stdapps/` (an ordinary
-`fn main` with `std::fs`, `std::collections`, `println!`, ...); `cargo gom build` builds
-it for `<arch>-unknown-ochre`, Ochre's own platform in std (`libs/std-ochre`): files,
-threads and locks, channels, thread-locals, environment variables, child processes and
-TCP connections (`std::net::TcpStream`) work; listening sockets and UDP do not yet.
-
-Programs can also be written in C: `cargo gom cc --arch x86_64 hello.c` builds one
-against Ochre's C library, and folders under `capps/` are built into the system image.
-What the library has and where it differs from other systems (programs start with
-`posix_spawn`, there is no `fork`): [docs/C.md](docs/C.md).
+The programs of the system are in `stdapps/`. Those with `store = true` in the
+`[package.metadata.ochre]` of their Cargo.toml go into the signed repository that ships in
+`/sys/pkg/repo` (`build/repo-<arch>/`) instead of `/sys/apps`. The key for it is
+`build/pkg-signing.seed`, made on the first build; `OCHRE_PKG_KEY=<file>` uses another. On the
+device: `pkg list | install NAME | remove NAME | upgrade | source add URL`.
 
 ## Testing
 
-`cargo gom suite --arch all` runs the host unit tests and 21 boot cases (20 on
-x86_64, all 21 on AArch64): boot and self-test (including system-call edge cases), stress, file
-persistence across reboot, power cut during writes, repair of damaged ext4 and FAT
-volumes, USB storage and hubs, HTTP, HTTPS with bad certificates, a hostile HTTP
-server, app crashes, recovery and safe-mode boots, alternative disks and an RPi4-like
-ARM machine. See [docs/TESTING.md](docs/TESTING.md).
+`cargo gom suite --arch all` runs the host unit tests and 83 boot cases (82 on x86_64, 79 on
+AArch64): boot and self-test (including system-call edge cases), stress, file persistence
+across reboot, power cut during writes, repair of damaged ext4 and FAT volumes, USB storage
+and hubs, HTTP, HTTPS with bad certificates, a hostile HTTP server, app crashes, recovery and
+safe-mode boots, installing on a disk, alternative disks, an RPi4-like ARM machine, and the
+desktop and its programs driven by mouse and keyboard. See [docs/TESTING.md](docs/TESTING.md).
 
 ## Repository layout
 
 ```
 kernel/       kernel: arch, memory, scheduler, VFS, drivers, network, audio, window server
-libs/         abi, rt, ui, gfx, text, image, fat, ext4, gpt, aml, tls, sha256,
-              libc (the C library) and cmath (its mathematics)
+libs/         alovira-ochre (windows and widgets), alovira-soft (its renderer), std-ochre
+              (Rust's standard library), abi, rt, gfx, text, image, file systems, tls, web, js,
+              libc (the C library) and cmath (its mathematics), ...
+stdapps/      the programs; stdapps/system links most of them into one file
+apps/         selftest, and usertools (sudo, passwd, chmod, ...)
 capps/        programs written in C
-apps/         the programs
 gom/          the build / run / test tool (cargo gom)
-tools/        hostcmd (Linux tools natively or through WSL), icon and boot-art generators
+tools/        hostcmd (Linux tools natively or through WSL), generators for icons, boot art,
+              wallpapers and sounds
 tests/        boot test cases and their fixtures
 assets/       fonts, dictionary, translations, icons, wallpapers, sounds
+art/          the logo and the drawings that the icons are made from
 third_party/  Limine
-docs/         architecture, testing, screenshots
+docs/         apps, architecture, design, testing, roadmap, screenshots
 ```
 
 How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -266,11 +248,10 @@ How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - The ext4 repair handles common damage but not everything `e2fsck` does; inline-data,
   quota, bigalloc and encrypted volumes are mounted read-only.
 - HTTPS: no revocation checks, session resumption or client certificates.
-- A single-user system: processes are isolated from each other's memory, but any
-  program may end another, change settings or shut down.
-- Only programs built for Ochre run (Rust with `rt`, or C with Ochre's C library);
-  the C library has no threads, sockets or wide characters yet, and Rust programs
-  cannot use `std` yet.
+- Processes are isolated from each other's memory, but a program may end the user's other
+  programs, and any program may change settings, take a picture of the screen or shut down.
+- Only programs built for Ochre run (Rust, or C with Ochre's C library); the C library has no
+  threads, sockets or wide characters yet.
 
 ## Licence
 

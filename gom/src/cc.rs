@@ -105,8 +105,19 @@ pub fn build(arch: Arch, release: bool, sources: &[PathBuf], out: &Path, extra: 
     Ok(())
 }
 
+/// Build the C library for programs.
+pub fn build_library(arch: Arch, release: bool) {
+    let mut c = std::process::Command::new("cargo");
+    c.current_dir(root()).args(["build", "-p", "clib", "--target", arch.user_target()]);
+    if release {
+        c.arg("--release");
+    }
+    c.env("RUSTFLAGS", crate::image::user_rustflags(arch));
+    crate::run_cmd(&mut c);
+}
+
 /// The C sources of `dir`, sorted.
-fn sources(dir: &Path) -> Vec<PathBuf> {
+pub fn sources(dir: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> =
         fs::read_dir(dir).map(|r| r.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "c")).collect()).unwrap_or_default();
     v.sort();

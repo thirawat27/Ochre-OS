@@ -7,7 +7,8 @@ cargo gom suite --arch all
 ```
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
-   `text`, `image`, `fat`, `ext4`, `sha256`, `tls`, `js`, `web`, `usbnet`, `sdcard`, `browserdata`, `hostcmd`, `gom`).
+   `text`, `image`, `fat`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
+   `chess-rules`, `web`, `tls`, `usbnet`, `sdcard`, `browserdata`, `hostcmd`, `gom`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
    screenshot and, after the guest stops, the disk images.
@@ -35,7 +36,7 @@ printed and written to `build/suite-report.txt`, and each case's serial log is k
 
 Everything above works from PowerShell or any shell:
 
-- Cargo builds the kernel and the apps natively.
+- Cargo builds the kernel and the programs natively.
 - QEMU for Windows runs the guest (`C:\Program Files\qemu`, or `OCHRE_QEMU_DIR`); its
   bundled edk2 firmware is used. QMP runs over TCP on 127.0.0.1.
 - The Linux tools (mtools, xorriso, mkfs.ext4, debugfs, e2fsck, fsck.fat, a C compiler
@@ -72,6 +73,7 @@ the whole suite.
 | `browser-hostile` | security | 20000 nested elements, unclosed tags, a 5000-selector rule and an unterminated CSS string: the Browser lays the page out and still opens the next one |
 | `screenshot` | core | PrintScreen saves a PNG |
 | `app-crash` | incident | an app writing through a null pointer is stopped with a crash report; the system goes on |
+| `app-file` | core | apps in one file: a damaged `.oapp` is refused, one from outside asks before its first start and then starts at once |
 | `recovery-boot` | core | the recovery boot entry starts Repair & Recovery |
 | `safe-mode` | core | the safe-mode entry runs on one CPU |
 | `disk-nvme`, `disk-ahci` | compatibility | `/home` on NVMe and SATA; virtio-net; firmware framebuffer |
@@ -103,14 +105,14 @@ the whole suite.
 | `audio-ac97` | compatibility | the self-test's tone through an AC'97 controller (x86_64) reaches the recorded output |
 | `graphics-perf` | core | windows open, maximise and switch with Alt+Tab; `selftest wmstats` logs the compositor's frames and time per frame (drawing, present, flush), pixels and hidden areas; the self-test checks that the vector pixel conversion equals the per-pixel formula |
 | `everyday-apps` | core | the command-line modes of Clock, Calendar, Archives, System Log, Disks, Characters and Help: valid input works, and impossible times and dates, events without text, missing events, non-archives, files that already exist, unmounted volumes, surrogate code points and empty searches are refused; a Clock timer runs out on screen |
-| `settings-pages` | core | Settings: the Accounts page refuses two different new passwords (and the password stays as it was), then Storage, Default apps, Power and Date & time are opened with the mouse (USB tablet); the self-test refuses bad switch values, odd text settings and default apps that do not handle the kind |
+| `settings-pages` | core | Settings: *Account and lock* refuses two different new passwords (and the password stays as it was), then other pages are opened with the mouse (USB tablet); the self-test refuses bad switch values, odd text settings and default apps that do not handle the kind |
 | `store` | core | `pkg` installs Unit Converter from the built-in repository and runs it; refuses unknown and malformed names, removing a system program, non-HTTP sources, an index changed after signing, one signed by an untrusted key, a package whose SHA-256 differs from its index; upgrades from an HTTP source, removes; Unit Converter refuses mass→length, non-numbers and temperatures below absolute zero; Sudoku solves a puzzle, refuses a contradictory and a short grid, makes a hard puzzle with one solution; the App Store window |
 | `chess` | core | Chess from the App Store: perft counts of both games, Fool's mate, illegal moves, empty boards and castling in makruk refused, unknown games, levels and move limits refused; the engine finds a mate in one and wins a hanging ruea; engine-against-engine games run; a move with the mouse, the computer's reply, and AI vs AI changing the board between screenshots |
 | `std` | core | a program built with Rust's standard library: arguments, collections, clocks, files and folders, working directory, and the file system's refusals as `std::io::ErrorKind`s (each check logged) |
 | `idle` | core | with Task Manager open, once a second for 20 s: CPU busy time of every CPU, free memory and which processes used CPU (`selftest idle`); the log shows what keeps an idle system busy (about 1 % with Task Manager drawing its graphs) |
 | `window-drag` | core | the pointer appears in screenshots where it moved; dragging the Terminal by its title bar moves it (gliding after the pointer, settling where it was left); compositor time per frame before and after |
 | `window-resize` | core | the Terminal's left edge and bottom-right corner dragged: the window grows that way; the pointer shows the resize arrows |
-| `window-menu` | core | a right click on a title bar opens the window menu (Escape closes it, Maximize maximizes); a middle click on a title bar sends the window back; a middle click on a dock icon opens another window |
+| `window-menu` | core | a right click on a title bar opens the window menu (Escape closes it, Maximize maximizes); a middle click on a title bar sends the window back; a middle click on a program in the bar opens another window |
 | `text-select` | core | in Notepad a double click selects a word (replaced by typing) and a triple click a line; the saved file shows both |
 | `context-menu` | core | Notepad's right-click menu: Select all, Copy and Paste double the text (checked in the saved file); a menu at the screen's bottom-right corner opens above-left; the Browser's address field menu pastes |
 | `app-menus` | core | right-click menus of the desktop (Open Terminal), the Terminal (Clear) and a Files folder (New folder) |
@@ -124,17 +126,18 @@ the whole suite.
 | `browser-suggest` | core | typing part of a visited address shows it under the address bar; Down and Enter open it |
 | `browser-download` | core | an attachment is saved in /home/Downloads; a name with `../../` stays inside it |
 | `browser-late` | core | an image and a style sheet a script adds are loaded; pages redirecting to each other stop |
-| `switcher` | core | four windows, Alt held while Tab moves the selection six times: the switcher's picture changes and the compositor's time per frame is logged before and after |
+| `switcher` | core | four windows, Alt held while Tab moves the selection six times: the picture of the open windows changes and the compositor's time per frame is logged before and after |
 | `std-net` | core | `std::net::TcpStream` from a std program against the test HTTP server; UDP against the fixture's echo service (send_to / recv_from, connected sockets, datagrams cut to the buffer, read timeouts, non-blocking reads); TCP read time limits, non-blocking reads and shutdown (reading after `shutdown(Write)`); listeners on free ports; refused: a closed port, port 0, unknown and empty host names, oversized datagrams, zero timeouts, ports in use, send on an unconnected socket |
 | `std-server` | core | a `std::net::TcpListener` in the guest answers two connections from the host through a forwarded port (`fwd=tcp:8090`) |
 | `no-network` | incident | a machine without a network card boots, the self-test passes (socket checks skipped) and the Browser says there is no network connection |
 | `home-owners` | core | a `/home` whose files belong to uid 1001 (as `mkfs.ext4 -d` leaves it on CI runners) is given to the desktop's account on first boot and the self-test's owner checks pass |
 | `libc` | core | the C library's test program passes (`ctest: PASS`, about 260 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a typed line and reports through `syslog` (`%m` included, filtered priorities dropped) |
-
-| `start-menu` | core | the Start menu's app grid scrolls with the wheel (a wheel turned down scrolls down with USB and virtio mice too), the arrow keys choose an app and Enter opens it, a right click pins an app to the desktop and its icon appears, a right click on the icon removes it |
+| `symlinks` | core | `ln -s` in the Terminal on ext4 `/home` and reading through the link; a missing folder and an existing name are refused; `e2fsck` clean |
+| `start-menu` | core | *Apps*: the list scrolls with the wheel (a wheel turned down scrolls down with USB and virtio mice too), the arrow keys choose an app and Enter opens it, a right click pins an app and unpins it |
 | `store-apps` | core | the twelve newer App Store apps install from the built-in repository and work from the Terminal (2048, Falling Blocks, Reversi, Memory, To-do, Focus Timer, Password Maker, Colour Picker, Hex Viewer, Markdown Reader, Maths Practice, Typing Practice), bad input is refused; Falling Blocks and 2048 take keys on screen |
-| `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; a toast appears and a click on it opens the Calculator; Do Not Disturb keeps a post without a toast |
+| `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; one appears on the screen and a click on it opens the Calculator; Do not disturb keeps a post without showing it |
 | `lock-screen` | security | Win+L locks over the session; nothing of the windows shows and keys reach no window; three wrong passwords are refused (each delayed), the right one unlocks; the password is removed again |
+
 ### What the self-test covers
 
 `apps/selftest` runs at every boot and prints `selftest: PASS` only if all of these hold:
@@ -191,8 +194,14 @@ and the boot disk (`EBUSY`), and every disk to an ordinary user (`EPERM`); on a 
 (only read, never written) partial sectors and unaligned offsets give `EINVAL`, the end
 gives 0 bytes, a read-only descriptor cannot write, a second writer gets `EBUSY`; the boot
 files (`BOOT_FILE`): the kernel starts with the ELF magic, reads at or past the end give
-nothing, unknown files `EINVAL`. The kernel also probes every disk when it appears: reads
-past the end, with an overflowing LBA or of a partial sector must fail (`range checks ok`).
+nothing, unknown files `EINVAL`; free space (`DISK_SPACE`): it falls and rises with a file in
+`/home`, `EINVAL` where there is no disk, a bad pointer kills. The kernel also probes
+every disk when it appears: reads past the end, with an overflowing LBA or of a partial
+sector must fail (`range checks ok`).
+
+Environment variables (`apps/selftest/src/env.rs`): a child gets those it was given, none, or
+32 KiB of them; `EINVAL` for text that is no variable and for unknown flags, `E2BIG` past the
+limit, a bad pointer kills; callers that do not know the flag go on working.
 
 Fonts (`apps/selftest/src/fonts.rs`): text in Cyrillic, Greek, Vietnamese, Thai, Chinese,
 Japanese and Korean has a glyph for every character and draws ink in regular and bold;
@@ -276,6 +285,7 @@ failed post check fails the case.
 | `home-errors` | `/home` with the error flag set and a data block freed in the bitmap | |
 | `pkg-repo` | a static HTTP server (`static_server.py`) with package repositories made from the built-in one: `good/` (Unit Converter 1.1.0), `badsig/` (index changed after signing), `otherkey/` (signed with an untrusted key), `badhash/` (Sudoku 2.0.0 whose file differs from the index) | `${HTTP_PORT}` |
 | `foreign-owners` | a fresh `/home` whose files belong to uid/gid 1001 (what `mkfs.ext4 -d` leaves when the build runs as an ordinary user, as on CI runners) | |
+| `app-files` | a fresh `/home` with `/hello.oapp`, made from `stdapps/hello`, and `/broken.oapp`, half of it; neither has the permission to run | |
 
 **Machine options**: `usb-hid`, `usb-hub`, `wav` (record sound), `gic2`, `acpi-off`,
 `disk=virtio|ahci|nvme|ide`, `net=none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`,
@@ -319,6 +329,8 @@ Tips:
   marker (`expect: ok <file>`).
 - A failed case leaves `build/hang-<arch>.txt` (every CPU's registers, twice) and the
   last 60 serial lines in the output.
+
+To look at a program without booting: `cargo gom preview` ([APPS.md](APPS.md#preview)).
 
 ## Host test details
 

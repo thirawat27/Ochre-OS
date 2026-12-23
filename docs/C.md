@@ -7,7 +7,7 @@ calls; nothing is taken from another C library.
 
 | Part | Where |
 |---|---|
-| The library (`libc.a`) | `libs/libc` (Rust, `no_std`, built by Cargo like the apps) |
+| The library (`libc.a`) | `libs/libc` (Rust, `no_std`, built by Cargo like `rt`) |
 | Headers | `libs/libc/include` |
 | Mathematics (`math.h`) | `libs/cmath` (plain functions, tested on the host against its C library) |
 | Build glue | `gom/src/cc.rs` |
@@ -79,7 +79,7 @@ limits to the compiler's.
   `dirent.h`, `poll.h`, `sys/uio.h`, `sys/wait.h`, `spawn.h`, `libgen.h`,
   `sys/utsname.h`, `getopt`, `sys/random.h`, `syslog.h` (to the kernel log).
 - `ochre.h`, Ochre's own calls: `ochre_expect_crash()` marks a program that may
-  crash on purpose (a test), so the desktop shows no crash dialog for it.
+  crash on purpose (a test), so there is neither a notification nor a crash report for it.
 
 ## Differences from other systems
 
@@ -91,7 +91,7 @@ limits to the compiler's.
   `addopen`, which may only target those three) and the working
   directory. `waitpid(-1, ...)` waits for the children this program
   started.
-- **No environment between programs.** Every program starts with `HOME`,
+- **No environment between C programs.** Every C program starts with `HOME`,
   `PATH`, `TMPDIR`, `USER` and `LOGNAME`; `envp` of `posix_spawn` is not
   passed on.
 - **Exit statuses** are 0..255; a program ended by a signal or a fault has

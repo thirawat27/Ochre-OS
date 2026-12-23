@@ -25,6 +25,10 @@ impl Tar {
     }
 
     fn header(&mut self, name: &str, size: usize, kind: u8, mode: u32) {
+        self.header_of(name, size, kind, mode, "");
+    }
+
+    fn header_of(&mut self, name: &str, size: usize, kind: u8, mode: u32, target: &str) {
         let mut h = [0u8; 512];
         let (prefix, base) = if name.len() > 99 {
             let i = name[..name.len().min(155)].rfind('/').expect("path too long for ustar");
@@ -40,6 +44,7 @@ impl Tar {
         write_octal(&mut h[136..148], 1_764_115_200); // fixed mtime for reproducible builds
         h[148..156].copy_from_slice(b"        ");
         h[156] = kind;
+        h[157..157 + target.len()].copy_from_slice(target.as_bytes());
         h[257..263].copy_from_slice(b"ustar\0");
         h[263..265].copy_from_slice(b"00");
         h[345..345 + prefix.len()].copy_from_slice(prefix.as_bytes());
@@ -60,6 +65,14 @@ impl Tar {
         self.data.extend_from_slice(data);
         let pad = (512 - data.len() % 512) % 512;
         self.data.extend(std::iter::repeat_n(0u8, pad));
+    }
+
+    /// A symbolic link to a file that was added before. The manifest has the file's hash under the
+    /// link's name too: that is what somebody who opens it reads.
+    pub fn add_link(&mut self, name: &str, file: &str) {
+        let (_, size, hash) = self.files.iter().find(|f| f.0 == file).cloned().expect("a link to a file of the archive");
+        self.files.push((name.to_string(), size, hash));
+        self.header_of(name, 0, b'2', 0o777, &format!("/sys/{file}"));
     }
 
     pub fn finish(mut self) -> Vec<u8> {

@@ -121,6 +121,7 @@ pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
             }
             "home-errors" => damage_home(arch)?,
             "foreign-owners" => foreign_owners(arch)?,
+            "app-files" => app_files(arch)?,
             "pkg-repo" => {
                 let dir = pkg_repos(arch)?;
                 a.start_server("static_server.py", &[dir.display().to_string()])?;
@@ -206,6 +207,30 @@ fn foreign_owners(arch: Arch) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Two app files in a fresh /home: `/hello.oapp`, made from `stdapps/hello` as `cargo gom app` does
+/// it, and `/broken.oapp`, the same cut off in the middle. Neither has the permission to run, like
+/// every file that comes from outside.
+fn app_files(arch: Arch) -> Result<(), String> {
+    make_data_disk(arch, true);
+    let dir = build_dir().join(format!("app-files-{}", arch.name()));
+    let (good, broken) = (dir.join("hello.oapp"), dir.join("broken.oapp"));
+    let o = crate::Opts { arch, arch_given: true, positional: vec!["hello".into()], out: good.display().to_string(), ..crate::Opts::default() };
+    crate::appfile::app_command(&o)?;
+    let data = fs::read(&good).map_err(|e| e.to_string())?;
+    fs::write(&broken, half(&data)).map_err(|e| e.to_string())?;
+    crate::image::put_files(arch, &[good, broken], "/");
+    let spec = ext4_spec(&data_disk_path(arch));
+    for file in ["/hello.oapp", "/broken.oapp"] {
+        host_ok(hostcmd::command("debugfs").args(["-w", "-R", &format!("sif {file} mode 0100644")]).arg(&spec), "debugfs")?;
+    }
+    Ok(())
+}
+
+/// What is left of a download that stopped.
+fn half(file: &[u8]) -> &[u8] {
+    &file[..file.len() / 2]
 }
 
 /// Package repositories served to the guest (with the `pkg-repo` fixture),
@@ -403,6 +428,13 @@ mod tests {
         let mut truncated = wav(&[5; 10]);
         truncated.truncate(40);
         assert_eq!(wav_rms(&truncated), None);
+    }
+
+    #[test]
+    fn half_an_app_is_no_app() {
+        let file = crate::appfile::write(&crate::appfile::tests::sample("hello", "1.0")).unwrap();
+        assert!(crate::appfile::check(&file).is_ok());
+        assert!(crate::appfile::check(half(&file)).is_err());
     }
 
     #[test]

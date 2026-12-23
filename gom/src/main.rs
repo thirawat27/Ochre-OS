@@ -12,10 +12,14 @@
 //!   disk    [--arch A] [--force]             create the ext4 /home data disk
 //!   put     [--arch A] FILE... DEST          copy host files into /home on the data disk
 //!   cat     [--arch A] PATH                  print a file from /home on the data disk
-//!   new-app NAME                             scaffold an application crate
+//!   new-app NAME|FOLDER                      a new app to start from (docs/APPS.md)
+//!   preview NAME|FOLDER [--help]            pictures of a program without booting (docs/APPS.md)
 //!   lint                                     what CI checks before building: rustfmt, clippy on the kernel (both arches)
 //!   cc      [--arch A] [-o OUT] FILE.c... [-- clang options]
 //!                                            compile a C program for Ochre (docs/C.md)
+//!   app     [--arch A] [-o OUT] NAME|FOLDER  build a program as an app in one file (.oapp, docs/APPS.md)
+//!   pack    [-o OUT] FOLDER                  make an .oapp from programs that something else built
+//!   registry check|refresh|verify            the registry of apps (its own repository)
 //!   clean
 //!
 //! Environment for `run` / `test` (see `qemu::Machine` and `qemu::Check`):
@@ -28,11 +32,15 @@
 //! On Windows the Linux image tools (mtools, xorriso, e2fsprogs, cc) run in
 //! WSL; cargo and QEMU run natively (see `tools/hostcmd`).
 
+mod appfile;
 mod cc;
 mod fixtures;
 mod image;
+mod newapp;
+mod preview;
 mod qemu;
 mod qmp;
+mod registry;
 mod repo;
 mod stdport;
 mod suite;
@@ -85,6 +93,8 @@ impl Arch {
 
 pub struct Opts {
     pub arch: Arch,
+    /// `--arch` was there.
+    pub arch_given: bool,
     pub all_arch: bool,
     pub release: bool,
     pub smp: u32,
@@ -108,14 +118,19 @@ pub struct Opts {
     pub list: bool,
     /// `suite`: use the images already in build/.
     pub no_build: bool,
-    /// `cc`: the program to write.
+    /// `cc`, `app`, `pack`: the file to write; `registry`: the report.
     pub out: String,
+    /// `registry`: its folder.
+    pub dir: String,
+    /// `registry verify`: download every file again.
+    pub deep: bool,
 }
 
 impl Default for Opts {
     fn default() -> Opts {
         Opts {
             arch: Arch::X86_64,
+            arch_given: false,
             all_arch: false,
             release: true,
             smp: 4,
@@ -135,6 +150,8 @@ impl Default for Opts {
             list: false,
             no_build: false,
             out: String::new(),
+            dir: String::new(),
+            deep: false,
         }
     }
 }
@@ -237,13 +254,7 @@ fn cc_command(o: &Opts) {
     }
     let srcs: Vec<PathBuf> = o.positional.iter().map(PathBuf::from).collect();
     for a in o.arches() {
-        let mut c = Command::new("cargo");
-        c.current_dir(root()).args(["build", "-p", "clib", "--target", a.user_target()]);
-        if o.release {
-            c.arg("--release");
-        }
-        c.env("RUSTFLAGS", image::user_rustflags(a));
-        run_cmd(&mut c);
+        cc::build_library(a, o.release);
         let stem = srcs[0].file_stem().and_then(|s| s.to_str()).unwrap_or("a.out").to_string();
         let out = if o.out.is_empty() {
             build_dir().join(format!("c-{}", a.name())).join(stem)
@@ -274,6 +285,14 @@ pub fn run_cmd(cmd: &mut Command) {
     }
 }
 
+/// The end of a command that tells what went wrong.
+fn finish(r: Result<(), String>) {
+    if let Err(e) = r {
+        eprintln!("{e}");
+        exit(1);
+    }
+}
+
 fn split_list(v: &str) -> Vec<String> {
     v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
 }
@@ -293,6 +312,7 @@ fn parse_opts(args: &[String]) -> Opts {
         match a.as_str() {
             "--arch" => {
                 let v = val();
+                o.arch_given = true;
                 if v == "all" {
                     o.all_arch = true;
                 } else {
@@ -313,6 +333,8 @@ fn parse_opts(args: &[String]) -> Opts {
             "--timeout" => o.timeout = val().parse().unwrap_or(120),
             "--only" => o.only = split_list(&val()),
             "--skip" => o.skip = split_list(&val()),
+            "--dir" => o.dir = val(),
+            "--deep" => o.deep = true,
             "--list" => o.list = true,
             "--no-build" => o.no_build = true,
             "-o" | "--out" => o.out = val(),
@@ -337,10 +359,14 @@ fn parse_opts(args: &[String]) -> Opts {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first().cloned() else {
-        println!("usage: cargo gom <build|run|debug|test|suite|lint|image|disk|put|cat|cc|new-app|clean> [options]");
+        println!("usage: cargo gom <build|run|debug|test|suite|lint|image|disk|put|cat|cc|app|pack|registry|new-app|preview|clean> [options]");
         println!("see gom/src/main.rs for options");
         exit(0)
     };
+    // It has options of its own.
+    if cmd == "preview" {
+        return finish(preview::command(&args[1..]));
+    }
     let opts = parse_opts(&args[1..]);
     match cmd.as_str() {
         "build" => {
@@ -428,11 +454,14 @@ fn main() {
         }
         "new-app" => {
             let Some(name) = opts.positional.first() else {
-                eprintln!("usage: cargo gom new-app NAME");
+                eprintln!("usage: cargo gom new-app NAME|FOLDER");
                 exit(2)
             };
-            image::new_app(name);
+            finish(newapp::command(name));
         }
+        "app" => finish(appfile::app_command(&opts)),
+        "registry" => finish(registry::command(&opts)),
+        "pack" => finish(appfile::pack_command(&opts)),
         "clean" => {
             let _ = std::fs::remove_dir_all(root().join("build"));
             run_cmd(Command::new("cargo").arg("clean").current_dir(root()));

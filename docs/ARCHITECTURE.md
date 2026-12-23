@@ -1,7 +1,8 @@
 # Ochre OS — architecture
 
 How the pieces fit together, for people and agents changing the system. Paths are
-relative to the repository root. Testing is described in [TESTING.md](TESTING.md).
+relative to the repository root. Testing is described in [TESTING.md](TESTING.md), the look of
+the desktop in [DESIGN.md](DESIGN.md), writing a program in [APPS.md](APPS.md).
 
 ## System boundary
 
@@ -31,28 +32,39 @@ listed in `Cargo.lock`.
 |---|---|
 | `kernel/` | Monolithic kernel: architecture code, memory, scheduler, VFS, drivers, network, audio, window server |
 | `libs/abi` | System call numbers and the `#[repr(C)]` structures shared by kernel and apps |
-| `libs/rt` | App runtime: entry point, heap, threads, files, windows, sockets, HTTP(S), audio, settings |
-| `libs/ui` | Widgets, dialogs, theme, the `App::run` event loop |
-| `libs/gfx` | 64-bit canvas, blending, glass, shapes, icons, wallpapers, software 3D (`g3d`) |
-| `libs/text` | Glyph rasterizer (TrueType and CFF outlines read on demand), font fallback (Latin/Greek/Cyrillic, Thai, CJK loaded on first use), Thai shaping, dictionary word break |
-| `libs/image` | PNG (8/16-bit, interlaced) and BMP decoders, PNG encoders, scaling |
+| `libs/rt` | App runtime: entry point, heap, threads, files, windows, sockets, HTTP(S), audio, settings; `host.rs` stands in for the kernel in `cargo gom preview` |
+| `libs/std-ochre` | Ochre's platform in Rust's standard library, and its targets `<arch>-unknown-ochre` |
+| `libs/alovira-ochre` | Windows, widgets, dialogs, title bars, themes and sounds for programs: connects [Alovira](https://github.com/thirawat27/Alovira) (from crates.io) to the window server. Programs use it under the name `alovira` |
+| `libs/alovira-soft` | Alovira's renderer for the CPU: paints what changed since the last frame |
+| `libs/virgl` | Shaders and commands for a 3D graphics card that QEMU offers through virgl; no program uses it yet |
+| `libs/gfx` | What the kernel draws with: 64-bit canvas, blending, blur, shadows, pointer shapes, wallpapers to fall back on, software 3D (`g3d`, also for 3D Studio) |
+| `libs/text` | Glyph rasterizer (TrueType and CFF outlines read on demand), font fallback (Latin/Greek/Cyrillic, Thai, CJK loaded on first use), Thai shaping; for the kernel's own screens |
+| `libs/image` | PNG (8/16-bit, interlaced), JPEG, GIF and BMP decoders, PNG encoders, scaling |
 | `libs/fat` | FAT12/16/32 with long names, formatter, checker/repairer |
 | `libs/ext4` | ext4 with extents, `metadata_csum`, jbd2 journal, checker/repairer, formatter (`format`) |
 | `libs/gpt` | GUID partition tables (UEFI specification) and the installer's disk layout |
 | `libs/libc` | The C library (`libc.a` and the headers in `include/`), written from C11 and POSIX on top of `rt`; see [C.md](C.md) |
 | `libs/cmath` | The C library's mathematics: plain `no_std` functions, tested on the host against its C library |
 | `libs/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider) |
-| `libs/sha256` | SHA-256 (system file manifest) |
-| `apps/` | One crate per program (desktop shell, Files, Terminal, Browser, ..., `selftest`) |
+| `libs/sha256` | SHA-256 (system file manifest), HMAC and PBKDF2 (passwords) |
+| `libs/archive`, `libs/pkg` | zip, tar and gzip, and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
+| `libs/web`, `libs/js`, `libs/browserdata` | The Browser's HTML and CSS engine, its JavaScript interpreter, its history and bookmarks |
+| `libs/aml`, `libs/usbnet`, `libs/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters, SD cards |
+| `libs/chess-rules` | Rules and engine of Chess |
+| `stdapps/` | The programs, one crate each, on Rust's standard library (a workspace of its own): the desktop, Files, Terminal, Browser, ... `stdapps/system` links those of the system into one file, `stdapps/tools` has the command-line tools |
+| `apps/` | Programs on `rt` alone: `selftest`, and `usertools` (`sudo`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
 | `capps/` | Programs written in C, one folder each (`ctest`: the C library's test) |
 | `gom/` | Build, run and test tool (`cargo gom`) |
 | `tools/hostcmd` | Runs the Linux image tools natively, or through WSL on Windows |
-| `tools/boot`, `tools/icons` | Generators for the boot artwork and the icon PNGs (Python) |
+| `tools/boot`, `tools/icons`, `tools/wallpapers`, `tools/sounds` | Generators for the boot artwork, the icon PNGs, the wallpapers and the sounds (Python) |
 | `tests/` | Boot test cases and their fixtures |
 | `assets/` | Fonts, dictionary, translations, icons, wallpapers, sounds (packed into the initrd) |
+| `art/` | The logo and the SVG sources of the icons |
 
-The `libs/*` crates are `no_std` (+ `alloc`) and do not depend on each other except
-`ui → rt, gfx, text, image`, `text → gfx`, `rt → abi, tls`, `libc → rt, cmath`. The file system and image
+The `libs/*` crates are `no_std` (+ `alloc`), except `alovira-ochre`, `alovira-soft` and `virgl`.
+They depend on each other only like this: `alovira-ochre → alovira-soft, rt, abi, archive, image,
+pkg`, `rt → abi, tls, archive`, `libc → rt, abi, cmath`, `pkg → archive, sha256`, `web → js`,
+`js → cmath`, `text → gfx`, `gfx → abi`. The file system and image
 libraries know nothing about the kernel; the kernel adapts them (`kernel/src/fs`).
 
 ## Boot
@@ -71,7 +83,7 @@ The boot menu (press a key within 2 s) offers verbose, safe mode (one CPU),
 recovery and, on the boot medium only, install. `gom` writes the Limine configuration
 (`gom/src/image.rs`).
 
-**Installing** (`apps/installer`): the kernel lists whole disks (`DISK_LIST`: size,
+**Installing** (`stdapps/installer`): the kernel lists whole disks (`DISK_LIST`: size,
 removable, *boot* = the disk Limine loaded the kernel from by its GPT disk GUID or MBR
 signature, or one holding the boot volume, *mounted*) and gives root raw access to a disk
 that is neither (`DISK_OPEN`, one writer at a time, whole sectors). The installer reads
@@ -134,7 +146,7 @@ User layout (`libs/abi`, `layout`): programs from `0x40_0000`, `mmap` area from
   values). Pipes and the network thread call `poll::notify` on every change; pollers
   re-check under the wait-queue lock, so no change is missed. Up to 256 entries; a signal
   ends the wait with `EINTR`.
-- A crashing app (fault or Rust panic) gets a crash dialog and a report in
+- A crashing app (fault or Rust panic) is ended, with a notification and a report in
   `/home/logs`; the rest of the system continues (`kernel/src/recovery.rs`).
 - `kernel/src/signal.rs`: POSIX signals (Linux numbering). Handlers and pending
   signals per process, a blocked set per thread. Delivery happens on the way back
@@ -175,16 +187,26 @@ subsystems.
 
 | Group | Calls |
 |---|---|
-| process | `EXIT` 1, `SPAWN` 2, `KILL` 3, `WAIT` 4, `GETPID` 5, `YIELD` 6, `SLEEP` 7, `THREAD_CREATE` 8, `THREAD_EXIT` 9, `PS` 10, `FUTEX_WAIT` 11, `FUTEX_WAKE` 12, `GETARGS` 13, `GETTID` 14, `PROC_FLAGS` 15, `SPAWN_EX` 16, `SIG_ACTION` 17, `SIG_MASK` 18, `SIG_RETURN` 19 |
+| process | `EXIT` 1, `SPAWN` 2, `KILL` 3, `WAIT` 4, `GETPID` 5, `YIELD` 6, `SLEEP` 7, `THREAD_CREATE` 8, `THREAD_EXIT` 9, `PS` 10, `FUTEX_WAIT` 11, `FUTEX_WAKE` 12, `GETARGS` 13, `GETTID` 14, `PROC_FLAGS` 15, `SPAWN_EX` 16, `SIG_ACTION` 17, `SIG_MASK` 18, `SIG_RETURN` 19, `PROGRAM_FILE` 156, `GETENV` 158 |
 | memory | `MMAP` 20, `MUNMAP` 21, `MPROTECT` 22 |
-| files | `OPEN` 30, `READ` 31, `WRITE` 32, `CLOSE` 33, `SEEK` 34, `READDIR` 35, `MKDIR` 36, `UNLINK` 37, `RENAME` 38, `STAT` 39, `FSYNC` 40, `MOUNTS` 41, `PIPE` 42, `DUP2` 43, `POLL` 44, `DUP` 45, `FCNTL` 46, `FTRUNCATE` 47, `FSTAT` 48, `CHDIR` 49, and `GETCWD` 105, `SYMLINK` 106, `READLINK` 107, `LSTAT` 108, `SHM_CREATE` 109, `MMAP_FD` 110 |
+| files | `OPEN` 30, `READ` 31, `WRITE` 32, `CLOSE` 33, `SEEK` 34, `READDIR` 35, `MKDIR` 36, `UNLINK` 37, `RENAME` 38, `STAT` 39, `FSYNC` 40, `MOUNTS` 41, `PIPE` 42, `DUP2` 43, `POLL` 44, `DUP` 45, `FCNTL` 46, `FTRUNCATE` 47, `FSTAT` 48, `CHDIR` 49, and `GETCWD` 105, `SYMLINK` 106, `READLINK` 107, `LSTAT` 108, `SHM_CREATE` 109, `MMAP_FD` 110, `DISK_SPACE` 157 |
 | local sockets, terminals | `LOCAL_LISTEN` 111, `LOCAL_CONNECT` 112, `LOCAL_ACCEPT` 113, `SOCKETPAIR` 114, `LOCAL_PEER` 115, `PTY_OPEN` 116, `PTY_CTL` 117 |
 | users | `GETUID` 118, `GETGID` 119, `SETUID` 120, `SETGID` 121, `CHMOD` 122, `CHOWN` 123, `ELEVATE` 124, `PASSWD` 125, `USER_NAME` 126 |
 | power | `POWER_INFO` 130 |
-| windows | `WIN_CREATE` 50 … `TIMER_SET` 63 |
-| network | `SOCKET` 70 … `NET_INFO6` 78 |
+| windows | `WIN_CREATE` 50 … `LOCK_SCREEN` 69 (windows, clipboard, screen, timers, notifications), `WIN_GLASS` 150 … `WIN_HEADER` 155 |
+| network | `SOCKET` 70 … `NET_INFO6` 78, `NET_BIND` 140 … `NET_SHUTDOWN` 147 |
 | audio | `AUDIO_OPEN` 80 … `AUDIO_VOLUME` 83 |
-| system | `TIME` 90 … `BOOT_MODE` 103 (time, uptime, info, power, log, settings, CPU statistics, random, disk check), `SIG_SEND` 104, `GETCWD` 105 |
+| disks | `DISK_LIST` 131, `DISK_OPEN` 132, `BOOT_FILE` 133 |
+| 3D | `GPU_OPEN` 160 … `GPU_COPY` 164 |
+| system | `TIME` 90 … `BOOT_MODE` 103 (time, uptime, info, power, log, settings, CPU statistics, random, disk check), `SIG_SEND` 104 |
+
+Environment variables go to a new process with `SPAWN_EX` when the flag `spawn::ENV` is set
+(the block is then a `SpawnEnv`), as UTF-8 text of `NAME=value` with a NUL after each, 32 KiB
+at most. The kernel hands on nothing by itself: a process that was given none gets `ENOENT`
+from `GETENV` and uses its defaults. Rust's `Command` always passes its variables on.
+
+`DISK_SPACE` tells the size and the free space of the file system behind a path (`EINVAL` for
+`/`, `/sys` and `/tmp`, which are not on a disk).
 
 The C library (`libs/libc`, details in [C.md](C.md)) maps POSIX onto these calls:
 `open` flags to `OPEN` flags (mode bits through `CHMOD` after creating), `posix_spawn`
@@ -219,7 +241,7 @@ never calls into a file system while holding its mount-table spin lock.
 
 | Mount | Contents |
 |---|---|
-| `/sys` | read-only initrd (tar): apps, fonts, dictionary, translations, icons, wallpapers, `manifest.txt` |
+| `/sys` | read-only initrd (tar): `system` (the programs in one file), `apps/` (links to it, and programs of their own), fonts, dictionary, translations, icons, wallpapers, sounds, the built-in package repository, `manifest.txt` |
 | `/home` | ext4 volume labelled `OCHRE HOME` on a fixed disk (RAM-backed if there is none) |
 | `/usb` | FAT32 or ext4 on removable USB storage, mounted and unmounted on hot-plug |
 | `/tmp` | RAM file system |
@@ -249,7 +271,7 @@ A device whose interrupt cannot be set up is polled.
 | Storage | virtio-blk, AHCI, NVMe, parallel ATA / IDE (PIO, LBA28/48, x86 I/O ports), USB mass storage, SD cards in SD host controllers (`sdhci.rs`: programmed I/O, card detect and removal polled, standard and high capacity; removable, so a FAT card mounts on `/usb`); every request is range-checked by the block layer (`block::in_range`), and each disk is probed with out-of-range reads when it is registered |
 | USB | xHCI, hubs (nested), HID keyboard / mouse / tablet (report-descriptor driven), network adapters (CDC-ECM and RNDIS, i.e. phone tethering; framing in the host-tested `libs/usbnet`), hot-plug |
 | Input | PS/2, virtio-input, USB HID |
-| Display | virtio-gpu (2D, hardware cursor, mode setting), Bochs/QEMU standard VGA (mode setting), or the firmware framebuffer |
+| Display | virtio-gpu (2D, hardware cursor, mode setting; 3D for programs where the host offers virgl, `virtio/gpu3d.rs`), Bochs/QEMU standard VGA (mode setting), or the firmware framebuffer |
 | Network | e1000, Realtek RTL8139 and RTL8168/8111, virtio-net, USB (CDC-ECM, RNDIS); TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP, IPv6 SLAAC). One card is in use: the first with a link; the others are spares that take over when it is unplugged or has had no link for 3 s (`net/device.rs`); a change of card starts a new interface (sockets closed, DHCP again) |
 | Audio | Intel HDA, AC'97 (x86), virtio-sound; a mixer thread resamples and mixes up to 16 streams |
 | Entropy | virtio-rng: 64 bytes at start-up, 32 more every minute, mixed into the ChaCha20 generator's key (`random::add_seed`: combined with the secret key and run through ChaCha20, so a device's bytes can add but never weaken); besides it the generator uses RDSEED/RDRAND or RNDR, timer jitter and interrupt timestamps |
@@ -263,7 +285,7 @@ Task Manager shows frames per second and milliseconds per frame. For each damage
 rectangle it starts at the topmost opaque window that covers it (no wallpaper or windows
 under it are drawn). Pixels are converted to the display's 32-bit format with SSE2/NEON.
 
-Runs in the kernel as a thread (`kernel/src/wm`). Apps create windows (`WIN_CREATE`),
+It runs in the kernel as a thread (`kernel/src/wm`). Apps create windows (`WIN_CREATE`),
 draw into a shared 64-bit-per-pixel buffer and call `WIN_PRESENT` for the changed
 rectangle; the compositor redraws damaged areas at up to 60 Hz, only while something
 changes. Application rectangles are clipped with saturating arithmetic; window sizes
@@ -271,11 +293,23 @@ are clamped to 4096 pixels per side; a process has at most 64 timers.
 
 | File | Role |
 |---|---|
-| `mod.rs` | windows, focus, input routing, timers, dock and tray state, compositor, system calls |
-| `draw.rs` | frames, dock, tray, pointer |
-| `anim.rs`, `switcher.rs` | 3D open/close/minimise transitions, Alt+Tab carousel |
+| `mod.rs` | windows, focus, input routing, timers, compositor, system calls |
+| `draw.rs` | where the buttons of a title bar are, the pointer |
+| `anim.rs` | 3D open / close / minimise transitions |
 | `display.rs` | firmware framebuffer / virtio-gpu, dithering to the scan-out format |
 | `wallpaper.rs`, `bootscreen.rs` | wallpapers and the blurred backdrop; boot and power screens |
+| `notify.rs`, `lock.rs`, `shade.rs` | the list of notifications; the locked state and the password check; brightness and warm colours |
+
+The window server draws no controls. A window's title bar is the top of its own buffer, drawn by
+the program (`libs/alovira-ochre/src/frame.rs`); the server knows where its buttons are, so moving,
+sizing and closing work also when the program does not answer. The bar, the sheets, the
+notifications and the lock screen are windows of `stdapps/desktop`, which gets events for them
+(`START_MENU`, `SWITCHER`, `WINDOW_MENU`, `WINDOWS_CHANGED`, `NOTIFICATIONS_CHANGED`, `LOCKED`, ...).
+While the screen is locked the server shows and serves only the window with `win::LOCK`.
+
+A program describes its window anew for each frame. Alovira turns that into a list of things to
+draw, `alovira-soft` paints what is different from the last frame into the window's buffer, and
+`alovira-ochre` presents those rectangles. Nothing runs while nothing changes.
 
 Colour is `0xAAAA_RRRR_GGGG_BBBB` (16 bits per channel, straight alpha) everywhere;
 only the final step to the display reduces depth, with 4×4 ordered dithering.
@@ -283,7 +317,8 @@ only the final step to the display reduces depth, with 4×4 ordered dithering.
 ## Networking and HTTPS
 
 `kernel/src/net` runs smoltcp in a thread and exposes sockets as descriptors. In user
-space, `rt::http` speaks HTTP/1.1 (redirects, `Content-Length`, chunked, gzip; bodies
+space, `rt::http` speaks HTTP/1.1 (redirects, `Content-Length`, chunked, gzip, deflate, brotli,
+connections that are used again, and cookies and a cache for a client that wants them; bodies
 are capped at 16 MiB and every size from the server is checked before arithmetic) and
 `rt::net::tls_connect` runs `libs/tls` over a socket. Certificates are always
 verified against Mozilla's roots plus `*.pem` / `*.crt` in `/sys/certs` and
@@ -300,6 +335,9 @@ verified against Mozilla's roots plus `*.pem` / `*.crt` in `/sys/certs` and
 | `qemu.rs` | QEMU and firmware discovery, the `Machine` and `Check` descriptions, `run`, the boot test |
 | `qmp.rs` | QMP client over TCP and the UI script language |
 | `suite.rs` | the test suite runner |
+| `stdport.rs` | Rust's standard library for Ochre, the programs in `stdapps/`, and the links to `/sys/system` |
+| `repo.rs` | the signed package repository in the image |
+| `newapp.rs`, `preview.rs`, `appfile.rs`, `registry.rs` | for authors of apps: a new project, pictures without booting, `.oapp` files, the registry ([APPS.md](APPS.md)) |
 | `fixtures.rs` | test servers, prepared and damaged disks, checks after a run |
 | `cc.rs` | C programs: clang and ld.lld against `libc.a` (`capps/`, `cargo gom cc`) |
 | `tar.rs` | ustar writer |
@@ -314,7 +352,7 @@ Recorded, not yet acted on (each needs its own change):
 
 | Item | Evidence | Impact | Direction |
 |---|---|---|---|
-| Large modules | `kernel/src/wm/mod.rs` (~2 100 lines: windows, input, dock, timers, compositor, syscalls), `libs/ext4/src/check.rs` (~2 650), `kernel/src/drivers/usb/xhci.rs` (~1 600), `libs/ui/src/widgets.rs` (~1 430) | every change touches a large file; review is harder | split along the existing responsibilities (e.g. `wm/syscall.rs`, `wm/input.rs`, `wm/dock.rs`), one move at a time, with the suite as the safety net |
+| Large modules | `kernel/src/wm/mod.rs` (~2 550 lines: windows, input, timers, compositor, syscalls), `libs/ext4/src/check.rs` (~2 700), `kernel/src/drivers/usb/xhci.rs` (~1 650) | every change touches a large file; review is harder | split along the existing responsibilities (e.g. `wm/syscall.rs`, `wm/input.rs`), one move at a time, with the suite as the safety net |
 | Window-server lock held across user copies | `kernel/src/wm/mod.rs` `syscall`: `WM.lock()` is held while reading `WinCreate` / titles from user memory | latency for every app while one app's page is faulted in | copy arguments in before taking the lock |
 | Bootloader memory not reclaimed | the kernel never returns Limine's reclaimable regions to the frame allocator | a few MiB unused | reclaim once nothing references Limine's responses |
 | Exit codes kept for the last 128 processes | `kernel/src/proc.rs` `EXITED` | a parent that waits after more than 128 other processes have ended gets `ECHILD` instead of the code | keep the code with the parent until it waits (zombie entry) |

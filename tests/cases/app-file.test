@@ -1,0 +1,40 @@
+about: Apps in one file: a damaged one is refused with the reason, one from outside asks before it starts for the first time, and after that it starts at once
+machine: usb-hid
+fixture: app-files
+markers: selftest: PASS
+after: opener: /home/broken.oapp: The file is damaged or no app. | opener: opened hello | /home/hello.oapp | hello: std checks PASS
+forbidden: panic | recovery: crash report | (opener) killed | (hello) killed | hello: std checks FAILED
+timeout: 300
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type open /home/broken.oapp
+key ret
+wait opener: /home/broken.oapp: The file is damaged
+sleep 2000
+shot app-file-broken
+# Its only button is Close.
+key tab
+key spc
+sleep 1500
+type open /home/hello.oapp
+key ret
+waitn 2 apps/opener
+sleep 2500
+shot app-file-question
+key tab
+key tab
+key tab
+key spc
+wait opener: opened hello
+wait hello: std checks PASS
+sleep 1000
+# The user trusts it now: no question.
+type open /home/hello.oapp
+key ret
+waitn 2 hello: std checks PASS

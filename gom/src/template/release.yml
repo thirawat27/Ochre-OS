@@ -1,0 +1,31 @@
+# Builds the app and puts it into a release, for every tag like v1.0.0. The registry of Ochre
+# takes it from there: https://github.com/thirawat27/ochre-registry/blob/main/CONTRIBUTING.md
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: {{name}}
+      - uses: actions/checkout@v5
+        with:
+          repository: thirawat27/OchreOS
+          path: {{ochre}}
+      - name: Build {{name}}
+        working-directory: {{ochre}}
+        run: cargo gom app ../{{name}}
+      - name: Release
+        working-directory: {{ochre}}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" build/apps/{{name}}-*.oapp --repo "$GITHUB_REPOSITORY" --generate-notes

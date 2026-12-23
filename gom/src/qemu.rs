@@ -747,7 +747,7 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
         markers.push("recovery: ready".into());
     } else if check.install_boot {
         markers.push("installer: ready".into());
-    } else if crate::image::app_names().iter().any(|a| a == "desktop") {
+    } else if crate::stdport::linked_names().iter().any(|a| a == "desktop") {
         markers.push("desktop: ready".into());
     }
     markers.extend(check.markers.iter().cloned());

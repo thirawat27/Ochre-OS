@@ -208,8 +208,33 @@ pub fn target_json(arch: Arch) -> PathBuf {
     root().join(format!("libs/std-ochre/targets/{}-unknown-ochre.json", arch.name()))
 }
 
-/// Names of the programs in `stdapps/` (one crate per folder).
+/// The program that holds the ones of [`linked_names`]. They share most of their code (Alovira and
+/// the standard library), which would be in the system image once for each otherwise.
+pub const SYSTEM: &str = "system";
+
+/// Programs that are a part of [`SYSTEM`], as its source lists them. In the image each is a link to
+/// it, and the name it is started by tells which one to be.
+pub fn linked_names() -> Vec<String> {
+    listed(&fs::read_to_string(root().join("stdapps/system/src/main.rs")).unwrap_or_default()).into_iter().map(|p| p.0).collect()
+}
+
+/// Every `name = crate::…` in `programs! { … }`: the name and the crate.
+fn listed(code: &str) -> Vec<(String, String)> {
+    let list = code.split_once("programs! {").and_then(|c| c.1.split_once('}')).map_or("", |c| c.0);
+    let line = |l: &str| l.trim().split_once(" = ").map(|(n, main)| (n.to_string(), main.split("::").next().unwrap_or_default().to_string()));
+    list.lines().filter(|l| !l.trim().starts_with("//")).filter_map(line).collect()
+}
+
+/// Names of the programs that `stdapps/` builds.
 pub fn app_names() -> Vec<String> {
+    crates().into_iter().filter(|n| has_program(n)).collect()
+}
+
+fn has_program(name: &str) -> bool {
+    root().join("stdapps").join(name).join("src/main.rs").exists()
+}
+
+fn crates() -> Vec<String> {
     let mut v: Vec<String> = fs::read_dir(root().join("stdapps"))
         .into_iter()
         .flatten()
@@ -227,15 +252,29 @@ pub fn build(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
     if names.is_empty() {
         return Vec::new();
     }
+    let out = cargo_build(arch, release, &root().join("stdapps"), &[]);
+    names.into_iter().map(|n| (n.clone(), out.join(&n))).collect()
+}
+
+/// Build one program that uses std, from a crate anywhere.
+pub fn build_program(arch: Arch, release: bool, dir: &Path, program: &str) -> PathBuf {
+    // As the programs here are built. A crate of its own may say something else for the rest.
+    let abort = format!("profile.{}.panic=\"abort\"", if release { "release" } else { "dev" });
+    cargo_build(arch, release, dir, &["--bin", program, "--config", &abort]).join(program)
+}
+
+/// Runs cargo in a folder; returns where the programs are.
+fn cargo_build(arch: Arch, release: bool, dir: &Path, more: &[&str]) -> PathBuf {
     let src = prepare();
     let ld = root().join(format!("libs/rt/link-{}.ld", arch.name()));
     let target_dir = root().join("target/std");
     let mut c = Command::new("cargo");
-    c.current_dir(root().join("stdapps"))
+    c.current_dir(dir)
         .args(["build", "-Z", "build-std=std,panic_abort", "-Z", "build-std-features=compiler-builtins-mem", "-Z", "json-target-spec", "--target"])
         .arg(target_json(arch))
         .arg("--target-dir")
         .arg(&target_dir)
+        .args(more)
         .env("RUSTC_BOOTSTRAP", "1")
         .env("__CARGO_TESTS_ONLY_SRC_ROOT", &src)
         .env("RUSTFLAGS", format!("-C link-arg=-T{} -C force-frame-pointers=yes", ld.display()))
@@ -244,6 +283,25 @@ pub fn build(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
         c.arg("--release");
     }
     run_cmd(&mut c);
-    let out = target_dir.join(format!("{}-unknown-ochre", arch.name())).join(if release { "release" } else { "debug" });
-    names.into_iter().map(|n| (n.clone(), out.join(&n))).collect()
+    target_dir.join(format!("{}-unknown-ochre", arch.name())).join(if release { "release" } else { "debug" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program that is missing in one of the lists would build and then not start.
+    #[test]
+    fn the_system_holds_every_linked_program() {
+        let read = |p: &str| fs::read_to_string(root().join("stdapps/system").join(p)).unwrap();
+        let (list, toml) = (listed(&read("src/main.rs")), read("Cargo.toml"));
+        assert!(list.iter().any(|p| p.0 == "desktop") && !list.iter().any(|p| p.0 == SYSTEM));
+        for (name, krate) in &list {
+            assert!(toml.contains(&format!("\n{krate} = ")), "{name}: {krate} is not in the dependencies of stdapps/system");
+        }
+        // Every crate with only a library is in there.
+        for c in crates().iter().filter(|c| !has_program(c)) {
+            assert!(list.iter().any(|p| p.1 == *c), "{c} is not in stdapps/system/src/main.rs");
+        }
+    }
 }
