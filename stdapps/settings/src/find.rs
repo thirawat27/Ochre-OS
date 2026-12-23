@@ -10,7 +10,7 @@ type Entry = (Section, &'static str, &'static str);
 
 /// All that has a title on a page. The test below looks for each title in the source.
 #[rustfmt::skip]
-pub const ENTRIES: [Entry; 84] = {
+pub const ENTRIES: [Entry; 85] = {
     use Section::*;
     [
         (Look, "Looks", "theme style preset"),
