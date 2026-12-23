@@ -559,9 +559,16 @@ pub fn listing_text(apps: &[Listed]) -> String {
     s
 }
 
-/// Read the list of the registry. It comes over https and is not signed, so an app counts only
-/// with an address that is https too, and with the sum of its file.
+/// Read the list of the registry, which must be all right as a whole: for those who make it.
 pub fn parse_listing(text: &str) -> Result<Vec<Listed>> {
+    let (apps, wrong) = read_listing(text)?;
+    wrong.into_iter().next().map_or(Ok(apps), Err)
+}
+
+/// Read the list of the registry: the apps, and what is wrong with those that are left out, so
+/// that one of them cannot hide the others. It comes over https and is not signed, so an app counts
+/// only with an address that is https too, and with the sum of its file.
+pub fn read_listing(text: &str) -> Result<(Vec<Listed>, Vec<Error>)> {
     if text.len() > MAX_INDEX {
         return Err(Error::TooLarge("index"));
     }
@@ -569,7 +576,7 @@ pub fn parse_listing(text: &str) -> Result<Vec<Listed>> {
     if lines.next().map(|(_, l)| l.trim()) != Some(LISTING_MAGIC) {
         return Err(Error::NotAnIndex);
     }
-    let mut apps: Vec<Listed> = Vec::new();
+    let (mut apps, mut wrong): (Vec<Listed>, Vec<Error>) = (Vec::new(), Vec::new());
     let mut block = Vec::new();
     let end = [(0, "")];
     for (n, l) in lines.chain(end) {
@@ -580,27 +587,33 @@ pub fn parse_listing(text: &str) -> Result<Vec<Listed>> {
         if block.is_empty() {
             continue;
         }
-        if apps.len() >= MAX_ENTRIES {
+        if apps.len() + wrong.len() >= MAX_ENTRIES {
             return Err(Error::TooLarge("index (entries)"));
         }
-        let mut f = fields(&core::mem::take(&mut block))?;
-        let url = get(&f, "url")?.to_string();
-        if !url.starts_with("https://") || url.chars().any(char::is_whitespace) {
-            return Err(Error::BadField("url".into()));
+        match listed(&core::mem::take(&mut block)) {
+            Ok(a) if apps.iter().any(|b| b.manifest.name == a.manifest.name) => wrong.push(Error::Duplicate(a.manifest.name)),
+            Ok(a) => apps.push(a),
+            Err(e) => wrong.push(e),
         }
-        let size: u64 = get(&f, "size")?.parse().map_err(|_| Error::BadField("size".into()))?;
-        let sha256 = parse_hex::<32>(get(&f, "sha256")?).ok_or(Error::BadField("sha256".into()))?;
-        let processors = get(&f, "processors")?.split_whitespace().map(String::from).collect();
-        let license = get_opt(&f, "license").unwrap_or_default();
-        f.retain(|(k, _)| k != "arch");
-        f.push(("arch".into(), ARCHES[0].into()));
-        let manifest = Manifest { arch: ANY_ARCH.into(), ..manifest_from(&f)? };
-        if apps.iter().any(|a| a.manifest.name == manifest.name) {
-            return Err(Error::Duplicate(manifest.name));
-        }
-        apps.push(Listed { manifest, license, processors, url, size, sha256 });
     }
-    Ok(apps)
+    Ok((apps, wrong))
+}
+
+/// An app of the registry, from its lines.
+fn listed(block: &[(usize, &str)]) -> Result<Listed> {
+    let mut f = fields(block)?;
+    let url = get(&f, "url")?.to_string();
+    if !url.starts_with("https://") || url.chars().any(char::is_whitespace) {
+        return Err(Error::BadField("url".into()));
+    }
+    let size: u64 = get(&f, "size")?.parse().map_err(|_| Error::BadField("size".into()))?;
+    let sha256 = parse_hex::<32>(get(&f, "sha256")?).ok_or(Error::BadField("sha256".into()))?;
+    let processors = get(&f, "processors")?.split_whitespace().map(String::from).collect();
+    let license = get_opt(&f, "license").unwrap_or_default();
+    f.retain(|(k, _)| k != "arch");
+    f.push(("arch".into(), ARCHES[0].into()));
+    let manifest = Manifest { arch: ANY_ARCH.into(), ..manifest_from(&f)? };
+    Ok(Listed { manifest, license, processors, url, size, sha256 })
 }
 
 /// A SHA-256 in hex.

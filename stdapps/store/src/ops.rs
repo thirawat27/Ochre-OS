@@ -220,7 +220,10 @@ impl Catalog {
 
 /// The apps of a registry for this computer. `taken`: names that no app from outside can have.
 fn listed_apps(text: &str, source: &str, taken: &dyn Fn(&str) -> bool) -> Result<Vec<Available>, String> {
-    let apps = pkg::parse_listing(text).map_err(|e| e.to_string())?;
+    let (apps, wrong) = pkg::read_listing(text).map_err(|e| e.to_string())?;
+    for e in wrong.iter().take(8) {
+        rt::println!("pkg: an app of {source} is left out: {e}");
+    }
     let here = apps.into_iter().filter(|a| a.processors.iter().any(|p| p == rt::app::PROCESSOR) && !taken(&a.manifest.name));
     let origin = |a: &pkg::Listed| a.url.strip_prefix("https://").and_then(|u| u.split("/releases/").next()).unwrap_or(&a.url).to_string();
     Ok(here
@@ -596,6 +599,20 @@ mod tests {
         let names: Vec<_> = listed_apps(&text, REGISTRY, &|n| n == "terminal").unwrap().into_iter().map(|a| a.manifest.name).collect();
         assert_eq!(names, ["hi"]);
         assert!(is_taken("sources") && !is_taken("hi"));
+    }
+
+    #[test]
+    fn a_wrong_app_does_not_hide_the_others() {
+        let all = [app("one", "1.0", b"1"), app("two", "1.0", b"2"), app("three", "1.0", b"3")];
+        let good = pkg::listing_text(&all);
+        for (from, to) in [("name: two", "name: ../two"), ("name: two", "name: one"), ("name: two", "nonsense")] {
+            let text = good.replacen(from, to, 1);
+            assert_ne!(text, good);
+            assert!(pkg::parse_listing(&text).is_err(), "those who make the list hear about it");
+            let names: Vec<_> = listed_apps(&text, REGISTRY, &|_| false).unwrap().into_iter().map(|a| a.manifest.name).collect();
+            assert_eq!(names, ["one", "three"], "{to}");
+        }
+        assert!(listed_apps("<html>", REGISTRY, &|_| false).is_err());
     }
 
     #[test]
