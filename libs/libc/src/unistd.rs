@@ -834,7 +834,7 @@ pub unsafe extern "C" fn ioctl(fd: c_int, request: c_ulong, mut args: ...) -> c_
             let s = unsafe { args.next_arg::<*const WinSize>().read() };
             rt::pty::set_size(fd as usize, s.rows, s.cols)
         }
-        _ => Err(abi::err::ENOTTY),
+        _ => Err(-abi::err::ENOTTY),
     };
     sysret(done.map_or_else(|e| e, |()| 0)) as c_int
 }
@@ -1040,9 +1040,20 @@ pub unsafe extern "C" fn posix_spawnattr_destroy(_a: *mut posix_spawnattr_t) -> 
 /// Children started by this program, for `waitpid(-1, ...)`.
 static CHILDREN: Global<Vec<u32>> = Global::new(Vec::new());
 
+/// The strings of an array that ends with NULL, each followed by a NUL.
+unsafe fn joined(mut list: *const *const c_char) -> Vec<u8> {
+    let mut all = Vec::new();
+    while let Some(s) = unsafe { list.read().as_ref() } {
+        all.extend_from_slice(unsafe { cstr(s) });
+        all.push(0);
+        list = unsafe { list.add(1) };
+    }
+    all
+}
+
 /// `posix_spawn`: the child gets this program's descriptors 0..=2 (after the
-/// file actions) and working directory. `envp` is not passed on: Ochre has
-/// no environment between programs.
+/// file actions) and working directory. With `envp` NULL it starts with the
+/// defaults of `env.rs`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn posix_spawn(
     pid: *mut c_int,
@@ -1050,7 +1061,7 @@ pub unsafe extern "C" fn posix_spawn(
     fa: *const posix_spawn_file_actions_t,
     attr: *const posix_spawnattr_t,
     argv: *const *const c_char,
-    _envp: *const *const c_char,
+    envp: *const *const c_char,
 ) -> c_int {
     let Ok(prog) = (unsafe { path(p) }) else { return abi::err::ENOENT as c_int };
     if !attr.is_null() && unsafe { (*attr).flags } != 0 {
@@ -1086,21 +1097,12 @@ pub unsafe extern "C" fn posix_spawn(
         }
     }
     // Arguments after argv[0], each followed by a NUL.
-    let mut args = Vec::new();
-    if !argv.is_null() {
-        let mut i = 1;
-        loop {
-            let a = unsafe { *argv.add(i) };
-            if a.is_null() {
-                break;
-            }
-            args.extend_from_slice(unsafe { cstr(a) });
-            args.push(0);
-            i += 1;
-        }
-    }
+    let args = if argv.is_null() || unsafe { (*argv).is_null() } { Vec::new() } else { unsafe { joined(argv.add(1)) } };
+    let env = if envp.is_null() { Vec::new() } else { unsafe { joined(envp) } };
     let dir = cwd().unwrap_or_default();
-    let ex = abi::SpawnEx { stdio, cwd_ptr: dir.as_ptr() as u64, cwd_len: dir.len() as u64, ..Default::default() };
+    let flags = if envp.is_null() { 0 } else { abi::spawn::ENV };
+    let ex = abi::SpawnEx { stdio, flags, cwd_ptr: dir.as_ptr() as u64, cwd_len: dir.len() as u64 };
+    let ex = abi::SpawnEnv { ex, env_ptr: env.as_ptr() as u64, env_len: env.len() as u64 };
     let r = call5(sys::SPAWN_EX, prog.as_ptr() as usize, prog.len(), args.as_ptr() as usize, args.len(), &ex as *const _ as usize);
     for f in opened {
         close(f);

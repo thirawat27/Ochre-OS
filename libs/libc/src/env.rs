@@ -1,8 +1,8 @@
 //! The environment (`getenv`, `setenv`, `unsetenv`, `putenv`, `environ`).
 //!
-//! Ochre passes no environment from one program to the next, so every
-//! program starts with the same few variables: `HOME`, `PATH`, `TMPDIR`,
-//! `USER` and `LOGNAME`. Changes stay in the program.
+//! A program has the variables that it was started with. One that was given
+//! none (by the desktop, say) starts with `HOME`, `PATH`, `TMPDIR`, `USER`
+//! and `LOGNAME`.
 
 use alloc::vec::Vec;
 use core::ffi::{c_char, c_int};
@@ -32,11 +32,13 @@ fn publish() {
 }
 
 pub(crate) fn init() {
-    let user = rt::user::name_of(rt::user::uid()).unwrap_or_default();
-    let e = ENV.get();
-    for (k, v) in [("HOME", "/home"), ("PATH", "/sys/apps:/home/apps"), ("TMPDIR", "/tmp"), ("USER", user.as_str()), ("LOGNAME", user.as_str())] {
-        e.vars.push(with_nul(alloc::format!("{k}={v}").as_bytes()));
-    }
+    let vars = rt::proc::env().unwrap_or_else(|| {
+        let user = rt::user::name_of(rt::user::uid()).unwrap_or_default();
+        [("HOME", "/home"), ("PATH", "/sys/apps:/home/apps"), ("TMPDIR", "/tmp"), ("USER", user.as_str()), ("LOGNAME", user.as_str())]
+            .map(|(k, v)| (k.into(), v.into()))
+            .into()
+    });
+    ENV.get().vars.extend(vars.iter().map(|(k, v)| with_nul(alloc::format!("{k}={v}").as_bytes())));
     publish();
 }
 

@@ -92,9 +92,9 @@ limits to the compiler's.
   `addopen`, which may only target those three) and the working
   directory. `waitpid(-1, ...)` waits for the children this program
   started.
-- **No environment between C programs.** Every C program starts with `HOME`,
-  `PATH`, `TMPDIR`, `USER` and `LOGNAME`; `envp` of `posix_spawn` is not
-  passed on.
+- **Environment.** `posix_spawn` passes `envp` on. A program that was started
+  without one (by the desktop, or with `envp` NULL) has `HOME`, `PATH`,
+  `TMPDIR`, `USER` and `LOGNAME`.
 - **Exit statuses** are 0..255; a program ended by a signal or a fault has
   `WIFSIGNALED` with the signal (`SIGSEGV` for memory faults, `SIGILL`,
   `SIGFPE`, `SIGABRT` for a crash of the runtime).

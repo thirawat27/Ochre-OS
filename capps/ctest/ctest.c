@@ -581,6 +581,15 @@ static void processes(void) {
     close(p[0]);
     CHECK(str_is(buf, "hello from the child\n") && waitpid(pid, &st, 0) == pid && WEXITSTATUS(st) == 0);
     posix_spawn_file_actions_destroy(&fa);
+    /* The environment: what this program has, what is given, the defaults, none, and one that cannot be. */
+    CHECK(setenv("CTEST", "สวัสดี = 1", 1) == 0 && run("env", "สวัสดี = 1", &st) == 0 && WEXITSTATUS(st) == 1);
+    CHECK(unsetenv("CTEST") == 0 && run("env", "", &st) == 0 && WEXITSTATUS(st) == 3);
+    char *argve[] = {"ctest", "env", "x", NULL};
+    char *given[] = {"CTEST=x", NULL}, *none[] = {NULL}, *wrong[] = {"no equals sign", NULL};
+    CHECK(posix_spawn(&pid, self, NULL, NULL, argve, given) == 0 && waitpid(pid, &st, 0) == pid && WEXITSTATUS(st) == 0);
+    CHECK(posix_spawn(&pid, self, NULL, NULL, argve, NULL) == 0 && waitpid(pid, &st, 0) == pid && WEXITSTATUS(st) == 3);
+    CHECK(posix_spawn(&pid, self, NULL, NULL, argve, none) == 0 && waitpid(pid, &st, 0) == pid && WEXITSTATUS(st) == 2);
+    CHECK(posix_spawn(&pid, self, NULL, NULL, argve, wrong) == EINVAL);
     /* wait for any child; WNOHANG. */
     char *argv2[] = {"ctest", "child", "3", NULL};
     CHECK(posix_spawn(&pid, self, NULL, NULL, argv2, NULL) == 0);
@@ -597,6 +606,10 @@ static void processes(void) {
 static int child(int argc, char **argv) {
     const char *m = argv[1];
     if (str_is(m, "child")) return argc > 2 ? atoi(argv[2]) : 0;
+    if (str_is(m, "env")) { /* 1: HOME is set, 2: CTEST is not argv[2] */
+        const char *v = getenv("CTEST");
+        return (getenv("HOME") ? 1 : 0) | (v && str_is(v, argv[2]) ? 0 : 2);
+    }
     if (str_is(m, "echo")) {
         printf("hello from the child\n");
         return 0;
