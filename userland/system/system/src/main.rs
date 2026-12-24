@@ -46,6 +46,7 @@ programs! {
     pdfview = pdfview::main,
     peerd = peer::peerd,
     piano = piano::main,
+    print = notepad::print::main,
     qr = qr::main,
     recovery = recovery::main,
     regex = regex::main,

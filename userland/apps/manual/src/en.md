@@ -31,6 +31,7 @@ Press **F1** in a program of the system to open the page of this help about it.
 | Windows key + V | What was copied |
 | Alt + F4 | Close the window |
 | Esc | Close what opened last |
+| Windows key + Space | The next keyboard layout |
 | ~ | Type English or Thai |
 | Ctrl + Alt + Delete | Task Manager |
 | PrintScreen | Take a picture of the screen |
@@ -44,7 +45,10 @@ In nearly every program:
 | Ctrl + Z, Ctrl + Y | Undo, redo |
 | Ctrl + A | Select all |
 | Ctrl + O, Ctrl + S | Open, save |
+| Ctrl + P | Print (Notepad and Help) |
 | Tab | Go to the next button or field |
+
+**Other keyboards.** Thai (Kedmanee and Pattachote), English (US, UK and Dvorak), German, French, Spanish and Japanese are in Settings, Mouse and keys. Mark there which ones to change between; the bar shows the one in use. A key for an accent waits for the letter: ´ and then e make é. AltGr, the Alt key on the right, types the third sign of a key.
 
 **What was copied.** Windows key + V shows the last texts that you copied. Enter or a click pastes one where you were typing, Space pins one so that it stays, Delete removes one, and *Clear all* removes those that are not pinned. The list is only in memory: it is gone when the computer is switched off. Passwords are never in it. In Settings, Account and lock, you can have it forgotten when the screen locks, or switch it off.
 
@@ -81,7 +85,7 @@ The speed of the pointer, its size, and the side of the main button are in Setti
 
 # Files {files}
 
-Your files are in `/home`: Documents, Pictures, Music and folders of your own. `/sys` holds the system and cannot be changed. `/tmp` is empty again after every start.
+Your files are in `/home`: Documents, Pictures, Music, Videos and folders of your own. `/sys` holds the system and cannot be changed. `/tmp` is empty again after every start.
 
 | Keys | What they do |
 |---|---|
@@ -109,6 +113,8 @@ What you delete goes to the **Trash**, from where it can be put back until you e
 - Word wrap, line numbers and the size of letters are in the menu (⋯).
 - English words that are not in the dictionary get red dots below them. A right click on one offers others, adds it to your own list or ignores it. *Check spelling* in the menu turns this off; for source code it is off until you turn it on.
 
+**Print** is in the menu of Notepad, Ctrl+P. It writes a PDF file, or sends the text to a printer of the network that knows IPP Everywhere, AirPrint or Mopria. Type the address of the printer, such as `192.168.1.20`; it is remembered. Pages of this help can be printed the same way, and in the Terminal `print notes.txt` does it (`print -o notes.pdf notes.txt` for a file). Printers on a USB cable cannot be used.
+
 **Markdown Reader** shows `.md` files laid out, with their headings at the side.
 
 # Browser {browser}
@@ -130,6 +136,20 @@ Type an address or words to search for in the field at the top, and press Enter.
 Files that are not pages are saved in `/home/Downloads`, a folder that is made for the first one.
 
 Some pages need more than this browser can do, and look different from what you know, or do not work.
+
+# Music and videos {video}
+
+**Music** plays the songs of a folder: MP3, FLAC, Ogg Vorbis, Opus, M4A (AAC) and WAV.
+
+**Video** plays MP4, MOV, WebM, MKV, AVI, MPEG-1 and GIF files with H.264, VP8, VP9, AV1, Motion JPEG or MPEG-1 in them. It says so if a file is of another kind, such as H.265. The processor does all the work: large pictures in AV1 or VP9 may not be smooth.
+
+| Keys in Video | What they do |
+|---|---|
+| Space | Play, stop |
+| Left, Right | Five seconds back or on |
+| Up, Down | Louder, quieter |
+| M | Sound off and on |
+| F, Esc | The whole screen, and back |
 
 # Terminal {terminal}
 
@@ -171,6 +191,7 @@ The name of a folder alone goes there, and the name of a document alone opens it
 | See what runs | `ps`, `top` |
 | Pack a folder | `tar -czf all.tar.gz folder` |
 | Get a file from the internet | `wget https://example.com/file` |
+| Print a text or a PDF file | `print -p 192.168.1.20 notes.txt` |
 | See the computer at a glance | `info` |
 
 Commands can be joined: `ls /home | sort`, `ls > list.txt`, `cd work && ls`.
@@ -237,7 +258,7 @@ Settings opens with **Windows key + I**. The search at its side finds a single s
 
 # Language and time {language}
 
-English and Thai are there, in Settings, Time and language. The **~** key changes what the keyboard types.
+English and Thai are there, in Settings, Time and language. The **~** key, or Windows key + Space, changes what the keyboard types; more layouts are in Mouse and keys.
 
 In Thai, years are Buddhist (B.E.) unless you choose otherwise. The time zone and a clock with 12 or 24 hours are on the same page.
 
@@ -329,7 +350,7 @@ Apps for Ochre are written in Rust or C, on another computer, with the tools in 
 | No sound | Look at the volume in *Now*, and in Settings, Sound |
 | No network | See the page *Network* |
 | The disk is full | `du -sh /home/*` shows what takes the space. Empty the Trash in Files |
-| The keyboard types other letters | Press **~** to change between English and Thai |
+| The keyboard types other letters | Press **~** or Windows key + Space until the bar shows the right layout |
 | The screen is too small or too large | Settings, Display |
 | The system does not start | Choose *recovery* or *safe mode* at the start |
 

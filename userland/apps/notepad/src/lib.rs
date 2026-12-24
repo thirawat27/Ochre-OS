@@ -6,6 +6,7 @@ pub mod buffer;
 mod file;
 pub mod format;
 pub mod parts;
+pub mod print;
 mod spell;
 pub mod view;
 pub mod words;
@@ -165,6 +166,7 @@ struct Notepad {
     spelling: [bool; 2],
     spell: Option<Spell>,
     text_menu: TextMenu,
+    print: print::Sheet,
     size: f32,
     news: (Sender<News>, Receiver<News>),
     later: Option<Action>,
@@ -179,6 +181,7 @@ enum Action {
     Open,
     Save,
     SaveAs,
+    Print,
     CloseTab,
     Turn(bool),
     Undo,
@@ -240,6 +243,7 @@ impl Notepad {
             spelling: SPELLING.map(|(name, usual)| setting(name, usual) != 0),
             spell: Some(Spell::default()),
             text_menu: TextMenu::default(),
+            print: print::Sheet::default(),
             size: (setting("notepad.size", view::SIZE as i64) as f32).clamp(8.0, 48.0),
             news: channel(),
             later: None,
@@ -485,6 +489,12 @@ impl Notepad {
             Action::Next(_) if self.find.text.is_empty() => (self.find.open, self.find.focus) = (true, true),
             Action::Next(back) => self.next(back, false),
             Action::Go => self.go = (true, String::new()),
+            Action::Print => {
+                let kind = if self.mono { print::Kind::Code } else { print::Kind::Plain };
+                let text = print::Text { title: self.tabs[now].name().to_owned(), text: self.tabs[now].buffer.text("\n"), kind };
+                self.print.open(text);
+                return;
+            }
             Action::Details => (self.details, self.counted) = (true, count(buffer)),
             Action::Now => {
                 buffer.insert(&time_and_date());
@@ -551,6 +561,7 @@ impl Notepad {
             ('t', Action::New),
             ('o', Action::Open),
             ('s', if shift { Action::SaveAs } else { Action::Save }),
+            ('p', Action::Print),
             ('w', Action::CloseTab),
             ('f', Action::Find),
             ('h', Action::Replace),
@@ -575,6 +586,7 @@ impl Notepad {
                     ("Open…", icons::FOLDER_OPEN, "Ctrl+O", Action::Open),
                     ("Save", icons::SAVE, "Ctrl+S", Action::Save),
                     ("Save as…", icons::DOWNLOAD, "Ctrl+Shift+S", Action::SaveAs),
+                    ("Print…", icons::PRINT, "Ctrl+P", Action::Print),
                     ("Close tab", icons::CLOSE, "Ctrl+W", Action::CloseTab),
                 ],
                 &[
@@ -1090,7 +1102,7 @@ impl Program for Notepad {
             return false;
         }
         let (ctrl, shift) = (e.mods & mods::CTRL != 0, e.mods & mods::SHIFT != 0);
-        let writes = !self.find.open && !self.go.0 && !self.details && self.asks.is_none() && ctx.wants_keyboard();
+        let writes = !self.find.open && !self.go.0 && !self.details && !self.print.is_open() && self.asks.is_none() && ctx.wants_keyboard();
         self.later = Some(match e.code {
             key::TAB if ctrl => Action::Turn(shift),
             key::TAB if writes && e.mods & mods::ALT == 0 => Action::Tab(shift),
@@ -1157,6 +1169,11 @@ impl Program for Notepad {
         }
         self.finder(ui);
         self.dialogs(ui);
+        let printed = self.print.is_open();
+        self.print.show(ui);
+        if printed && !self.print.is_open() {
+            self.tab().view.take_focus();
+        }
         self.leave(ui.ctx);
     }
 }

@@ -7,5 +7,9 @@ license.workspace = true
 [dependencies]
 abi = { workspace = true }
 alovira = { workspace = true }
+harfrust = "0.16.2"
+miniz_oxide = "0.8"
+pdfview = { path = "../pdfview" }
 rt = { workspace = true }
 spellbook = "0.4.2"
+subsetter = { version = "0.2", default-features = false }

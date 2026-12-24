@@ -2,7 +2,7 @@
 //! picture without a window (`pdfview file.pdf picture.png [page [password]]`).
 
 mod artist;
-mod document;
+pub mod document;
 mod gallery;
 mod pages;
 #[cfg(test)]
