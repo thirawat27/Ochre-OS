@@ -200,7 +200,9 @@ pub fn read_key(wait: bool) -> Option<Vec<u8>> {
     return win::read_key(wait);
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     return unix::read_key(wait);
-    #[cfg(not(any(windows, all(unix, not(target_arch = "wasm32")))))]
+    #[cfg(not(any(windows, unix, target_arch = "wasm32")))]
+    return embedded::read_key(wait);
+    #[cfg(target_arch = "wasm32")]
     {
         let _ = wait;
         None
@@ -213,6 +215,67 @@ pub fn read_key(wait: bool) -> Option<Vec<u8>> {
 pub fn key_mode_off() {
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     unix::off();
+    #[cfg(not(any(windows, unix, target_arch = "wasm32")))]
+    embedded::off();
+}
+
+/// The terminal of the program that carries the runner (`crate::embed`).
+#[cfg(not(any(windows, unix, target_arch = "wasm32")))]
+mod embedded {
+    use std::sync::Mutex;
+
+    struct Keys {
+        /// The terminal gives keys one at a time.
+        on: bool,
+        gone: bool,
+        /// Read and not yet given out.
+        pending: Vec<u8>,
+    }
+    static KEYS: Mutex<Keys> = Mutex::new(Keys { on: false, gone: false, pending: Vec::new() });
+    /// The rest of a cut key follows within a few milliseconds; a lone Esc waits this long.
+    const REST_MS: u64 = 30;
+
+    pub fn off() {
+        let mut k = KEYS.lock().unwrap_or_else(|e| e.into_inner());
+        if std::mem::take(&mut k.on)
+            && let Some(s) = crate::embed::system()
+        {
+            (s.key_mode)(false);
+        }
+    }
+
+    pub fn read_key(wait: bool) -> Option<Vec<u8>> {
+        let s = crate::embed::system()?;
+        let mut k = KEYS.lock().unwrap_or_else(|e| e.into_inner());
+        k.on = k.on || (!k.gone && (s.key_mode)(true));
+        if !k.on {
+            return None;
+        }
+        loop {
+            if super::terminal_key_incomplete(&k.pending)
+                && let Some(more) = (s.typed)(Some(REST_MS)).filter(|m| !m.is_empty())
+            {
+                k.pending.extend_from_slice(&more);
+                continue;
+            }
+            let (used, key) = super::terminal_key(&k.pending);
+            if used > 0 {
+                k.pending.drain(..used);
+                if !key.is_empty() {
+                    return Some(key);
+                }
+                continue;
+            }
+            match (s.typed)(if wait { None } else { Some(0) }) {
+                Some(more) if more.is_empty() && !wait => return None,
+                Some(more) => k.pending.extend_from_slice(&more),
+                None => {
+                    k.gone = true;
+                    return None;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(windows)]

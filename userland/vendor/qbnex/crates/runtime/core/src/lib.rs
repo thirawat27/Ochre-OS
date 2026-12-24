@@ -13,6 +13,8 @@
 pub mod clipboard;
 pub mod compress;
 pub mod console;
+#[cfg(not(feature = "desktop"))]
+pub mod embed;
 pub mod error;
 pub mod events;
 pub mod fileio;
@@ -38,6 +40,7 @@ pub mod net;
 pub mod numfmt;
 pub mod numparse;
 pub mod osstr;
+#[cfg(feature = "desktop")]
 mod portal;
 pub mod printer;
 pub mod rnd;
@@ -57,7 +60,10 @@ extern crate qb_audio;
 // Extension library: the Rust side of the stdlib modules regex, hash, zip, http, utf8 and datetime.
 #[cfg(feature = "ext")]
 extern crate qb_ext;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+pub mod gl;
+#[cfg(all(not(feature = "desktop"), not(target_arch = "wasm32")))]
+#[path = "gl_off.rs"]
 pub mod gl;
 pub mod raster;
 pub mod script;

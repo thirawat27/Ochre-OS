@@ -733,6 +733,15 @@ fn run_program(vm: &mut dyn Host<'_>, cmd: &str, exe: &str) -> R<()> {
     }
 }
 
+/// The end of a program's file name. The system of Ochre runs the source itself.
+const PROGRAM: &str = if cfg!(windows) {
+    ".exe"
+} else if cfg!(target_os = "ochre") {
+    ".bas"
+} else {
+    ""
+};
+
 /// CHAIN name: `.bas` runs the `.exe` of the same name; without an extension
 /// the first word gets `.exe` and the rest are its arguments (as QB64's `sub_chain`).
 fn chain_command(f: &str) -> (String, String) {
@@ -744,11 +753,11 @@ fn chain_command(f: &str) -> (String, String) {
     let ends_name = |i: usize| (up[i + 1..].starts_with("BAS") || up[i + 1..].starts_with("EXE")) && up[i + 4..].chars().next().is_none_or(|c| c == ' ');
     let dot = up[name_start..].match_indices('.').map(|(i, _)| i + name_start).find(|&i| ends_name(i));
     if let Some(p) = dot {
-        let exe = sys_path(&format!("{}{}", &f[..p], if cfg!(windows) { ".exe" } else { "" }));
+        let exe = sys_path(&format!("{}{}", &f[..p], PROGRAM));
         return (format!("{}{}", quoted_program(&exe), &f[p + 4..]), exe);
     }
     let (name, args) = split_program(f);
-    let exe = sys_path(&format!("{name}{}", if cfg!(windows) { ".exe" } else { "" }));
+    let exe = sys_path(&format!("{name}{}", PROGRAM));
     (program_command(&exe, args), exe)
 }
 

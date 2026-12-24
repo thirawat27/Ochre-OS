@@ -16,54 +16,129 @@ pub struct Response {
 /// Upper bound for a response body (larger bodies are an error).
 pub const MAX_BODY: u64 = 512 * 1024 * 1024;
 
+/// What sends requests in a build without the `net` feature: takes the method, the URL,
+/// the lines of the headers, the body, the time it may take and the most bytes of an
+/// answer. It follows redirects as [`request`] says, and gives the names of the headers in
+/// lower case.
+#[cfg(not(feature = "net"))]
+pub type Client = fn(&str, &str, &str, &[u8], Duration, u64) -> Result<Response, String>;
+
+#[cfg(not(feature = "net"))]
+static CLIENT: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+
+/// Requests go through `client` from now on. Only the first call counts.
+#[cfg(not(feature = "net"))]
+pub fn set_client(client: Client) {
+    let _ = CLIENT.set(client);
+}
+
+#[cfg(not(feature = "net"))]
+fn send(method: &str, url: &str, headers: &str, body: &[u8], timeout_ms: i64, limit: u64) -> Result<Response, String> {
+    #[cfg(test)]
+    let _ = CLIENT.set(plain::client);
+    let client = CLIENT.get().ok_or("HTTP is not available in this build")?;
+    let wait = Duration::from_millis(if timeout_ms <= 0 { 30_000 } else { timeout_ms as u64 });
+    client(method, url, headers, body, wait, limit)
+}
+
+/// The client of the tests of a build without the `net` feature: HTTP to the servers that
+/// the tests start.
+#[cfg(all(test, not(feature = "net")))]
+mod plain {
+    use super::Response;
+    use std::io::{Read, Write};
+    use std::time::Duration;
+
+    pub fn client(method: &str, url: &str, headers: &str, body: &[u8], wait: Duration, limit: u64) -> Result<Response, String> {
+        let rest = url.strip_prefix("http://").ok_or("only http:// here")?;
+        let (host, path) = rest.find('/').map_or((rest, "/"), |at| rest.split_at(at));
+        let run = || -> std::io::Result<Vec<u8>> {
+            let mut s = std::net::TcpStream::connect(host)?;
+            s.set_read_timeout(Some(wait))?;
+            write!(s, "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {}\r\n", body.len())?;
+            for line in headers.lines().filter(|l| !l.is_empty()) {
+                write!(s, "{line}\r\n")?;
+            }
+            s.write_all(b"\r\n")?;
+            s.write_all(body)?;
+            let mut all = Vec::new();
+            s.read_to_end(&mut all)?;
+            Ok(all)
+        };
+        let all = run().map_err(|e| e.to_string())?;
+        let end = all.windows(4).position(|w| w == b"\r\n\r\n").ok_or("no answer")?;
+        let head = String::from_utf8_lossy(&all[..end]).into_owned();
+        let (first, headers) = head.split_once("\r\n").unwrap_or((&head, ""));
+        let status = first.split(' ').nth(1).and_then(|n| n.parse().ok()).ok_or("no status")?;
+        let body = all[end + 4..].to_vec();
+        if body.len() as u64 > limit {
+            return Err("the answer is too large".into());
+        }
+        let announced = headers.lines().find_map(|l| l.split_once(": ").filter(|(k, _)| k.eq_ignore_ascii_case("content-length")));
+        if announced.and_then(|(_, n)| n.parse().ok()).is_some_and(|n: usize| n > body.len()) {
+            return Err("the connection ended early".into());
+        }
+        // names in lower case, as the client of the `net` feature gives them
+        let headers = headers.lines().filter_map(|l| l.split_once(':')).map(|(k, v)| format!("{}:{v}\r\n", k.to_ascii_lowercase()));
+        Ok(Response { status, headers: headers.collect::<String>().into_bytes(), body })
+    }
+}
+
 /// Sends one request. `headers` holds "Name: value" lines (CR/LF or LF
 /// separated, blank lines ignored). `timeout_ms` <= 0 means 30 seconds; it
 /// bounds the whole request (connect, send, receive). Redirects (up to 10)
 /// are followed, but a body or a method other than GET and HEAD is not
 /// repeated to another server: the redirect is then the answer.
-#[cfg(target_arch = "wasm32")]
-pub fn request(_method: &str, _url: &str, _headers: &str, _body: &[u8], _timeout_ms: i64) -> Result<Response, String> {
-    let _ = Duration::ZERO;
-    Err("HTTP is not available in a browser build".into())
+#[cfg(not(feature = "net"))]
+pub fn request(method: &str, url: &str, headers: &str, body: &[u8], timeout_ms: i64) -> Result<Response, String> {
+    send(method, url, headers, body, timeout_ms, MAX_BODY)
 }
 
 /// Like [`request`], but hands the response body to `on_chunk` piece by piece
 /// as it arrives (`false` from `on_chunk` stops reading) and returns the status
 /// and the headers. `timeout_ms` bounds reaching the server and each wait for
 /// more data, not the whole answer, so a long stream is not cut off.
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(feature = "net"))]
 pub fn request_stream(
-    _method: &str,
-    _url: &str,
-    _headers: &str,
-    _body: &[u8],
-    _timeout_ms: i64,
-    _on_chunk: &mut dyn FnMut(&[u8]) -> bool,
+    method: &str,
+    url: &str,
+    headers: &str,
+    body: &[u8],
+    timeout_ms: i64,
+    on_chunk: &mut dyn FnMut(&[u8]) -> bool,
 ) -> Result<(u16, Vec<u8>), String> {
-    Err("HTTP is not available in a browser build".into())
+    request_stream_head(method, url, headers, body, timeout_ms, MAX_BODY, &mut |_, _| true, on_chunk)
 }
 
 /// Like [`request_stream`], but first hands the status and the headers to
 /// `on_head` (`false` leaves the body unread) and reads at most `limit` body
 /// bytes. For downloads larger than [`MAX_BODY`].
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(feature = "net"))]
 #[allow(clippy::too_many_arguments)]
 pub fn request_stream_head(
-    _method: &str,
-    _url: &str,
-    _headers: &str,
-    _body: &[u8],
-    _timeout_ms: i64,
-    _limit: u64,
-    _on_head: &mut dyn FnMut(u16, &[u8]) -> bool,
-    _on_chunk: &mut dyn FnMut(&[u8]) -> bool,
+    method: &str,
+    url: &str,
+    headers: &str,
+    body: &[u8],
+    timeout_ms: i64,
+    limit: u64,
+    on_head: &mut dyn FnMut(u16, &[u8]) -> bool,
+    on_chunk: &mut dyn FnMut(&[u8]) -> bool,
 ) -> Result<(u16, Vec<u8>), String> {
-    Err("HTTP is not available in a browser build".into())
+    let r = send(method, url, headers, body, timeout_ms, limit)?;
+    if on_head(r.status, &r.headers) {
+        for part in r.body.chunks(16 * 1024) {
+            if !on_chunk(part) {
+                break;
+            }
+        }
+    }
+    Ok((r.status, r.headers))
 }
 
 /// TLS through rustls with qb-net's provider (RustCrypto, pure Rust: no ring or
 /// aws-lc) and the Mozilla roots.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 fn tls_config(extra_roots: Option<&[u8]>) -> ureq::tls::TlsConfig {
     use std::sync::{Arc, OnceLock};
     static PROVIDER: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
@@ -86,15 +161,15 @@ fn tls_config(extra_roots: Option<&[u8]>) -> ureq::tls::TlsConfig {
         .build()
 }
 
-/// See the browser variant above for the signature contract.
-#[cfg(not(target_arch = "wasm32"))]
+/// See the variant above for the signature contract.
+#[cfg(feature = "net")]
 pub fn request(method: &str, url: &str, headers: &str, body: &[u8], timeout_ms: i64) -> Result<Response, String> {
     request_with_roots(method, url, headers, body, timeout_ms, None)
 }
 
 /// [`request`] that trusts only the PEM certificates in `extra_roots`
 /// instead of the Mozilla roots (`None`: the Mozilla roots). For tests.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 pub fn request_with_roots(
     method: &str,
     url: &str,
@@ -110,8 +185,8 @@ pub fn request_with_roots(
     Ok(Response { status, headers: head, body })
 }
 
-/// See the browser variant above for the contract.
-#[cfg(not(target_arch = "wasm32"))]
+/// See the variant above for the contract.
+#[cfg(feature = "net")]
 pub fn request_stream(
     method: &str,
     url: &str,
@@ -123,8 +198,8 @@ pub fn request_stream(
     request_stream_head(method, url, headers, body, timeout_ms, MAX_BODY, &mut |_, _| true, on_chunk)
 }
 
-/// See the browser variant above for the contract.
-#[cfg(not(target_arch = "wasm32"))]
+/// See the variant above for the contract.
+#[cfg(feature = "net")]
 #[allow(clippy::too_many_arguments)]
 pub fn request_stream_head(
     method: &str,
@@ -155,7 +230,7 @@ pub fn request_stream_head(
 }
 
 /// The response headers as "Name: value" lines joined with CR LF.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 fn head_of(resp: &ureq::http::Response<ureq::Body>) -> Vec<u8> {
     let mut head: Vec<u8> = Vec::new();
     for (k, v) in resp.headers() {
@@ -172,7 +247,7 @@ fn head_of(resp: &ureq::http::Response<ureq::Body>) -> Vec<u8> {
 /// Sends the request and follows redirects; the body is left unread. With
 /// `streaming` the timeout covers connecting, the response head and each read
 /// rather than the whole exchange.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 fn open(
     method: &str,
     url: &str,
@@ -269,7 +344,7 @@ fn open(
 /// Adds the caller's `headers` (lines of `Name: value`) to a request: without its
 /// credentials and `Host` once a redirect left the server it named (`same_origin`
 /// false), and without the `Content-*` lines once a redirect dropped the body.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 fn with_headers(mut b: ureq::http::request::Builder, headers: &str, same_origin: bool, body_dropped: bool) -> Result<ureq::http::request::Builder, String> {
     for line in headers.split('\n') {
         let line = line.trim_end_matches('\r');
@@ -295,14 +370,14 @@ fn with_headers(mut b: ureq::http::request::Builder, headers: &str, same_origin:
 
 /// Headers that carry the caller's credentials (the last two: the keys of the AI
 /// services, see `chat`).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 fn is_credential_header(name: &str) -> bool {
     ["authorization", "cookie", "proxy-authorization", "x-api-key", "x-goog-api-key"].iter().any(|h| name.eq_ignore_ascii_case(h))
 }
 
 /// True when `url` starts with `<scheme>://`. A relative address can hold `://` later on
 /// (`/login?next=https://x`), which does not make it absolute.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 fn has_scheme(url: &str) -> bool {
     url.split_once("://").is_some_and(|(s, _)| {
         s.starts_with(|c: char| c.is_ascii_alphabetic()) && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
@@ -310,14 +385,14 @@ fn has_scheme(url: &str) -> bool {
 }
 
 /// The scheme of `url`, in lower case.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 fn scheme_of(url: &str) -> String {
     url.split_once("://").map_or(String::new(), |(s, _)| s.to_ascii_lowercase())
 }
 
 /// Scheme, host and port of `url` (what a redirect must keep for the caller's
 /// credentials to go along), in lower case.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 fn origin_of(url: &str) -> String {
     let scheme_end = url.find("://").map_or(0, |p| p + 3);
     let rest = &url[scheme_end..];
@@ -329,19 +404,19 @@ fn origin_of(url: &str) -> String {
 
 /// The value of a `Location` header as a URL: bytes a URL cannot hold as they are
 /// (spaces, UTF-8 text) percent-encoded.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 fn location_text(value: &[u8]) -> String {
     value.trim_ascii().iter().map(|&b| if b.is_ascii_graphic() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 /// `location` of a redirect, made absolute against the URL that was asked for.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 fn join_url(base: &str, location: &str) -> String {
     without_dots(&join_raw(base, location))
 }
 
 /// `url` with the "." and ".." parts of its path worked out (RFC 3986 section 5.2.4).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 fn without_dots(url: &str) -> String {
     let scheme_end = url.find("://").map_or(0, |p| p + 3);
     let end = url[scheme_end..].find(['?', '#']).map_or(url.len(), |p| p + scheme_end);
@@ -365,7 +440,7 @@ fn without_dots(url: &str) -> String {
 }
 
 /// [`join_url`] with the dot parts still in it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 fn join_raw(base: &str, location: &str) -> String {
     if has_scheme(location) {
         return location.to_string();
@@ -583,7 +658,7 @@ pub mod testserver {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "net"))]
 pub(crate) mod tests {
     use super::*;
 
@@ -755,7 +830,7 @@ pub(crate) mod tests {
         assert!(String::from_utf8_lossy(&r.body).contains("Example Domain"));
     }
 }
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "net"))]
 mod redirect_tests {
     use super::{is_credential_header, join_url, origin_of, request_with_roots};
     use std::io::{BufRead, BufReader, Write};

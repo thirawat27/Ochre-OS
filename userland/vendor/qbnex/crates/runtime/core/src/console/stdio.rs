@@ -7,9 +7,10 @@
 //! (text-mode newline translation and the system runtime's buffering).
 
 use super::Host;
+#[cfg(any(windows, unix, target_arch = "wasm32"))]
 use core::ffi::c_void;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(windows, unix))]
 unsafe extern "C" {
     fn fwrite(p: *const c_void, size: usize, n: usize, f: *mut c_void) -> usize;
     fn fflush(f: *mut c_void) -> i32;
@@ -50,6 +51,54 @@ unsafe fn c_stdout() -> *mut c_void {
 unsafe fn c_stdin() -> *mut c_void {
     core::ptr::null_mut()
 }
+
+/// A system without a C runtime: Rust's standard streams, with a buffer of our own for
+/// what goes to a file or a pipe.
+#[cfg(not(any(windows, unix, target_arch = "wasm32")))]
+mod no_c {
+    use core::ffi::c_void;
+    use std::io::{Read, Write};
+    use std::sync::Mutex;
+
+    static OUT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+    const BLOCK: usize = 32 << 10;
+
+    pub unsafe fn fwrite(p: *const c_void, size: usize, n: usize, f: *mut c_void) -> usize {
+        // SAFETY: callers pass a buffer of `size * n` bytes.
+        let s = unsafe { std::slice::from_raw_parts(p.cast::<u8>(), size * n) };
+        let mut out = OUT.lock().unwrap_or_else(|e| e.into_inner());
+        out.extend_from_slice(s);
+        let full = out.len() >= BLOCK;
+        drop(out);
+        if full {
+            // SAFETY: no precondition here.
+            unsafe { fflush(f) };
+        }
+        n
+    }
+    pub unsafe fn fflush(_f: *mut c_void) -> i32 {
+        let mut held = OUT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = std::io::stdout();
+        let done = out.write_all(&held).and_then(|()| out.flush());
+        held.clear();
+        if done.is_ok() { 0 } else { -1 }
+    }
+    pub unsafe fn fgetc(_f: *mut c_void) -> i32 {
+        let mut b = [0u8];
+        match std::io::stdin().read_exact(&mut b) {
+            Ok(()) => i32::from(b[0]),
+            Err(_) => -1,
+        }
+    }
+    pub unsafe fn c_stdout() -> *mut c_void {
+        core::ptr::null_mut()
+    }
+    pub unsafe fn c_stdin() -> *mut c_void {
+        core::ptr::null_mut()
+    }
+}
+#[cfg(not(any(windows, unix, target_arch = "wasm32")))]
+use no_c::{c_stdin, c_stdout, fflush, fgetc, fwrite};
 
 #[cfg(windows)]
 unsafe extern "C" {
@@ -94,6 +143,8 @@ unsafe fn c_stdin() -> *mut c_void {
 /// not a console (redirected to a file or pipe), where the console cursor
 /// cannot be asked.
 static COLUMN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
+/// Its row, where the terminal cannot be asked: from 1 at the start and after CLS.
+static ROW: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
 
 /// Column after writing `s` from column `col`: line breaks (LF, CR) return
 /// to 1; UTF-8 continuation bytes do not move the column.
@@ -112,6 +163,7 @@ fn track(s: &[u8]) {
     use std::sync::atomic::Ordering;
     let c = COLUMN.load(Ordering::Relaxed);
     COLUMN.store(advance_column(c, s), Ordering::Relaxed);
+    ROW.fetch_add(s.iter().filter(|&&b| b == b'\n').count() as i32, Ordering::Relaxed);
 }
 
 /// Column tracked for non-console stdout (see [`advance_column`]).
@@ -122,12 +174,34 @@ pub fn tracked_column() -> i32 {
 /// Text is waiting in the system runtime's stdout buffer (see [`flush_pending`]).
 static C_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether standard stream `n` (0, 1, 2) is a terminal. Rust's library cannot tell on a
+/// system it does not know well: there the program that carries the runner does.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn is_terminal(n: usize) -> bool {
+    #[cfg(not(any(windows, unix)))]
+    return crate::embed::system().is_some_and(|s| (s.is_terminal)(n));
+    #[cfg(any(windows, unix))]
+    {
+        use std::io::IsTerminal;
+        match n {
+            0 => std::io::stdin().is_terminal(),
+            1 => std::io::stdout().is_terminal(),
+            _ => std::io::stderr().is_terminal(),
+        }
+    }
+}
+
 /// stdout is a terminal (or console): PRINT text is flushed at once, so that it
 /// shows while the program goes on. Into a file or a pipe it is flushed at the
 /// points where order or timing matter (input, SLEEP, SHELL, errors, the end).
 fn stdout_is_terminal() -> bool {
     static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *T.get_or_init(|| std::io::IsTerminal::is_terminal(&std::io::stdout()))
+    *T.get_or_init(|| {
+        #[cfg(target_arch = "wasm32")]
+        return false;
+        #[cfg(not(target_arch = "wasm32"))]
+        is_terminal(1)
+    })
 }
 
 /// Flushes the console text the system runtime holds, if any. The runner calls it
@@ -160,9 +234,10 @@ pub fn write_raw(s: &[u8]) {
 /// `_STDERR ON` (`on`) points the process's standard output at its standard error, so that
 /// everything written there (PRINT through Rust or the system runtime, COLOR, LOCATE, and the
 /// programs SHELL starts) goes to stderr; `_STDERR OFF` gives standard output back. The caller
-/// flushes what it holds first. The browser build has one output only.
+/// flushes what it holds first. The browser build has one output only, and a system without
+/// a C runtime keeps the two as they are.
 pub fn stdout_to_stderr(on: bool) {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(windows, unix))]
     {
         use std::sync::atomic::{AtomicI32, Ordering};
         use fd::{close, dup, dup2};
@@ -197,7 +272,7 @@ pub fn stdout_to_stderr(on: bool) {
             win::SetStdHandle(win::STD_OUTPUT_HANDLE, fd::_get_osfhandle(1) as _);
         }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(not(any(windows, unix)))]
     let _ = on;
 }
 
@@ -214,7 +289,7 @@ mod fd {
         pub fn _get_osfhandle(fd: i32) -> isize;
     }
 }
-#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[cfg(unix)]
 mod fd {
     pub use libc::{close, dup, dup2};
 }
@@ -426,7 +501,7 @@ pub fn locate(row: i32, column: i32, passed: i32) {
             win::SetConsoleCursorPosition(win::std(win::STD_OUTPUT_HANDLE), pos);
         }
     }
-    #[cfg(all(not(windows), not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "desktop", not(windows), not(target_arch = "wasm32")))]
     {
         use crossterm::cursor::{MoveTo, MoveToColumn, MoveToRow};
         let at = |v: i32| (v - 1).clamp(0, i32::from(u16::MAX)) as u16;
@@ -437,14 +512,20 @@ pub fn locate(row: i32, column: i32, passed: i32) {
             (false, false) => {}
         }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", all(not(feature = "desktop"), not(windows))))]
     {
+        if passed & 2 != 0 {
+            COLUMN.store(column.max(1), std::sync::atomic::Ordering::Relaxed);
+        }
+        if passed & 1 != 0 {
+            ROW.store(row.max(1), std::sync::atomic::Ordering::Relaxed);
+        }
         if passed & 1 != 0 && passed & 2 != 0 {
-            write_raw(format!("\x1b[{row};{column}H").as_bytes());
+            escape(format!("\x1b[{row};{column}H").as_bytes());
         } else if passed & 1 != 0 {
-            write_raw(format!("\x1b[{row}d").as_bytes());
+            escape(format!("\x1b[{row}d").as_bytes());
         } else if passed & 2 != 0 {
-            write_raw(format!("\x1b[{column}G").as_bytes());
+            escape(format!("\x1b[{column}G").as_bytes());
         }
     }
 }
@@ -496,7 +577,7 @@ pub fn color(col1: u32, col2: u32, passed: i32) -> i32 {
         }
         0
     }
-    #[cfg(all(not(windows), not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "desktop", not(windows), not(target_arch = "wasm32")))]
     {
         use crossterm::style::{Color, SetBackgroundColor, SetForegroundColor};
         if passed & 1 != 0 {
@@ -507,13 +588,13 @@ pub fn color(col1: u32, col2: u32, passed: i32) -> i32 {
         }
         0
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", all(not(feature = "desktop"), not(windows))))]
     {
         if passed & 1 != 0 {
-            write_raw(format!("\x1b[38;5;{col1}m").as_bytes());
+            escape(format!("\x1b[38;5;{}m", terminal_color(col1)).as_bytes());
         }
         if passed & 2 != 0 {
-            write_raw(format!("\x1b[48;5;{col2}m").as_bytes());
+            escape(format!("\x1b[48;5;{}m", terminal_color(col2)).as_bytes());
         }
         0
     }
@@ -530,7 +611,7 @@ pub fn ansi_color(c: u32) -> u8 {
 /// Sends one terminal command (Linux, macOS). Text the system runtime still holds
 /// is written first, so PRINT text and cursor moves reach the terminal in the
 /// order the program made them.
-#[cfg(all(not(windows), not(target_arch = "wasm32")))]
+#[cfg(all(feature = "desktop", not(windows), not(target_arch = "wasm32")))]
 fn term(cmd: impl crossterm::Command) {
     use std::io::Write;
     // SAFETY: stdio stream.
@@ -540,9 +621,36 @@ fn term(cmd: impl crossterm::Command) {
     let _ = o.flush();
 }
 
+/// The page of a browser build knows the QBasic colors; a terminal has its own order.
+#[cfg(any(target_arch = "wasm32", all(not(feature = "desktop"), not(windows))))]
+fn terminal_color(c: u32) -> u32 {
+    if cfg!(target_arch = "wasm32") { c } else { u32::from(ansi_color(c)) }
+}
+
+/// A control sequence for the page or the terminal. It does not move the column, and it
+/// does not go into a file.
+#[cfg(any(target_arch = "wasm32", all(not(feature = "desktop"), not(windows))))]
+fn escape(s: &[u8]) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if !stdout_is_terminal() {
+        return;
+    }
+    // SAFETY: valid buffer; the stream is process-global.
+    unsafe {
+        fwrite(s.as_ptr().cast(), 1, s.len(), c_stdout());
+        fflush(c_stdout());
+    }
+}
+
+/// Where this program has written to, as far as it can tell without asking the terminal.
+#[cfg(all(not(feature = "desktop"), not(windows), not(target_arch = "wasm32")))]
+pub fn cursor() -> Option<(i32, i32)> {
+    Some((ROW.load(std::sync::atomic::Ordering::Relaxed), tracked_column()))
+}
+
 /// Cursor position (1-based row, column) of the terminal on stdout, when
 /// stdout and stdin are a terminal that answers the position request.
-#[cfg(all(not(windows), not(target_arch = "wasm32")))]
+#[cfg(all(feature = "desktop", not(windows), not(target_arch = "wasm32")))]
 pub fn cursor() -> Option<(i32, i32)> {
     use std::io::{IsTerminal, Write};
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
@@ -593,10 +701,10 @@ pub fn cls(h: &mut dyn Host, use_color: u32, passed: i32) {
                 h.error(e);
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
         term(crossterm::terminal::Clear(crossterm::terminal::ClearType::All));
-        #[cfg(target_arch = "wasm32")]
-        write_raw(b"\x1b[2J");
+        #[cfg(any(target_arch = "wasm32", all(not(feature = "desktop"), not(windows))))]
+        escape(b"\x1b[2J");
         locate(1, 1, 3);
     }
 }
@@ -678,7 +786,7 @@ pub fn console_title(title: &[u8]) {
         // SAFETY: NUL-terminated UTF-16 string.
         unsafe { win::SetConsoleTitleW(w.as_ptr()) };
     }
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[cfg(not(any(windows, target_arch = "wasm32")))]
     terminal_escape(&title_sequence(title));
     #[cfg(target_arch = "wasm32")]
     let _ = title;
@@ -687,7 +795,7 @@ pub fn console_title(title: &[u8]) {
 /// The terminal's "set window title" sequence (OSC 0) for `_CONSOLETITLE`. Control
 /// characters are dropped: one of them would end the sequence early and let the
 /// rest of the title act as terminal commands.
-#[cfg(any(test, all(unix, not(target_arch = "wasm32"))))]
+#[cfg(any(test, not(any(windows, target_arch = "wasm32"))))]
 fn title_sequence(title: &[u8]) -> Vec<u8> {
     let title = title.split(|&b| b == 0).next().unwrap_or_default();
     let mut s = b"\x1b]0;".to_vec();
@@ -699,7 +807,7 @@ fn title_sequence(title: &[u8]) -> Vec<u8> {
 /// The terminal sequences of `_CONSOLECURSOR`: show (DECTCEM `?25h`) or hide (`?25l`),
 /// and the shape for a size given in percent of the cell, as the Windows console
 /// takes it: half a cell or more is a block (DECSCUSR 2), less an underline (4).
-#[cfg(any(test, all(unix, not(target_arch = "wasm32"))))]
+#[cfg(any(test, not(any(windows, target_arch = "wasm32"))))]
 fn cursor_sequence(visible: i32, size: i32, passed: i32) -> Vec<u8> {
     let mut s = Vec::new();
     match visible {
@@ -715,14 +823,13 @@ fn cursor_sequence(visible: i32, size: i32, passed: i32) -> Vec<u8> {
 
 /// Writes a terminal control sequence when standard output is a terminal (not a
 /// file or pipe, which would get the bytes as text).
-#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[cfg(not(any(windows, target_arch = "wasm32")))]
 fn terminal_escape(seq: &[u8]) {
-    use std::io::{IsTerminal, Write};
-    let out = std::io::stdout();
-    if seq.is_empty() || !out.is_terminal() {
+    use std::io::Write;
+    if seq.is_empty() || !is_terminal(1) {
         return;
     }
-    let mut out = out.lock();
+    let mut out = std::io::stdout().lock();
     let _ = out.write_all(seq);
     let _ = out.flush();
 }
@@ -846,7 +953,7 @@ pub fn console_cursor(visible: i32, size: i32, passed: i32) {
         }
         win::SetConsoleCursorInfo(h, &info);
     }
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[cfg(not(any(windows, target_arch = "wasm32")))]
     terminal_escape(&cursor_sequence(visible, size, passed));
     #[cfg(target_arch = "wasm32")]
     let _ = (visible, size, passed);
@@ -902,7 +1009,7 @@ pub fn wait_key(timeout_ms: Option<u64>) -> bool {
             }
         }
     }
-    #[cfg(all(not(windows), not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "desktop", not(windows), not(target_arch = "wasm32")))]
     {
         use crossterm::event::{self, Event, KeyEventKind};
         use std::io::IsTerminal;
@@ -938,6 +1045,25 @@ pub fn wait_key(timeout_ms: Option<u64>) -> bool {
             }
         }
     }
+    // keys as INKEY$ reads them
+    #[cfg(all(not(feature = "desktop"), not(windows), not(target_arch = "wasm32")))]
+    {
+        if !is_terminal(0) {
+            return sleep_out();
+        }
+        while super::keys::read_key(false).is_some() {} // keys typed before SLEEP
+        const NAP: Duration = Duration::from_millis(20);
+        loop {
+            if super::keys::read_key(deadline.is_none()).is_some() {
+                return true;
+            }
+            match deadline {
+                None => return false, // nobody types any more
+                Some(d) if left(d).is_zero() => return false,
+                Some(d) => std::thread::sleep(left(d).min(NAP)),
+            }
+        }
+    }
     #[cfg(target_arch = "wasm32")]
     {
         let _ = left;
@@ -952,20 +1078,20 @@ pub fn wait_key(timeout_ms: Option<u64>) -> bool {
 pub fn console_input() -> i32 {
     #[cfg(windows)]
     return console_input_on(win::std(win::STD_INPUT_HANDLE));
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[cfg(not(any(windows, target_arch = "wasm32")))]
     {
         if let Some(key) = super::keys::read_key(true) {
             CONSOLE_KEY.store(key_scan_code(&key), std::sync::atomic::Ordering::Relaxed);
         }
         1
     }
-    #[cfg(not(any(windows, all(unix, not(target_arch = "wasm32")))))]
+    #[cfg(target_arch = "wasm32")]
     0
 }
 
 /// PC scan code of an INKEY$ value (US layout) for `_CINP`: `CHR$(0) + code` is the code
 /// itself; a character that no US key types gives 0.
-#[cfg(any(test, all(unix, not(target_arch = "wasm32"))))]
+#[cfg(any(test, not(any(windows, target_arch = "wasm32"))))]
 fn key_scan_code(key: &[u8]) -> i32 {
     const ROWS: [(&[u8], &[u8], u8); 4] = [
         (b"1234567890-=", b"!@#$%^&*()_+", 2),

@@ -175,6 +175,8 @@ pub struct Vm<'m, 'o> {
     cb: callback::State,
     /// unhandled errors continue after the statement (the program executable, headless)
     continue_unhandled: bool,
+    /// see [`Vm::error_places`]
+    error_places: Vec<(u32, Option<Vec<u8>>)>,
     data_ptr: usize,
     ev: Arc<EvShared>,
     /// pending bits examined at safe points
@@ -253,6 +255,7 @@ impl<'m, 'o> Vm<'m, 'o> {
             inclerr: None,
             last_line: 0,
             continue_unhandled: false,
+            error_places: Vec::new(),
             timer_thread: false,
             key_poll: false,
             play_poll: false,
@@ -302,6 +305,12 @@ impl<'m, 'o> Vm<'m, 'o> {
         let st = crate::jit::JitState::from_image(self.m, image, &vm_hosts())?;
         self.jit = Some(st);
         Ok(())
+    }
+
+    /// Where the program was when an error ended it, the innermost procedure first and the
+    /// main module last: the line, and the file if that is an `$INCLUDE` one.
+    pub fn error_places(&self) -> &[(u32, Option<Vec<u8>>)] {
+        &self.error_places
     }
 
     /// Unhandled (non-critical) errors print the error dialog's text on

@@ -1478,6 +1478,7 @@ mod tests {
 
     /// What a program sends right before it ends still reaches the server, whether it
     /// closed the socket or not.
+    #[cfg(feature = "net")]
     #[test]
     fn unsent_websocket_messages_go_out_at_the_end() {
         use std::io::{Read, Write};
@@ -1687,6 +1688,7 @@ mod tests {
         assert_eq!(text_of(qb_ext_chat_services()).lines().collect::<Vec<_>>()[..3], ["anthropic", "openai", "gemini"]);
     }
 
+    #[cfg(feature = "net")]
     #[test]
     fn chat_more_blocks_without_spinning() {
         let base = chat::testserver::start(chat::Api::OpenAi, "one two three", std::time::Duration::from_millis(200), 1);
@@ -1754,6 +1756,7 @@ mod tests {
         assert_eq!(qb_ext_chat_free(h), 0);
     }
 
+    #[cfg(feature = "net")]
     #[test]
     fn hub_download_through_the_c_abi() {
         let _g = hub::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());

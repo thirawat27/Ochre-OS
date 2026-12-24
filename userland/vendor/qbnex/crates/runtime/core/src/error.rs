@@ -216,12 +216,10 @@ pub fn stream_state(fd: u32) -> Stream {
     }
     #[cfg(not(windows))]
     {
-        use std::io::IsTerminal;
-        let tty = match fd {
-            0 => std::io::stdin().is_terminal(),
-            1 => std::io::stdout().is_terminal(),
-            _ => std::io::stderr().is_terminal(),
-        };
+        #[cfg(target_arch = "wasm32")]
+        let tty = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        let tty = crate::console::stdio::is_terminal(usize::try_from(fd).unwrap_or(2));
         if tty { Stream::Terminal } else { Stream::Redirected }
     }
 }

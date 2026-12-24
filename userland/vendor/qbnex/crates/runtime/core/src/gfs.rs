@@ -1418,8 +1418,12 @@ fn com_syntax(fstr: &[u8], f: &mut GfsFile, x: &mut i32) -> i32 {
 #[path = "gfs/windows.rs"]
 mod os;
 
-#[cfg(all(not(windows), not(target_arch = "wasm32")))]
+#[cfg(unix)]
 #[path = "gfs/unix.rs"]
+mod os;
+
+#[cfg(not(any(windows, unix, target_arch = "wasm32")))]
+#[path = "gfs/other.rs"]
 mod os;
 
 #[cfg(target_arch = "wasm32")]

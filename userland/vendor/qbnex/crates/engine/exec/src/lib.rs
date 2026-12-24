@@ -44,6 +44,20 @@ pub fn set_program_args(args: Vec<std::ffi::OsString>) {
 pub fn set_program_exe(path: std::path::PathBuf) {
     rt::builtins::set_program_exe(path)
 }
+/// Finds functions for `DECLARE LIBRARY` in the program that carries the runner.
+type Symbols = fn(&str) -> Option<*const core::ffi::c_void>;
+static SYMBOLS: std::sync::OnceLock<Symbols> = std::sync::OnceLock::new();
+
+/// `DECLARE LIBRARY` looks here after the functions of qb-ext and before the libraries of
+/// the system. What is found must be `extern "C"` and take what the program declares.
+pub fn set_symbols(find: Symbols) {
+    let _ = SYMBOLS.set(find);
+}
+
+pub(crate) fn embedded_symbol(name: &str) -> Option<*const core::ffi::c_void> {
+    SYMBOLS.get().and_then(|find| find(name))
+}
+
 /// The writer given to the run functions is the process stdout: on a terminal PRINT text
 /// then goes out as UTF-8, with bytes that are not UTF-8 taken as code page 437 (box drawing).
 pub fn print_to_stdout() {

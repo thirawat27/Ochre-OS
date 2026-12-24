@@ -187,7 +187,7 @@ impl<'a> RtState<'a> {
 
     pub(crate) fn new(out: &'a mut dyn Write) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
-        let out_tty = std::io::IsTerminal::is_terminal(&std::io::stdout());
+        let out_tty = qb_runtime::console::stdio::is_terminal(1);
         #[cfg(target_arch = "wasm32")]
         let out_tty = false;
         let tty_text = out_tty && STDOUT_TEXT.load(std::sync::atomic::Ordering::Relaxed);
@@ -260,7 +260,7 @@ impl<'a> RtState<'a> {
     pub(crate) fn stdout_changed(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.out_tty = std::io::IsTerminal::is_terminal(&std::io::stdout());
+            self.out_tty = qb_runtime::console::stdio::is_terminal(1);
         }
         self.tty_text = self.out_tty && STDOUT_TEXT.load(std::sync::atomic::Ordering::Relaxed);
     }
@@ -885,6 +885,9 @@ pub(crate) fn call_from<'a>(vm: &mut dyn Host<'a>, name: &'static str, id: super
             format!("[MACOSX]{bits}[LINUX]")
         } else if cfg!(target_os = "linux") {
             format!("[LINUX]{bits}")
+        } else if cfg!(target_os = "ochre") {
+            // "[LINUX]" as on macOS: programs ask for it to know that paths have "/"
+            format!("[OCHRE]{bits}[LINUX]")
         } else {
             bits.to_string()
         };
@@ -1653,10 +1656,15 @@ fn call_main_id<'a>(vm: &mut dyn Host<'a>, name: &'static str, id: super::ids::I
         }
         ids::SHELL => {
             rt.flush();
+            #[cfg(not(any(windows, unix, target_arch = "wasm32")))]
+            return ok(V::I(qb_runtime::shell::run(s(0), qb_runtime::shell::Mode { show: true, wait: true, use_console: true })));
+            #[cfg(any(windows, unix, target_arch = "wasm32"))]
+            {
             let st = shell_command(s(0)).status();
             // the command may have changed files this program has read ahead
             qb_runtime::gfs::invalidate_read_ahead();
             return ok(V::I(st.ok().and_then(|s| s.code()).unwrap_or(-1).into()));
+            }
         }
         ids::DATE_S => return ok(V::S(qb_runtime::systime::date_string().into_bytes())),
         ids::TIME_S => return ok(V::S(qb_runtime::systime::time_string().into_bytes())),
@@ -2001,7 +2009,7 @@ fn stdin_is_terminal() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
         static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *T.get_or_init(|| std::io::IsTerminal::is_terminal(&std::io::stdin()))
+        *T.get_or_init(|| qb_runtime::console::stdio::is_terminal(0))
     }
     #[cfg(target_arch = "wasm32")]
     false

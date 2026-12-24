@@ -339,7 +339,6 @@ pub fn files(spec: Option<&[u8]>) -> (i32, Vec<Vec<u8>>) {
 /// the folder cannot be read or nothing matches, with only the folder line printed.
 #[cfg(all(not(windows), not(target_arch = "wasm32")))]
 pub fn files(spec: Option<&[u8]>) -> (i32, Vec<Vec<u8>>) {
-    use std::os::unix::ffi::OsStrExt;
     let mut pattern: Vec<u8> = spec.map(<[u8]>::to_vec).unwrap_or_default();
     // QBasic programs write `\`; it is the folder separator here too, as in OPEN
     crate::gfs::fixdir(&mut pattern);
@@ -348,9 +347,10 @@ pub fn files(spec: Option<&[u8]>) -> (i32, Vec<Vec<u8>>) {
     }
     let cut = pattern.iter().rposition(|&c| c == b'/').map_or(0, |p| p + 1);
     let (dir, pat) = pattern.split_at(cut);
-    let dir = std::path::Path::new(std::ffi::OsStr::from_bytes(if dir.is_empty() { b"." } else { dir }));
+    let dir = std::path::PathBuf::from(crate::osstr::os_string(if dir.is_empty() { b"." } else { dir }));
+    let dir = dir.as_path();
     let Ok(cwd) = std::env::current_dir() else { return (5, Vec::new()) };
-    let mut lines = vec![cwd.as_os_str().as_bytes().to_ascii_uppercase()];
+    let mut lines = vec![crate::osstr::bytes_of(cwd.as_os_str()).to_ascii_uppercase()];
     let Ok(read) = std::fs::read_dir(dir) else { return (53, lines) };
     let fold = |s: &[u8]| -> Vec<char> { String::from_utf8_lossy(s).to_lowercase().chars().collect() };
     let pat = fold(pat);
@@ -370,7 +370,7 @@ pub fn files(spec: Option<&[u8]>) -> (i32, Vec<Vec<u8>>) {
         .map(|e| {
             // a link to a folder lists as a folder, as a junction does on Windows
             let is_dir = std::fs::metadata(e.path()).map(|m| m.is_dir()).unwrap_or(false);
-            (e.file_name().as_bytes().to_vec(), is_dir)
+            (crate::osstr::bytes_of(&e.file_name()), is_dir)
         })
         .collect();
     found.sort();
@@ -388,7 +388,7 @@ pub fn files(spec: Option<&[u8]>) -> (i32, Vec<Vec<u8>>) {
 }
 
 /// Bytes the user may still write on the disk holding `dir` (0 when not known).
-#[cfg(all(not(windows), not(target_arch = "wasm32")))]
+#[cfg(unix)]
 fn free_bytes(dir: &std::path::Path) -> i64 {
     use std::os::unix::ffi::OsStrExt;
     let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return 0 };
@@ -400,6 +400,12 @@ fn free_bytes(dir: &std::path::Path) -> i64 {
         }
         i64::try_from(u128::from(s.f_bavail) * u128::from(s.f_frsize)).unwrap_or(i64::MAX)
     }
+}
+
+/// Bytes the user may still write on the disk holding `dir` (0 when not known).
+#[cfg(not(any(windows, unix, target_arch = "wasm32")))]
+fn free_bytes(dir: &std::path::Path) -> i64 {
+    crate::embed::system().map_or(0, |s| (s.free_space)(dir))
 }
 
 /// `*` any run of letters, `?` one letter, anything else itself (FILES, KILL and

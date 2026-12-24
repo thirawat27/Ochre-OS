@@ -118,7 +118,15 @@ impl Vm<'_, '_> {
                 self.set_view(0);
                 Ok(h)
             }
-            _ => Err(RunError { code, line: self.line_of(at), msg: format!("error {code}") }),
+            _ => {
+                let place = |pc| match self.incl_of(pc) {
+                    Some((line, file)) => (line, self.m.srcfiles.get(file as usize).cloned()),
+                    None => (self.line_of(pc), None),
+                };
+                let calls = self.frames.iter().skip(1).rev().map(|f| place(f.ret.saturating_sub(1)));
+                self.error_places = std::iter::once(place(at)).chain(calls).collect();
+                Err(RunError { code, line: self.line_of(at), msg: format!("error {code}") })
+            }
         }
     }
 

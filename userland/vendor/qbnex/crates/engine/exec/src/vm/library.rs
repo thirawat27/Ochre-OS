@@ -46,7 +46,7 @@ impl Vm<'_, '_> {
             #[cfg(target_arch = "wasm32")]
             return Err(270);
         }
-        let mut p = crate::ext_symbol(&xf.name).map(|p| p as usize);
+        let mut p = crate::ext_symbol(&xf.name).or_else(|| crate::embedded_symbol(&xf.name)).map(|p| p as usize);
         if p.is_some() {
             // the library reads file names (zip) as OPEN does, pending writes flushed first
             qb_ext::ffi::set_user_path(qb_runtime::gfs::user_path);

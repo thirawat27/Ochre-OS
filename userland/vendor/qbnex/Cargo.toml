@@ -1,0 +1,20 @@
+# What Ochre takes from QBNex (OCHRE.md says from where and what is different).
+[workspace]
+resolver = "3"
+members = ["crates/compiler/ir", "crates/engine/*", "crates/runtime/*"]
+
+[workspace.package]
+version = "2.7.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+rust-version = "1.100"
+
+# The features that Ochre does not have, for code that asks for them.
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("desktop", "net", "jit", "gpu"))', 'cfg(target_os, values("ochre"))'] }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

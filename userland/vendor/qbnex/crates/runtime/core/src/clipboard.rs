@@ -25,7 +25,7 @@ pub use platform::{get_image, get_text, set_image, set_text};
 /// [`IMG_MAX_SIDE`](crate::gfx::registry::IMG_MAX_SIDE), more than `i32::MAX` bytes) or
 /// memory is short. The size comes from outside the program: an infallible allocation
 /// of a huge or corrupt size aborted the whole program.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg_attr(any(target_arch = "wasm32", not(feature = "desktop")), allow(dead_code))]
 fn pixel_buffer(w: i64, h: i64) -> Option<Vec<u32>> {
     let side = i64::from(crate::gfx::registry::IMG_MAX_SIDE);
     if !(1..=side).contains(&w) || !(1..=side).contains(&h) || w * h * 4 > i64::from(i32::MAX) {
@@ -251,7 +251,7 @@ mod platform {
     }
 }
 
-#[cfg(all(not(windows), not(target_arch = "wasm32")))]
+#[cfg(all(feature = "desktop", not(windows), not(target_arch = "wasm32")))]
 mod platform {
     use super::Image;
     use std::sync::Mutex;
@@ -332,8 +332,9 @@ mod platform {
 }
 
 /// Browser build: no system clipboard reachable synchronously, so
-/// the clipboard is private to the page.
-#[cfg(target_arch = "wasm32")]
+/// the clipboard is private to the page. A runner inside another program
+/// (no `desktop` feature) has the text clipboard of [`crate::embed::System`].
+#[cfg(any(target_arch = "wasm32", all(not(feature = "desktop"), not(windows))))]
 mod platform {
     use super::Image;
     use std::sync::Mutex;
@@ -345,10 +346,18 @@ mod platform {
     }
 
     pub fn set_text(text: &[u8]) {
+        #[cfg(not(feature = "desktop"))]
+        if let Some(s) = crate::embed::system() {
+            return (s.clip_set)(text);
+        }
         with(|c| c.0 = text.to_vec());
     }
 
     pub fn get_text() -> Vec<u8> {
+        #[cfg(not(feature = "desktop"))]
+        if let Some(s) = crate::embed::system() {
+            return (s.clip_get)();
+        }
         with(|c| c.0[..c.0.iter().position(|&b| b == 0).unwrap_or(c.0.len())].to_vec())
     }
 

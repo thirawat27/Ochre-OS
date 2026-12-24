@@ -3,18 +3,20 @@
 '===============================================================================
 ' The computer and the command line, like Python's sys and os.environ.
 '
-'   Sys_Platform       "windows", "linux" or "macos"
+'   Sys_Platform       "windows", "linux", "macos" or "ochre"
 '   Sys_Env("HOME")    an environment variable; Sys_Env(name$, "default")
 '   Sys_HasEnv(name$)  Sys_Home  Sys_Is64Bit
 '   Sys_ArgCount       arguments after the program name
 '   Sys_Arg(1)         argument 1; Sys_Arg(0) is the program
 '===============================================================================
 
-' "windows", "linux", "macos" (or "unknown").
+' "windows", "linux", "macos", "ochre" (or "unknown").
 FUNCTION Sys_Platform$ ()
     'MAC before LINUX: the _OS$ of macOS names LINUX too ("[MACOSX][64BIT][LINUX]")
     IF INSTR(_OS$, "WIN") THEN
         Sys_Platform$ = "windows"
+    ELSEIF INSTR(_OS$, "OCHRE") THEN
+        Sys_Platform$ = "ochre"
     ELSEIF INSTR(_OS$, "MAC") THEN
         Sys_Platform$ = "macos"
     ELSEIF INSTR(_OS$, "LINUX") THEN

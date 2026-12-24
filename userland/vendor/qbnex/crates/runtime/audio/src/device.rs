@@ -86,8 +86,14 @@ mod web {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{Device, RateConverter, NULL_RATE, STALL_MS};
+#[cfg(all(not(feature = "desktop"), not(target_arch = "wasm32")))]
+pub use native::set_output;
 
-#[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
+/// Opens an output: its rate, and what plays stereo frames there (it waits while the
+/// output has enough of them; `false`: it is gone).
+pub type Output = fn() -> Option<(u32, Box<dyn FnMut(&[f32]) -> bool>)>;
+
+#[cfg(all(feature = "desktop", unix, not(target_vendor = "apple"), not(target_os = "android")))]
 mod alsa;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -105,12 +111,12 @@ pub const NULL_RATE: u32 = 44_100;
 /// that was unplugged without reporting an error): [`Device::alive`] turns false.
 pub const STALL_MS: u64 = 2000;
 
-#[cfg(not(all(unix, not(target_vendor = "apple"), not(target_os = "android"))))]
+#[cfg(all(feature = "desktop", not(all(unix, not(target_vendor = "apple"), not(target_os = "android")))))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-#[cfg(not(all(unix, not(target_vendor = "apple"), not(target_os = "android"))))]
+#[cfg(all(feature = "desktop", not(all(unix, not(target_vendor = "apple"), not(target_os = "android")))))]
 use cpal::{FromSample, SizedSample};
 
-#[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
+#[cfg(all(feature = "desktop", unix, not(target_vendor = "apple"), not(target_os = "android")))]
 use super::alsa::run;
 
 /// What the device thread and its callbacks report back: an error that ended
@@ -248,9 +254,43 @@ impl Device {
     }
 }
 
+/// The output of the program that carries the runner (no `desktop` feature).
+#[cfg(not(feature = "desktop"))]
+static OUTPUT: std::sync::OnceLock<super::Output> = std::sync::OnceLock::new();
+
+/// Sound goes to `output` from now on. Only the first call counts; without one there is
+/// the silent device.
+#[cfg(not(feature = "desktop"))]
+pub fn set_output(output: super::Output) {
+    let _ = OUTPUT.set(output);
+}
+
+/// Hands the mix to [`set_output`]'s output, which takes it at the speed at which it plays.
+#[cfg(not(feature = "desktop"))]
+fn run(render: RenderFn, mix_rate: Option<u32>, health: Arc<Health>, ready: mpsc::Sender<Option<u32>>, stop: mpsc::Receiver<()>) {
+    /// Frames handed over at a time: 5 ms at 48 kHz.
+    const FRAMES: usize = 240;
+    let Some((device_rate, mut play)) = OUTPUT.get().and_then(|open| open()) else {
+        let _ = ready.send(None);
+        return;
+    };
+    let rate = mix_rate.unwrap_or(device_rate);
+    let _ = ready.send(Some(rate));
+    let mut conv = RateConverter::new(rate, device_rate);
+    let mut buf = Vec::new();
+    while matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+        health.beat();
+        conv.fill(&*render, FRAMES, &mut buf);
+        if !play(&buf) {
+            health.fail();
+            return;
+        }
+    }
+}
+
 /// Opens the default device for a mix at `mix_rate` (else at the device's rate),
 /// sends `ready` the rate or None, then plays until `stop`.
-#[cfg(not(all(unix, not(target_vendor = "apple"), not(target_os = "android"))))]
+#[cfg(all(feature = "desktop", not(all(unix, not(target_vendor = "apple"), not(target_os = "android")))))]
 fn run(render: RenderFn, mix_rate: Option<u32>, health: Arc<Health>, ready: mpsc::Sender<Option<u32>>, stop: mpsc::Receiver<()>) {
     let Some((stream, rate)) = build(render, mix_rate, health) else {
         let _ = ready.send(None);
@@ -264,7 +304,7 @@ fn run(render: RenderFn, mix_rate: Option<u32>, health: Arc<Health>, ready: mpsc
 /// The default device's stream: at `mix_rate` when one of its configurations
 /// (same sample format and channels as its default) takes that rate, else at
 /// its default rate. Returns the stream and the rate the mix is rendered at.
-#[cfg(not(all(unix, not(target_vendor = "apple"), not(target_os = "android"))))]
+#[cfg(all(feature = "desktop", not(all(unix, not(target_vendor = "apple"), not(target_os = "android")))))]
 fn build(render: RenderFn, mix_rate: Option<u32>, health: Arc<Health>) -> Option<(cpal::Stream, u32)> {
     // Windows' sound service loads it by name
     #[cfg(windows)]
@@ -300,12 +340,12 @@ fn build(render: RenderFn, mix_rate: Option<u32>, health: Arc<Health>) -> Option
 }
 
 /// Errors after which the stream still plays; any other ends it.
-#[cfg(not(all(unix, not(target_vendor = "apple"), not(target_os = "android"))))]
+#[cfg(all(feature = "desktop", not(all(unix, not(target_vendor = "apple"), not(target_os = "android")))))]
 fn stream_survives(e: &cpal::Error) -> bool {
     matches!(e.kind(), cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied)
 }
 
-#[cfg(not(all(unix, not(target_vendor = "apple"), not(target_os = "android"))))]
+#[cfg(all(feature = "desktop", not(all(unix, not(target_vendor = "apple"), not(target_os = "android")))))]
 fn stream<T>(device: &cpal::Device, config: &cpal::StreamConfig, mix_rate: u32, render: RenderFn, health: Arc<Health>) -> Option<cpal::Stream>
 where
     T: SizedSample + FromSample<f32>,

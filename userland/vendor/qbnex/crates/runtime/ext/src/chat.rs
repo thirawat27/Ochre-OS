@@ -796,11 +796,11 @@ impl Chat {
             req,
             timeout_ms: self.timeout_ms,
         };
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(feature = "net")]
         std::thread::spawn(move || job.run());
         // a browser build has neither threads nor sockets: the stream ends at once
         // with the error a request gets there
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(not(feature = "net"))]
         job.run();
         self.pending = Some(Pending { user: text.to_string(), images: pics, stream: stream.clone() });
         Ok(stream)
@@ -1771,7 +1771,9 @@ pub mod testserver {
 mod tests {
     use super::*;
     use crate::http::testserver::start_scripted;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    #[cfg(feature = "net")]
+    use std::time::Instant;
 
     fn chat(service: &str, model: &str) -> Chat {
         let mut c = Chat::new(service, model).unwrap();
@@ -2343,6 +2345,7 @@ event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
         }
     }
 
+    #[cfg(feature = "net")]
     #[test]
     fn stream_cut_short_ends_with_an_error() {
         let first = b"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\n".to_vec();

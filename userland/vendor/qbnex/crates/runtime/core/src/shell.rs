@@ -83,7 +83,7 @@ pub fn cmd_arguments(line: &[u8]) -> Vec<u8> {
     [b"/s /c ", pair, line, pair].concat()
 }
 
-#[cfg(all(not(windows), not(target_arch = "wasm32")))]
+#[cfg(unix)]
 unsafe extern "C" {
     fn system(cmd: *const std::ffi::c_char) -> i32;
 }
@@ -95,7 +95,8 @@ unsafe extern "C" {
 
 /// Browser build: there is no command processor; `system()`
 /// fails (-1), so SHELL reports an error.
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(any(windows, unix)))]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 fn c_system(_cmd: &[u8]) -> i32 {
     -1
 }
@@ -111,7 +112,7 @@ fn c_system(cmd: &[u8]) -> i32 {
 }
 
 /// `system()` with a NUL-terminated copy of `cmd`.
-#[cfg(all(not(windows), not(target_arch = "wasm32")))]
+#[cfg(unix)]
 fn c_system(cmd: &[u8]) -> i32 {
     let mut z = cmd.to_vec();
     z.push(0);
@@ -245,6 +246,10 @@ fn exit_code(status: i32) -> i64 {
 fn run_os(cmd: &[u8], mode: Mode) -> i64 {
     // the other program gets the terminal in line mode, with echo
     crate::console::keys::key_mode_off();
+    #[cfg(not(any(unix, target_arch = "wasm32")))]
+    if let Some(s) = crate::embed::system() {
+        return (s.shell)(Some(cmd), mode);
+    }
     if mode.wait {
         let r = c_system(cmd);
         if r == -1 {
@@ -361,6 +366,11 @@ fn interactive_os(use_console: bool) -> i64 {
     {
         let _ = use_console;
         interactive_unix(&user_shell(std::env::var_os("SHELL")))
+    }
+    #[cfg(not(any(windows, unix, target_arch = "wasm32")))]
+    {
+        crate::console::keys::key_mode_off();
+        crate::embed::system().map_or(-1, |s| (s.shell)(None, Mode { show: true, wait: true, use_console }))
     }
     #[cfg(target_arch = "wasm32")]
     {

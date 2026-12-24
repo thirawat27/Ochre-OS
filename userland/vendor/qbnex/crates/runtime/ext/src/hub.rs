@@ -8,7 +8,7 @@
 //! chunk as it arrives; the file is never held in memory.
 
 // a browser build has no network: only the cache lookups are used there
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#![cfg_attr(not(feature = "net"), allow(dead_code))]
 
 use std::cell::RefCell;
 use std::fs;
@@ -198,11 +198,11 @@ pub fn fetch(r: &HubRef, progress: &AtomicU64, total: &AtomicU64) -> Result<Path
         return Ok(p);
     }
     // a browser build answers as HTTP does there
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(not(feature = "net"))]
     {
         crate::http::request("GET", &endpoint(), "", &[], 0).map(|_| PathBuf::new())
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(feature = "net")]
     {
         download_ref(r, progress, total)
     }
@@ -569,7 +569,7 @@ pub(crate) fn test_env(endpoint: &str, name: &str) -> PathBuf {
     dir
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "net"))]
 mod tests {
     use super::*;
     use crate::http::testserver::start_scripted;

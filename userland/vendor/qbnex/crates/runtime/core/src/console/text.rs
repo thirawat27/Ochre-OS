@@ -723,7 +723,7 @@ pub unsafe fn csrlin(h: &mut dyn Host) -> i32 {
     if (*w).console != 0 {
         return stdio::csrlin();
     }
-    #[cfg(all(not(windows), not(target_arch = "wasm32")))]
+    #[cfg(not(any(windows, target_arch = "wasm32")))]
     if (*w).console != 0
         && let Some((row, _)) = stdio::cursor()
     {
@@ -745,7 +745,7 @@ pub unsafe fn pos(h: &mut dyn Host) -> i32 {
     if (*w).console != 0 {
         return stdio::pos();
     }
-    #[cfg(all(not(windows), not(target_arch = "wasm32")))]
+    #[cfg(not(any(windows, target_arch = "wasm32")))]
     if (*w).console != 0
         && let Some((_, column)) = stdio::cursor()
     {

@@ -17,7 +17,7 @@ use object::{Object, ObjectSection, ObjectSymbol, RelocationEncoding, Relocation
 use std::collections::HashMap;
 
 /// Standard-linker path (rust-lld + native kit), see [`toolchain`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "jit")]
 pub mod toolchain;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,7 +189,7 @@ fn section_address(file: &object::File, s: Option<object::SectionIndex>) -> u64 
 }
 
 /// Writes relocation `r` given the target value `s` and the image load address `base`.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg_attr(not(feature = "jit"), allow(dead_code))]
 fn patch(code: &mut [u8], r: &Reloc, s: i64, base: i64) -> Result<(), LinkError> {
     let p = r.offset;
     let at = base.wrapping_add(r.offset as i64);
@@ -326,19 +326,19 @@ impl<'a> Rd<'a> {
 // ---------------------------------------------------------------- loading
 
 /// An image in executable memory.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "jit")]
 pub struct Loaded {
     mem: region::Allocation,
     symbols: HashMap<String, u64>,
 }
 
 /// Browser build: wasm cannot run machine code, so nothing loads.
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(feature = "jit"))]
 pub struct Loaded {
     _never: core::convert::Infallible,
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(feature = "jit"))]
 impl Loaded {
     /// Address of an exported function (never: nothing loads on wasm).
     pub fn symbol(&self, _name: &str) -> Option<*const u8> {
@@ -347,18 +347,18 @@ impl Loaded {
 }
 
 /// Native code cannot be loaded into a browser.
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(feature = "jit"))]
 pub fn load(_img: &Image, _resolve: &dyn Fn(&str) -> Option<usize>) -> Result<Loaded, LinkError> {
     Err(LinkError("native code images cannot run in a browser".into()))
 }
 
 // SAFETY: the code block is immutable after loading.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "jit")]
 unsafe impl Send for Loaded {}
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "jit")]
 unsafe impl Sync for Loaded {}
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "jit")]
 impl Loaded {
     /// Address of an exported function.
     pub fn symbol(&self, name: &str) -> Option<*const u8> {
@@ -368,7 +368,7 @@ impl Loaded {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "jit")]
 /// Copies `img` into executable memory, resolving every external name with `resolve`.
 pub fn load(img: &Image, resolve: &dyn Fn(&str) -> Option<usize>) -> Result<Loaded, LinkError> {
     if let Some((n, _)) = img.symbols.iter().find(|(_, off)| *off >= img.code.len() as u64) {
@@ -398,7 +398,7 @@ pub fn load(img: &Image, resolve: &dyn Fn(&str) -> Option<usize>) -> Result<Load
     Ok(Loaded { mem, symbols: img.symbols.iter().cloned().collect() })
 }
 
-#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+#[cfg(all(feature = "jit", target_arch = "aarch64", target_os = "macos"))]
 fn flush_icache(p: *const u8, n: usize) {
     unsafe extern "C" {
         fn sys_icache_invalidate(start: *mut core::ffi::c_void, len: usize);
@@ -407,7 +407,7 @@ fn flush_icache(p: *const u8, n: usize) {
     unsafe { sys_icache_invalidate(p as *mut _, n) };
 }
 
-#[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
+#[cfg(all(feature = "jit", target_arch = "aarch64", not(target_os = "macos")))]
 fn flush_icache(p: *const u8, n: usize) {
     // AArch64 needs the instruction cache synchronised with the data writes.
     unsafe extern "C" {
@@ -417,7 +417,7 @@ fn flush_icache(p: *const u8, n: usize) {
     unsafe { __clear_cache(p as *mut _, p.add(n) as *mut _) };
 }
 
-#[cfg(not(any(target_arch = "aarch64", target_arch = "wasm32")))]
+#[cfg(all(feature = "jit", not(target_arch = "aarch64")))]
 fn flush_icache(_p: *const u8, _n: usize) {}
 
 #[cfg(test)]
@@ -448,14 +448,14 @@ mod tests {
             let mut i = image();
             i.relocs[0].offset = offset;
             assert!(Image::from_bytes(&i.to_bytes()).is_err(), "relocation at {offset}");
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(feature = "jit")]
             assert!(load(&i, &|_| None).is_err(), "load, relocation at {offset}");
         }
         // a symbol outside the code
         let mut i = image();
         i.symbols[0].1 = 16;
         assert!(Image::from_bytes(&i.to_bytes()).is_err());
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(feature = "jit")]
         assert!(load(&i, &|_| None).is_err());
     }
 
@@ -620,7 +620,7 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(feature = "jit")]
     #[test]
     fn a_runtime_function_that_is_missing_is_named() {
         let mut i = image();

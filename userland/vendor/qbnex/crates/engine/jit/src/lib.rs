@@ -11,17 +11,17 @@
 //! part of the library: the VM is the only interpreter.
 
 // browser build: the code generator's layout tables have no reader
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#![cfg_attr(not(feature = "jit"), allow(dead_code))]
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "jit")]
 pub mod aot;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "jit")]
 pub mod codegen;
 /// Browser build: no Cranelift; every compile declines.
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(feature = "jit"))]
 #[path = "off.rs"]
 pub mod codegen;
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(feature = "jit"))]
 pub use codegen::aot;
 pub mod ctx;
 pub mod mir;

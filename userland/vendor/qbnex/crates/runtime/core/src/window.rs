@@ -16,24 +16,39 @@
 //! replays scripted input (see `script`).
 
 use std::ffi::c_void;
+#[cfg(feature = "desktop")]
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "desktop")]
 use winit::application::ApplicationHandler;
+#[cfg(feature = "desktop")]
 use winit::dpi::{PhysicalPosition, PhysicalSize};
+#[cfg(feature = "desktop")]
 use winit::event::{
     DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent,
 };
+#[cfg(feature = "desktop")]
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+#[cfg(feature = "desktop")]
 use winit::keyboard::{Key as WKey, KeyCode, ModifiersState, NamedKey, PhysicalKey};
+#[cfg(feature = "desktop")]
 use winit::window::{CursorIcon, Fullscreen, Icon, Window, WindowId};
 
 use crate::keymap::{self, Key, KeyAction, KeyInput};
-use crate::gfx::canvas::{self, List};
+use crate::gfx::canvas::List;
+#[cfg(feature = "desktop")]
+use crate::gfx::canvas;
+#[cfg(feature = "desktop")]
 use crate::raster::{self, Source, Target};
 use crate::script;
+
+#[cfg(not(feature = "desktop"))]
+mod embedded;
+#[cfg(not(feature = "desktop"))]
+pub use embedded::{Event, Host, Options};
 
 /// Receivers of window events. Any entry may be `None`.
 #[derive(Clone, Copy)]
@@ -89,7 +104,8 @@ pub mod cursor {
     pub const MOVE: i32 = 11;
 }
 
-enum Cmd {
+/// What the program asks of its window.
+pub enum Cmd {
     Title(String),
     Size(i32, i32),
     Fullscreen(bool),
@@ -127,11 +143,13 @@ static FRAME: Mutex<Frame> = Mutex::new(Frame {
 /// `serial` of the frame the window shows; `u64::MAX`: it has to be drawn again.
 static SHOWN: AtomicU64 = AtomicU64::new(u64::MAX);
 static CMDS: Mutex<Vec<Cmd>> = Mutex::new(Vec::new());
+#[cfg(feature = "desktop")]
 static PROXY: Mutex<Option<EventLoopProxy<()>>> = Mutex::new(None);
 
 static EXISTS: AtomicBool = AtomicBool::new(false);
 /// Why the event loop could not start (no display). winit refuses a second try, and
 /// its error then says only that ("EventLoop can't be recreated").
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 static NO_EVENT_LOOP: OnceLock<String> = OnceLock::new();
 static HEADLESS: AtomicBool = AtomicBool::new(false);
 static WIN_W: AtomicI32 = AtomicI32::new(640);
@@ -162,7 +180,10 @@ fn wake() {
     if WAKE_PENDING.swap(true, Ordering::AcqRel) {
         return;
     }
+    #[cfg(feature = "desktop")]
     let sent = lock(&PROXY).as_ref().is_some_and(|p| p.send_event(()).is_ok());
+    #[cfg(not(feature = "desktop"))]
+    let sent = embedded::wake();
     if !sent {
         // no event loop (yet, or any more): the next wake must try again
         WAKE_PENDING.store(false, Ordering::Release);
@@ -199,6 +220,7 @@ fn frame_hash(px: &[u32]) -> u32 {
 
 // ---- key translation from winit ----------------------------------------------
 
+#[cfg(feature = "desktop")]
 fn named(k: &NamedKey) -> Option<Key> {
     Some(match k {
         NamedKey::F1 => Key::F(1),
@@ -240,6 +262,7 @@ fn named(k: &NamedKey) -> Option<Key> {
     })
 }
 
+#[cfg(feature = "desktop")]
 fn to_key(ev: &KeyEvent) -> Option<Key> {
     // modifiers by physical key, so left/right are distinguished
     if let PhysicalKey::Code(code) = ev.physical_key {
@@ -275,6 +298,7 @@ fn deliver(actions: &[KeyAction]) {
 
 // ---- event loop --------------------------------------------------------------
 
+#[cfg(feature = "desktop")]
 /// How frames reach the window.
 enum Presenter {
     Soft(softbuffer::Surface<Arc<Window>, Arc<Window>>),
@@ -282,6 +306,7 @@ enum Presenter {
     Gpu(Box<crate::gpu_present::Present>),
 }
 
+#[cfg(feature = "desktop")]
 struct Win {
     window: Arc<Window>,
     presenter: Presenter,
@@ -293,6 +318,7 @@ struct Win {
     slow_frames: u32,
 }
 
+#[cfg(feature = "desktop")]
 impl Win {
     /// Presents through the GPU from now on, once the program has a use for it: it made a
     /// hardware image, or scaling its picture to the window keeps the processor busy.
@@ -319,6 +345,7 @@ const SLOW_FRAMES: u32 = 60;
 
 /// The GPU presenter when it is wanted, the feature is on and an adapter/surface works, else
 /// softbuffer.
+#[cfg(feature = "desktop")]
 fn presenter(window: &Arc<Window>, gpu: bool) -> Option<Presenter> {
     #[cfg(not(feature = "gpu"))]
     let _ = gpu;
@@ -342,6 +369,7 @@ fn presenter(window: &Arc<Window>, gpu: bool) -> Option<Presenter> {
     soft_presenter(window)
 }
 
+#[cfg(feature = "desktop")]
 /// The softbuffer presenter.
 fn soft_presenter(window: &Arc<Window>) -> Option<Presenter> {
     canvas::set_ready(false);
@@ -361,6 +389,7 @@ fn soft_presenter(window: &Arc<Window>) -> Option<Presenter> {
     }
 }
 
+#[cfg(feature = "desktop")]
 struct App {
     win: Option<Win>,
     title: String,
@@ -380,6 +409,7 @@ struct App {
     pending: Vec<Cmd>,
 }
 
+#[cfg(feature = "desktop")]
 impl App {
     fn create(&mut self, el: &ActiveEventLoop) {
         if self.win.is_some() {
@@ -688,6 +718,7 @@ impl App {
     }
 }
 
+#[cfg(feature = "desktop")]
 fn cursor_icon(style: i32) -> CursorIcon {
     match style {
         cursor::LINK => CursorIcon::Pointer,
@@ -707,6 +738,7 @@ fn cursor_icon(style: i32) -> CursorIcon {
 /// `_WINDOWHANDLE`: the system's handle of the program window, as other libraries
 /// take it: the `HWND` on Windows, the `NSView` on macOS, the X window id under X11,
 /// the `wl_surface` under Wayland.
+#[cfg(feature = "desktop")]
 fn native_handle(w: &Window) -> *mut c_void {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match w.window_handle().map(|h| h.as_raw()) {
@@ -719,6 +751,7 @@ fn native_handle(w: &Window) -> *mut c_void {
     }
 }
 
+#[cfg(feature = "desktop")]
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if let Some(m) = el
@@ -986,6 +1019,7 @@ fn run_script(cmds: Vec<script::Cmd>) {
 /// Runs the window system on the calling (main) thread. Never returns in
 /// windowed mode unless the event loop cannot start; the program ends with
 /// `exit()` from another thread. Returns 1 when it fell back to headless.
+#[cfg(feature = "desktop")]
 pub fn qb_window_run(
     callbacks: &Callbacks,
     width: i32,
@@ -1029,11 +1063,24 @@ pub fn qb_window_run(
     0
 }
 
+/// [`qb_window_run`] in the window of the program that carries the runner.
+#[cfg(not(feature = "desktop"))]
+pub fn qb_window_run(callbacks: &Callbacks, width: i32, height: i32, title: &str, resizable: bool, start_hidden: bool) -> i32 {
+    let _ = CALLBACKS.set(*callbacks);
+    WIN_W.store(width, Ordering::SeqCst);
+    WIN_H.store(height, Ordering::SeqCst);
+    let host = if headless_requested() { None } else { crate::embed::system().and_then(|s| (s.window)()) };
+    match host {
+        Some(host) => embedded::run(host, Options { title: title.into(), width, height, resizable, hidden: start_hidden, fullscreen: false, position: None }),
+        None => run_headless(),
+    }
+}
+
 /// The keyboard library winit needs on Linux and the BSDs and loads only when
 /// the event loop starts: without it winit aborts the program instead of
 /// returning an error. Wayland needs libxkbcommon, X11 also libxkbcommon-x11.
 pub fn missing_window_library() -> Option<&'static str> {
-    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "desktop", unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
     {
         let set = |v: &str| std::env::var_os(v).is_some_and(|s| !s.is_empty());
         if !set("WAYLAND_DISPLAY") && !set("DISPLAY") {
@@ -1050,6 +1097,7 @@ pub fn missing_window_library() -> Option<&'static str> {
 }
 
 /// Why no window can be made in this process, once that is known.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 pub(crate) fn no_event_loop() -> Option<&'static str> {
     NO_EVENT_LOOP.get().map(String::as_str)
 }
@@ -1275,6 +1323,7 @@ mod tests {
         assert_ne!(frame_hash(&[1]), frame_hash(&[2]));
     }
 
+    #[cfg(feature = "desktop")]
     #[test]
     fn named_keys_map() {
         assert_eq!(named(&NamedKey::F11), Some(Key::F(11)));

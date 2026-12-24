@@ -628,7 +628,7 @@ mod platform {
     }
 }
 
-#[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(all(feature = "desktop", unix, not(target_os = "macos")))]
 mod platform {
     use super::*;
     use std::os::raw::{c_int, c_ulong};
@@ -808,7 +808,7 @@ impl LockKey {
     }
 }
 
-#[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(all(feature = "desktop", unix, not(target_os = "macos")))]
 impl LockKey {
     /// The X keyboard indicator and the keysym of the key.
     fn x11(self) -> (&'static std::ffi::CStr, u32) {
@@ -831,7 +831,7 @@ impl LockKey {
 
 /// The lock flags of the Linux text console (not an X or Wayland desktop): the
 /// keyboard of the virtual terminal on standard input, where it is one.
-#[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(all(feature = "desktop", unix, not(target_os = "macos")))]
 mod console_leds {
     const KDGKBLED: libc::c_ulong = 0x4B64;
     const KDSKBLED: libc::c_ulong = 0x4B65;
@@ -934,7 +934,7 @@ pub fn lock_key_state(key: LockKey) -> i32 {
     {
         -i32::from(hid_locks::selector(key).and_then(hid_locks::get).unwrap_or(false))
     }
-    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "desktop", unix, not(target_os = "macos")))]
     {
         let x = (crate::window::qb_window_headless() == 0).then(platform::Conn::open).flatten();
         let on = match x.and_then(|c| c.indicator(key.x11().0)) {
@@ -943,7 +943,7 @@ pub fn lock_key_state(key: LockKey) -> i32 {
         };
         -i32::from(on)
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(not(any(windows, target_os = "macos", all(feature = "desktop", unix))))]
     {
         let _ = key;
         0
@@ -1000,7 +1000,7 @@ pub fn set_lock_key(key: LockKey, change: LockChange) {
     {
         hid_locks::set(sel, !on);
     }
-    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "desktop", unix, not(target_os = "macos")))]
     {
         let x = (crate::window::qb_window_headless() == 0).then(platform::Conn::open).flatten();
         let (indicator, sym) = key.x11();
@@ -1017,7 +1017,7 @@ pub fn set_lock_key(key: LockKey, change: LockChange) {
             }
         }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(not(any(windows, target_os = "macos", all(feature = "desktop", unix))))]
     let _ = (key, change);
 }
 
@@ -1030,14 +1030,14 @@ pub fn desktop() -> (i32, i32) {
     {
         platform::desktop_size()
     }
-    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "desktop", unix, not(target_os = "macos")))]
     {
         if crate::window::qb_window_headless() != 0 {
             return (0, 0);
         }
         platform::Conn::open().map_or((0, 0), |c| c.screen_size())
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(not(any(windows, target_os = "macos", all(feature = "desktop", unix))))]
     {
         (0, 0)
     }
@@ -1072,7 +1072,7 @@ pub fn qb_screenimage(x1: i32, y1: i32, x2: i32, y2: i32, passed: i32) -> (i32, 
             None => (1, 1, None),
         }
     }
-    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "desktop", unix, not(target_os = "macos")))]
     {
         // a headless run has no desktop: X11 is not loaded at all
         if crate::window::qb_window_headless() != 0 {
@@ -1097,7 +1097,7 @@ pub fn qb_screenimage(x1: i32, y1: i32, x2: i32, y2: i32, passed: i32) -> (i32, 
             None => (1, 1, None),
         }
     }
-    #[cfg(not(any(windows, target_os = "macos", all(unix, not(target_arch = "wasm32")))))]
+    #[cfg(not(any(windows, target_os = "macos", all(feature = "desktop", unix))))]
     {
         let _ = (x1, y1, x2, y2, passed);
         (1, 1, None)
@@ -1116,14 +1116,14 @@ pub fn qb_screenclick(x: i32, y: i32, button: i32, passed: i32) {
         let _ = (button, passed);
         platform::send_clicks(&mac_screenclick(x, y));
     }
-    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "desktop", unix, not(target_os = "macos")))]
     if crate::window::qb_window_headless() == 0 {
         match platform::Conn::open() {
             Some(conn) => conn.click(x, y, x11_screenclick(button, passed != 0)),
             None => crate::portal::remote_click(x, y, x11_screenclick(button, passed != 0)),
         }
     }
-    #[cfg(not(any(windows, target_os = "macos", all(unix, not(target_arch = "wasm32")))))]
+    #[cfg(not(any(windows, target_os = "macos", all(feature = "desktop", unix))))]
     let _ = (x, y, button, passed);
 }
 
@@ -1133,7 +1133,7 @@ pub fn qb_screenprint(txt: &[u8]) {
     platform::send_keys(&win_screenprint(txt, platform::vk_key_scan));
     #[cfg(target_os = "macos")]
     platform::send_keys(&mac_screenprint(txt));
-    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "desktop", unix, not(target_os = "macos")))]
     if crate::window::qb_window_headless() == 0 {
         match platform::Conn::open() {
             Some(conn) => conn.keys(&x11_screenprint(txt, |sym| conn.lookup(sym))),
@@ -1141,7 +1141,7 @@ pub fn qb_screenprint(txt: &[u8]) {
             None => crate::portal::remote_keys(&x11_screenprint(txt, |sym| Some((sym, false)))),
         }
     }
-    #[cfg(not(any(windows, target_os = "macos", all(unix, not(target_arch = "wasm32")))))]
+    #[cfg(not(any(windows, target_os = "macos", all(feature = "desktop", unix))))]
     let _ = txt;
 }
 

@@ -33,6 +33,7 @@ fn read(path: &std::ffi::OsStr) -> Vec<u8> {
     })
 }
 
+#[cfg(feature = "jit")]
 fn opt<'a>(args: &'a [std::ffi::OsString], name: &str) -> Option<&'a std::ffi::OsString> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1))
 }
@@ -40,6 +41,7 @@ fn opt<'a>(args: &'a [std::ffi::OsString], name: &str) -> Option<&'a std::ffi::O
 /// `qb-exec native-kit --staticlib <lib> --lld <rust-lld> -o <kit dir>` plus
 /// `[--system <dir>]` (Windows: the DLLs, default System32) or
 /// `--libs "<rustc native-static-libs>" [--sdk <dir>]` (Linux, macOS).
+#[cfg(feature = "jit")]
 fn native_kit(args: &[std::ffi::OsString]) -> ! {
     let (Some(lib), Some(lld), Some(out)) = (opt(args, "--staticlib"), opt(args, "--lld"), opt(args, "-o")) else {
         eprintln!(
@@ -80,6 +82,7 @@ fn native_kit(args: &[std::ffi::OsString]) -> ! {
 /// when the kit is present (`--native-link` requires it), else the runner
 /// with the program appended (`--payload` forces that). A GUI program (no
 /// `meta console`) always gets the runner: native executables are console-only.
+#[cfg(feature = "jit")]
 fn build(args: &[std::ffi::OsString]) -> ! {
     let (Some(input), Some(out)) = (args.first(), opt(args, "-o")) else {
         eprintln!("usage: qb-exec build <program.qir> -o <program.exe> [--native-link | --payload]");
@@ -210,6 +213,7 @@ fn resources(args: &[std::ffi::OsString]) -> ! {
 /// Marks a Windows executable as a GUI program, so starting it opens no console
 /// window next to its own (a program with `$CONSOLE` keeps the console). Other
 /// executable formats are left as they are.
+#[cfg(feature = "jit")]
 fn windows_gui_subsystem(exe: &mut [u8]) {
     if qb_payload::pe_subsystem(exe) == Some(qb_payload::SUBSYSTEM_CONSOLE) {
         qb_payload::set_pe_subsystem(exe, qb_payload::SUBSYSTEM_GUI);
@@ -336,9 +340,11 @@ pub(crate) fn main() {
         damaged(program_file.as_deref().unwrap_or(std::path::Path::new("qb-exec")));
     }
     qb_exec::timing::mark("read program", t_read);
+    #[cfg(feature = "jit")]
     if packaged.is_none() && args.first().is_some_and(|a| a == "build") {
         build(&args[1..]);
     }
+    #[cfg(feature = "jit")]
     if packaged.is_none() && args.first().is_some_and(|a| a == "native-kit") {
         native_kit(&args[1..]);
     }

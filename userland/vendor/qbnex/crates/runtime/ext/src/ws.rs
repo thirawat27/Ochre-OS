@@ -21,13 +21,13 @@ pub const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 /// Bytes of messages the program has not taken yet at which the socket is no longer read
 /// (as in `net.rs` for sending). The server then waits, instead of filling the memory of a
 /// program that is slower than it.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg_attr(not(feature = "net"), allow(dead_code))]
 const MAX_WAITING: usize = 64 * 1024 * 1024;
 
 /// Bytes of messages the program has sent that may wait for the network. A program that
 /// sends faster than the server reads gets an error past it, instead of filling the memory;
 /// it is not made to wait, as nothing in this module waits unless asked to.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg_attr(not(feature = "net"), allow(dead_code))]
 const MAX_QUEUED: usize = 256 * 1024 * 1024;
 
 /// What one waiting message counts for: its data, and a little for the message itself, so
@@ -53,7 +53,7 @@ struct Ended {
 }
 
 // a browser build only queues: no thread reads these there
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg_attr(not(feature = "net"), allow(dead_code))]
 enum Out {
     Data(bool, Vec<u8>),
     Close(u16, Vec<u8>),
@@ -181,12 +181,12 @@ impl Drop for Conn {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(feature = "net"))]
 pub fn connect(_url: &str, _headers: &str, _timeout_ms: i64) -> Result<Conn, String> {
-    Err("WebSockets are not available in a browser build".into())
+    Err("WebSockets are not available in this build".into())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 pub fn connect(url: &str, headers: &str, timeout_ms: i64) -> Result<Conn, String> {
     imp::connect(url, headers, timeout_ms, None)
 }
@@ -194,10 +194,10 @@ pub fn connect(url: &str, headers: &str, timeout_ms: i64) -> Result<Conn, String
 /// Waits until every connection has sent what was queued and closed: for the end of the
 /// program, which ends their threads. Gives up when nothing moves for 3 seconds. Every
 /// [`Conn`] must be closed or dropped before.
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(feature = "net"))]
 pub fn finish_all() {}
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 pub fn finish_all() {
     imp::finish_all();
 }
@@ -289,7 +289,7 @@ pub fn parse_frame(buf: &[u8]) -> Result<Option<Frame>, (u16, String)> {
     Ok(Some((fin, opcode, payload, at + len)))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "net")]
 mod imp {
     use super::{accept_key, frame, parse_frame, weight, Conn, Ended, Message, Out, MAX_MESSAGE, MAX_QUEUED, MAX_WAITING};
     use std::collections::VecDeque;
@@ -1014,7 +1014,7 @@ pub mod testserver {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "net"))]
 mod tests {
     use super::*;
 
