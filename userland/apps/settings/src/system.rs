@@ -534,7 +534,7 @@ fn programs_for_files(ui: &mut Ui, openers: &mut Openers) {
                 "audio" => tr("Sound (.wav)"),
                 "json" => tr("Data (.json)"),
                 "contact" => tr("Contacts (.vcf)"),
-                _ => tr("Archives (.zip, .tar, .gz)"),
+                _ => tr("Archives (.zip, .tar, .7z, …)"),
             };
             let chosen = files::choose(kind, choice.as_deref(), |p| installed.contains(&p));
             let all: Vec<&str> = all.iter().copied().filter(|p| Some(*p) == chosen || installed.contains(p)).collect();

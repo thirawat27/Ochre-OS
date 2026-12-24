@@ -452,7 +452,9 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   paths and drive letters refused (also from archives made by Python's zipfile and
   tarfile); a 50 MB zip bomb and too many entries stop at the limits; every
   truncation and 3000 single-byte changes of each kind give errors, never a panic;
-  bad CRCs and header sums; encrypted entries refused.
+  bad CRCs and header sums; encrypted entries refused. The same for `.xz`, `.zst` and `.7z`
+  (`tests/more.rs`), with files made by 7-Zip, libzstd and `xz`; also a window or dictionary
+  of gigabytes refused, and no changed byte that gives other contents without an error.
 - `libs/system/cmath`: every function of `math.h` against the host's C library over 200 000
   arguments each (spread over all binades, huge arguments for the trigonometric
   functions), worst error at most 1–3 ulps; the special values of C11 Annex F (signed

@@ -95,7 +95,7 @@ What you delete goes to the **Trash**, from where it can be put back until you e
 
 **Sticks and cards** show up at the side when they are plugged in. Wait until copying has ended before you pull one out.
 
-**Archives** such as `.zip` and `.tar.gz` open in Archives, an app from the App Store. In the Terminal `unzip` and `tar` do it.
+**Archives** such as `.zip`, `.tar.gz` and `.7z` open in Archives, an app from the App Store. In the Terminal `unzip` and `tar` do it, and also read `.tar.xz`, `.tar.zst` and `.7z`.
 
 If the program for a picture, a sound or an archive is not on this computer, the App Store opens and shows it.
 

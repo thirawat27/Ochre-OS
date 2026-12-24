@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 abi = { workspace = true }
-archive = { workspace = true }
+archive = { workspace = true, features = ["more"] }
 image = { path = "../../../libs/graphics/image" }
 rt = { workspace = true }
 sha256 = { path = "../../../libs/system/sha256" }

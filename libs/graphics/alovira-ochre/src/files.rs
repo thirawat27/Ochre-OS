@@ -23,7 +23,7 @@ pub fn kind(path: &str) -> Option<&'static str> {
         "json" => "json",
         "vcf" => "contact",
         "htm" | "html" => "web",
-        "zip" | "tar" | "gz" | "tgz" => "archive",
+        "zip" | "tar" | "gz" | "tgz" | "xz" | "txz" | "zst" | "tzst" | "7z" => "archive",
         "txt" | "md" | "ini" | "conf" | "cfg" | "log" | "csv" | "rs" | "c" | "h" | "toml" | "sh" | "xml" => "text",
         _ => return None,
     })

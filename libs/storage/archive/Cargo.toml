@@ -9,4 +9,19 @@ license.workspace = true
 # archive from anywhere needs: unsafe paths, sizes past a limit, bad checksums.
 # `app` reads apps in one file (`.oapp`) for the kernel and everybody else.
 [dependencies]
+# `more`: `.xz`, `.zst` and `.7z`, for programs. They need the standard library;
+# the kernel does without.
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz", "optimization"], optional = true }
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+ruzstd = { version = "0.9", optional = true }
+sevenz-rust2 = { version = "0.30", default-features = false, optional = true }
+
+[features]
+more = ["dep:lzma-rust2", "dep:ruzstd", "dep:sevenz-rust2"]
+
+# The tests are made with the packing halves of the same crates.
+[dev-dependencies]
+archive = { path = ".", features = ["more"] }
+lzma-rust2 = { version = "0.27", features = ["encoder"] }
+ruzstd = "0.9"
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["compress"] }
