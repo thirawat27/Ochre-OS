@@ -63,8 +63,8 @@ The compiler decides it, by the rules of QBNex:
 
 The first start compiles the program. The result is kept in `/home/.cache/basic`, by the content of
 the source, so the next start is quick. Files named with `$INCLUDE` count too. The folder may be
-deleted at any time. An app file with a BASIC program is compiled at each start: nobody but the app
-may change what runs with its permissions.
+deleted at any time. An app file with a BASIC program is compiled at each start, so that a file changed
+in this folder never runs with the permissions of the app.
 
 ## The language
 
@@ -365,6 +365,9 @@ FOLDER` makes the file from such a folder and says what is wrong with it.
 - **A program cannot press keys, move the mouse or read the screen in other windows**
   (`_SCREENPRINT`, `_SCREENCLICK` and `_SCREENIMAGE` do nothing). The system cannot tell reliably
   whether the window in front asks for a password or belongs to a program that runs as root.
+- The compiler works in a folder in `/tmp` that other programs of the same user can write to. For a
+  script the question about a permission covers what came out of it; for an app file it covers the app
+  file only.
 
 ## Scripts of earlier versions of Ochre
 
