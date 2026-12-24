@@ -19,6 +19,7 @@ mod perms;
 mod polls;
 mod ptys;
 mod server;
+mod peers;
 mod services;
 mod shm;
 mod signals;
@@ -113,6 +114,7 @@ fn main() -> i32 {
         }
         Some("perm-as") => return perms::as_child(),
         Some("server") => return server::main(),
+        Some("peer") => return peers::main(&args[1..]),
         Some("service") => return services::main(&args[1..]),
         Some("box-outer") => return boxes::outer(),
         Some("box-inner") => return boxes::inner(),

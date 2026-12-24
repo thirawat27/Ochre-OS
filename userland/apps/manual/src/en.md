@@ -199,6 +199,8 @@ Settings, Network shows the address of the computer. If a page does not open, tr
 
 A phone that shares its internet over USB works like a network card.
 
+**Other computers with Ochre:** switch on *Settings*, Other machines, on both, and press *Pair*. Agree only if both screens show the same code. Then `peer send NAME FILE` sends something, `peer ls NAME` shows what the other one shares, and `remote NAME` opens a shell there. Received files are in *Received*.
+
 # Pictures of the screen {shot}
 
 **PrintScreen** keeps a picture of the whole screen in `/home/Pictures`. Click the small picture in the corner to open it.

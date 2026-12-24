@@ -31,6 +31,11 @@ impl Limit {
         self.times.push_back(now);
     }
 
+    /// The last one that counted does not after all.
+    pub fn undo(&mut self) {
+        self.times.pop_back();
+    }
+
     pub fn take(&mut self, now: u64) -> bool {
         let ok = self.allows(now);
         if ok {
@@ -72,6 +77,8 @@ mod tests {
         assert!(l.take(0) && l.take(10) && l.take(20) && !l.take(99));
         // What was refused does not count.
         assert!(l.take(100) && !l.take(100) && l.take(110));
+        l.undo();
+        assert!(l.take(110) && !l.take(110));
         for t in 0..1000 {
             l.count(t);
         }

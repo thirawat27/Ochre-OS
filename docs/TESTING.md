@@ -8,7 +8,7 @@ ochre suite --arch all
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
    `text`, `image`, `fat`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
-   `web`, `js`, `tls`, `usbnet`, `sdcard`, `browserdata`, `rt`, `virgl`,
+   `web`, `js`, `tls`, `peers`, `usbnet`, `sdcard`, `browserdata`, `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
@@ -142,6 +142,7 @@ the whole suite.
 | `libc` | core | the C library's test program passes (`ctest: PASS`, about 260 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a typed line and reports through `syslog` (`%m` included, filtered priorities dropped) |
 | `symlinks` | core | `ln -s` in the Terminal on ext4 `/home` and reading through the link; a missing folder and an existing name are refused; `e2fsck` clean |
 | `services` | core | three boots in text mode: a service that crashes comes back, one that always crashes is given up, an ordinary user is refused every change (also by raw requests and with the places for clients taken), a stubborn one is killed, the killed manager comes back, `disable` and `enable` last over a boot; `httpd` serves the host (`tests/fixtures/web_client.py`: ranges, dates, keep-alive, ways out of the folder, wrong requests, 300 clients that vanish, 300 that say nothing, slow ones, 150 at once) |
+| `peer` | core | two machines on one network, in text mode (`selftest peer`): nothing listens before `peer on`; both show the same code when they pair; a folder is sent and compared, never overwritten, refused by the user, and goes on after it broke off; the shared folder without hidden files and links; commands with the right password only, not as root; noise and mute connections; an ended pairing and another key are refused |
 | `server-limits` | core | `selftest server`: 220 sockets in one program, 64 clients at once, clients that vanish before they are accepted, listeners until the memory for them is used up; logs what a socket costs |
 | `start-menu` | core | a right click on an app pins it to the bar and unpins it; the arrow keys choose an app, also when they are pressed faster than the screen is drawn, and Enter opens it |
 | `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; one appears on the screen and a click on it opens the Calculator; Do not disturb keeps a post without showing it |
@@ -310,7 +311,9 @@ the `sd-card` fixture's image in its slot as `sdcard0` when there is one),
 line of every boot entry; lower-case letters, digits and `=._-`), `disk2=<MiB>` (a blank
 extra virtio disk), `fwd=tcp:PORT` (a free host port reaches the guest's PORT on the first
 card; the script gets it as `${FWD_PORT}`, e.g. for a `host` step that connects to a server
-in the guest). The `http` fixture also runs a UDP echo service (`${UDP_PORT}`). Interactive
+in the guest), `second` (a second machine with a `/home` of its own on the same virtual network,
+without a way to the host; script steps that begin with `2 ` are for it, and its log is added to that
+of the case). The `http` fixture also runs a UDP echo service (`${UDP_PORT}`). Interactive
 runs can forward ports with `OCHRE_HOSTFWD=tcp:127.0.0.1:8080-:80` (several separated by `;`).
 
 **Script steps** (`tools/ochre/src/qmp.rs`): `key a` / `key ctrl+s` (QEMU qcodes), `type text`,

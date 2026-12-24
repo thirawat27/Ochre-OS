@@ -1,6 +1,6 @@
 //! `peer`: everything about other machines but running commands there.
 
-use std::io::{BufRead, Write};
+use std::io::BufRead;
 use std::time::Duration;
 
 use peers::wire::{Message, Why};

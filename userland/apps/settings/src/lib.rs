@@ -8,6 +8,7 @@ mod desktop;
 mod find;
 mod look;
 mod looks;
+mod machines;
 mod startup;
 mod system;
 
@@ -34,13 +35,14 @@ enum Section {
     Startup,
     Storage,
     Programs,
+    Machines,
     Backup,
     About,
 }
 
 impl Section {
     /// What it is called on the command line, its title, its icon, and words to find it by.
-    const ALL: [(Self, &str, &str, Icon, &str); 16] = [
+    const ALL: [(Self, &str, &str, Icon, &str); 17] = [
         (
             Self::Look,
             "look",
@@ -61,6 +63,7 @@ impl Section {
         (Self::Startup, "startup", "Startup", icons::POWER, "start boot login programs autostart"),
         (Self::Storage, "storage", "Storage", icons::DRIVE, "disk space volumes"),
         (Self::Programs, "apps", "Default apps", icons::APPS, "open files with"),
+        (Self::Machines, "machines", "Other machines", icons::LAPTOP, "peer pair send files share folder remote computers nearby"),
         (Self::Backup, "backup", "Save and restore", icons::SAVE, "export import file backup move reset"),
         (Self::About, "about", "About", icons::INFO, "version processor memory uptime restart shut down recovery power"),
     ];
@@ -93,6 +96,7 @@ struct Settings {
     desktop: desktop::Desktop,
     system: system::System,
     startup: startup::Page,
+    machines: machines::Page,
     backup: backup::Page,
 }
 
@@ -233,6 +237,7 @@ impl Settings {
     fn turned(&mut self) {
         self.resets = false;
         self.startup.leave();
+        self.machines.leave();
     }
 }
 
@@ -272,8 +277,8 @@ impl Program for Settings {
         let shown = self.section;
         // The parts of the program are taken apart: the side column needs some, the page the rest.
         let (search, hit, seeks, finding) = (&mut self.search, &mut self.hit, &mut self.seeks, &mut self.finding);
-        let (look, desk, system, startup, backup, resets) =
-            (&mut self.look, &mut self.desktop, &mut self.system, &mut self.startup, &mut self.backup, &mut self.resets);
+        let (look, desk, system, startup) = (&mut self.look, &mut self.desktop, &mut self.system, &mut self.startup);
+        let (machines, backup, resets) = (&mut self.machines, &mut self.backup, &mut self.resets);
         kit::beside(
             ui,
             |ui| goal = side(ui, &mut section, &found, search, hit, seeks),
@@ -294,6 +299,7 @@ impl Program for Settings {
                         Section::Bar => desktop::bar(ui),
                         Section::Windows => desktop::windows(ui),
                         Section::Startup => startup.ui(ui),
+                        Section::Machines => machines.ui(ui),
                         Section::Backup => backup.ui(ui),
                         _ => system.page(ui, which),
                     }
@@ -327,8 +333,15 @@ impl Program for Settings {
             self.system.read_again(ui.ctx);
             self.startup.leave();
         }
-        if let Some(what) = [&mut self.look.wrong, &mut self.desktop.wrong, &mut self.system.wrong, &mut self.startup.wrong, &mut self.backup.wrong]
-            .into_iter()
+        if let Some(what) = [
+            &mut self.look.wrong,
+            &mut self.desktop.wrong,
+            &mut self.system.wrong,
+            &mut self.startup.wrong,
+            &mut self.machines.wrong,
+            &mut self.backup.wrong,
+        ]
+        .into_iter()
             .find_map(Option::take)
         {
             self.wrong = Some(what);
@@ -431,6 +444,7 @@ pub fn main() {
         desktop: desktop::Desktop::default(),
         system: system::System::new(),
         startup: startup::Page::default(),
+        machines: machines::Page::default(),
         backup: backup::Page::default(),
     });
 }

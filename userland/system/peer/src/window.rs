@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use alovira::prelude::*;
 use alovira::{close_window, icons, is_thai};
 
-use crate::ask::{self, CONTROL, Question, RECEIVED, State, What, ask};
+use crate::ask::{self, CONTROL, RECEIVED, State, What, ask};
 use crate::{files, meet};
 
 /// The buttons wait for so long, because the window can come up while somebody types or clicks.
@@ -53,7 +53,8 @@ impl Program for Window {
             });
             ui.space(10.0);
             if let Some(code) = &self.code {
-                ui.title(code.as_str());
+                let (style, ink) = (ui.ctx.theme.title(), ui.surface.text());
+                ui.text(code, &style, ink);
                 ui.space(6.0);
             }
             ui.label(self.text.as_str());

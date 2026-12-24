@@ -10,7 +10,7 @@ type Entry = (Section, &'static str, &'static str);
 
 /// All that has a title on a page. The test below looks for each title in the source.
 #[rustfmt::skip]
-pub const ENTRIES: [Entry; 85] = {
+pub const ENTRIES: [Entry; 90] = {
     use Section::*;
     [
         (Look, "Looks", "theme style preset"),
@@ -86,6 +86,11 @@ pub const ENTRIES: [Entry; 85] = {
         (Account, "Picture", "lock screen blur"),
         (Account, "A message for everybody who sees it", "lock screen text note"),
         (Programs, "Open files with", "default program"),
+        (Machines, "Connect with other machines", "peer network visible service"),
+        (Machines, "Name of this machine", "computer hostname"),
+        (Machines, "Shared folder", "share network files"),
+        (Machines, "Paired machines", "trust remove unpair"),
+        (Machines, "Others on this network", "pair find nearby"),
         (Backup, "Save all settings", "export backup file"),
         (Backup, "Take settings from a file", "import restore"),
         (About, "Processor", "cpu cores"),
@@ -232,6 +237,7 @@ mod tests {
             include_str!("system.rs"),
             include_str!("backup.rs"),
             include_str!("startup.rs"),
+            include_str!("machines.rs"),
             include_str!("account.rs"),
             include_str!("lib.rs"),
             include_str!("about.rs"),

@@ -359,12 +359,9 @@ impl Link {
                 Ok(Step::Closed) => self.closed = true,
                 Err(e) => {
                     self.closed = true;
-                    // The other side is told why, as far as it goes.
-                    for _ in 0..4 {
-                        if !matches!(self.step(), Ok(Step::Again)) {
-                            break;
-                        }
-                    }
+                    // The other side is told why: that waits to be sent, and comes first. Only once,
+                    // because after it the same bytes would be looked at again.
+                    let _ = self.step();
                     return Err(e);
                 }
             }

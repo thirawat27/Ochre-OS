@@ -287,7 +287,10 @@ impl Net {
                 let _ = net.visitor(stream);
             });
             if started.is_err() {
-                self.lock().from.retain(|f| *f != from);
+                let mut inner = self.lock();
+                if let Some(i) = inner.from.iter().position(|f| *f == from) {
+                    inner.from.swap_remove(i);
+                }
             }
         }
     }
@@ -343,9 +346,13 @@ impl Net {
             }
             match wire.recv(Duration::from_millis(300)) {
                 Err(Fail::Late) => {}
-                Ok(m) if early(m) => {}
+                Ok(m) => {
+                    if !early(m) {
+                        break None;
+                    }
+                }
                 // It has gone or changed its mind.
-                _ => break None,
+                Err(_) => break None,
             }
         };
         match answer {
@@ -452,7 +459,8 @@ impl Net {
     fn command(&self, mut wire: Wire, key: Key, run: Message) -> Done {
         let now = self.now();
         let wrong = || Limit::new(5, 10 * MINUTE);
-        if !self.lock().wrong.entry(key).or_insert_with(wrong).allows(now) {
+        // It counts until the password was right, so that many at once are no way around.
+        if !self.lock().wrong.entry(key).or_insert_with(wrong).take(now) {
             wire.send(&Message::Refuse(Why::Busy))?;
             wire.close();
             return Ok(());
@@ -469,6 +477,9 @@ impl Net {
             // A wrong password takes a second, and so does each that came before it.
             near.recv(Duration::from_secs(30)).map(|m| (near, m))
         });
+        if !matches!(first, Err(Fail::Refused(Why::Login))) {
+            self.lock().wrong.entry(key).or_insert_with(wrong).undo();
+        }
         match first {
             Ok((near, m)) => {
                 wire.send(&m)?;
@@ -477,9 +488,6 @@ impl Net {
             }
             Err(e) => {
                 let why = if let Fail::Refused(w) = e { w } else { Why::Failed };
-                if why == Why::Login {
-                    self.lock().wrong.entry(key).or_insert_with(wrong).count(now);
-                }
                 wire.send(&Message::Refuse(why))?;
                 wire.close();
                 Ok(())

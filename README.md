@@ -55,6 +55,9 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   change what starts.
 - **Services**: programs that start with the computer and come back after a crash, controlled with
   `service`; the first one is a small web server. See [docs/SERVICES.md](docs/SERVICES.md).
+- **Other machines**: computers with Ochre find each other on the network; paired ones send files,
+  share a folder and run commands on each other (`peer`, `remote`). Off until it is switched on. See
+  [docs/PEERS.md](docs/PEERS.md).
 - **At a glance**: `info` shows the computer and its system beside the logo, `beep` sounds the
   speaker of a PC.
 - **Sandboxes**: `contain` starts a program that reaches only the files, and the network or

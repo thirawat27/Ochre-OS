@@ -46,7 +46,8 @@ listed in `Cargo.lock`.
 | `libs/storage/gpt` | GUID partition tables (UEFI specification) and the installer's disk layout |
 | `libs/system/libc` | The C library (`libc.a` and the headers in `include/`), written from C11 and POSIX on top of `rt`; see [C.md](C.md) |
 | `libs/system/cmath` | The C library's mathematics: plain `no_std` functions, tested on the host against its C library |
-| `libs/net/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider) |
+| `libs/net/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider); connections between two machines that know each other's key (`pinned.rs`) |
+| `libs/net/peers` | What two machines say to each other, with its limits, and the pairing code; see [PEERS.md](PEERS.md) |
 | `libs/system/sha256` | SHA-256 (system file manifest), HMAC and PBKDF2 (passwords) |
 | `libs/storage/archive`, `libs/system/pkg` | zip, tar and gzip, and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
 | `libs/web/web`, `libs/web/js`, `libs/web/browserdata` | The document that the scripts of a page see, the JavaScript engine, history and bookmarks of the Browser. Layout and drawing are Blitz's (`userland/apps/browser/src/page.rs`) |
@@ -67,7 +68,7 @@ The crates in `libs` are `no_std` (+ `alloc`), except `alovira-ochre`, `alovira-
 They depend on each other only like this: `alovira-ochre → alovira-soft, alovira-virgl, rt, abi,
 archive, image, pkg`, `alovira-virgl → virgl, rt, abi`, `rt → abi, tls, archive`,
 `libc → rt, abi, cmath`, `pkg → archive, sha256`, `web → js`,
-`js → cmath`, `text → gfx`, `gfx → abi`. The file system and image
+`peers → sha256`, `js → cmath`, `text → gfx`, `gfx → abi`. The file system and image
 libraries know nothing about the kernel; the kernel adapts them (`kernel/src/fs`).
 
 ## Boot
@@ -94,7 +95,8 @@ the desktop; `sudo mode desktop -n` goes there at once.
 
 **Services** (`kernel/src/services.rs`): after the self-test the kernel keeps the program `services`
 running, which starts and watches the programs that need no screen, and it lets it end them before
-the power goes off. See [SERVICES.md](SERVICES.md).
+the power goes off. See [SERVICES.md](SERVICES.md). One of them, `peer`, connects this machine with
+others; it is off at first. See [PEERS.md](PEERS.md).
 
 The boot menu (press a key within 2 s) offers verbose, safe mode (one CPU),
 recovery, text mode and, on the boot medium only, install. `ochre` writes the Limine configuration

@@ -1,0 +1,45 @@
+about: Two machines on one network: nothing listens before it is switched on; both show the same code when they pair; a folder is sent and compared, sent again without overwriting, refused by the user, and goes on after it broke off; the shared folder is listed and copied without hidden files and links; commands run with the right password only; noise on the port; a machine that is not paired any more and one with another key are refused
+arch: x86_64
+fixture: fresh-home
+machine: boot=text, second
+markers: selftest: PASS | services: ready
+after: peer: off: PASS | peer: host: ready | peer: guest: PASS | peer: newkey: PASS | peer: after: PASS
+forbidden: panic | peer: host: FAIL | peer: guest: FAIL | peer: newkey: FAIL | peer: after: FAIL | (peerd) killed
+timeout: 900
+script:
+sleep 3000
+type selftest peer off
+key ret
+wait peer: off: PASS
+2 type passwd
+2 key ret
+2 sleep 1500
+2 key ret
+2 sleep 1000
+2 type abc123
+2 key ret
+2 sleep 1000
+2 type abc123
+2 key ret
+2 sleep 2500
+2 type selftest peer host &
+2 key ret
+2 wait peer: host: ready
+type selftest peer guest
+key ret
+waitn 1 peer: pair gave 0
+host [ -n "$(grep -ao 'peer: code [0-9 ]*' build/serial-x86_64.log)" ] && [ "$(grep -ao 'peer: code [0-9 ]*' build/serial-x86_64.log)" = "$(grep -ao 'peer: code [0-9 ]*' build/serial-x86_64-2.log)" ]
+waitn 1 peer: guest: half way
+waitn 1 peer: guest: PASS
+2 type sudo selftest peer newkey
+2 key ret
+2 sleep 1500
+2 type abc123
+2 key ret
+2 wait peer: newkey: PASS
+type selftest peer after
+key ret
+waitn 1 peer: after: PASS
+shot peer
+post:
+e2fsck-clean
