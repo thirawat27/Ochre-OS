@@ -8,13 +8,13 @@
 use alloc::vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use rt::abi::{err, mmap};
+use rt::abi::{FileLock, err, lock, mmap, open};
 use rt::{println, proc, sys};
 
 const PAGE: usize = 4096;
 
 /// Every check: (name, passed).
-pub fn checks() -> [(&'static str, bool); 10] {
+pub fn checks() -> [(&'static str, bool); 11] {
     [
         ("bad UTF-8 path -> EINVAL", crate::run(&["badutf8"]) == 0),
         ("oversized spawn args -> E2BIG", oversized_args()),
@@ -25,6 +25,7 @@ pub fn checks() -> [(&'static str, bool); 10] {
         ("futex wait, huge timeout", futex_huge_timeout()),
         ("process wait, huge timeout", wait_huge_timeout()),
         ("timer limit per process", timer_limit()),
+        ("file locks: limit, bad arguments", lock_limit()),
         ("huge /tmp write -> ENOSPC", crate::run(&["tmphuge"]) == 0),
     ]
 }
@@ -196,6 +197,31 @@ fn wait_huge_timeout() -> bool {
     let t0 = rt::time::uptime_ms();
     let r = sys::call3(sys::WAIT, pid as usize, usize::MAX - 1, 0);
     r == 0 && rt::time::uptime_ms() - t0 >= 50
+}
+
+/// A process cannot take locks without limit, and ranges, kinds and commands that are none are
+/// refused.
+fn lock_limit() -> bool {
+    let path = "/tmp/.selftest-locks";
+    let Ok(f) = rt::fs::File::open(path, open::READ | open::WRITE | open::CREATE) else { return false };
+    let ask = |command: usize, kind: u32, start: u64, end: u64| {
+        let mut l = FileLock { start, end, kind, ..Default::default() };
+        sys::call3(sys::FILE_LOCK, f.fd(), command, &mut l as *mut _ as usize)
+    };
+    let bad = [
+        ask(3, lock::SHARED, 0, 0),
+        ask(lock::SET, 3, 0, 0),
+        ask(lock::SET, lock::SHARED, 5, 5),
+        ask(lock::GET | lock::WHOLE, 0, 0, 0),
+        ask(usize::MAX, 0, 0, 0),
+    ];
+    // Every other byte, so that no two of them become one.
+    let taken = (0..5000).take_while(|i| ask(lock::SET, lock::EXCLUSIVE, i * 2, i * 2 + 1) == 0).count();
+    let full = ask(lock::SET, lock::EXCLUSIVE, 1 << 40, 0) == -err::ENOLCK;
+    let again = ask(lock::SET, lock::UNLOCK, 0, 0) == 0 && ask(lock::SET, lock::EXCLUSIVE, 0, 0) == 0;
+    drop(f);
+    let _ = rt::fs::remove(path);
+    bad.iter().all(|r| *r == -err::EINVAL) && (1..5000).contains(&taken) && full && again
 }
 
 /// A process cannot create timers without limit, and a huge interval is
