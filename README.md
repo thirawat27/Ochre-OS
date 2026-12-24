@@ -84,13 +84,13 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Sticky Notes, Contacts, Money Book, Password Vault, Password Maker | notes, people (vCard), income and spending, passwords behind a master password |
 | Archives, Disk Usage, Compare Files, Magnifier, Characters, Unit Converter | zip, tar, tar.gz: list, extract, pack a folder; what takes the space |
 | JSON Viewer, Hex Viewer, Pattern Tester, Text Converter, Markdown Reader, Colour Picker, QR Maker, Network Tools, System Log | for people who write programs |
-| Piano, 3D Studio, Chess, Sudoku, Mines | Chess is Thai chess (makruk) and international chess, against the computer or two players |
+| Piano, 3D Studio | keys for the pointer and the keyboard with a recorder; 3D shapes drawn by the CPU |
 | BASIC | scripts with blocks, functions, files, programs, HTTP and windows: `backup.bas` in Terminal or a double click in Files runs one, `basic` alone runs lines as they are typed; see [docs/BASIC.md](docs/BASIC.md) |
 | Help | 23 pages with search (English and Thai): <kbd>F1</kbd> opens the one about the program in front, the search for apps finds them, `help NAME` prints them in Terminal |
 | App Store, `pkg` | install, update and remove apps from the [registry](https://github.com/thirawat27/ochre-registry) and from signed repositories (`http://` / `https://`) |
 
-The App Store is for what others write, and has a few more games of our own (2048, Falling Blocks,
-Reversi, ...). Everything above comes with the system.
+Everything above comes with the system. The App Store has the games (Chess, Sudoku, Mines, Snake,
+2048, ...) and what others write.
 
 Keys: <kbd>Win</kbd> the programs (type to search, arrow keys choose, <kbd>Enter</kbd> opens) ·
 <kbd>Win</kbd>+<kbd>A</kbd> notifications and switches · <kbd>Win</kbd>+<kbd>L</kbd> lock ·

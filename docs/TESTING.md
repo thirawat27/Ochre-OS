@@ -125,7 +125,7 @@ the whole suite.
 | `basic` | core | scripts in BASIC: started by their name with its ending (arguments, a loop, files, running a program, in a pipe), `backup` alone names `backup.bas`, a mistake tells its line and gives 1, one in the script itself 2, Ctrl+C 130; `open` asks before a script runs for the first time, then runs it in a Terminal |
 | `everyday-apps` | core | Clock, Calendar, Archives, System Log and Characters by their command-line modes: right and wrong times, dates, archives and code points |
 | `small-tools` | rest | To-do, Focus Timer, Password Maker, Colour Picker, Hex Viewer and Markdown Reader by their command-line modes |
-| `units-sudoku`, `chess` | rest | conversions, puzzles and moves, and that impossible ones are refused; Chess plays against itself in its window |
+| `units` | rest | conversions by the command-line mode of Unit Converter, and that impossible ones are refused |
 | `pdfview` | rest | a page of a document becomes a picture, damaged and missing files are named, a document opens in its window |
 | `disks-help` | core | the command-line modes of Disks and Help: `/home` is checked, a volume that is not mounted and an empty search are refused |
 | `settings-pages` | core | Settings: *Account and lock* refuses two different new passwords (and the password stays as it was), then other pages are opened with the mouse (USB tablet); the self-test refuses bad switch values, odd text settings and default apps that do not handle the kind |

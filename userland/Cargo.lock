@@ -625,21 +625,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chess"
-version = "0.1.0"
-dependencies = [
- "abi",
- "alovira-ochre",
- "chess-rules",
- "image 0.1.0",
- "rt",
-]
-
-[[package]]
-name = "chess-rules"
-version = "0.1.0"
-
-[[package]]
 name = "cipher"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2313,15 +2298,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
-name = "mines"
-version = "0.1.0"
-dependencies = [
- "abi",
- "alovira-ochre",
- "rt",
-]
-
-[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3959,15 +3935,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
-name = "sudoku"
-version = "0.1.0"
-dependencies = [
- "abi",
- "alovira-ochre",
- "rt",
-]
-
-[[package]]
 name = "svgtypes"
 version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4050,7 +4017,6 @@ dependencies = [
  "calc",
  "calendar",
  "charmap",
- "chess",
  "clock",
  "colors",
  "compare",
@@ -4069,7 +4035,6 @@ dependencies = [
  "magnifier",
  "manual",
  "mdview",
- "mines",
  "network",
  "notepad",
  "notes",
@@ -4087,7 +4052,6 @@ dependencies = [
  "shot",
  "store",
  "studio3d",
- "sudoku",
  "taskmgr",
  "terminal",
  "todo",

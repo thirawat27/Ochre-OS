@@ -282,16 +282,6 @@ ICONS["colors"] = svg("".join(turn(slab(box(94, 26, 68, 172, 14), c, 10) + (flat
 
 ICONS["mdview"] = svg(sheet(BONE) + line("M100,98 L90,186 M152,98 L142,186 M78,124 H168 M74,160 H164", INDIGO, 14))
 
-ICONS["chess"] = svg(slab(path("M62,206 V186 Q62,174 78,170 C98,150 96,130 92,112 H164 C160,130 158,150 178,170 Q194,174 194,186 V206 Z"), BONE)
-                     + slab(path("M74,36 Q74,24 86,24 H102 V46 H116 V24 H140 V46 H154 V24 H170 Q182,24 182,36 V82 Q182,104 164,112 H92 Q74,104 74,82 Z"), BONE, 12)
-                     + flat(box(82, 86, 92, 11, 5), OCHRE) + flat(box(84, 184, 88, 11, 5), OCHRE))
-
-ICONS["sudoku"] = svg(slab(box(22, 18, 212, 202, 26), INDIGO) + "".join(
-    flat(box(40 + 61 * i, 38 + 58 * j, 54, 50, 10), {(0, 0): AMBER, (1, 1): ROSE, (2, 1): AMBER, (2, 2): LAGOON}.get((i, j), BONE)) for i in range(3) for j in range(3)))
-
-ICONS["mines"] = svg("".join(turn(flat(box(117, 10, 22, 220, 9), mix(BASALT, STONE, 0.3)), a, 128, 130) for a in (0, 45, 90, 135)) + slab(disc(128, 126, 76), BASALT, 12)
-                     + flat(disc(102, 104, 17), STONE) + flat(path("M128,130 m-26,0 a26,26 0 1,0 52,0 a26,26 0 1,0 -52,0"), RUST) + flat(disc(128, 130, 13), AMBER))
-
 HEXAGON = "M128,14 L226,68 V178 L128,232 L30,178 V68 Z"
 ICONS["hexview"] = svg(f'<g transform="translate(0 -4)">{slab(path(HEXAGON), PLUM)}</g>' + "".join(
     flat(box(66 + 46 * i, 76 + 36 * j, 32, 24, 7), AMBER if (i, j) == (1, 1) else light(PLUM, 0.66)) for i in range(3) for j in range(3)))

@@ -20,7 +20,7 @@ type abc12
 key ret
 sleep 1500
 shot setup-refused
-type 3
+type abc123
 key ret
 wait setup: page 3
 sleep 1500

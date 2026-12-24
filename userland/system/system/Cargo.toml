@@ -10,7 +10,6 @@ browser = { path = "../../apps/browser" }
 calc = { path = "../../apps/calc" }
 calendar = { path = "../../apps/calendar" }
 charmap = { path = "../../apps/charmap" }
-chess = { path = "../../apps/chess" }
 clock = { path = "../../apps/clock" }
 colors = { path = "../../apps/colors" }
 compare = { path = "../../apps/compare" }
@@ -29,7 +28,6 @@ logs = { path = "../../apps/logs" }
 magnifier = { path = "../../apps/magnifier" }
 manual = { path = "../../apps/manual" }
 mdview = { path = "../../apps/mdview" }
-mines = { path = "../../apps/mines" }
 network = { path = "../../apps/network" }
 notepad = { path = "../../apps/notepad" }
 notes = { path = "../../apps/notes" }
@@ -47,7 +45,6 @@ settings = { path = "../../apps/settings" }
 shot = { path = "../../desktop/shot" }
 store = { path = "../../apps/store" }
 studio3d = { path = "../../apps/studio3d" }
-sudoku = { path = "../../apps/sudoku" }
 taskmgr = { path = "../../apps/taskmgr" }
 terminal = { path = "../../shell/terminal" }
 todo = { path = "../../apps/todo" }

@@ -1,6 +1,6 @@
 //! Focus Timer: blocks of work with short breaks, and a long one after every fourth block.
 
-#[path = "../../chess/src/table.rs"]
+#[path = "../../charmap/src/table.rs"]
 mod table;
 mod timer;
 

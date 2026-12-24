@@ -3,7 +3,6 @@
 //! `charmap --info U+0E01` in the Terminal prints a character and whether a font has it.
 
 mod fonts;
-#[path = "../../chess/src/table.rs"]
 mod table;
 
 use alovira::prelude::*;

@@ -205,7 +205,7 @@ There are examples in `/sys/basic`: `/sys/basic/guess.bas` is a game, and `backu
 
 # App Store {store}
 
-The programs for every day come with Ochre. The **App Store** has what other people write, and more games. It installs apps, updates them and removes them.
+The programs for every day come with Ochre. The **App Store** has games and what other people write. It installs apps, updates them and removes them.
 
 In the Terminal, `pkg list`, `pkg install NAME`, `pkg upgrade` and `pkg remove NAME` do the same.
 
