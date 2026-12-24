@@ -228,7 +228,7 @@ from `GETENV` and uses its defaults. Rust's `Command` always passes its variable
 A TCP socket has 96 KiB of buffers from the start, and so has each place in the queue of a listener:
 16 usually (1.5 MiB), 64 at most (6 MiB). All of them together get an eighth of the memory, 128 MiB
 at most; past that `SOCKET`, `NET_LISTEN` and `NET_ACCEPT` give `ENOMEM`. A client that finds the
-queue full is refused. A descriptor costs 16 bytes, once the table has grown to it.
+queue full gets no answer, and asks again after a second or so. A descriptor costs 16 bytes, once the table has grown to it.
 
 Only root may listen on local names that begin with `ochre.` (`EPERM`).
 
