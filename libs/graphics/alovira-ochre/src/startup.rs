@@ -37,6 +37,7 @@ fn text(all: &[Entry]) -> String {
 }
 
 pub fn read() -> Vec<Entry> {
+    crate::apps::forget_titles();
     std::fs::read_to_string(FILE).map(|t| parse(&t)).unwrap_or_default()
 }
 
@@ -52,7 +53,7 @@ pub fn installed() -> Vec<(String, String)> {
     for file in files("/home/apps") {
         let name = file.strip_suffix(".oapp").unwrap_or(&file);
         if is_name(name) && all.iter().all(|a| a.0 != name) {
-            all.push((name.into(), name.into()));
+            all.push((name.into(), crate::apps::title_of(name).to_string()));
         }
     }
     all.retain(|a| !NEVER.contains(&a.0.as_str()));
