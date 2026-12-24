@@ -1,0 +1,8 @@
+[package]
+name = "usbhid"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "USB input devices: the fields of a pointer's reports from its report descriptor"
+
+[dependencies]

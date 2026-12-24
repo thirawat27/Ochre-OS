@@ -8,7 +8,7 @@ ochre suite --arch all
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
    `text`, `image`, `fat`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
-   `web`, `js`, `tls`, `usbnet`, `sdcard`, `browserdata`, `rt`, `virgl`,
+   `web`, `js`, `tls`, `usbnet`, `usbhid`, `sdcard`, `browserdata`, `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
@@ -373,6 +373,9 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   controllers (never a zero divisor), the CID product name with non-ASCII bytes replaced.
 - `libs/storage/gpt`: tables as the installer writes them, and tables with impossible entry sizes, cut
   off or random: only partitions that are on the disk are found.
+- `libs/system/usbhid`: the reports of a mouse and a tablet; every change of one byte in their
+  descriptors, sizes and counts that overflow, and random descriptors with random reports never
+  panic, and the number of fields has a limit.
 - `libs/net/usbnet`: CDC-ECM and RNDIS functions found in configuration descriptors (the three
   RNDIS class codes, a data interface without a union descriptor); ACM modems, mass
   storage, HID and vendor interfaces, missing or wrong-class data interfaces, interrupt
