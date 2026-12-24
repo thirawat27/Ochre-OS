@@ -20,8 +20,8 @@ use crate::input::{self, InputEvent};
 use crate::sched::{self, Mutex, WaitQueue};
 use crate::wm::display::Display;
 
-/// Written by `mode`, root's.
-const FILE: &str = "/home/.ochre/mode";
+/// Written by `mode`, in the system folder ([`crate::fs::private`]).
+const FILE: &str = "mode";
 const EVENT: usize = size_of::<abi::Event>();
 
 /// So many times in a row a console may end right after its start.
@@ -43,7 +43,7 @@ struct Screen {
 /// Chooses the mode. Files can be read by now.
 pub fn configure(cmdline: &str) {
     let word = |w: &str| cmdline.split_whitespace().any(|c| c == w);
-    let saved = || crate::fs::read_file(FILE).is_ok_and(|b| b.trim_ascii() == b"text");
+    let saved = || crate::fs::private::read(FILE).is_ok_and(|b| b.trim_ascii() == b"text");
     // Repairing and installing are done in windows.
     let windows = word("mode=desktop") || word("recovery") || word("install");
     ON.store(!windows && (word("mode=text") || saved()), Ordering::Relaxed);

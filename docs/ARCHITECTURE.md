@@ -51,7 +51,7 @@ listed in `Cargo.lock`.
 | `libs/system/sha256` | SHA-256 (system file manifest), HMAC and PBKDF2 (passwords) |
 | `libs/storage/archive`, `libs/system/pkg` | zip, tar and gzip, and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
 | `libs/web/web`, `libs/web/js`, `libs/web/browserdata` | The document that the scripts of a page see, the JavaScript engine, history and bookmarks of the Browser. Layout and drawing are Blitz's (`userland/apps/browser/src/page.rs`) |
-| `libs/system/aml`, `libs/net/usbnet`, `libs/storage/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters, SD cards |
+| `libs/system/aml`, `libs/net/usbnet`, `libs/system/usbhid`, `libs/storage/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters and input devices, SD cards |
 | `userland/` | The programs, one folder each in `desktop`, `shell`, `apps`, `games` and `system`, on Rust's standard library (a workspace of its own): the desktop, Files, Terminal, Browser, ... `userland/system/system` links those of the system into one file, `userland/shell/tools` has the command-line tools |
 | `userland/system/selftest`, `userland/shell/usertools` | Programs on `rt` alone, built with the kernel: the self-test, and (`sudo`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
 | `userland/system/ctest` | The test of the C library, written in C. A folder with C files and no `Cargo.toml` is built as C |
@@ -134,7 +134,9 @@ The four-level page-table walker is shared (`kernel/src/mm/paging.rs`).
 ## Memory
 
 - **Frames** (`mm/frame.rs`): a bitmap over the usable memory map.
-- **Heap** (`mm/heap.rs`): per-CPU slab caches in front of a multi-region allocator.
+- **Heap** (`mm/heap.rs`): per-CPU slab caches in front of a multi-region allocator, which begins
+  with 16 MiB and grows by as much. Blocks of 256 KiB and more (pictures, files) are frames of
+  their own and go back when they are freed.
 - **Kernel virtual area** (`mm/kvm.rs`, from `0xffff_c000_0000_0000`): guard-paged kernel
   stacks, MMIO, window buffers.
 - **User address spaces** (`mm/vmm.rs`): areas (`Vma`) are anonymous (zero-filled on
@@ -255,6 +257,11 @@ permission, creating, removing and renaming need write permission on the directo
 sticky directory (`/tmp`, `/home`) only an entry's owner may remove or rename it. Running a
 program needs an execute bit (root too). Root passes every other check. Signals and kills
 go only to one's own processes unless root. `CHOWN` is root-only, `CHMOD` owner-only.
+What the system believes without asking is in `/home/.ochre` (`kernel/src/fs/private.rs`):
+accounts, names of groups, the mode to start in, root's services. The folder is made before the
+first program runs, for root only; at every start, foreign files in it, or the whole folder if it
+is not root's, are renamed to `<name>.aside-<number>` with a line in the log, and only files of
+root that nobody else may write are read. On a FAT `/home`, which has no owners, none of it counts.
 Passwords (PBKDF2-HMAC-SHA256, root-only `/home/.ochre/passwd`) are needed only to become
 root (`ELEVATE`, used by `sudo`); a wrong one costs a second. `useradd` and the like
 (`userland/shell/tools/src/accounts.rs`) change that file as root, writing it new and renaming it.

@@ -352,6 +352,8 @@ fn finalize(p: Arc<Process>) {
     crate::wm::process_exited(p.pid);
     crate::audio::process_exited(p.pid);
     crate::futex::process_exited(p.pid);
+    // Before `wait` returns, so that the next program can have the memory.
+    p.aspace.lock().clear();
     // Tell the parent first: once `wait` can see the exit code (on another
     // CPU it may look at any moment), `SIGCHLD` must already be pending.
     if let Some(parent) = get(p.ppid) {
@@ -374,7 +376,7 @@ fn finalize(p: Arc<Process>) {
         crate::wm::notify_crash(p.pid, &p.name, crash);
     }
     EXIT_WQ.wake_all();
-    // `p` (and with it the address space) is dropped here.
+    // `p` (and with it the page tables) is dropped here.
 }
 
 /// Exit the current process.
@@ -503,6 +505,8 @@ pub fn user_fault(kind: i32, addr: usize, pc: usize) -> ! {
     if let Some(p) = current_process() {
         klog!("proc: pid {} ({}) killed: {} at {:#x} (pc {:#x})", p.pid, p.name, abi::fault::name(kind), addr, pc);
         p.crashed.store(kind, Ordering::Relaxed);
+        // `exit_current` never returns: what is held here would keep the process and its memory.
+        drop(p);
         exit_current(-(100 + kind));
     }
     panic!("user fault without a process");

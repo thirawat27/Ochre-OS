@@ -4,8 +4,10 @@
 mod pages;
 mod sample;
 
+use std::rc::Rc;
+
 use alovira::prelude::*;
-use alovira::{Key, files, icons, is_thai, kit, program_icon, programs, startup};
+use alovira::{Key, apps, files, icons, kit, program_icon, startup};
 
 use sample::{Row, Stats};
 
@@ -56,10 +58,10 @@ struct Manager {
 }
 
 /// What a program is called on the screen.
-fn title(name: &str) -> &str {
+fn title(name: &str) -> Rc<str> {
     match name {
-        "desktop" => tr("Desktop"),
-        _ => programs::title(name, is_thai()).unwrap_or(name),
+        "desktop" => tr("Desktop").into(),
+        _ => apps::title_of(name),
     }
 }
 
@@ -271,7 +273,7 @@ impl Manager {
                     ui.painter().image(icon, 0.0, image);
                 }
                 let style = ui.ctx.theme.body().max_lines(1);
-                let text = ui.layout_text(title(&r.name), &style, Some((place.width() - 30.0).max(8.0)));
+                let text = ui.layout_text(&title(&r.name), &style, Some((place.width() - 30.0).max(8.0)));
                 let ink = ui.surface.text();
                 ui.painter().text(vec2(place.min.x + 30.0, place.center().y - 0.5 * text.size.y), &text, ink);
                 true
@@ -279,7 +281,7 @@ impl Manager {
             .show(ui, rows.len(), |c| {
                 let r = &rows[c.row];
                 match keys[c.column] {
-                    By::Name => title(&r.name).to_owned(),
+                    By::Name => title(&r.name).to_string(),
                     By::Cpu => format!("{:.1}%", r.cpu),
                     By::Memory => files::size(r.memory),
                     By::Threads => r.threads.to_string(),
@@ -402,12 +404,12 @@ impl Manager {
                     let mut gone = None;
                     for (i, e) in new.iter_mut().enumerate() {
                         ui.keyed(e.name.clone(), |ui| {
-                            ui.setting(title(&e.name), |ui| {
+                            ui.setting(&*title(&e.name), |ui| {
                                 if let Some(icon) = program_icon(ui.ctx, &e.name, 24.0) {
                                     let place = ui.allocate(Vec2::splat(24.0));
                                     ui.painter().image(place, 0.0, icon);
                                 }
-                                ui.add(Toggle::new(title(&e.name), &mut e.on).hide_label());
+                                ui.add(Toggle::new(&*title(&e.name), &mut e.on).hide_label());
                                 if ui.add(Button::icon_only(icons::TRASH).plain().small()).tooltip(ui, tr("Remove from the list")).clicked {
                                     gone = Some(i);
                                 }

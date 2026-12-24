@@ -229,3 +229,45 @@ pub fn parse_header(s: &[u8]) -> Option<Header> {
         entries_crc: u32_at(88),
     })
 }
+
+/// Where a header says that the entries are, as the kernel needs it to find the partitions of any
+/// disk. The checksums are not looked at, so a table with a small fault can still be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entries {
+    pub lba: u64,
+    pub count: usize,
+    pub size: usize,
+}
+
+impl Entries {
+    /// `None` if the sector is no header, or the entries have a size that the specification does not
+    /// know (128 and its doubles; more than a page is never used).
+    pub fn of(header: &[u8]) -> Option<Entries> {
+        if header.len() < 92 || &header[0..8] != b"EFI PART" {
+            return None;
+        }
+        let u32_at = |o: usize| u32::from_le_bytes(header[o..o + 4].try_into().unwrap()) as usize;
+        let lba = u64::from_le_bytes(header[72..80].try_into().unwrap());
+        let (count, size) = (u32_at(80).min(ENTRIES), u32_at(84));
+        (size.is_power_of_two() && (ENTRY_SIZE..=4096).contains(&size)).then_some(Entries { lba, count, size })
+    }
+
+    /// Bytes to read for all of them: whole sectors.
+    pub fn bytes(&self) -> usize {
+        (self.count * self.size).next_multiple_of(SECTOR as usize)
+    }
+
+    /// The partitions in `table` as (number from 1, first sector, sectors), without those that end
+    /// before they start or behind the disk.
+    pub fn partitions(&self, table: &[u8], sectors: u64) -> Vec<(usize, u64, u64)> {
+        let mut out = Vec::new();
+        for (i, e) in table.chunks_exact(self.size).take(self.count).enumerate() {
+            let u64_at = |o: usize| u64::from_le_bytes(e[o..o + 8].try_into().unwrap());
+            let (first, last) = (u64_at(32), u64_at(40));
+            if e[..16].iter().any(|&b| b != 0) && first <= last && last < sectors {
+                out.push((i + 1, first, last - first + 1));
+            }
+        }
+        out
+    }
+}

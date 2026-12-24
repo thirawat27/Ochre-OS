@@ -101,7 +101,7 @@ pub mod sys {
     /// Shown as a toast (unless Do Not Disturb is on) and kept in the list;
     /// clicking the toast starts the action (`program [argument]`). Title
     /// ≤ 100 characters, body ≤ 500, action ≤ 256 bytes; more than 10 posts
-    /// a minute from one process: `EAGAIN`.
+    /// a minute from one process: `EAGAIN`. From a sandbox the action is left out.
     pub const NOTIFY: usize = 66;
     /// `NOTIFY_LIST(buf, len)` -> full length of the list as text, newest
     /// first: `id \t unix time \t app \t title \t body` lines (line breaks

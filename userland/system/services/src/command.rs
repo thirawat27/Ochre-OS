@@ -1,6 +1,7 @@
 //! `service`: asks the manager.
 
 use std::io::Write;
+use std::time::Duration;
 
 use abi::{err, local::SERVICES};
 use rt::{fs, local};
@@ -52,7 +53,16 @@ fn show(text: &str) {
 
 /// What the manager answers: a line `ok` or `error`, and a text.
 pub fn ask(line: &str) -> Result<String, isize> {
-    let s = fs::File::from_fd(local::connect(SERVICES, 0)?);
+    // The queue is full until the manager has looked at those before.
+    let mut tries = 0;
+    let fd = loop {
+        match local::connect(SERVICES, 0) {
+            Err(e) if e == -err::EAGAIN && tries < 50 => std::thread::sleep(Duration::from_millis(100)),
+            r => break r?,
+        }
+        tries += 1;
+    };
+    let s = fs::File::from_fd(fd);
     s.write_all(format!("{line}\n").as_bytes())?;
     Ok(String::from_utf8_lossy(&s.read_to_end()?).into_owned())
 }

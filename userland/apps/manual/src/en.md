@@ -14,7 +14,7 @@ Every window has one bar on top, with the name, the tools of the program, and th
 2. Set a password in *Settings*, Account and lock.
 3. Get the programs that you need from the *App Store*.
 
-Press **F1** in any window to open the page of this help about it.
+Press **F1** in a program of the system to open the page of this help about it.
 
 # Keyboard {keyboard}
 
@@ -89,7 +89,7 @@ What you delete goes to the **Trash**, from where it can be put back until you e
 
 **Archives** such as `.zip` and `.tar.gz` open in Archives, an app from the App Store. In the Terminal `unzip` and `tar` do it.
 
-If no program on this computer opens a kind of file, the App Store shows the one that does.
+If the program for a picture, a sound or an archive is not on this computer, the App Store opens and shows it.
 
 # Writing {notepad}
 
@@ -150,7 +150,7 @@ Type a command and press Enter. The name of any program opens it, with a file af
 
 Commands can be joined: `ls /home | sort`, `ls > list.txt`, `cd work && ls`.
 
-Every tool shows its options with `--help`.
+Most tools show their options with `--help`. For what the Terminal does itself, such as `ls`, `ps` and `df`, write `help ls`.
 
 # App Store {store}
 
@@ -171,7 +171,7 @@ Settings opens with **Windows key + I**. The search at its side finds a single s
 - **Display**, **Sound**: size of the screen, night light, volume.
 - **Default apps**: which program opens a kind of file.
 - **Startup**: programs that start with the computer.
-- **Save and restore**: takes your settings to another computer, or back to the first ones.
+- **Save and restore**: takes your settings to another computer. *Reset this page* at the end of a page brings back its first settings.
 
 # Language and time {language}
 

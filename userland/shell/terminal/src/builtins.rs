@@ -257,7 +257,7 @@ fn set(key: usize, name: &str, value: i64, c: &mut Context) -> i32 {
 
 /// What the terminal can do itself, and how it is written.
 const COMMANDS: [(&str, &str); 26] = [
-    ("help [name]", "show this help, or explain one command"),
+    ("help [name], man [name]", "show this help, or explain one command"),
     ("ls [-l] [-a] [dir]", "list files (-l: permissions and owners, -a: hidden ones)"),
     ("cd <dir> / cd - / pwd", "change / go back / show directory"),
     ("cat <file>", "print a file"),
@@ -281,8 +281,8 @@ const COMMANDS: [(&str, &str); 26] = [
     ("alias ll='ls -l', unalias, type", "short names; what a name stands for"),
     ("NAME=value, export, unset, $NAME", "variables of the terminal"),
     ("source <file>", "run the lines of a file"),
-    ("echo, clear, history [-c]", ""),
-    ("shutdown, reboot, exit", ""),
+    ("echo [-n] <text>, clear, history [-c]", "print a text, empty the screen, lines typed before (-c: forget them)"),
+    ("shutdown, reboot, exit, logout", "turn off or start again the computer, close the terminal"),
 ];
 
 /// How commands go together.
@@ -1018,8 +1018,9 @@ mod tests {
         let how = |name: &str| lines_about(name).map(|l| l.0).collect::<Vec<_>>();
         assert_eq!(how("chown"), how("chmod"));
         assert_eq!(how("ping6"), how("ip"));
+        assert!(COMMANDS.iter().all(|(_, does)| !does.is_empty()));
         assert!(how("dir").is_empty() && how("").is_empty());
-        assert!(["cd", "pwd", "whoami", "mem", "unset", "reboot"].iter().all(|n| how(n).len() == 1));
+        assert!(["cd", "pwd", "whoami", "mem", "unset", "reboot", "man", "logout"].iter().all(|n| how(n).len() == 1));
     }
 
     fn words(s: &str) -> Vec<String> {

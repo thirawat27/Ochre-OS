@@ -103,6 +103,7 @@ extern "C" fn kmain() -> ! {
 
     drivers::init();
     fs::fat::ensure_home();
+    fs::private::prepare();
     smp::start(boot.cmdline);
 
     sched::spawn_kernel("reaper", proc::reaper_main);

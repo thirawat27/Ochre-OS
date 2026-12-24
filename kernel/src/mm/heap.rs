@@ -3,7 +3,8 @@
 //! A small front end of per-size-class free lists (one set per CPU, the
 //! "slab" layer) over a set of `linked_list_allocator` heaps. When all heaps
 //! are full a new physically contiguous chunk is taken from the frame
-//! allocator and added as another region.
+//! allocator and added as another region. Regions stay. Large blocks, mostly
+//! pictures and files, are frames of their own, which go back when they are freed.
 
 use core::alloc::{GlobalAlloc, Layout};
 use core::ptr::NonNull;
@@ -27,6 +28,11 @@ struct Regions {
 
 static REGIONS: SpinLock<Regions> = SpinLock::named("heap", Regions { heaps: [const { None }; MAX_REGIONS], count: 0 });
 static HEAP_BYTES: AtomicUsize = AtomicUsize::new(0);
+/// In blocks of [`LARGE`] and more that are not in a region.
+static LARGE_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// Blocks from this size on are frames of their own, if there are enough in a row.
+const LARGE: usize = 256 << 10;
 
 /// Size classes served by the per-CPU caches.
 const CLASSES: [usize; 8] = [16, 32, 64, 128, 256, 512, 1024, 2048];
@@ -50,6 +56,13 @@ pub struct KernelAllocator;
 
 impl KernelAllocator {
     fn alloc_backend(&self, layout: Layout) -> *mut u8 {
+        if layout.size() >= LARGE && layout.align() <= PAGE_SIZE {
+            let frames = layout.size().div_ceil(PAGE_SIZE);
+            if let Some(pa) = frame::alloc_contig(frames, PAGE_SIZE) {
+                LARGE_BYTES.fetch_add(frames * PAGE_SIZE, Ordering::Relaxed);
+                return p2v(pa) as *mut u8;
+            }
+        }
         loop {
             {
                 let mut r = REGIONS.lock();
@@ -76,6 +89,13 @@ impl KernelAllocator {
                 unsafe { h.deallocate(NonNull::new_unchecked(ptr), layout) };
                 return;
             }
+        }
+        drop(r);
+        if layout.size() >= LARGE && a.is_multiple_of(PAGE_SIZE) {
+            let frames = layout.size().div_ceil(PAGE_SIZE);
+            frame::free_contig(a - super::hhdm(), frames);
+            LARGE_BYTES.fetch_sub(frames * PAGE_SIZE, Ordering::Relaxed);
+            return;
         }
         panic!("heap: dealloc of foreign pointer {:#x}", a);
     }
@@ -149,10 +169,10 @@ pub fn init(initial: usize) {
 }
 
 pub fn total_bytes() -> usize {
-    HEAP_BYTES.load(Ordering::Relaxed)
+    HEAP_BYTES.load(Ordering::Relaxed) + LARGE_BYTES.load(Ordering::Relaxed)
 }
 
 pub fn used_bytes() -> usize {
     let r = REGIONS.lock();
-    r.heaps[..r.count].iter().flatten().map(|(_, _, h)| h.used()).sum()
+    r.heaps[..r.count].iter().flatten().map(|(_, _, h)| h.used()).sum::<usize>() + LARGE_BYTES.load(Ordering::Relaxed)
 }

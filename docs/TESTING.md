@@ -8,7 +8,7 @@ ochre suite --arch all
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
    `text`, `image`, `fat`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
-   `web`, `js`, `tls`, `peers`, `usbnet`, `sdcard`, `browserdata`, `rt`, `virgl`,
+   `web`, `js`, `tls`, `peers`, `usbnet`, `usbhid`, `sdcard`, `browserdata`, `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
@@ -139,13 +139,15 @@ the whole suite.
 | `std-server` | core | a `std::net::TcpListener` in the guest answers two connections from the host through a forwarded port (`fwd=tcp:8090`) |
 | `no-network` | incident | a machine without a network card boots, the self-test passes (socket checks skipped) and the Browser says there is no network connection |
 | `home-owners` | core | a `/home` whose files belong to uid 1001 (as `mkfs.ext4 -d` leaves it on CI runners) is given to the desktop's account on first boot and the self-test's owner checks pass |
+| `system-folder` | core | in a `/home/.ochre` of root, foreign files for group names and the start mode are moved aside and have no effect; the account file beside them is used |
+| `system-folder-foreign` | core | a `/home/.ochre` of another user is moved aside as a whole and does not rename an account |
 | `libc` | core | the C library's test program passes (`ctest: PASS`, about 260 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a typed line and reports through `syslog` (`%m` included, filtered priorities dropped) |
 | `symlinks` | core | `ln -s` in the Terminal on ext4 `/home` and reading through the link; a missing folder and an existing name are refused; `e2fsck` clean |
 | `services` | core | three boots in text mode: a service that crashes comes back, one that always crashes is given up, an ordinary user is refused every change (also by raw requests and with the places for clients taken), a stubborn one is killed, the killed manager comes back, `disable` and `enable` last over a boot; `httpd` serves the host (`tests/fixtures/web_client.py`: ranges, dates, keep-alive, ways out of the folder, wrong requests, 300 clients that vanish, 300 that say nothing, slow ones, 150 at once) |
 | `peer` | core | two machines on one network, in text mode (`selftest peer`): nothing listens before `peer on`; both show the same code when they pair; a folder is sent and compared, never overwritten, refused by the user, and goes on after it broke off; the shared folder without hidden files and links; commands with the right password only, not as root; noise and mute connections; an ended pairing and another key are refused |
 | `server-limits` | core | `selftest server`: 220 sockets in one program, 64 clients at once, clients that vanish before they are accepted, listeners until the memory for them is used up; logs what a socket costs |
 | `start-menu` | core | a right click on an app pins it to the bar and unpins it; the arrow keys choose an app, also when they are pressed faster than the screen is drawn, and Enter opens it |
-| `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; one appears on the screen and a click on it opens the Calculator; Do not disturb keeps a post without showing it |
+| `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; one appears on the screen and a click on it opens Notepad; Do not disturb keeps a post without showing it |
 | `lock-screen` | security | Win+L locks over the session; nothing of the windows shows and keys reach no window; three wrong passwords are refused (each delayed), the right one unlocks; the password is removed again |
 
 ### What the self-test covers
@@ -298,6 +300,8 @@ failed post check fails the case.
 | `home-errors` | `/home` with the error flag set and a data block freed in the bitmap | |
 | `pkg-repo` | a static HTTP server (`static_server.py`) with package repositories made from `userland/system/hello` under other names: `old/` and `good/` (Greeter 1.0.0 and 1.1.0), `badsig/` (index changed after signing), `otherkey/` (signed with an untrusted key), `badhash/` (Broken 2.0.0 whose file differs from the index) | `${HTTP_PORT}` |
 | `foreign-owners` | a fresh `/home` whose files belong to uid/gid 1001 (what `mkfs.ext4 -d` leaves when the build runs as an ordinary user, as on CI runners) | |
+| `system-folder` | a fresh `/home` with `/home/.ochre` of root: a valid `passwd` with one more account (`kept`, 1005), and `groups` and `mode` of uid 1000 | |
+| `foreign-system-folder` | the same, but all of it belongs to uid 1000 and `passwd` gives that account another name | |
 | `app-files` | a fresh `/home` with `/hello.oapp`, made from `userland/system/hello`, and `/broken.oapp`, half of it; neither has the permission to run | |
 
 **Machine options**: `usb-hid`, `usb-hub`, `wav` (record sound), `gic2`, `acpi-off`,
@@ -374,6 +378,11 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   registers refused; OCR and SEND_IF_COND checks, card status error bits, R6 addresses with
   error bits refused, byte addresses past 32 bits refused, clock dividers for 2.00 and 3.00
   controllers (never a zero divisor), the CID product name with non-ASCII bytes replaced.
+- `libs/storage/gpt`: tables as the installer writes them, and tables with impossible entry sizes, cut
+  off or random: only partitions that are on the disk are found.
+- `libs/system/usbhid`: the reports of a mouse and a tablet; every change of one byte in their
+  descriptors, sizes and counts that overflow, and random descriptors with random reports never
+  panic, and the number of fields has a limit.
 - `libs/net/usbnet`: CDC-ECM and RNDIS functions found in configuration descriptors (the three
   RNDIS class codes, a data interface without a union descriptor); ACM modems, mass
   storage, HID and vendor interfaces, missing or wrong-class data interfaces, interrupt

@@ -1,0 +1,19 @@
+about: The accounts and the start mode in /home/.ochre count only if they are root's: files of another user in root's folder are moved aside, and the account file beside them goes on being used
+fixture: system-folder
+markers: /home/.ochre/groups belongs to user 1000: moved aside | /home/.ochre/mode belongs to user 1000: moved aside | selftest: PASS | desktop: ready
+after: name: 1005 is kept
+forbidden: panic | /home/.ochre belongs | passwd belongs
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type run selftest name 1005
+key ret
+wait name:
+post:
+e2fsck-clean
+home-file /.ochre/passwd kept:1005

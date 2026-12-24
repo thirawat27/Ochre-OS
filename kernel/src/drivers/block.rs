@@ -248,25 +248,17 @@ pub fn partitions(d: &Arc<dyn BlockDevice>) -> Vec<Arc<dyn BlockDevice>> {
     if s[450] == 0xee {
         // GPT
         let mut h = alloc::vec![0u8; 512];
-        if d.read(1, &mut h).is_ok() && &h[0..8] == b"EFI PART" {
-            let lba = u64::from_le_bytes(h[72..80].try_into().unwrap());
-            let n = u32::from_le_bytes(h[80..84].try_into().unwrap()).min(128) as usize;
-            let esz = u32::from_le_bytes(h[84..88].try_into().unwrap()) as usize;
-            let mut ents = alloc::vec![0u8; (n * esz).div_ceil(512) * 512];
-            if d.read(lba, &mut ents).is_ok() {
-                for i in 0..n {
-                    let e = &ents[i * esz..i * esz + esz];
-                    if e[0..16].iter().all(|&b| b == 0) {
-                        continue;
-                    }
-                    let first = u64::from_le_bytes(e[32..40].try_into().unwrap());
-                    let last = u64::from_le_bytes(e[40..48].try_into().unwrap());
-                    // A corrupt entry (end before start, or past the disk) is skipped.
-                    if last < first || last >= d.sectors() {
-                        continue;
-                    }
-                    out.push(Arc::new(Partition { dev: d.clone(), start: first, len: last - first + 1, index: i + 1 }));
-                }
+        if d.read(1, &mut h).is_err() {
+            return out;
+        }
+        let Some(e) = gpt::Entries::of(&h) else {
+            klog!("block: {}: no usable partition table", d.name());
+            return out;
+        };
+        let mut table = alloc::vec![0u8; e.bytes()];
+        if d.read(e.lba, &mut table).is_ok() {
+            for (index, start, len) in e.partitions(&table, d.sectors()) {
+                out.push(Arc::new(Partition { dev: d.clone(), start, len, index }));
             }
         }
         return out;

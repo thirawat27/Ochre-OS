@@ -7,6 +7,7 @@ pub mod devfs;
 pub mod ext4;
 pub mod fat;
 pub mod initrd;
+pub mod private;
 pub mod procfs;
 pub mod ramfs;
 

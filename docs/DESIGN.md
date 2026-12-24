@@ -16,9 +16,9 @@ user likes, so it is always clear what is the system and what is a program.
 │ ▣ files of                         │   │                                    │
 │ ▣ /home/Desktop                    │   ├────────────────────┐   the         │
 │                                    │   │ Search      name ⏻ │   programs    │
-│                                    │   │ Everyday  Play     │   stay where  │
-│ 10:44                              │   │ ▣ Files   ▣ Mines  │   they are    │
-│ Thursday 26 November               │   │ ▣ Notepad ▣ Snake  │               │
+│                                    │   │ Everyday  System   │   stay where  │
+│ 10:44                              │   │ ▣ Files   ▣ Disks  │   they are    │
+│ Thursday 26 November               │   │ ▣ Notepad ▣ Store  │               │
 ├───┬────────────────────────────────┤   ├───┬────────────────┴───────────────┤
 │ ◎ │ ▣ ▣ ▣ ▣ ▣              EN 10:44│   │ ◎ │ ▣ ▣ ▣ ▣ ▣              EN 10:44│
 └───┴────────────────────────────────┘   └───┴────────────────────────────────┘
