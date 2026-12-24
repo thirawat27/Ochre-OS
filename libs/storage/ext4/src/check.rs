@@ -2232,9 +2232,15 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                     ok = false;
                     continue;
                 };
-                // The old blocks only this file used become free.
+                // This file is no longer an owner of the old blocks: the next
+                // one keeps them, and those without any become free.
                 for b in l.pblk..l.pblk + l.len {
-                    if owners.get(&b).is_none_or(|o| o.iter().all(|&x| x == ino)) {
+                    if let Some(o) = owners.get_mut(&b)
+                        && let Some(i) = o.iter().position(|&x| x == ino)
+                    {
+                        o.swap_remove(i);
+                    }
+                    if owners.get(&b).is_none_or(|o| o.is_empty()) {
                         ck.used.clear(b);
                     }
                 }

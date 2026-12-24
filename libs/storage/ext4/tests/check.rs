@@ -546,7 +546,25 @@ fn blocks_and_extents() {
     let bs = block_size(&img) as usize;
     assert_eq!(debugfs_cat(&img, "/victim.txt")[..300], fx.files["victim2.bin"][..300]);
     assert_ne!(bmap(&img, "/victim.txt", 0), bmap(&img, "/victim2.bin", 0));
-    let _ = bs;
+    // A file that shares blocks with one before it and one after it: it moves
+    // away, the later one keeps the block, and no block is lost.
+    let mut b = 0;
+    let r = scenario(&fx, "shared-twice", &[], true, |img| {
+        let mut fs = Ext4Fs::mount(MemDev::load(img)).unwrap();
+        let root = fs.root();
+        for (name, len) in [("first", 100), ("moves", 3 * bs), ("last", 100)] {
+            let n = fs.create(root, name, false).unwrap();
+            fs.write(n, 0, &vec![name.as_bytes()[0]; len]).unwrap();
+        }
+        fs.into_inner().save(img);
+        assert!(ino_of(img, "/first") < ino_of(img, "/moves") && ino_of(img, "/moves") < ino_of(img, "/last"));
+        b = bmap(img, "/moves", 0);
+        debugfs_w(img, &[format!("sif /first block[5] {b}"), format!("sif /last block[5] {}", b + 1)]);
+    });
+    assert!(has(&r, IssueKind::CrossLinked), "{}", r.to_text());
+    let img = fx.t.path("shared-twice.img");
+    assert_eq!((bmap(&img, "/first", 0), bmap(&img, "/last", 0)), (b, b + 1));
+    assert_eq!(debugfs_cat(&img, "/moves"), vec![b'm'; 3 * bs]);
     let r = scenario(&fx, "extent-header", &["frag.bin"], true, |img| {
         let t = debugfs_text(img, "stat /frag.bin");
         let i = t.find("(ETB0):").unwrap();
