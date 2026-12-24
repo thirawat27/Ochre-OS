@@ -256,7 +256,7 @@ pub struct Wm {
     pub h: i32,
     back: Vec<Px>,
     wallpaper: Vec<Px>,
-    backdrop: Vec<Px>,
+    backdrop: wallpaper::Backdrop,
     pub windows: Vec<Window>,
     focus: Option<u32>,
     cx: i32,
@@ -514,7 +514,7 @@ fn wm_main(display: Box<dyn Display>) {
         h: h as i32,
         back: alloc::vec![0; (w * h) as usize],
         wallpaper: Vec::new(),
-        backdrop: Vec::new(),
+        backdrop: Default::default(),
         windows: Vec::new(),
         focus: None,
         cx: w as i32 / 2,
@@ -563,7 +563,6 @@ fn wm_main(display: Box<dyn Display>) {
         let px = wallpaper::from_image(&img, wm.w, wm.h);
         wm.boot = Some(bootscreen::BootScreen::new(px, wm.w, wm.h, crate::hal::now_ns(), "Starting Ochre…", false));
         wm.wallpaper = alloc::vec![color::OPAQUE; (wm.w * wm.h) as usize];
-        wm.backdrop = wm.wallpaper.clone();
         wm.damage_all();
         wm.compose();
     }
@@ -1098,7 +1097,7 @@ impl Wm {
             let less = [256 * (100 - dim.min(100) as u32) / 100; 3];
             self.wallpaper.iter_mut().for_each(|p| *p = shade::shaded(*p, &less));
         }
-        self.backdrop = wallpaper::blurred(&self.wallpaper, self.w, self.h);
+        self.backdrop = wallpaper::Backdrop::new(&self.wallpaper, self.w, self.h);
         klog!("wm: wallpaper {} ready in {} ms", kind, (crate::hal::now_ns() - t0) / 1_000_000);
     }
 
@@ -2400,7 +2399,7 @@ impl Wm {
             // What is out of the window has corners too, but nobody sees them.
             let (whole, clip) = (win.glass.map_or(body, |g| g.0.offset(rect.x, rect.y)), c.clip());
             c.set_clip(body.intersect(&clip));
-            c.glass(whole, rad, &self.backdrop, self.w, 0);
+            c.glass(whole, rad, &self.backdrop, 0);
             c.set_clip(clip);
         }
         let cl = rect;
@@ -2487,7 +2486,7 @@ impl Wm {
                 // over anyway.
                 let first = ids_low.iter().rposition(|&id| Some(id) != dragged && self.get(id).is_some_and(|x| x.hides(r)));
                 if locked && crate::config::get(abi::config::LOCK_LOOK) == 0 {
-                    c.blit(&self.backdrop, w, h, w, 0, 0);
+                    c.glass(Rect::new(0, 0, w, h), 0, &self.backdrop, 0);
                 } else if first.is_none() {
                     c.blit(&self.wallpaper, w, h, w, 0, 0);
                 } else {
@@ -2499,7 +2498,7 @@ impl Wm {
                     {
                         let pr = Rect::new(sr.x + 8, sr.y + 8, sr.w - 16, sr.h - 16);
                         c.shadow(pr, 14, 18, 6, color::alpha(color::BLACK, 50));
-                        c.glass(pr, 14, &self.backdrop, w, color::alpha(self.accent, 70));
+                        c.glass(pr, 14, &self.backdrop, color::alpha(self.accent, 70));
                         c.round_rect_outline(pr, 14, color::alpha(self.accent, 200));
                     }
                     self.draw_window(&mut c, id, r, false, true);

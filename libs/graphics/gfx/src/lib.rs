@@ -887,9 +887,9 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Copy `src` (a backdrop, same coordinate space) into the rounded rect,
-    /// then tint it: the frosted-glass effect.
-    pub fn glass(&mut self, r: Rect, rad: i32, backdrop: &[Px], bstride: i32, tint: Px) {
+    /// Draw the backdrop of the screen into the rounded rect, then tint it:
+    /// the frosted-glass effect.
+    pub fn glass(&mut self, r: Rect, rad: i32, backdrop: &wallpaper::Backdrop, tint: Px) {
         let vis = r.intersect(&self.clip);
         if vis.is_empty() {
             return;
@@ -909,11 +909,10 @@ impl<'a> Canvas<'a> {
                 // Away from the corners: the backdrop row, then the tint
                 // over it with the vector blend.
                 let row = (y * self.stride) as usize;
-                let b0 = (y * bstride + vis.x) as usize;
-                let Some(bsrc) = backdrop.get(b0..b0 + vis.w as usize) else { continue };
                 let dst = &mut self.buf[row + vis.x as usize..row + vis.right() as usize];
-                for (d, &b) in dst.iter_mut().zip(bsrc) {
-                    *d = b | OPAQUE;
+                backdrop.row(vis.x as usize, y as usize, dst);
+                if tint >> 48 == 0 {
+                    continue;
                 }
                 let tints = [tint; 64];
                 for chunk in dst.chunks_mut(64) {
@@ -921,7 +920,13 @@ impl<'a> Canvas<'a> {
                 }
                 continue;
             }
+            let mut behind = [OPAQUE; 64];
             for x in vis.x..vis.right() {
+                let at = (x - vis.x) as usize % behind.len();
+                if at == 0 {
+                    let n = behind.len().min((vis.right() - x) as usize);
+                    backdrop.row(x as usize, y as usize, &mut behind[..n]);
+                }
                 let mut cov = 65535;
                 if let Some(dy) = corner_dy {
                     let lx = x - r.x;
@@ -935,8 +940,7 @@ impl<'a> Canvas<'a> {
                 if cov == 0 {
                     continue;
                 }
-                let b = backdrop.get((y * bstride + x) as usize).copied().unwrap_or(0) | OPAQUE;
-                let g = blend_px(b, tint);
+                let g = blend_px(behind[at], tint);
                 let p = &mut self.buf[(y * self.stride + x) as usize];
                 *p = if cov == 65535 { g } else { blend_cov(*p, g, cov) };
             }
