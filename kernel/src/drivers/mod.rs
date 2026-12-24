@@ -9,6 +9,7 @@ pub mod e1000;
 pub mod hda;
 #[cfg(target_arch = "x86_64")]
 pub mod ide;
+pub mod igb;
 pub mod nvme;
 pub mod pci;
 #[cfg(target_arch = "x86_64")]
@@ -54,6 +55,7 @@ pub fn init() {
     nvme::probe_all();
     sdhci::probe_all();
     e1000::init();
+    igb::init();
     rtl8139::init();
     rtl8168::init();
     usb::xhci::probe_all();
