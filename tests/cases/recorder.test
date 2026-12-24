@@ -2,7 +2,7 @@ about: Screen Recorder films the screen for 3 seconds at half the size, and ever
 arch: all
 fixture: fresh-home
 markers: selftest: PASS
-after: recorder: 1280 x 800, 5 pictures in a second | recorder: saved /home/one.avi (15 pictures | expect: ok /tmp/info | expect: ok /tmp/again | expect: ok /tmp/none | recorder: 1280 x 800, 10 pictures in a second | recorder: saved /home/Videos/Recording | expect: ok /tmp/film
+after: recorder: 1600 x 900, 5 pictures in a second | recorder: saved /home/one.avi (15 pictures | expect: ok /tmp/info | expect: ok /tmp/again | expect: ok /tmp/none | recorder: 1600 x 900, 10 pictures in a second | recorder: saved /home/Videos/Recording | expect: ok /tmp/film
 forbidden: panic | recovery: crash report | expect: FAIL | (recorder) killed | recorder: failed
 timeout: 400
 script:
@@ -16,7 +16,7 @@ sleep 2500
 type recorder --record 3 /home/one.avi --rate 5 --half
 key ret
 wait recorder: saved /home/one.avi
-type recorder --info /home/one.avi > /tmp/info; run selftest expect /tmp/info 640 x 400, 15 pictures at 5 a second
+type recorder --info /home/one.avi > /tmp/info; run selftest expect /tmp/info 800 x 450, 15 pictures at 5 a second
 key ret
 wait expect: ok /tmp/info
 # The film stays as it is.
@@ -32,7 +32,7 @@ key ret
 sleep 3000
 shot recorder
 key ret
-wait recorder: 1280 x 800, 10 pictures in a second
+wait recorder: 1600 x 900, 10 pictures in a second
 sleep 7000
 shot recorder-panel
 key esc
