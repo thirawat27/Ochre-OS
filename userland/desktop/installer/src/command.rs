@@ -61,6 +61,9 @@ fn status() -> Result<String, String> {
     Ok(match next {
         Some(System::Desktop) => "The desktop is installed and begins with the next start.".into(),
         Some(System::Text) => "The desktop was removed and is gone after the next start.".into(),
+        None if rt::user::uid() != rt::user::ROOT && rt::fs::exists("/boot") => {
+            format!("{now} Only root sees what the next start has: sudo desktop status")
+        }
         None => now.into(),
     })
 }
