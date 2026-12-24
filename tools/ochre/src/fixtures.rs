@@ -103,6 +103,7 @@ pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
             "fresh-home" => make_data_disk(arch, true),
             "http" => a.start_server("http_server.py", &[])?,
             "ipv6-router" => a.start_server("ipv6_router.py", &[])?,
+            "burst" => a.start_server("burst.py", &[])?,
             "tls" => {
                 let dir = build_dir().join("tls");
                 a.start_server("tls_server.py", &["--certs".into(), dir.display().to_string()])?;

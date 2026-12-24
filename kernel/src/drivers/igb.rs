@@ -77,7 +77,8 @@ const RX_EOP: u32 = 1 << 1;
 /// The errors of a received frame.
 const RX_ERRORS: u32 = 0xfff << 20;
 
-const NRX: usize = 64;
+/// Room for a burst: what comes while the ring is full is lost.
+const NRX: usize = 256;
 const NTX: usize = 64;
 const BUF: usize = 2048;
 
@@ -88,6 +89,7 @@ pub struct Igb {
     rx_bufs: DmaBuf,
     tx_bufs: DmaBuf,
     rx_next: usize,
+    rx_tail: usize,
     tx_tail: usize,
     tx_clean: usize,
     mac: [u8; 6],
@@ -120,6 +122,18 @@ impl Igb {
         let pa = (self.rx_bufs.pa + i * BUF) as u64;
         for (w, v) in [pa as u32, (pa >> 32) as u32, 0, 0].into_iter().enumerate() {
             unsafe { Self::word(&self.rx_ring, i, w).write_volatile(v) };
+        }
+    }
+
+    /// Gives the emptied descriptors back, many at a time: when a full ring has room again, QEMU
+    /// delivers what waited for it, and drops all that does not fit.
+    fn give_back(&mut self) {
+        // The tail points at the last valid one.
+        let last = (self.rx_next + NRX - 1) % NRX;
+        if last != self.rx_tail {
+            dma_barrier();
+            wr(self.mmio, RXQ + TAIL, last as u32);
+            self.rx_tail = last;
         }
     }
 }
@@ -165,6 +179,7 @@ impl NetDevice for Igb {
             let i = self.rx_next;
             let status = unsafe { Self::word(&self.rx_ring, i, 2).read_volatile() };
             if status & DD == 0 {
+                self.give_back();
                 return None;
             }
             dma_barrier();
@@ -174,10 +189,10 @@ impl NetDevice for Igb {
             let ok = status & RX_EOP != 0 && status & RX_ERRORS == 0 && len <= BUF;
             let frame = ok.then(|| self.rx_bufs.as_slice()[i * BUF..i * BUF + len].to_vec());
             self.offer(i);
-            dma_barrier();
-            // Give the descriptor back: the tail points at the last valid one.
-            wr(self.mmio, RXQ + TAIL, i as u32);
             self.rx_next = (i + 1) % NRX;
+            if self.rx_next % (NRX / 2) == 0 {
+                self.give_back();
+            }
             if frame.is_some() {
                 return frame;
             }
@@ -262,7 +277,7 @@ fn probe(pci: PciDevice) {
         klog!("igb: out of memory");
         return;
     };
-    let mut dev = Igb { mmio, rx_ring, tx_ring, rx_bufs, tx_bufs, rx_next: 0, tx_tail: 0, tx_clean: 0, mac, has_irq: false };
+    let mut dev = Igb { mmio, rx_ring, tx_ring, rx_bufs, tx_bufs, rx_next: 0, rx_tail: NRX - 1, tx_tail: 0, tx_clean: 0, mac, has_irq: false };
     (0..NRX).for_each(|i| dev.offer(i));
     dma_barrier();
 
