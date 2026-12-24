@@ -12,8 +12,10 @@ use std::time::{Duration, Instant};
 
 use anyrender::{AntiAliasing, ImageRenderer, PaintScene};
 use anyrender_vello_cpu::VelloCpuImageRenderer;
+use blitz_dom::node::{ImageData, SpecialElementData};
 use blitz_dom::{
-    Attribute, BaseDocument, Document, DocumentConfig, EventDriver, EventHandler, LocalName, NodeData, NodeId, QualName, UserAgentStylesheet, local_name, ns,
+    Attribute, BaseDocument, Document, DocumentConfig, EventDriver, EventHandler, LocalName, NodeData, NodeId, QualName, ScrollBehavior, UserAgentStylesheet,
+    local_name, ns,
 };
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::events::{DomEvent, DomEventData, EventState, MouseEventButton, UiEvent, UiEventData};
@@ -27,6 +29,7 @@ use style::properties::{ComputedValues, PropertyDeclarationId, PropertyId};
 use web::ScriptHost;
 use web::script::Going;
 
+use crate::canvas::{Picture, Shared};
 use crate::loader::{Answer, Wish, Wishes};
 use crate::net::{self, Ask};
 use crate::search;
@@ -126,7 +129,7 @@ fn form_body(kind: Option<&str>, body: &Body) -> (String, Vec<u8>) {
 }
 
 /// The fonts of the system, read once. A page has a copy of the list, not of the fonts.
-fn fonts() -> FontContext {
+pub fn fonts() -> FontContext {
     static FONTS: OnceLock<Collection> = OnceLock::new();
     let all = FONTS.get_or_init(|| {
         let mut c = Collection::new(CollectionOptions { shared: false, system_fonts: false });
@@ -230,6 +233,7 @@ pub struct Page {
     pub base: String,
     dom: HtmlDocument,
     scripts: Scripts,
+    canvases: Shared,
     shell: Arc<Shell>,
     began: Instant,
     view: View,
@@ -346,6 +350,16 @@ impl Scripts {
                 ("ctrlKey", js::Value::Bool(k.modifiers.ctrl())),
                 ("shiftKey", js::Value::Bool(k.modifiers.shift())),
                 ("altKey", js::Value::Bool(k.modifiers.alt())),
+            ],
+            DomEventData::AnimationStart(a) | DomEventData::AnimationIteration(a) | DomEventData::AnimationEnd(a) | DomEventData::AnimationCancel(a) => vec![
+                ("animationName", js::Value::str(&a.animation_name)),
+                ("elapsedTime", js::Value::Num(f64::from(a.elapsed_time))),
+                ("pseudoElement", js::Value::str(&a.pseudo_element)),
+            ],
+            DomEventData::TransitionRun(t) | DomEventData::TransitionStart(t) | DomEventData::TransitionEnd(t) | DomEventData::TransitionCancel(t) => vec![
+                ("propertyName", js::Value::str(&t.property_name)),
+                ("elapsedTime", js::Value::Num(f64::from(t.elapsed_time))),
+                ("pseudoElement", js::Value::str(&t.pseudo_element)),
             ],
             _ => Vec::new(),
         };
@@ -595,6 +609,7 @@ impl Page {
             || doc.nodes.iter().any(|n| matches!(&n.data, web::dom::NodeData::Element { attrs, .. } if attrs.iter().any(|a| a.name.starts_with("on"))));
         let (w, h) = view.css();
         let mut host = ScriptHost::new(doc, &shell.base, (w as i32, h as i32), now_ms());
+        host.it.clock = Some(now_ms);
         host.it.tz_minutes = rt::config_get(abi::config::TZ_OFFSET) as i32;
         let styles = Styles::default();
         let seen = styles.clone();
@@ -602,6 +617,8 @@ impl Page {
         d.cookies = Some(web::script::Cookies { read: net::script_cookies, write: net::set_script_cookie });
         d.local = Some(net::LOCAL);
         d.random = Some(rt::random_fill);
+        let canvases = Shared::default();
+        d.canvas = Some(Box::new(canvases.clone()));
         d.computed = Some(Box::new(move |n, name| style_value(seen.borrow().get(&n)?, name)));
         let scripts =
             Scripts { host, shown, known, heard: HashMap::new(), prevented: false, jump: None, in_order: VecDeque::new(), styles, moved: Cell::new(false) };
@@ -610,6 +627,7 @@ impl Page {
             base,
             dom,
             scripts,
+            canvases,
             shell,
             began: Instant::now(),
             view,
@@ -657,6 +675,12 @@ impl Page {
             text
         });
         self.after_scripts();
+    }
+
+    /// Errors of scripts are told with the calls that led to them.
+    #[cfg(test)]
+    pub fn show_stacks(&mut self) {
+        self.scripts.host.it.show_stacks = true;
     }
 
     /// What the scripts asked for has come, or not.
@@ -721,6 +745,7 @@ impl Page {
         if self.scripts.host.take_dirty() {
             self.follow_tree();
         }
+        self.show_canvases();
         // These need the tree as it is now.
         if let Some(to) = self.scripts.host.take_focus() {
             match to.and_then(|n| self.scripts.shown(n)) {
@@ -737,6 +762,12 @@ impl Page {
                 (self.shell.wake)();
             }
         }
+        for (n, (x, y)) in self.scripts.host.take_box_scrolls() {
+            if let Some(id) = self.scripts.shown(n) {
+                self.dom.scroll_to(id, x, y, ScrollBehavior::Instant);
+                self.stale = true;
+            }
+        }
         if let Some((x, y)) = self.scripts.host.take_scroll() {
             // The window hears of it from `take_moved`.
             self.dom.set_viewport_scroll(blitz_dom::Point { x: f64::from(x.max(0)), y: f64::from(y.max(0)) });
@@ -747,9 +778,36 @@ impl Page {
         }
     }
 
+    /// The window shows what scripts drew since the last time.
+    fn show_canvases(&mut self) {
+        let shown = |n| self.scripts.shown(n).filter(|id| self.dom.get_node(*id).is_some());
+        let changed = self.canvases.0.borrow_mut().take_changed(|n| shown(n).is_some());
+        for (n, picture) in changed {
+            let Some(id) = self.scripts.shown(n) else { continue };
+            if let Some(e) = self.dom.get_node_mut(id).and_then(|x| x.element_data_mut()) {
+                e.special_data = SpecialElementData::Image(Box::new(ImageData::Raster(picture)));
+                self.stale = true;
+            }
+        }
+    }
+
+    /// Scripts draw the pictures of the page too.
+    fn tell_pictures(&mut self) {
+        let origin = |url: &str| web::url::Url::parse(url, None).map(|u| u.origin());
+        let own = origin(&self.shell.base);
+        let pictures = self.scripts.known.iter().filter_map(|(id, n)| {
+            let e = self.dom.get_node(*id)?.element_data().filter(|e| e.is_html_img())?;
+            let from = net::resolve(&self.base, e.attr(local_name!("src")).unwrap_or(""));
+            Some((*n, Picture { image: e.raster_image_data()?.clone(), foreign: !from.starts_with("data:") && origin(&from) != own }))
+        });
+        self.canvases.0.borrow_mut().pictures = pictures.collect();
+    }
+
     fn follow_tree(&mut self) {
         self.scripts.heard.clear();
         self.scripts.sync(&mut self.dom);
+        let blank = |n| self.scripts.shown(n).and_then(|id| self.dom.get_node(id)?.element_data()).is_some_and(|e| e.raster_image_data().is_none());
+        self.canvases.0.borrow_mut().show_again(blank);
         for (&id, &n) in &self.scripts.known {
             let Some(e) = self.dom.get_node(id).and_then(|x| x.element_data()) else { continue };
             if !matches!(&*e.name.local, "input" | "textarea") {
@@ -1009,6 +1067,7 @@ impl Page {
             styles.extend(self.scripts.known.iter().filter_map(|(id, n)| Some((*n, style(*id)?))));
         }
         self.scripts.moved.set(true);
+        self.tell_pictures();
         self.tell_moved();
         self.after_scripts();
     }
@@ -1024,6 +1083,15 @@ impl Page {
             Some((*n, (r.x.round() as i32, r.y.round() as i32, r.width.round() as i32, r.height.round() as i32)))
         });
         let places = places.collect();
+        let boxes = self.scripts.known.iter().filter_map(|(id, n)| {
+            let e = dom.get_node(*id).filter(|n| n.is_element() && n.try_layout_data().is_some())?;
+            let (at, l) = (e.scroll_offset(), e.final_layout());
+            let all = if e.is_root_element() { self.size() } else { (e.scroll_width(), e.scroll_height()) };
+            let sizes = [all.0, all.1, l.border.left, l.border.top, e.client_width(), e.client_height()].map(|v| f64::from(v.round()));
+            Some((*n, [at.x, at.y, sizes[0], sizes[1], sizes[2], sizes[3], sizes[4], sizes[5]]))
+        });
+        let boxes = boxes.collect();
+        self.scripts.host.dom().boxes = boxes;
         self.scripts.host.placed(places);
     }
 
@@ -1505,7 +1573,11 @@ fn percent(s: &str) -> String {
 
 /// The time for scripts.
 pub fn now_ms() -> f64 {
-    rt::time::now_ms() as f64
+    // The clock of `rt` stands still where the tests run.
+    #[cfg(test)]
+    return std::time::UNIX_EPOCH.elapsed().map_or(0.0, |t| t.as_millis() as f64);
+    #[cfg(not(test))]
+    return rt::time::now_ms() as f64;
 }
 
 /// How often a page with things that move is drawn.
@@ -1913,6 +1985,99 @@ mod tests {
         let mut p = Page::new("<link rel=stylesheet href=/a.css><img src=/a.png><p>x", "http://a.b/", VIEW, Arc::new(Refuses), || {});
         assert!(p.resolve(VIEW));
         assert_eq!(text(&p), "x");
+    }
+
+    #[test]
+    fn scripts_hear_which_animation_ended() {
+        let mut p = page(
+            "<style>@keyframes go { to { opacity: 0 } } #a { animation: go 20ms }</style><b id=a>x</b><i id=i></i><script>
+             a.addEventListener('animationend', (e) => i.textContent = [e.constructor.name, e.animationName, e.elapsedTime > 0].join());</script>",
+        );
+        for _ in 0..10 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            p.resolve(VIEW);
+        }
+        assert_eq!(text(&p), "xAnimationEvent,go,true");
+    }
+
+    #[test]
+    fn scripts_scroll_boxes() {
+        let mut p = page(
+            "<div id=b style='height:50px;overflow:auto'><p id=p style='height:500px;margin:0'>x</p></div><i id=i></i><script>
+             b.onscroll = () => i.textContent = [b.scrollTop, b.scrollHeight, b.clientHeight].join();
+             setTimeout(() => b.scrollTop = 120, 20);</script>",
+        );
+        for _ in 0..5 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            p.tick();
+            p.resolve(VIEW);
+        }
+        assert_eq!(text(&p), "x|120,500,50");
+        let id = p.dom.query_selector("#b").unwrap().unwrap();
+        assert_eq!(p.dom.get_node(id).unwrap().scroll_offset().y, 120.0);
+    }
+
+    #[test]
+    fn a_canvas_shows_what_scripts_draw() {
+        let p = page(
+            "<canvas id=c width=20 height=10></canvas><i id=i></i><script>
+             var x = c.getContext('2d'), at = (l, t) => [...x.getImageData(l, t, 1, 1).data].join();
+             x.fillStyle = 'red'; x.fillRect(0, 0, 10, 10);
+             x.globalAlpha = 0.5; x.fillStyle = '#00f'; x.fillRect(10, 0, 5, 10); x.globalAlpha = 1;
+             x.clearRect(0, 0, 5, 5);
+             var o = document.createElement('canvas'); o.width = o.height = 2;
+             var y = o.getContext('2d'); y.fillStyle = 'lime'; y.fillRect(0, 0, 2, 2);
+             x.drawImage(o, 17, 0);
+             i.textContent = [at(2, 2), at(2, 7), at(12, 5), at(18, 1), at(18, 5), at(-1, 0), c.toDataURL().slice(0, 26)].join(' ');</script>",
+        );
+        assert_eq!(text(&p), "0,0,0,0 255,0,0,255 0,0,255,128 0,255,0,255 0,0,0,0 0,0,0,0 data:image/png;base64,iVBO");
+        let id = p.dom.query_selector("#c").unwrap().unwrap();
+        let shown = p.dom.get_node(id).unwrap().element_data().unwrap().raster_image_data().unwrap();
+        assert_eq!((shown.width, shown.height, &shown.data.data()[(20 * 7 + 2) * 4..][..4]), (20, 10, &[255, 0, 0, 255][..]));
+    }
+
+    #[test]
+    fn lines_text_and_clips_are_drawn() {
+        let p = page(
+            "<canvas id=c width=100 height=100></canvas><i id=i></i><script>
+             var x = c.getContext('2d'), n = (l, t, w, h) => x.getImageData(l, t, w, h).data.filter((v, i) => i % 4 == 3 && v > 200).length;
+             x.scale(2, 2); x.lineWidth = 5; x.moveTo(0, 5); x.lineTo(50, 5); x.stroke();
+             var line = n(0, 0, 100, 30);
+             x.resetTransform(); x.clearRect(0, 0, 100, 100);
+             x.save(); x.beginPath(); x.rect(0, 0, 10, 10); x.clip(); x.fillRect(5, 5, 50, 50); x.restore();
+             var clip = n(0, 0, 100, 100);
+             x.clearRect(0, 0, 100, 100); x.font = 'bold 40px sans-serif'; x.fillText('MM', 10, 60);
+             var above = n(0, 0, 100, 62), below = n(0, 62, 100, 38), left = n(0, 0, 9, 100);
+             i.textContent = [line, clip, above > 200, below, left, x.measureText('MM').width > 40].join();</script>",
+        );
+        assert_eq!(text(&p), "1000,25,true,0,0,true");
+    }
+
+    #[test]
+    fn pictures_of_other_sites_stay_secret() {
+        let mut p = page("<canvas id=c width=4 height=4></canvas><img id=a src='http://a.b/x.png'><img id=b src='http://c.d/x.png'><i id=i></i>");
+        for id in ["#a", "#b"] {
+            let id = p.dom.query_selector(id).unwrap().unwrap();
+            let red = blitz_dom::node::RasterImageData::new(1, 1, Arc::new(vec![255, 0, 0, 255]));
+            p.dom.get_node_mut(id).unwrap().element_data_mut().unwrap().special_data = SpecialElementData::Image(Box::new(ImageData::Raster(red)));
+        }
+        p.tell_pictures();
+        let src = "var x = c.getContext('2d'); x.drawImage(a, 0, 0); var r = [...x.getImageData(0, 0, 1, 1).data].join();
+                   x.drawImage(b, 1, 0); try { x.getImageData(0, 0, 1, 1); r += 'told' } catch (e) { r += e.name } r";
+        let host = &mut p.scripts.host;
+        let r = host.it.run(src).map(|v| host.it.to_display_string(&v));
+        assert_eq!(r.ok().as_deref(), Some("255,0,0,255SecurityError"));
+    }
+
+    #[test]
+    fn canvases_that_are_too_large_stay_empty() {
+        let p = page(
+            "<canvas id=c width=100000 height=100000></canvas><i id=i></i><script>
+             var x = c.getContext('2d'); x.fillRect(0, 0, 9, 9); x.translate(1e300, 0); x.arc(1e308, 1e308, 1e308, 0, 9); x.lineWidth = 1e300; x.stroke();
+             c.width = 10; c.height = 10; x.lineWidth = 3; x.setLineDash([1e-9]); x.moveTo(0, 0); x.lineTo(1e9, 1e9); x.stroke();
+             i.textContent = x.getImageData(5, 5, 1, 1).data[3];</script>",
+        );
+        assert_eq!(text(&p), "255");
     }
 
     #[test]

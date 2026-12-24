@@ -224,6 +224,10 @@ fn draw(it: &mut Interp, o: &Value) -> Result<Draw, Ctl> {
 /// How many pixels of the canvas something can change, at most.
 fn reach(d: &Draw, (w, h): (u32, u32)) -> f64 {
     let (w, h) = (f64::from(w), f64::from(h));
+    // Too large to be drawn on.
+    if w * h > MAX_PIXELS {
+        return 0.0;
+    }
     if d.line.is_some() || d.text.is_some() || !matches!(d.how.as_str(), "source-over" | "destination-out" | "lighter") {
         return w * h;
     }

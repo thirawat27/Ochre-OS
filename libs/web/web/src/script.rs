@@ -239,6 +239,8 @@ struct Protos {
     key_event: ObjId,
     input_event: ObjId,
     focus_event: ObjId,
+    animation_event: ObjId,
+    transition_event: ObjId,
     dom_exception: ObjId,
 }
 
@@ -258,7 +260,7 @@ impl js::Host for Dom {
         let p = self.protos;
         [p.node, p.element, p.text, p.comment, p.document, p.fragment, p.node_list, p.doctype, p.html, p.svg, p.unknown].into_iter().for_each(|o| m.obj(o));
         self.kinds.values().for_each(|&o| m.obj(o));
-        [p.event, p.mouse_event, p.key_event, p.input_event, p.focus_event, p.dom_exception].into_iter().for_each(|o| m.obj(o));
+        [p.event, p.mouse_event, p.key_event, p.input_event, p.focus_event, p.animation_event, p.transition_event, p.dom_exception].into_iter().for_each(|o| m.obj(o));
     }
     fn dropped(&mut self, _: u64, _: ObjId) {}
 }
@@ -1007,6 +1009,8 @@ fn make_event(it: &mut Interp, kind: &str, extra: &[(&str, Value)], trusted: boo
         k if k.starts_with("key") => p.key_event,
         "input" | "beforeinput" => p.input_event,
         "focus" | "blur" | "focusin" | "focusout" => p.focus_event,
+        k if k.starts_with("animation") => p.animation_event,
+        k if k.starts_with("transition") => p.transition_event,
         _ => p.event,
     };
     let e = it.alloc(Kind::Ordinary, Some(proto))?;
@@ -1266,6 +1270,7 @@ impl ScriptHost {
                     let (event, mouse_event, key_event) = (proto("Event"), proto("MouseEvent"), proto("KeyboardEvent"));
                     let (input_event, focus_event, dom_exception) = (proto("InputEvent"), proto("FocusEvent"), proto("DOMException"));
                     let (doctype, html, svg, unknown) = (proto("doctype"), proto("html"), proto("svg"), proto("unknown"));
+                    let (animation_event, transition_event) = (proto("AnimationEvent"), proto("TransitionEvent"));
                     let (go, go_hash, import_map) = (part("go"), part("goHash"), part("importMap"));
                     let kinds = part("kinds");
                     let mut all = BTreeMap::new();
@@ -1278,7 +1283,7 @@ impl ScriptHost {
                     }
                     let d = dom(&mut it);
                     d.kinds = all;
-                    d.protos = Protos { doctype, html, svg, unknown, event, mouse_event, key_event, input_event, focus_event, dom_exception, ..d.protos };
+                    d.protos = Protos { doctype, html, svg, unknown, event, mouse_event, key_event, input_event, focus_event, animation_event, transition_event, dom_exception, ..d.protos };
                     (d.hooks.go, d.hooks.go_hash, d.hooks.import_map) = (go, go_hash, import_map);
                 }
                 "tree" => {

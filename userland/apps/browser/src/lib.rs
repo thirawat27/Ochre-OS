@@ -5,6 +5,7 @@
 //! those of the user in /home/certs). A problem with it shows a warning instead of the page, and
 //! there is no way around that.
 
+mod canvas;
 mod chrome;
 mod loader;
 mod net;
@@ -15,6 +16,8 @@ mod search;
 mod store;
 mod tab;
 mod view;
+#[cfg(test)]
+mod visit;
 
 use std::time::Duration;
 
