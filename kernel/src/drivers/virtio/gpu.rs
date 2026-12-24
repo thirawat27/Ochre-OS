@@ -189,9 +189,8 @@ fn merged(frames: &[usize]) -> Vec<(usize, usize)> {
 
 impl Drop for Backing {
     fn drop(&mut self) {
-        kvm::unmap_frames(self.va, self.frames.len());
-        for &f in &self.frames {
-            frame::free(f);
+        if kvm::unmap_frames(self.va, self.frames.len()) {
+            self.frames.iter().for_each(|&f| frame::free(f));
         }
     }
 }

@@ -159,6 +159,53 @@ impl PageTable {
         }
     }
 
+    /// Calls `f` with every last-level entry of `start..end` that is not empty, and its address.
+    /// Skips tables that are not there, so large empty ranges cost little.
+    fn for_entries(&self, start: usize, end: usize, f: &mut impl FnMut(usize, &mut u64)) {
+        fn visit(table: usize, level: usize, start: usize, end: usize, f: &mut impl FnMut(usize, &mut u64)) {
+            let size = level_size(level);
+            let mut va = start;
+            while va < end {
+                let next = (va & !(size - 1)) + size;
+                let e = &mut PageTable::table(table)[index(va, level)];
+                if level == 3 {
+                    if *e != 0 {
+                        f(va, e);
+                    }
+                } else if Arch::pte_valid(*e) && !Arch::pte_is_leaf(*e, level) {
+                    visit(Arch::pte_addr(*e), level + 1, va, end.min(next), f);
+                }
+                va = next;
+            }
+        }
+        visit(self.root, 0, start, end, f);
+    }
+
+    /// First half of giving pages back: nothing gets through these mappings any more once the
+    /// processors have forgotten them, but [`take_revoked`](Self::take_revoked) still finds what
+    /// they led to. Returns how many there were.
+    pub fn revoke(&self, start: usize, end: usize) -> usize {
+        let mut n = 0;
+        self.for_entries(start, end, &mut |va, e| {
+            if Arch::pte_valid(*e) {
+                *e &= !Arch::PTE_VALID;
+                Arch::flush_page(va);
+                n += 1;
+            }
+        });
+        n
+    }
+
+    /// Second half: empties the entries and gives the physical address of each to `f`.
+    pub fn take_revoked(&self, start: usize, end: usize, mut f: impl FnMut(usize)) {
+        self.for_entries(start, end, &mut |_, e| {
+            if !Arch::pte_valid(*e) {
+                f(Arch::pte_addr(*e));
+                *e = 0;
+            }
+        });
+    }
+
     /// Translate `va` to (physical address, flags).
     pub fn translate(&self, va: usize) -> Option<(usize, usize)> {
         let mut table = self.root;
