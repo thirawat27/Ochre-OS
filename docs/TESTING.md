@@ -8,7 +8,7 @@ ochre suite --arch all
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `basiclang`, `gfx`,
    `windowing`, `text`, `image`, `fat`, `exfat`, `filelock`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `backup`, `pkg`,
-   `web`, `js`, `tls`, `peers`, `usbnet`, `ip6conf`, `usbhid`, `permit`, `sdcard`, `browserdata`,
+   `web`, `js`, `tls`, `peers`, `usbnet`, `ip6conf`, `usbhid`, `keymap`, `permit`, `sdcard`, `browserdata`,
    `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
@@ -131,6 +131,10 @@ the whole suite.
 | `everyday-apps` | core | Clock, Calendar, Archives, System Log and Characters by their command-line modes: right and wrong times, dates, archives and code points |
 | `small-tools` | rest | To-do, Focus Timer, Password Maker, Colour Picker, Hex Viewer and Markdown Reader by their command-line modes |
 | `units` | rest | conversions by the command-line mode of Unit Converter, and that impossible ones are refused |
+| `video` | rest | Video plays seven kinds of short films to their ends, and names what is wrong with an H.265 file and a text |
+| `music` | rest | Music plays six kinds of songs one after another, recorded to a WAV file |
+| `keyboard-layouts` | rest | German beside English after a restart: Win+Space, umlauts, a dead key, AltGr; the file that Notepad saves has the letters |
+| `print` | rest | a PDF file that opens again, a printer that reads PDF, one that takes pictures, one that is not there, and Ctrl+P in Notepad |
 | `pdfview` | rest | a page of a document becomes a picture, damaged and missing files are named, a document opens in its window |
 | `disks-help` | core | the command-line modes of Disks and Help: `/home` is checked, a volume that is not mounted and an empty search are refused |
 | `settings-pages` | core | Settings: *Account and lock* refuses two different new passwords (and the password stays as it was), then other pages are opened with the mouse (USB tablet); the self-test refuses bad switch values, odd text settings and default apps that do not handle the kind |
@@ -336,6 +340,8 @@ failed post check fails the case.
 |---|---|---|
 | `fresh-home` | a new ext4 `/home` | |
 | `http` | `tests/fixtures/http_server.py` on the host | `HTTP_PORT` |
+| `ipp` | `tests/fixtures/ipp_printer.py`, a printer: `/ipp/print` reads PDF, `/ipp/raster` takes PWG Raster | `IPP_PORT` |
+| `media-files` | a new `/home` with the films and songs of the host tests of Video and Music in `Videos` and `Music` | |
 | `ipv6-router` | `tests/fixtures/ipv6_router.py` is the network of the first card: two IPv6 routers, a DHCPv6 and a name server, a web server that checks where a request comes from; no IPv4 | `NETDEV` (used by the suite in place of QEMU's own network) |
 | `burst` | `tests/fixtures/burst.py` is the network of the first card: it answers a ping of the guest with 200 at once, and itself only when all of them have been answered | `NETDEV` |
 | `tls` | `tests/fixtures/tls_server.py` (makes a test CA, certificates and revocation lists); the CA and its list are copied to `/home/certs`, a client certificate with its key to `/home/client.pem` | `TLS13_PORT`, `TLS12_PORT`, `EXPIRED_PORT`, `WRONGNAME_PORT`, `SELFSIGNED_PORT`, `REVOKED_PORT`, `LISTED_PORT`, `UNLISTED_PORT`, `NOLIST_PORT`, `CLIENT_PORT` |
