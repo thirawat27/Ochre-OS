@@ -37,7 +37,7 @@ pub fn load() -> Vec<Task> {
 
 pub fn save(tasks: &[Task]) -> Result<(), String> {
     alovira::files::replace(FILE, write(tasks)).map_err(|e| {
-        rt::log("todo: cannot save the list");
+        rt::log(&format!("todo: cannot save the list: {e}"));
         e.to_string()
     })
 }
