@@ -112,6 +112,12 @@ fn main() -> i32 {
             let number = |i: usize| args.get(i).and_then(|n| n.parse().ok()).unwrap_or(0);
             return perms::user_child(number(1), number(2) as usize);
         }
+        // `selftest name UID`: for scripts, which can only read the log.
+        Some("name") => {
+            let uid = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+            println!("name: {} is {}", uid, rt::user::name_of(uid).as_deref().unwrap_or("nobody"));
+            return 0;
+        }
         Some("perm-as") => return perms::as_child(),
         Some("server") => return server::main(),
         Some("service") => return services::main(&args[1..]),
