@@ -84,6 +84,7 @@ fn none_given() -> bool {
 
 fn refusals() -> bool {
     let refused = |vars: &[u8]| child("env-none", vars) == -err::EINVAL;
+    const UNKNOWN: u32 = (spawn::ENV | spawn::AS | spawn::TYPED) + 1;
     let sized = |len: u64| start("env-none", spawn::ENV, PROGRAM.as_ptr() as u64, len);
     crate::check_all(
         "env refusals",
@@ -97,8 +98,8 @@ fn refusals() -> bool {
             sized(abi::env::MAX as u64 + 1) == -err::E2BIG,
             sized(1 << 32) == -err::E2BIG,
             sized(u64::MAX) == -err::E2BIG,
-            start("env-none", 4, 0, 0) == -err::EINVAL,
-            start("env-none", 5, 0, 0) == -err::EINVAL,
+            start("env-none", UNKNOWN, 0, 0) == -err::EINVAL,
+            start("env-none", UNKNOWN | spawn::ENV, 0, 0) == -err::EINVAL,
             start("env-none", u32::MAX, 0, 0) == -err::EINVAL,
         ],
     )
