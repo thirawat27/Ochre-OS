@@ -282,7 +282,7 @@ How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Processes are isolated from each other's memory, but a program may end the user's other
   programs, and any program may change settings, take a picture of the screen or shut down.
 - Only programs built for Ochre run (Rust, or C with Ochre's C library); the C library has no
-  threads, sockets or wide characters yet.
+  `fork`, `exec`, `pthread_cancel` or job control ([docs/C.md](docs/C.md)).
 
 ## Licence
 
