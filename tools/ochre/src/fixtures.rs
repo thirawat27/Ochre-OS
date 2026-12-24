@@ -102,6 +102,8 @@ pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
         match n.as_str() {
             "fresh-home" => make_data_disk(arch, true),
             "http" => a.start_server("http_server.py", &[])?,
+            "ipp" => a.start_server("ipp_printer.py", &[])?,
+            "media-files" => media_files(arch)?,
             "ipv6-router" => a.start_server("ipv6_router.py", &[])?,
             "burst" => a.start_server("burst.py", &[])?,
             "tls" => {
@@ -363,6 +365,24 @@ fn app_files(arch: Arch) -> Result<(), String> {
     let spec = ext4_spec(&data_disk_path(arch));
     for file in ["/hello.oapp", "/broken.oapp"] {
         host_ok(hostcmd::command("debugfs").args(["-w", "-R", &format!("sif {file} mode 0100644")]).arg(&spec), "debugfs")?;
+    }
+    Ok(())
+}
+
+/// The short films and songs of the tests of Video and Music, in `/home/Videos` and `/home/Music`.
+fn media_files(arch: Arch) -> Result<(), String> {
+    make_data_disk(arch, true);
+    let spec = ext4_spec(&data_disk_path(arch));
+    for (app, folder) in [("video", "/Videos/"), ("wavplay", "/Music/")] {
+        let from = root().join(format!("userland/apps/{app}/tests/media"));
+        let all = fs::read_dir(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+        let mut files: Vec<PathBuf> = all.flatten().map(|e| e.path()).collect();
+        files.sort();
+        crate::image::put_files(arch, &files, folder);
+        for f in files.iter().filter_map(|f| f.file_name()) {
+            let request = format!("sif {folder}{} mode 0100644", f.to_string_lossy());
+            host_ok(hostcmd::command("debugfs").args(["-w", "-R", &request]).arg(&spec), "debugfs")?;
+        }
     }
     Ok(())
 }

@@ -8,7 +8,7 @@ ochre suite --arch all
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `basiclang`, `gfx`,
    `windowing`, `text`, `image`, `fat`, `exfat`, `filelock`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `backup`, `pkg`,
-   `web`, `js`, `tls`, `peers`, `usbnet`, `ip6conf`, `usbhid`, `permit`, `sdcard`, `browserdata`,
+   `web`, `js`, `tls`, `peers`, `usbnet`, `ip6conf`, `usbhid`, `keymap`, `permit`, `sdcard`, `browserdata`,
    `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
@@ -96,6 +96,7 @@ the whole suite.
 | `display-mode` | core | the resolution changes on QEMU's standard VGA; 1366×768, 9000×9000, 0×0, −5×−5 and text are refused |
 | `power-button` | core | QEMU's power button (`system_powerdown`) shuts the system down cleanly: the ACPI fixed event on x86, the Generic Event Device on ARM |
 | `users` | core | `admin` refused without a password; `passwd` sets one; a wrong password refused, the right one runs `id` as root; `passwd` removes it; passwords never shown |
+| `clipboard` | rest | the list of what was copied (Win+V): empty at first, two texts from Notepad, one pasted again (checked in the saved file), *Clear all* leaves the pinned one |
 | `info-live` | core | `info` keeps its numbers up to date until a key is pressed, and that key is the first one of the next command (screenshots before and after) |
 | `terminal-pty` | core | programs run by the Terminal see a terminal of the window's size and are its foreground process; raw keys (a, ↑ as `ESC [ A`, Ctrl+C as `03`), then line mode again |
 | `gpu-virtio` | core | x86_64 on the paravirtual GPU (the default display): hardware cursor, 1280×800, 1920×1080 and back to 1600×900; 9000×9000 and 0×0 are refused |
@@ -134,6 +135,10 @@ the whole suite.
 | `recorder` | rest | Screen Recorder films the screen for 3 seconds at half the size and every picture of the file can be read; a file that exists is not overwritten and one that is no film is refused; the window starts and ends with the keyboard and shows the film |
 | `fonts-keys` | rest | Fonts reads the fonts of the system and refuses a file that is none; the On-Screen Keyboard types a command into the Terminal, by its command-line mode and with clicks, and never takes the focus |
 | `units` | rest | conversions by the command-line mode of Unit Converter, and that impossible ones are refused |
+| `video` | rest | Video plays seven kinds of short films to their ends, and names what is wrong with an H.265 file and a text |
+| `music` | rest | Music plays six kinds of songs one after another, recorded to a WAV file |
+| `keyboard-layouts` | rest | German beside English after a restart: Win+Space, umlauts, a dead key, AltGr; the file that Notepad saves has the letters |
+| `print` | rest | a PDF file that opens again, a printer that reads PDF, one that takes pictures, one that is not there, and Ctrl+P in Notepad |
 | `pdfview` | rest | a page of a document becomes a picture, damaged and missing files are named, a document opens in its window |
 | `disks-help` | core | the command-line modes of Disks and Help: `/home` is checked, a volume that is not mounted and an empty search are refused |
 | `settings-pages` | core | Settings: *Account and lock* refuses two different new passwords (and the password stays as it was), then other pages are opened with the mouse (USB tablet), a search shows results, and dark mode on the first page is taken back with Ctrl+Z; the self-test refuses bad switch values, odd text settings and default apps that do not handle the kind |
@@ -339,6 +344,8 @@ failed post check fails the case.
 |---|---|---|
 | `fresh-home` | a new ext4 `/home`, which is thrown away after the case | |
 | `http` | `tests/fixtures/http_server.py` on the host | `HTTP_PORT` |
+| `ipp` | `tests/fixtures/ipp_printer.py`, a printer: `/ipp/print` reads PDF, `/ipp/raster` takes PWG Raster | `IPP_PORT` |
+| `media-files` | a new `/home` with the films and songs of the host tests of Video and Music in `Videos` and `Music` | |
 | `ipv6-router` | `tests/fixtures/ipv6_router.py` is the network of the first card: two IPv6 routers, a DHCPv6 and a name server, a web server that checks where a request comes from; no IPv4 | `NETDEV` (used by the suite in place of QEMU's own network) |
 | `burst` | `tests/fixtures/burst.py` is the network of the first card: it answers a ping of the guest with 200 at once, and itself only when all of them have been answered | `NETDEV` |
 | `tls` | `tests/fixtures/tls_server.py` (makes a test CA, certificates and revocation lists); the CA and its list are copied to `/home/certs`, a client certificate with its key to `/home/client.pem` | `TLS13_PORT`, `TLS12_PORT`, `EXPIRED_PORT`, `WRONGNAME_PORT`, `SELFSIGNED_PORT`, `REVOKED_PORT`, `LISTED_PORT`, `UNLISTED_PORT`, `NOLIST_PORT`, `CLIENT_PORT` |

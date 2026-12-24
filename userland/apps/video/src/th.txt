@@ -1,0 +1,16 @@
+No video is open = ยังไม่ได้เปิดวิดีโอ
+MP4, WebM, MKV, AVI, MPEG and GIF files can be played. = เล่นไฟล์ MP4, WebM, MKV, AVI, MPEG และ GIF ได้
+The video cannot be played = เล่นวิดีโอนี้ไม่ได้
+Open another one = เปิดไฟล์อื่น
+This is not a video, or one of a kind that is not known. = ไฟล์นี้ไม่ใช่วิดีโอ หรือเป็นชนิดที่ไม่รู้จัก
+The file is damaged. = ไฟล์เสียหาย
+The file has no pictures in it. Music can play sound. = ไฟล์นี้ไม่มีภาพ ใช้แอปเพลงเล่นเสียงได้
+Its pictures are of a kind that cannot be played: = ภาพในไฟล์เป็นชนิดที่เล่นไม่ได้:
+The pictures are too large. = ภาพมีขนาดใหญ่เกินไป
+Play again = เล่นอีกครั้ง
+Position = ตำแหน่ง
+Speed = ความเร็ว
+Full window = เต็มจอ
+Leave the full window = ออกจากโหมดเต็มจอ
+The video fills the screen = วิดีโอกำลังแสดงเต็มจอ
+Repeat = เล่นซ้ำ

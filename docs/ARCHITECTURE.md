@@ -58,6 +58,7 @@ listed in `Cargo.lock`.
 | `libs/storage/archive`, `libs/system/pkg` | zip, tar and gzip, with the feature `more` also reading xz, zstd and 7z (programs only, never the kernel), and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
 | `libs/web/web`, `libs/web/js`, `libs/web/browserdata` | The document that the scripts of a page see, the JavaScript engine, history and bookmarks of the Browser. Layout and drawing are Blitz's (`userland/apps/browser/src/page.rs`) |
 | `libs/system/permit` | What programs may do only if the user agrees: the rules, the answers, the question |
+| `libs/system/keymap` | What the keys type: the codes of PS/2 and virtio keyboards, nine layouts, dead keys, AltGr |
 | `libs/system/aml`, `libs/net/usbnet`, `libs/system/usbhid`, `libs/storage/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters and input devices, SD cards |
 | `userland/` | The programs, one folder each in `desktop`, `shell`, `apps`, `games` and `system`, on Rust's standard library (a workspace of its own): the desktop, Files, Terminal, Browser, ... `userland/system/system` links those of the system into one file, `userland/shell/tools` has the command-line tools |
 | `userland/system/selftest`, `userland/shell/usertools` | Programs on `rt` alone, built with the kernel: the self-test, and (`admin`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
@@ -337,7 +338,8 @@ they hold little), the kernel log, locking the screen (does no harm), network, s
 (ordinary use). Pictures of single windows, unlocking and starting the action of a notification
 were for the desktop only already; accounts and disks need root.
 
-`PRESS_KEY` is the only system call that makes up input, for a keyboard on the screen (`keys`). It
+Two system calls make up input. `wm::PASTE`, which only the desktop has, presses Ctrl+V in a
+window. `PRESS_KEY` is for a keyboard on the screen (`keys`). It
 presses one key in the window that has the focus and cannot choose another one. Nobody can answer a
 question or unlock the screen with it (`EBUSY`), it starts no shortcut of the system, a program that
 acts for itself cannot reach a window of another account, and a sandbox refuses it.
@@ -505,6 +507,15 @@ windows stay on their screens, and those whose screen is gone come to the main o
 programs the places, `SCREEN_PART` gives a picture over several screens; `SCREEN_INFO`,
 `SCREEN_CAPTURE` and the setting `RESOLUTION` mean the main screen, as before.
 
+**The clipboard** is one text in the window server (`CLIP_SET`, `CLIP_GET`). It tells the desktop when
+something was copied (`CLIPBOARD_CHANGED`), and the desktop keeps the last texts for Win+V
+(`userland/desktop/desktop/src/clips.rs`): 40 of 64 KiB at most each, 1 MiB together, only in its memory. No
+other program can ask for them. A password is copied with the flag `clip::SECRET`
+(`rt::win::clip_set_secret`): it can be pasted, but `CLIP_GET` with `clip::SHOWN`, which the list uses,
+refuses it, so it never gets there. Password fields copy nothing at all. Versions of Password Vault
+and Password Generator without the flag are left out by their names. Who empties the clipboard, as
+Password Vault does after 30 s, also takes the text out of the list.
+
 Dragging between programs goes through the window server, because only it knows the window under
 the pointer. A program hands it paths or text (256 KiB at most) with `DRAG_START`, which works only
 while its own window holds the pressed button. The window under the pointer hears `DRAG_OVER` with
@@ -520,7 +531,7 @@ The window server draws no controls. A window's title bar is the top of its own 
 the program (`libs/graphics/alovira-ochre/src/frame.rs`); the server knows where its buttons are, so moving,
 sizing and closing work also when the program does not answer. The bar, the sheets, the
 notifications and the lock screen are windows of `userland/desktop/desktop`, which gets events for them
-(`START_MENU`, `SWITCHER`, `WINDOW_MENU`, `WINDOWS_CHANGED`, `NOTIFICATIONS_CHANGED`, `LOCKED`, ...).
+(`START_MENU`, `SWITCHER`, `CLIPBOARD_CHANGED`, `WINDOW_MENU`, `WINDOWS_CHANGED`, `NOTIFICATIONS_CHANGED`, `LOCKED`, ...).
 While the screen is locked the server shows and serves only the window with `win::LOCK`.
 
 A program describes its window anew for each frame. Alovira turns that into a list of things to

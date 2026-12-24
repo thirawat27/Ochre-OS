@@ -50,6 +50,7 @@ programs! {
     peerd = peer::peerd,
     piano = piano::main,
     recorder = recorder::main,
+    print = notepad::print::main,
     qr = qr::main,
     recovery = recovery::main,
     regex = regex::main,
@@ -64,6 +65,7 @@ programs! {
     units = units::main,
     usage = usage::main,
     vault = vault::main,
+    video = video::main,
     wavplay = wavplay::main,
     weather = weather::main,
 }

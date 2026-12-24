@@ -34,7 +34,8 @@ static PANICKED: AtomicBool = AtomicBool::new(false);
 static WM: Mutex<Option<Wm<Kernel>>> = Mutex::new(None);
 /// Notifications, with whose they are and for whom their actions run.
 static NOTES: Mutex<Notes<(Cred, Who)>> = Mutex::new(Notes::new());
-static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
+/// The text, and whether it is a password or the like.
+static CLIPBOARD: Mutex<(String, bool)> = Mutex::new((String::new(), false));
 static TIMERS: Mutex<Vec<Timer>> = Mutex::new(Vec::new());
 static SCREEN_W: AtomicU32 = AtomicU32::new(0);
 static SCREEN_H: AtomicU32 = AtomicU32::new(0);
@@ -307,7 +308,10 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
     match num {
         sys::EVENT_WAIT => event_wait(&p, a[0], a[1]),
         sys::CLIP_GET => {
-            let s = CLIPBOARD.lock().clone();
+            let (s, secret) = CLIPBOARD.lock().clone();
+            if secret && a[2] & abi::clip::SHOWN != 0 {
+                return Err(-err::EPERM);
+            }
             let n = text::floor_char(&s, s.len().min(a[1]));
             user::copy_to_user(a[0], &s.as_bytes()[..n])?;
             Ok(n as isize)
@@ -315,7 +319,11 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
         sys::CLIP_SET => {
             check_runs()?;
             let b = user::read_bytes(a[0], a[1].min(256 * 1024))?;
-            *CLIPBOARD.lock() = String::from_utf8_lossy(&b).into_owned();
+            let secret = a[2] & abi::clip::SECRET != 0;
+            *CLIPBOARD.lock() = (String::from_utf8_lossy(&b).into_owned(), secret);
+            if let Some(wm) = WM.lock().as_ref() {
+                wm.tell_desktop(Event { kind: ev::CLIPBOARD_CHANGED, code: secret.into(), x: p.pid as i32, ..Default::default() });
+            }
             Ok(0)
         }
         sys::TIMER_SET => {

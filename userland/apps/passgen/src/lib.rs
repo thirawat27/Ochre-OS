@@ -32,7 +32,7 @@ impl Passgen {
 
     fn copy(&self, ui: &mut Ui) {
         if !self.password.is_empty() {
-            ui.ctx.command(Command::Copy(self.password.clone()));
+            rt::win::clip_set_secret(&self.password);
             ui.toast(tr("Copied to the clipboard"));
             log("copied a password");
         }

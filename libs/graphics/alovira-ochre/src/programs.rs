@@ -11,6 +11,7 @@ const TITLES: &[(&str, &str, &str)] = &[
     ("taskmgr", "Task Manager", "ตัวจัดการงาน"),
     ("imageview", "Photos", "รูปภาพ"),
     ("wavplay", "Music", "เพลง"),
+    ("video", "Video", "วิดีโอ"),
     ("shot", "Screenshot", "จับภาพหน้าจอ"),
     ("recovery", "Repair & Recovery", "ซ่อมแซมและกู้คืน"),
     ("setup", "Set up Ochre OS", "ตั้งค่า Ochre OS"),

@@ -527,7 +527,7 @@ pub fn disk_added(d: Arc<dyn BlockDevice>) {
             }
             super::mount(t, Arc::new(FatMount(vol.clone())), &src);
             if t == "/home" {
-                for dir in ["/home/Documents", "/home/Pictures", "/home/Music", "/home/apps"] {
+                for dir in ["/home/Documents", "/home/Pictures", "/home/Music", "/home/Videos", "/home/apps"] {
                     let _ = super::mkdir(dir);
                 }
                 let _ = super::sync_all_quiet();
@@ -556,7 +556,7 @@ pub fn ensure_home() {
     if !super::mounts().iter().any(|m| m.0 == "/home") {
         klog!("fat: no data disk found, /home is in memory (not persistent)");
         super::mount("/home", Arc::new(super::ramfs::RamFs::new()), "ramfs");
-        for dir in ["/home/Documents", "/home/Pictures", "/home/Music", "/home/apps"] {
+        for dir in ["/home/Documents", "/home/Pictures", "/home/Music", "/home/Videos", "/home/apps"] {
             let _ = super::mkdir(dir);
         }
     }

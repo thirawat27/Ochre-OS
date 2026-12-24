@@ -164,7 +164,8 @@ There is no sandbox: an app has the rights of the user who starts it.
 the system, shuts down, ends a program that it did not start, or reads the notifications of others,
 Ochre asks the user. The call waits for the answer. If it is no, now or at some time before, the call
 gives `EPERM`; say what does not work then, and go on. Nothing has to be declared or asked for. The
-volume, the clipboard and notifications of the app itself need no answer. A new version of the app
+volume, the clipboard and notifications of the app itself need no answer. Copy passwords with
+`rt::win::clip_set_secret`, so that the list of what was copied (Win+V) leaves them out. A new version of the app
 is asked about again. A program that runs scripts calls `rt::permission::act_for` first, so that
 the question is about the script.
 

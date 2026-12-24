@@ -567,6 +567,10 @@ impl<H: Host> Wm<H> {
                 self.close_popups_except(None);
                 self.send_start_menu(1);
             }
+            (k, _) if k == key::letter(b'v') => {
+                self.close_popups_except(None);
+                self.send_start_menu(2);
+            }
             (k, _) if k == key::letter(b'd') => self.show_desktop(),
             (k, _) if k == key::letter(b'e') => self.host.start("files"),
             (k, _) if k == key::letter(b'i') => self.host.start("settings"),

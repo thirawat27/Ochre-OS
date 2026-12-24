@@ -246,6 +246,12 @@ impl<H: Host> Wm<H> {
             op::LOWER => self.lower(id),
             op::SHOW_DESKTOP => self.show_desktop(),
             op::DRAG => self.drag_by_program(id),
+            op::PASTE => {
+                self.check_desktop(pid)?;
+                let v = Event { kind: ev::KEY_DOWN, code: key::letter(b'v'), mods: mods::CTRL, ..Default::default() };
+                self.send(id, v);
+                self.send(id, Event { kind: ev::KEY_UP, mods: 0, ..v });
+            }
             _ => return Err(-err::EINVAL),
         }
         Ok(())

@@ -199,7 +199,7 @@ fn tiles(ui: &mut Ui) -> Option<Goal> {
                     on_off(ui, (Section::Notifications, icons::BELL_OFF), "Do not disturb", state, &mut quiet, |on| set("dnd", i64::from(on)))
                 }
                 5 => {
-                    let state = tr(if get(config::KBD_LAYOUT) & 1 == 1 { "Keyboard: Thai" } else { "Keyboard: English" });
+                    let state = format!("{}: {}", tr("Keyboard"), keymap::LAYOUTS[(get(config::KBD_LAYOUT) as usize).min(keymap::LAYOUTS.len() - 1)].name);
                     tile(ui, Section::Time, "Language", state, |ui, r| {
                         let mut thai = usize::from(is_thai());
                         if ui.add(Segmented::new(&mut thai, &["English", "ไทย"]).width(r.width())).changed {

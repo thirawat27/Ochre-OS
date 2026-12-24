@@ -10,5 +10,6 @@ alovira = { workspace = true }
 backup = { workspace = true }
 peer = { path = "../../system/peer" }
 peers = { path = "../../../libs/net/peers" }
+keymap = { path = "../../../libs/system/keymap" }
 rt = { workspace = true }
 services = { path = "../../system/services" }

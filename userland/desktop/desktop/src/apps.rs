@@ -8,7 +8,7 @@ pub const GROUPS: [&str; 6] = ["Everyday", "Look and make", "Learn", "Play", "Sy
 /// The programs of each of the first groups, in order.
 const MEMBERS: [&[&str]; 5] = [
     &["files", "browser", "notepad", "calendar", "clock", "todo", "calc", "focus", "notes", "contacts", "ledger", "weather", "mail"],
-    &["imageview", "wavplay", "paint", "pdfview", "studio3d", "colors", "mdview", "piano", "qr", "showcase", "fonts", "recorder"],
+    &["imageview", "wavplay", "paint", "pdfview", "studio3d", "colors", "mdview", "piano", "qr", "showcase", "fonts", "recorder", "video"],
     &["mathquiz", "typing", "units", "charmap", "json", "regex", "convert", "manual"],
     &["chess", "sudoku", "mines", "snake", "blocks", "reversi", "memory", "merge"],
     &[

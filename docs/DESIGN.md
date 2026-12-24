@@ -38,7 +38,8 @@ user likes, so it is always clear what is the system and what is a program.
   what is in it. *Apps* is at the left: search, the programs by what they are for, the user, and
   the way to lock, restart and shut down. *Now* is at the right, 400 wide: notifications, the
   month, the volume and eight switches.
-  There is no second place to look for anything.
+  There is no second place to look for anything. *Clipboard* (Win+V) is at the right, too: the last
+  texts that were copied, the pinned ones first.
 - **Open windows** (Alt+Tab): in the middle of the screen a picture of every window in its own shape,
   the last used one first, in as many rows as they need. The icon of the program stands on the lower
   edge of its picture, the title below. A ring in the accent color moves to the chosen one.
@@ -160,6 +161,7 @@ sign of something.
 |---|---|
 | Win, or Ctrl+Esc | *Apps* |
 | Win+A | *Now* |
+| Win+V | what was copied: Enter pastes, Space pins, Delete removes |
 | Alt+Tab, Win+Tab | the open windows; Shift goes back, Escape stays |
 | Win+Left, Win+Right | the window on one half of the screen |
 | Win+Up, Win+Down | maximize or restore; restore or minimize |

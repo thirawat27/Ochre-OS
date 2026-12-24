@@ -317,7 +317,7 @@ impl Vault {
     }
 
     fn copy_secret(&mut self, ui: &mut Ui, text: &Secret) {
-        rt::win::clip_set(text);
+        rt::win::clip_set_secret(text);
         self.clip = Some((text.clone(), uptime_ms() + CLIP_MS));
         ui.toast(tr("Copied. In 30 seconds it is cleared from the clipboard."));
     }

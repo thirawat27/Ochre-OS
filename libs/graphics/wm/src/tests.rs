@@ -1018,6 +1018,15 @@ fn a_program_has_only_its_own_windows() {
     for what in [op::TOGGLE_MAXIMIZED, op::TOGGLE_ON_TOP, op::LOWER, op::SHOW_DESKTOP, op::DRAG, op::CLOSE] {
         assert_eq!(t.command(BOB, what, a), Err(-err::EPERM), "{what}");
     }
+    // Only the desktop makes up keys, not even a program for its own window.
+    t.events(ANN);
+    assert_eq!(t.command(ANN, op::PASTE, a), Err(-err::EPERM));
+    assert_eq!(t.kinds(ANN), []);
+    assert_eq!(t.command(DESKTOP, op::PASTE, a), Ok(0));
+    assert_eq!(
+        t.events(ANN).iter().map(|e| (e.kind, e.code, e.mods)).collect::<Vec<_>>(),
+        [(ev::KEY_DOWN, key::letter(b'v'), mods::CTRL), (ev::KEY_UP, key::letter(b'v'), 0)]
+    );
     // The system says that Bob may end Ann's program.
     t.events(ANN);
     assert_eq!(t.ask(BOB, sys::WM_CONFIG, &[op::CLOSE as i32, id, 1]), Ok(0));

@@ -145,7 +145,7 @@ impl Host for Kernel {
     }
 
     fn keyboard_layout(&self) -> u32 {
-        input::LAYOUT.load(Ordering::Relaxed)
+        input::layout()
     }
 
     fn send(&self, pid: u32, e: Event) {

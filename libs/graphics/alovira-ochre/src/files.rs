@@ -4,11 +4,12 @@ use std::io::Write;
 
 /// Kinds of files that have a default program, and the programs that can open each. The first is
 /// the default. The setting for it is `default.<kind>`.
-pub const KINDS: [(&str, &[&str]); 8] = [
+pub const KINDS: [(&str, &[&str]); 9] = [
     ("text", &["notepad", "browser"]),
     ("web", &["browser", "notepad"]),
     ("image", &["imageview", "paint", "browser"]),
     ("audio", &["wavplay"]),
+    ("video", &["video"]),
     ("archive", &["archives"]),
     ("json", &["json", "notepad", "browser"]),
     ("contact", &["contacts", "notepad"]),
@@ -20,7 +21,8 @@ pub fn kind(path: &str) -> Option<&'static str> {
     let name = path.to_ascii_lowercase();
     Some(match name.rsplit_once('.')?.1 {
         "png" | "bmp" | "jpg" | "jpeg" | "gif" => "image",
-        "wav" => "audio",
+        "wav" | "mp3" | "flac" | "ogg" | "oga" | "opus" | "m4a" => "audio",
+        "mp4" | "m4v" | "mov" | "3gp" | "webm" | "mkv" | "avi" | "mpg" | "mpeg" | "m1v" => "video",
         "json" => "json",
         "vcf" => "contact",
         "pdf" => "pdf",
@@ -105,6 +107,7 @@ pub fn icon(name: &str) -> &'static str {
     match kind(name) {
         Some("image") => "imageview",
         Some("audio") => "wavplay",
+        Some("video") => "video",
         Some("web") => "browser",
         Some("archive") => "archives",
         Some(_) => "document",
@@ -212,6 +215,7 @@ mod tests {
     #[test]
     fn files_have_a_kind_an_icon_and_a_size() {
         assert_eq!(kind("/home/A.PNG"), Some("image"));
+        assert_eq!((kind("a.MP4"), icon("a.webm")), (Some("video"), "video"));
         assert_eq!((kind("README"), icon("README"), icon("a.xyz")), (None, "app", "document"));
         assert_eq!([0, 1023, 1024, 1536 << 10, 3 << 40].map(size), ["0 B", "1023 B", "1.0 KB", "1.5 MB", "3.0 TB"]);
     }

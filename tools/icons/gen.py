@@ -177,6 +177,9 @@ ICONS["imageview"] = svg(slab(box(18, 38, 220, 178, 22), BONE) + f'<g clip-path=
 ICONS["wavplay"] = svg(slab(disc(128, 118, 104), BASALT) + "".join(disc(128, 122, r, f'fill="none" stroke="{STONE}" stroke-width="5"') for r in (84, 68))
                        + flat(disc(128, 122, 48), OCHRE) + flat(path("M80,122 A48,48 0 0,0 176,122 C152,108 136,140 112,126 C98,118 90,120 80,122 Z"), CLAY) + flat(disc(128, 122, 12), BONE))
 
+ICONS["video"] = svg(slab(box(20, 44, 216, 164, 22), PLUM) + flat("".join(box(x, y, 20, 14, 4) for y in (58, 184) for x in range(36, 220, 41)), BONE)
+                     + flat(box(20, 84, 216, 88, 0), UMBER) + flat(path("M104,92 Q104,82 113,87 L164,120 Q172,128 164,136 L113,169 Q104,174 104,164 Z"), AMBER))
+
 ICONS["shot"] = svg(slab(path("M84,54 L98,32 H158 L172,54 H210 Q234,54 234,78 V188 Q234,212 210,212 H46 Q22,212 22,188 V78 Q22,54 46,54 Z"), STONE) + slab(disc(128, 128, 54), BONE, 8)
                     + flat(disc(128, 132, 36), INDIGO) + flat(disc(116, 120, 11), light(INDIGO, 0.7)) + flat(disc(204, 84, 9), AMBER))
 

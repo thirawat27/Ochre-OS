@@ -32,9 +32,10 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   [Alovira](https://github.com/thirawat27/Alovira): by the CPU, or on a 3D graphics card in QEMU
   (virtio-gpu with virgl) if that is switched on in Settings.
 - **Thai**: Noto Sans Thai with correct mark placement, word break by a dictionary (Notepad,
-  Browser), the Kedmanee layout (<kbd>~</kbd> switches), Thai UI, Buddhist-era dates.
+  Browser), the Kedmanee and Pattachote layouts (<kbd>~</kbd> switches), Thai UI, Buddhist-era dates.
 - **Other scripts**: Latin, Greek, Cyrillic and Vietnamese (Noto Sans), Chinese,
-  Japanese and Korean (Noto Sans CJK).
+  Japanese and Korean (Noto Sans CJK). Keyboards: US, UK, Dvorak, German, French, Spanish,
+  Japanese, with dead keys and AltGr.
 - **Storage**: `/home` on **ext4** (extents, metadata checksums, jbd2 journal replayed
   after a crash), USB sticks on **FAT32**, **exFAT** or ext4, a read-only system image, RAM `/tmp`.
   Damaged volumes are checked and repaired at mount.
@@ -73,14 +74,15 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | App | |
 |---|---|
 | Files | folders, search, copy / cut / paste, drag and drop (also to the desktop and into other programs), rename, trash, USB drives |
-| Notepad | tabs, undo / redo, find and replace, line numbers, zoom, word wrap, spell check for English |
+| Notepad | tabs, undo / redo, find and replace, line numbers, zoom, word wrap, spell check for English, printing (network printers with IPP Everywhere, or a PDF file; `print` in Terminal) |
 | Terminal | shell with tabs, pipes, redirection, variables, aliases and completion (`help` lists the commands; `admin`, `passwd`, `chmod`, `chown`, `ls -l` for users and permissions); a program typed by name runs in the foreground with live output and input (<kbd>Ctrl</kbd>+<kbd>D</kbd> ends input, <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it) |
 | Command-line tools | `backup`, `grep`, `sed`, `find`, `sort`, `xargs`, `tar`, `zip`, `gzip`, `curl`, `wget`, `nc`, `less`, `top`, `diff`, `dd`, `expr`, `timeout`, `free`, `ss`, `lsof` and more; `useradd`, `usermod`, `userdel`, `groupadd` and `groupdel` for accounts; in `userland/shell/tools` |
 | Browser | pages laid out and drawn by [Blitz](https://github.com/DioxusLabs/blitz) (grid, flexbox, floats, sticky, gradients, shadows, transforms, web fonts, SVG), forms, cookies, a cache and our own JavaScript (modules, `fetch`, custom elements, storage), over HTTP and HTTPS; tabs, pages that load in the background, select and copy text, find in page, zoom, back / forward, history, bookmarks, suggestions while typing an address, downloads to `/home/Downloads` |
 | Settings, Task Manager | a start page with what is changed most often, search in English and Thai, undo; looks, desktop, display, sound, network, time, language, startup, default apps; CPU and memory of each process |
 | Screenshot | <kbd>PrintScreen</kbd> saves a 16-bit PNG to `/home/Pictures` |
 | Disks, Repair & Recovery | disks and volumes with a check; see above |
-| Photos, Paint, Music, PDF Viewer | PNG, JPEG, GIF and BMP viewer; paint with PNG save; WAV player; PDF pages at any size |
+| Photos, Paint, Music, PDF Viewer | PNG, JPEG, GIF and BMP viewer; paint with PNG save; songs in MP3, FLAC, Ogg, Opus, M4A and WAV; PDF pages at any size |
+| Video | MP4, WebM, MKV, AVI, MPEG-1 and GIF with H.264, VP8, VP9, AV1, Motion JPEG; speed, whole screen; decoded by the CPU in Rust alone |
 | Calculator, Clock, Calendar, To-do, Focus Timer | world clocks, alarms, stopwatch, timers; month and week with events (Buddhist era in Thai) |
 | Sticky Notes, Contacts, Money Book, Password Vault, Password Maker | notes, people (vCard), income and spending, passwords behind a master password |
 | Archives, Disk Usage, Compare Files, Magnifier, Characters, Unit Converter | zip, tar, tar.gz: list, extract, pack a folder; what takes the space |
@@ -92,16 +94,16 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | JSON Viewer, Hex Viewer, Pattern Tester, Text Converter, Markdown Reader, Colour Picker, QR Maker, Network Tools, System Log | for people who write programs |
 | Piano, 3D Studio | keys for the pointer and the keyboard with a recorder; 3D shapes drawn by the CPU |
 | BASIC | scripts with blocks, functions, files, programs, HTTP and windows: `backup.bas` in Terminal or a double click in Files runs one, `basic` alone runs lines as they are typed; see [docs/BASIC.md](docs/BASIC.md) |
-| Help | 23 pages with search (English and Thai): <kbd>F1</kbd> opens the one about the program in front, the search for apps finds them, `help NAME` prints them in Terminal |
+| Help | 24 pages with search (English and Thai): <kbd>F1</kbd> opens the one about the program in front, the search for apps finds them, `help NAME` prints them in Terminal |
 | App Store, `pkg` | install, update and remove apps from the [registry](https://github.com/thirawat27/ochre-registry) and from signed repositories (`http://` / `https://`) |
 
 Everything above comes with the system. The App Store has the games (Chess, Sudoku, Mines, Snake,
 2048, ...) and what others write.
 
 Keys: <kbd>Win</kbd> the programs (type to search, arrow keys choose, <kbd>Enter</kbd> opens) ·
-<kbd>Win</kbd>+<kbd>A</kbd> notifications and switches · <kbd>Win</kbd>+<kbd>L</kbd> lock ·
+<kbd>Win</kbd>+<kbd>A</kbd> notifications and switches · <kbd>Win</kbd>+<kbd>V</kbd> what was copied · <kbd>Win</kbd>+<kbd>L</kbd> lock ·
 <kbd>Alt</kbd>+<kbd>Tab</kbd> open windows · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd>
-Task Manager · <kbd>Win</kbd>+<kbd>↑</kbd> maximise · <kbd>~</kbd> Thai / English. All of
+Task Manager · <kbd>Win</kbd>+<kbd>↑</kbd> maximise · <kbd>~</kbd> or <kbd>Win</kbd>+<kbd>Space</kbd> next keyboard layout. All of
 them are in [docs/DESIGN.md](docs/DESIGN.md#keys).
 
 The bar has the pinned programs and those with an open window. A right click on a program

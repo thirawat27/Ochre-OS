@@ -383,6 +383,10 @@ impl System {
                 }
             });
         });
+        rows::section(ui, tr("Clipboard"), |ui| {
+            choose_long(ui, tr("List of what was copied"), "clip_history", config::CLIP_HISTORY, &[tr("Off"), tr("On"), tr("Until the screen locks")]);
+            ui.caption(tr("Win+V shows it. It is only in memory, never on the disk, and passwords are left out."));
+        });
     }
 
     fn change_password(&mut self) {
@@ -653,18 +657,14 @@ fn input(ui: &mut Ui) {
         switch(ui, tr("The page follows the wheel"), "scroll_natural", config::SCROLL_NATURAL);
     });
     rows::section(ui, tr("Keyboard"), |ui| {
-        let mut thai = (get(config::KBD_LAYOUT) & 1) as usize;
-        row(ui, tr("Layout"), |ui| {
-            if ui.add(Segmented::new(&mut thai, &["English (US)", "ไทย เกษมณี"]).fit()).changed {
-                set("keyboard", thai as i64);
-            }
-        });
+        layouts(ui);
         let held = format!("{} ms  ·  {} / {}", get(config::KEY_DELAY), get(config::KEY_RATE), tr("s"));
         rows::fold(ui, "Held keys", tr("When a key that you hold down repeats."), &held, |ui| {
             slide(ui, tr("A held key repeats after"), "key_delay", config::KEY_DELAY, (150, 1000), 50, " ms");
             slide(ui, tr("How often in a second"), "key_rate", config::KEY_RATE, (5, 60), 5, "");
         });
         rows::door(ui, "Shortcuts", tr("Keys that work everywhere."), "");
+        ui.caption(tr("Win+Space changes the layout while you type. So does the ` key at the upper left, if one of them is Thai or Japanese."));
     });
 }
 
@@ -693,7 +693,9 @@ pub fn shortcuts(ui: &mut Ui) {
         for (keys, what) in [
             ("Win", "Apps and search"),
             ("Win+A", "Calendar, notifications and switches"),
+            ("Win+V", "What was copied"),
             ("Win+L", "Lock the screen"),
+            ("Win+Space", "Another keyboard layout"),
             ("Alt+Tab", "Go to another window"),
             ("Win+←  Win+→", "Window on one half of the screen"),
             ("Win+↑  Win+↓", "Maximize or minimize"),
@@ -705,6 +707,37 @@ pub fn shortcuts(ui: &mut Ui) {
     });
 }
 
+/// The keyboard layout, and those to change between.
+fn layouts(ui: &mut Ui) {
+    let names = keymap::LAYOUTS.map(|l| l.name);
+    let mut now = (get(config::KBD_LAYOUT) as usize).min(names.len() - 1);
+    let chosen = get(config::KEYBOARDS);
+    row(ui, tr("Layout"), |ui| {
+        if ui.combo_sized(tr("Layout"), &mut now, &names, 200.0) {
+            // It has to be one of those to change between.
+            if chosen & 1 << now == 0 {
+                set("keyboards", chosen | 1 << now);
+            }
+            set("keyboard", now as i64);
+        }
+    });
+    let signs: Vec<&str> = keymap::LAYOUTS.iter().enumerate().filter(|(i, _)| chosen & 1 << i != 0).map(|(_, l)| l.sign).collect();
+    let mut new = chosen;
+    row(ui, tr("Layouts to change between"), |ui| {
+        MenuButton::new(signs.join(", ")).name(tr("Layouts to change between")).chevron().menu_width(200.0).show(ui, |ui| {
+            for (i, name) in names.iter().enumerate() {
+                if ui.add(MenuItem::new(*name).checked(chosen & 1 << i != 0).keep_open()).clicked {
+                    new ^= 1 << i;
+                }
+            }
+        });
+    });
+    // One is always left.
+    if new != chosen && new != 0 {
+        set("keyboards", new);
+    }
+}
+
 fn programs_for_files(ui: &mut Ui, openers: &mut Openers) {
     group(ui, tr("Open files with"));
     rows::section(ui, tr("Open files with"), |ui| {
@@ -714,7 +747,8 @@ fn programs_for_files(ui: &mut Ui, openers: &mut Openers) {
                 "text" => tr("Text (.txt, .md, .csv, …)"),
                 "web" => tr("Web pages (.html)"),
                 "image" => tr("Pictures (.png, .jpg, .gif, .bmp)"),
-                "audio" => tr("Sound (.wav)"),
+                "audio" => tr("Songs (.mp3, .flac, .ogg, .m4a, .wav, …)"),
+                "video" => tr("Videos (.mp4, .webm, .mkv, .avi, …)"),
                 "json" => tr("Data (.json)"),
                 "contact" => tr("Contacts (.vcf)"),
                 "pdf" => tr("Documents (.pdf)"),

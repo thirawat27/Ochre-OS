@@ -1,19 +1,25 @@
 //! The thread that hands the sound to the system, and what comes after a file.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use alovira::waker;
 
-use crate::wav::Wav;
+use crate::song::Song;
+
+/// There is no place to go to.
+const NOWHERE: u64 = u64::MAX;
 
 #[derive(Default)]
 struct Shared {
-    wav: Mutex<Option<Arc<Wav>>>,
+    /// What to play from now on, until the thread has taken it.
+    next: Mutex<Option<Option<Song>>>,
     /// The next frame to play.
-    at: AtomicUsize,
+    at: AtomicU64,
+    /// The frame to go to, or [`NOWHERE`].
+    wish: AtomicU64,
     playing: AtomicBool,
     /// From 0 to 100.
     volume: AtomicU32,
@@ -27,26 +33,28 @@ pub struct Player(Arc<Shared>);
 
 impl Player {
     pub fn new() -> Self {
-        let s = Arc::new(Shared { volume: AtomicU32::new(100), ..Shared::default() });
+        let s = Arc::new(Shared { volume: AtomicU32::new(100), wish: AtomicU64::new(NOWHERE), ..Shared::default() });
         let own = s.clone();
         thread::spawn(move || run(&own));
         Self(s)
     }
 
-    pub fn load(&self, wav: Option<Arc<Wav>>) {
+    pub fn load(&self, song: Option<Song>) {
         self.0.playing.store(false, Relaxed);
-        let mut now = self.0.wav.lock().unwrap_or_else(PoisonError::into_inner);
-        *now = wav;
+        let mut next = self.0.next.lock().unwrap_or_else(PoisonError::into_inner);
+        *next = Some(song);
         self.0.at.store(0, Relaxed);
+        self.0.wish.store(NOWHERE, Relaxed);
         self.0.ended.store(false, Relaxed);
     }
 
-    pub fn at(&self) -> usize {
-        self.0.at.load(Relaxed)
+    pub fn at(&self) -> u64 {
+        let wish = self.0.wish.load(Relaxed);
+        if wish == NOWHERE { self.0.at.load(Relaxed) } else { wish }
     }
 
-    pub fn seek(&self, frame: usize) {
-        self.0.at.store(frame, Relaxed);
+    pub fn seek(&self, frame: u64) {
+        self.0.wish.store(frame, Relaxed);
     }
 
     pub fn is_playing(&self) -> bool {
@@ -80,30 +88,51 @@ impl Drop for Player {
 
 fn run(s: &Shared) {
     let mut out: Option<(u32, usize, rt::audio::Stream)> = None;
+    let mut song: Option<Song> = None;
+    // Samples that are decoded already.
+    let mut some: Vec<i16> = Vec::new();
     while !s.quit.load(Relaxed) {
-        let wav = s.wav.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let Some(wav) = wav.filter(|_| s.playing.load(Relaxed)) else {
+        {
+            let mut next = s.next.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(n) = next.take() {
+                song = n;
+                some.clear();
+            }
+        }
+        let Some(now) = song.as_mut().filter(|_| s.playing.load(Relaxed)) else {
             thread::sleep(Duration::from_millis(30));
             continue;
         };
-        if out.as_ref().is_none_or(|o| (o.0, o.1) != (wav.rate, wav.channels)) {
-            out = rt::audio::Stream::open(wav.rate, wav.channels as u32).ok().map(|o| (wav.rate, wav.channels, o));
+        let wish = s.wish.load(Relaxed);
+        if wish != NOWHERE {
+            some.clear();
+            // A file that is gone ends below.
+            now.seek(wish);
+            s.at.store(wish, Relaxed);
+            // Unless the user went elsewhere meanwhile.
+            if s.wish.compare_exchange(wish, NOWHERE, Relaxed, Relaxed).is_err() {
+                continue;
+            }
         }
-        let from = s.at.load(Relaxed);
-        if from >= wav.frames() {
+        if out.as_ref().is_none_or(|o| (o.0, o.1) != (now.rate, now.channels)) {
+            out = rt::audio::Stream::open(now.rate, now.channels as u32).ok().map(|o| (now.rate, now.channels, o));
+        }
+        // About 20 ms at once.
+        let part = (now.rate as usize / 50).max(1) * now.channels;
+        while some.len() < part && now.more(&mut some) {}
+        if some.is_empty() {
+            now.seek(0);
             s.playing.store(false, Relaxed);
             s.at.store(0, Relaxed);
             s.ended.store(true, Relaxed);
             waker().wake();
             continue;
         }
-        // About 20 ms at once. Louder is not twice as loud when the number is.
-        let to = (from + (wav.rate as usize / 50).max(1)).min(wav.frames());
+        // Louder is not twice as loud when the number is.
         let gain = (s.volume.load(Relaxed) as f32 / 100.0).powi(2);
-        let done = out.as_ref().is_some_and(|o| o.2.write_all(&wav.samples(from..to, gain)).is_ok());
-        if done {
-            // Unless the user went elsewhere meanwhile.
-            _ = s.at.compare_exchange(from, to, Relaxed, Relaxed);
+        let part: Vec<i16> = some.drain(..part.min(some.len())).map(|v| (f32::from(v) * gain) as i16).collect();
+        if out.as_ref().is_some_and(|o| o.2.write_all(&part).is_ok()) {
+            s.at.fetch_add((part.len() / now.channels) as u64, Relaxed);
         } else {
             out = None;
             s.failed.store(true, Relaxed);

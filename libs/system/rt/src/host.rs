@@ -71,7 +71,8 @@ struct Host {
     held: Option<u32>,
     held_buttons: u32,
     modifiers: u16,
-    clipboard: String,
+    /// The text, and whether it is a secret.
+    clipboard: (String, bool),
     /// What the user is asked, see [`crate::permission::asked`].
     question: String,
     notes: Vec<String>,
@@ -113,7 +114,7 @@ impl Host {
             held: None,
             held_buttons: 0,
             modifiers: 0,
-            clipboard: String::new(),
+            clipboard: Default::default(),
             question: String::new(),
             notes: Vec::new(),
             count: 2,
@@ -218,6 +219,9 @@ impl Host {
                 let to = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0).map_or(0, |w| w.id);
                 self.send(ev::PERMISSION, to, 0, 0, 1, 0);
             }
+            "copy" => {
+                self.call(sys::CLIP_SET, [rest.as_ptr() as usize, rest.len(), 0, 0, 0, 0]);
+            }
             "shot" => self.shot(rest.trim()),
             _ => eprintln!("preview: unknown step: {line}"),
         }
@@ -274,10 +278,17 @@ impl Host {
                 "shift" => self.modifiers |= mods::SHIFT,
                 "ctrl" => self.modifiers |= mods::CTRL,
                 "alt" => self.modifiers |= mods::ALT,
+                "win" => self.modifiers |= mods::GUI,
                 _ => code = key_named(n),
             }
         }
         match code {
+            // What the window server takes for the desktop.
+            Some((code, _)) if self.modifiers & mods::GUI != 0 => {
+                let what = if code == key::letter(b'v') { 2 } else { u32::from(code == key::letter(b'a')) };
+                let to = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0).map_or(0, |w| w.id);
+                self.send(ev::START_MENU, to, 0, 0, what, 0);
+            }
             Some((code, ch)) => {
                 let (to, ch) = (self.front(), if self.modifiers & (mods::CTRL | mods::ALT) == 0 { ch } else { 0 });
                 self.send(ev::KEY_DOWN, to, 0, 0, code, ch);
@@ -440,10 +451,15 @@ impl Host {
                 0
             }
             sys::CLIP_SET => {
-                self.clipboard = text(a[0], a[1]);
+                self.clipboard = (text(a[0], a[1]), a[2] & abi::clip::SECRET != 0);
+                let to = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0).map(|w| w.id);
+                if let Some(to) = to {
+                    self.send(ev::CLIPBOARD_CHANGED, to, PID as i32, 0, self.clipboard.1.into(), 0);
+                }
                 0
             }
-            sys::CLIP_GET => give(self.clipboard.as_bytes(), a[0], a[1]),
+            sys::CLIP_GET if self.clipboard.1 && a[2] & abi::clip::SHOWN != 0 => -err::EPERM,
+            sys::CLIP_GET => give(self.clipboard.0.as_bytes(), a[0], a[1]),
             sys::NOTIFY => {
                 let note = format!("{}\t{}\t{}\t{}\t{}", self.notes.len() + 1, seconds(), program(), text(a[0], a[1]), text(a[2], a[3]).replace('\n', "\r"));
                 println!("preview: notify {note:?}");
