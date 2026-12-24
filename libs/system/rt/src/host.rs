@@ -443,6 +443,7 @@ impl Host {
             }
             // The same picture for every part.
             sys::SCREEN_PART => {
+                // SAFETY: as for `WIN_CREATE`.
                 let r = unsafe { *(a[0] as *const abi::Rect) };
                 let out = bytes_of::<u64>(a[1], a[2].min((r.w * r.h) as usize));
                 for (i, p) in out.iter_mut().enumerate() {
