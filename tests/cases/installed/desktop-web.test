@@ -17,12 +17,14 @@ key ret
 sleep 500
 type abc123
 key ret
-sleep 1500
+waitn 1 password of uid 1000 changed
+sleep 700
 type sudo sh
 key ret
 sleep 1200
 type abc123
 key ret
+waitn 1 (sudo) became root
 sleep 1500
 type desktop install http://${HOST_IP}:${HTTP_PORT}/nothing
 key ret
@@ -42,7 +44,8 @@ sleep 700
 key ret
 sleep 700
 key ret
-sleep 1500
+waitn 1 password of uid 1000 removed
+sleep 700
 type reboot
 key ret
 waitn 1 desktop: ready
