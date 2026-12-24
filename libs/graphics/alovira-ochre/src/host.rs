@@ -1,6 +1,6 @@
 //! The windows of a program, and the loop that draws them.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use abi::win::TITLE_H;
@@ -127,6 +127,19 @@ impl App {
     /// Shows the window of a [`Program`] until it is closed.
     pub fn run_program(self, program: impl Program) {
         Host::new(program, self.0).run();
+    }
+}
+
+/// Opens the page of Help about this program. Not again while the key is held.
+pub fn open_help() {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = rt::time::uptime_ns();
+    let last = LAST.swap(now, Ordering::Relaxed);
+    let file = rt::app::program_file(0).unwrap_or_default();
+    let name = file.rsplit('/').next().unwrap_or_default();
+    let name = name.split('.').next().unwrap_or_default();
+    if name != "manual" && (last == 0 || now - last > 1_000_000_000) {
+        _ = rt::proc::spawn("/sys/apps/manual", &[name]);
     }
 }
 
@@ -505,6 +518,10 @@ impl<P: Program> Host<P> {
             return;
         }
         if self.program.system_event(&mut w.ctx, e) {
+            return;
+        }
+        if e.kind == ev::KEY_DOWN && e.code == abi::key::F1 && e.mods == 0 && w.flags & win::BORDERLESS == 0 {
+            open_help();
             return;
         }
         if e.kind == ev::CLOSE {

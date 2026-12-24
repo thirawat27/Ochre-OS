@@ -43,6 +43,9 @@ fn ids() -> bool {
             user::name_of(0).as_deref() == Ok("root"),
             user::name_of(user::DEFAULT_UID).as_deref() == Ok("user"),
             user::name_of(424_242) == Err(-err::ENOENT),
+            user::group_name(0).as_deref() == Ok("root") && user::group_name(user::DEFAULT_GID).as_deref() == Ok("user"),
+            user::group_name(424_242) == Err(-err::ENOENT),
+            sys::call3(sys::GROUP_NAME, 0, small.as_mut_ptr() as usize, small.len()) == -err::ERANGE,
             sys::call3(sys::USER_NAME, 0, small.as_mut_ptr() as usize, small.len()) == -err::ERANGE,
             sys::call3(sys::USER_NAME, 1 << 40, small.as_mut_ptr() as usize, small.len()) == -err::ENOENT,
             // Kernel-made and initial files: the system image is root's and read-only.
@@ -101,7 +104,17 @@ fn stranger() -> bool {
     let ready = prepare();
     // Root itself may not run a file nobody may execute.
     let root_noexec = proc::spawn(&format!("{}/prog", DIR), &[]) == Err(-err::EACCES);
-    let code = crate::run(&["perm-user"]);
+    // Things that the child must not see: root's open file, and a socket (if there is a network).
+    let secret = fs::File::open_read(&format!("{}/secret", DIR));
+    let fd = secret.as_ref().map_or(0, |f| f.fd());
+    let own_file = fs::read_link(&format!("/proc/self/fd/{fd}")).as_deref() == Ok(&format!("{}/secret", DIR));
+    let socket = sys::call1(sys::SOCKET, rt::abi::sock::UDP);
+    let own_socket = socket < 0 || fs::read_to_string("/proc/sockets").is_ok_and(|s| s.lines().any(|l| l.ends_with(&format!(" {}", proc::getpid()))));
+    let code = crate::run(&["perm-user", &format!("{}", proc::getpid()), &format!("{fd}")]);
+    if socket >= 0 {
+        fs::close_fd(socket as usize);
+    }
+    drop(secret);
     if code != 0 {
         rt::println!("selftest: perm-user failed at check {}", code - 10);
     }
@@ -110,7 +123,7 @@ fn stranger() -> bool {
     let _ = fs::remove_all(DIR);
     let _ = fs::remove("/tmp/.perm-roots");
     let _ = fs::remove("/tmp/.perm-mine");
-    check_all("perm stranger", &[ready, root_noexec, code == 0, runs])
+    check_all("perm stranger", &[ready, root_noexec, code == 0, runs, own_file, own_socket])
 }
 
 fn start_as(path: &str, args: &[&str], uid: u32) -> Result<u32, isize> {
@@ -152,7 +165,7 @@ fn drop_to(uid: u32) -> bool {
 
 /// Child `selftest perm-user`: runs as `STRANGER`; returns 0, or 10 + the
 /// index of the first failed check.
-pub fn user_child() -> i32 {
+pub fn user_child(root_pid: u32, root_fd: usize) -> i32 {
     if !drop_to(STRANGER) {
         return 9;
     }
@@ -199,6 +212,9 @@ pub fn user_child() -> i32 {
         fs::remove("/tmp/.perm-mine").is_ok(),
         // Creating with CREATE where it is allowed gives a file we own.
         open("/tmp/.perm-mine", CREATE | WRITE).is_ok() && fs::remove("/tmp/.perm-mine").is_ok(),
+        // What root's programs have open, and their sockets.
+        root_pid > 0 && fs::read_dir(&format!("/proc/{root_pid}/fd")).is_err() && fs::read_link(&format!("/proc/{root_pid}/fd/{root_fd}")).is_err(),
+        fs::read_to_string("/proc/sockets").is_ok_and(|s| !s.lines().any(|l| l.ends_with(&format!(" {root_pid}")))),
     ];
     match ok.iter().position(|x| !x) {
         None => 0,

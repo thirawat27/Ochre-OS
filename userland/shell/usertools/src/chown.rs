@@ -1,5 +1,5 @@
 //! `chown USER[:GROUP] FILE...`: give files to another owner (root only, so
-//! usually `sudo chown ...`). Users and groups are numbers or account names.
+//! usually `sudo chown ...`). Users and groups are numbers or names.
 #![no_std]
 #![no_main]
 
@@ -24,7 +24,7 @@ fn main() -> i32 {
     let uid = if u.is_empty() { Some(user::KEEP) } else { common::parse_user(u) };
     let gid = match g {
         None | Some("") => Some(user::KEEP),
-        Some(g) => g.parse::<u32>().ok().or_else(|| common::parse_user(g)),
+        Some(g) => common::parse_group(g),
     };
     let (Some(uid), Some(gid)) = (uid, gid) else {
         rt::println!("chown: unknown user or group: {}", args[0]);

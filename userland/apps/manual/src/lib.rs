@@ -1,7 +1,10 @@
 //! Help: short pages about using Ochre, with a search across all of them. The texts are Markdown,
 //! one `# Title` for each page.
 //!
-//! `manual --search WORD` prints the titles of the pages that contain a word.
+//! `manual NAME` opens the page with this name or about this program. `manual --list` prints the
+//! names, `manual --show NAME` a page, `manual --search WORD` the titles of the pages with a word.
+
+use std::cell::OnceCell;
 
 use alovira::prelude::*;
 use alovira::{icons, is_thai, kit};
@@ -9,33 +12,49 @@ use notepad::{parts::Row, words};
 
 const ENGLISH: &str = include_str!("en.md");
 const THAI: &str = include_str!("th.md");
-/// One for each page, in their order.
-const ICONS: [Icon; 11] = [
-    icons::STAR,
-    icons::KEYBOARD,
-    icons::MOUSE,
-    icons::FOLDER,
-    icons::PENCIL,
-    icons::CLOCK,
-    icons::GLOBE,
-    icons::APPS,
-    icons::TERMINAL,
-    icons::PALETTE,
-    icons::HELP,
+/// The name of each page, in their order, and its icon. A page about a program has the name of it.
+const PAGES: [(&str, Icon); 22] = [
+    ("start", icons::STAR),
+    ("keyboard", icons::KEYBOARD),
+    ("mouse", icons::MOUSE),
+    ("windows", icons::MAXIMIZE),
+    ("files", icons::FOLDER),
+    ("notepad", icons::PENCIL),
+    ("browser", icons::GLOBE),
+    ("terminal", icons::TERMINAL),
+    ("commands", icons::LIST),
+    ("store", icons::APPS),
+    ("settings", icons::GEAR),
+    ("language", icons::CLOCK),
+    ("accounts", icons::USER),
+    ("network", icons::ETHERNET),
+    ("shot", icons::CAMERA),
+    ("taskmgr", icons::PULSE),
+    ("disks", icons::DRIVE),
+    ("recovery", icons::LIFEBUOY),
+    ("text", icons::TEXT_CURSOR),
+    ("installer", icons::DOWNLOAD),
+    ("develop", icons::CODE),
+    ("trouble", icons::HELP),
 ];
 
 struct Page {
+    name: &'static str,
     title: &'static str,
-    text: String,
+    body: &'static str,
+    /// The text with places to break Thai lines, made when the page is shown.
+    spaced: OnceCell<String>,
     /// Title and text in small letters.
     search: String,
 }
 
+/// The pages of a text: each starts with `# Title {name}`.
 fn pages(text: &'static str) -> Vec<Page> {
     let parts = text.split("\n# ").map(|p| p.trim_start_matches("# "));
     let page = |p: &'static str| {
-        let (title, body) = p.split_once('\n').unwrap_or((p, ""));
-        Page { title: title.trim(), text: words::spaced(body).into_owned(), search: p.to_lowercase() }
+        let (head, body) = p.split_once('\n').unwrap_or((p, ""));
+        let (title, name) = head.trim().trim_end_matches('}').split_once(" {").unwrap_or((head, ""));
+        Page { name, title, body: body.trim(), spaced: OnceCell::new(), search: format!("{title}\n{body}").to_lowercase() }
     };
     parts.map(page).collect()
 }
@@ -44,11 +63,46 @@ fn own_pages() -> Vec<Page> {
     pages(if is_thai() { THAI } else { ENGLISH })
 }
 
+/// The pages with all of these words: name and title of each, those with the words in the title
+/// first.
+pub fn about(wanted: &str) -> Vec<(&'static str, &'static str)> {
+    let mut found: Vec<Page> = own_pages().into_iter().filter(|p| p.matches(wanted)).collect();
+    let wanted = wanted.trim().to_lowercase();
+    found.sort_by_key(|p| !p.title.to_lowercase().contains(&wanted));
+    found.iter().map(|p| (p.name, p.title)).collect()
+}
+
+/// The page with this name, as text for a terminal.
+pub fn page_for_terminal(name: &str) -> Option<String> {
+    own_pages().iter().find(|p| p.name == name).map(|p| format!("{}\n\n{}", p.title, plain(p.body)))
+}
+
+/// A page without the signs of Markdown, for a terminal.
+fn plain(text: &str) -> String {
+    let line = |l: &str| match l.strip_prefix("| ").and_then(|l| l.strip_suffix(" |")) {
+        Some(row) => {
+            let (first, second) = row.split_once(" | ").unwrap_or((row, ""));
+            format!("  {first:<34} {second}")
+        }
+        None => l.to_owned(),
+    };
+    let lines: Vec<String> = text.lines().filter(|l| !l.starts_with("|--")).map(|l| line(&l.replace("**", "").replace('`', ""))).collect();
+    lines.join("\n")
+}
+
 impl Page {
+    fn spaced(&self) -> &str {
+        self.spaced.get_or_init(|| words::spaced(self.body).into_owned())
+    }
+
     /// Whether all of the words are in it.
     fn matches(&self, wanted: &str) -> bool {
         wanted.to_lowercase().split_whitespace().all(|w| self.search.contains(w))
     }
+}
+
+fn icon(name: &str) -> Icon {
+    PAGES.iter().find(|p| p.0 == name).map_or(icons::HELP, |p| p.1)
 }
 
 struct Manual {
@@ -90,7 +144,7 @@ impl Program for Manual {
             let shown = self.shown();
             MenuButton::icon_only(icons::LIST).name(tr("Pages")).menu_width(240.0).show(ui, |ui| {
                 for i in shown {
-                    if ui.add(MenuItem::new(self.pages[i].title).icon(ICONS[i]).checked(i == self.now)).clicked {
+                    if ui.add(MenuItem::new(self.pages[i].title).icon(icon(self.pages[i].name)).checked(i == self.now)).clicked {
                         self.now = i;
                     }
                 }
@@ -123,14 +177,14 @@ impl Program for Manual {
         let side = |ui: &mut Ui| {
             ui.spacing = 2.0;
             for i in &shown {
-                let row = Row { icon: Some(ICONS[*i]), title: self.pages[*i].title, selected: *i == self.now, ..Row::default() };
+                let row = Row { icon: Some(icon(self.pages[*i].name)), title: self.pages[*i].title, selected: *i == self.now, ..Row::default() };
                 if row.show(ui, i).clicked {
                     to = *i;
                 }
             }
         };
         let page = &self.pages[self.now];
-        kit::beside(ui, side, 0.0, |_| {}, |ui| kit::page(ui, page.title, page.title, |ui| _ = Markdown::new(page.text.as_str()).show(ui)));
+        kit::beside(ui, side, 0.0, |_| {}, |ui| kit::page(ui, page.title, page.title, |ui| _ = Markdown::new(page.spaced()).show(ui)));
         if to != self.now {
             self.now = to;
             ui.ctx.request_repaint();
@@ -141,25 +195,51 @@ impl Program for Manual {
 /// Prints the pages that have some words.
 fn search(wanted: &str) -> i32 {
     if wanted.trim().is_empty() || wanted.chars().count() > 100 {
-        rt::println!("manual: give a word to search for");
+        println!("manual: give a word to search for");
         rt::log("manual: refused an empty search");
         return 2;
     }
     let all = own_pages();
     let found: Vec<&Page> = all.iter().filter(|p| p.matches(wanted)).collect();
     for p in &found {
-        rt::println!("{}", p.title);
+        println!("{}", p.title);
     }
     rt::log(&format!("manual: {} of {} pages match {wanted:?}", found.len(), all.len()));
     0
 }
 
+/// The commands for a terminal. Returns the exit code.
+fn command(args: &[String]) -> Option<i32> {
+    let word = args.get(1).map_or("", String::as_str);
+    match args.first()?.as_str() {
+        "--search" => Some(search(word)),
+        "--list" => {
+            own_pages().iter().for_each(|p| println!("{:<12} {}", p.name, p.title));
+            Some(0)
+        }
+        "--show" => match page_for_terminal(word) {
+            Some(text) => {
+                println!("{text}");
+                Some(0)
+            }
+            None => {
+                eprintln!("manual: there is no page {word:?} (manual --list tells their names)");
+                Some(1)
+            }
+        },
+        _ => None,
+    }
+}
+
 pub fn main() {
     let args = rt::args();
-    if args.first().is_some_and(|a| a == "--search") {
-        std::process::exit(search(args.get(1).map_or("", String::as_str)));
+    if let Some(code) = command(&args) {
+        std::process::exit(code);
     }
-    let manual = Manual { thai: is_thai(), pages: own_pages(), now: 0, search: String::new(), focus: false };
+    let pages = own_pages();
+    let now = args.first().and_then(|a| pages.iter().position(|p| p.name == a)).unwrap_or(0);
+    rt::log(&format!("manual: page {}", pages[now].name));
+    let manual = Manual { thai: is_thai(), pages, now, search: String::new(), focus: false };
     App::new("Help").size(860.0, 620.0).run_program(manual);
 }
 
@@ -170,17 +250,26 @@ mod tests {
     #[test]
     fn both_languages_have_the_same_pages() {
         let (en, th) = (pages(ENGLISH), pages(THAI));
-        assert_eq!((en.len(), th.len()), (ICONS.len(), ICONS.len()));
-        assert!(en.iter().chain(&th).all(|p| !p.title.is_empty() && !p.title.contains('#') && p.text.len() > 50));
-        let tables = |p: &Page| p.text.matches("\n|").count();
+        let names = |all: &[Page]| all.iter().map(|p| p.name).collect::<Vec<_>>();
+        let own: Vec<_> = PAGES.iter().map(|p| p.0).collect();
+        assert_eq!((names(&en), names(&th)), (own.clone(), own));
+        assert!(en.iter().chain(&th).all(|p| !p.title.is_empty() && !p.title.contains(['#', '{', '}']) && p.body.len() > 50));
+        let tables = |p: &Page| p.body.matches("\n|").count();
         assert!(en.iter().zip(&th).all(|(a, b)| tables(a) == tables(b)));
     }
 
     #[test]
     fn finds_pages_by_words_in_any_case() {
         let titles = |w: &str| pages(ENGLISH).iter().filter(|p| p.matches(w)).map(|p| p.title).collect::<Vec<_>>();
-        assert_eq!(titles("SUDO password"), ["Terminal"]);
+        assert_eq!(titles("SUDO minutes"), ["Accounts and safety"]);
         assert!(titles("nothing like this").is_empty());
         assert!(pages(THAI)[1].matches("ล็อก"));
+    }
+
+    #[test]
+    fn a_page_for_the_terminal_has_no_signs() {
+        let text = plain("**Bold** and `code`\n\n| Keys | What |\n|---|---|\n| F1 | Help |");
+        assert_eq!(text, format!("Bold and code\n\n  {:<34} What\n  {:<34} Help", "Keys", "F1"));
+        assert!(pages(ENGLISH).iter().chain(&pages(THAI)).all(|p| !plain(p.body).contains(['`', '|']) || p.name == "commands"));
     }
 }

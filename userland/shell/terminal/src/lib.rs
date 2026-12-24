@@ -379,6 +379,10 @@ impl Program for Terminal {
             self.recalls = true;
             return true;
         }
+        if !raw && e.code == key::F1 && e.mods == 0 {
+            alovira::open_help();
+            return true;
+        }
         if let Some(w) = self.tabs[self.now].key(ctx, e) {
             self.do_wish(w);
         }

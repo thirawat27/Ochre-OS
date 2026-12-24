@@ -4,7 +4,8 @@
 //! A file's text is made anew at every read. `/proc/PID` has `cmdline`,
 //! `comm`, `status`, and for its owner and root also `environ`, `maps`,
 //! `cwd`, `exe` and `fd`; `/proc/self` is the reader. A program in a sandbox
-//! sees only the processes it may know of.
+//! sees only the processes it may know of. `sockets` has only the reader's own
+//! network sockets, and all of them for root.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -20,7 +21,7 @@ use crate::mm::vmm::VmaKind;
 use crate::proc::{self, FdObj, Process};
 use abi::{DirEntry, Stat, err};
 
-const FILES: [&str; 9] = ["cmdline", "cpuinfo", "filesystems", "loadavg", "meminfo", "mounts", "stat", "uptime", "version"];
+const FILES: [&str; 10] = ["cmdline", "cpuinfo", "filesystems", "loadavg", "meminfo", "mounts", "sockets", "stat", "uptime", "version"];
 const OF_PROCESS: [&str; 5] = ["cmdline", "comm", "environ", "maps", "status"];
 const LINKS: [&str; 2] = ["cwd", "exe"];
 
@@ -131,8 +132,9 @@ impl Inode for Node {
 }
 
 /// What a descriptor is, as the target of its link.
-fn kind(o: &FdObj) -> &'static str {
+fn kind(o: &FdObj) -> &str {
     match o {
+        FdObj::File(f) if !f.path.is_empty() => &f.path,
         FdObj::File(_) => "file:",
         FdObj::Socket(_) => "socket:",
         FdObj::Audio(_) => "audio:",
@@ -220,6 +222,15 @@ fn system(name: &str) -> String {
         "cpuinfo" => {
             for (i, model) in (0..crate::percpu::count()).filter(|&i| crate::percpu::get(i).online.load(Relaxed)).map(|i| (i, crate::arch::cpu_name())) {
                 let _ = writeln!(s, "processor\t: {i}\nmodel name\t: {model}\n");
+            }
+            Ok(())
+        }
+        "sockets" => {
+            let me = crate::users::current();
+            for (pid, line) in crate::net::sockets() {
+                if proc::get(pid).is_some_and(|p| crate::sandbox::sees(&p) && (me.is_root() || me.uid == p.cred().uid)) {
+                    let _ = writeln!(s, "{line} {pid}");
+                }
             }
             Ok(())
         }

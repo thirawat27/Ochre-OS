@@ -32,6 +32,8 @@ pub mod device;
 
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
+use alloc::format;
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -1370,6 +1372,40 @@ fn socket_fd(fd: usize) -> Result<u32, isize> {
         FdObj::Socket(s) => Ok(s.id()),
         _ => Err(-err::EBADF),
     }
+}
+
+/// The open sockets, for `/proc/sockets`: whose, and `kind state local remote` as text.
+pub fn sockets() -> Vec<(u32, String)> {
+    type Seen = (u32, &'static str, &'static str, Option<IpEndpoint>, u16, Option<IpEndpoint>);
+    let seen: Vec<Seen> = with_stack(|s| {
+        let open = s.socks.values().filter(|k| k.linger_until.is_none());
+        open.map(|k| {
+            let (kind, state, local) = match k.kind {
+                Kind::Udp => ("udp", "open", None),
+                Kind::Tcp if !k.backlog.is_empty() => ("tcp", "listen", None),
+                Kind::Tcp => {
+                    let t = s.sockets.get::<tcp::Socket>(k.handle);
+                    let state = match t.state() {
+                        _ if k.remote.is_none() => "new",
+                        tcp::State::SynSent | tcp::State::SynReceived => "connecting",
+                        tcp::State::Established => "connected",
+                        tcp::State::Closed | tcp::State::TimeWait => "closed",
+                        _ => "closing",
+                    };
+                    ("tcp", state, t.local_endpoint())
+                }
+            };
+            (k.pid, kind, state, local, k.local.unwrap_or(0), k.remote)
+        })
+        .collect()
+    })
+    .unwrap_or_default();
+    // The text is made without the lock.
+    let line = |(pid, kind, state, local, port, remote): Seen| {
+        let local = local.map_or_else(|| format!("*:{port}"), |e| format!("{e}"));
+        (pid, format!("{kind} {state} {local} {}", remote.map_or_else(|| String::from("-"), |e| format!("{e}"))))
+    };
+    seen.into_iter().map(line).collect()
 }
 
 fn info() -> NetInfo {

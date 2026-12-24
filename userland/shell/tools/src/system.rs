@@ -145,6 +145,76 @@ pub fn time() {
     });
 }
 
+const TIMEOUT: &str = "timeout [-s signal] [-k time] time program [argument…]
+Starts a program and ends it if it takes longer than this: 5, 0.5, 2m or 1h.
+  -s with this signal (TERM)   -k and if it still runs so much later, with KILL
+Ends as the program does, or with 124 if the time was over.";
+
+pub fn timeout() {
+    run("timeout", TIMEOUT, "+s:k:", |o, _| {
+        let send = |pid: u32, s: u32| {
+            if let Err(e) = rt::signal::send(pid, s) {
+                tell("timeout", &format!("process {pid}: {}", rt::abi::err::name(e)), 1);
+            }
+        };
+        // Ctrl+C is for the program, if it would be for this one.
+        let own = rt::proc::getpid();
+        let front = rt::pty::foreground(0) == Ok(own);
+        let r = timeout_with(&o, &send, &|pid| {
+            if front {
+                let _ = rt::pty::set_foreground(0, pid);
+            }
+        });
+        if front {
+            let _ = rt::pty::set_foreground(0, own);
+        }
+        r
+    });
+}
+
+/// A signal, by its number or its name.
+fn signal(s: &str) -> Option<u32> {
+    use rt::abi::sig;
+    if let Ok(n) = s.parse() {
+        return (1..=sig::MAX).contains(&n).then_some(n);
+    }
+    let name = s.to_ascii_uppercase();
+    let name = name.strip_prefix("SIG").unwrap_or(&name);
+    (1..=sig::MAX).find(|n| sig::name(*n).strip_prefix("SIG") == Some(name))
+}
+
+fn timeout_with(o: &Options, send: &dyn Fn(u32, u32), started: &dyn Fn(u32)) -> Ended {
+    let time = |a: &str| how_long(&[a.to_owned()]);
+    let [limit, program @ ..] = &o.rest[..] else { return misuse("how long? Try timeout --help") };
+    let (limit, last) = (time(limit)?, o.value('k').map(time).transpose()?);
+    let s = o.value('s').unwrap_or("TERM");
+    let Some(s) = signal(s) else { return misuse(format!("-s: '{s}' is no signal")) };
+    if program.is_empty() {
+        return misuse("which program? Try timeout --help");
+    }
+    let mut child = begin(program, Command::spawn).map_err(|(t, c)| Stop::Say(t, c))?;
+    let pid = child.id();
+    started(pid);
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::Builder::new().spawn(move || _ = done.send(child.wait()))?;
+    let ended = |r: std::io::Result<std::process::ExitStatus>| match r?.code().unwrap_or(128) {
+        127 => Err(Stop::Say(format!("{}: command not found", program[0]), 127)),
+        code => Ok(code),
+    };
+    if let Ok(r) = result.recv_timeout(limit) {
+        return ended(r);
+    }
+    send(pid, s);
+    if let Some(last) = last {
+        if result.recv_timeout(last).is_ok() {
+            return Ok(124);
+        }
+        send(pid, rt::abi::sig::KILL);
+    }
+    let _ = result.recv();
+    Ok(124)
+}
+
 const XARGS: &str = "xargs [-0t] [-n count] [-I mark] [program [argument…]]
 Starts a program with the words of standard input as arguments (echo, if none is said).
   -n so many at once   -I {} one line at a time, in place of {}   -0 a zero byte ends each   -t tells the commands";
@@ -499,6 +569,46 @@ mod tests {
         for bad in ["-1", "x", "nan", "1e300", "", "m"] {
             assert!(of(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn signals_have_names() {
+        use rt::abi::sig;
+        assert_eq!(["9", "TERM", "sigint", "Kill"].map(signal), [Some(9), Some(sig::TERM), Some(sig::INT), Some(sig::KILL)]);
+        assert_eq!(["0", "32", "-1", "", "SIG", "signal", "nal", "x"].map(signal), [None; 8]);
+    }
+
+    #[test]
+    fn timeout_ends_programs() {
+        let sent = std::cell::RefCell::new(Vec::new());
+        // This very file of tests is a program that is there on every computer.
+        let own = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        let go = |a: &[&str]| {
+            let kill = |pid: u32, s: u32| {
+                sent.borrow_mut().push(s);
+                // The first signal does nothing: the program does not listen to it.
+                if s == rt::abi::sig::KILL {
+                    let id = pid.to_string();
+                    let c = if cfg!(windows) {
+                        Command::new("taskkill").args(["/F", "/PID", &id]).output()
+                    } else {
+                        Command::new("kill").args(["-9", &id]).output()
+                    };
+                    assert!(c.unwrap().status.success());
+                }
+            };
+            tried(a, "+s:k:", |o, _| timeout_with(&o, &kill, &|_| {})).1
+        };
+        assert_eq!(go(&["60", &own, "--list", "no-such-test"]), 0);
+        assert_eq!(go(&["60", &own, "--no-such-option"]), 101);
+        assert!(sent.borrow().is_empty());
+        let long: &[&str] = if cfg!(windows) { &["ping", "-n", "60", "127.0.0.1"] } else { &["sleep", "60"] };
+        assert_eq!(go(&[&["-s", "INT", "-k", "0.1", "0.1"], long].concat()), 124);
+        assert_eq!(*sent.borrow(), [rt::abi::sig::INT, rt::abi::sig::KILL]);
+        for bad in [&[][..], &["5"], &["x", "p"], &["-1", "p"], &["-s", "NO", "1", "p"], &["-k", "x", "1", "p"]] {
+            assert_eq!(go(bad), 2, "{bad:?}");
+        }
+        assert_eq!(go(&["5", "./no-such-program"]), 127);
     }
 
     #[test]

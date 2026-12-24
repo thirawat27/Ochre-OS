@@ -9,5 +9,6 @@ abi = { workspace = true }
 alovira = { workspace = true }
 archive = { workspace = true }
 gfx = { path = "../../../libs/graphics/gfx" }
+manual = { path = "../../apps/manual" }
 rt = { workspace = true }
 text = { path = "../../../libs/graphics/text" }

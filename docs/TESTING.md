@@ -58,6 +58,7 @@ the whole suite.
 |---|---|---|
 | `boot` | core | boots to the desktop; the self-test passes (with the C library test); `/home` mounts; IPv6 link-local; no crash report is written (the self-test's deliberate crashes are marked as expected) |
 | `edge-runtime` | edge | the system-call edge cases again while the desktop is running |
+| `memory-full` | core | programs that take all the memory are ended or refused; the kernel keeps a reserve and the desktop goes on |
 | `stress` | core | 25 s of 8 threads (heap, mmap, futexes, FP, files) plus children spawned and killed |
 | `persist-reboot` | core | a file written in `/home` survives a clean reboot; `e2fsck` is clean |
 | `power-cut` | incident | hard reset right after a write: synced data survives, ext4 stays consistent |
@@ -108,6 +109,7 @@ the whole suite.
 | `audio-sb16` | compatibility | the same through a Sound Blaster 16 (x86_64, ISA) |
 | `audio-ac97` | compatibility | the self-test's tone through an AC'97 controller (x86_64) reaches the recorded output |
 | `graphics-perf` | core | windows open, maximise and switch with Alt+Tab; `selftest wmstats` logs the compositor's frames and time per frame (drawing, present, flush), pixels and hidden areas; the self-test checks that the vector pixel conversion equals the per-pixel formula |
+| `help` | core | F1 opens the page about the program in front, the search for apps finds pages of Help, `help NAME` in Terminal explains a command, prints a page, and says when there is nothing |
 | `disks-help` | core | the command-line modes of Disks and Help: `/home` is checked, a volume that is not mounted and an empty search are refused |
 | `settings-pages` | core | Settings: *Account and lock* refuses two different new passwords (and the password stays as it was), then other pages are opened with the mouse (USB tablet); the self-test refuses bad switch values, odd text settings and default apps that do not handle the kind |
 | `store` | core | `pkg` installs an app from an HTTP source and runs it, upgrades and removes it; refuses unknown and malformed names, removing a system program, non-HTTP sources, an index changed after signing, one signed by an untrusted key, a package whose SHA-256 differs from its index; the App Store installs the same app from its page |
@@ -119,6 +121,8 @@ the whole suite.
 | `text-select` | core | in Notepad a double click selects a word (replaced by typing) and a triple click a line; the saved file shows both |
 | `context-menu` | core | Notepad's right-click menu: Select all, Copy and Paste double the text (checked in the saved file); a menu at the screen's bottom-right corner opens above-left; the Browser's address field menu pastes |
 | `terminal-tools` | core | `top` fills the window and ends with `q`; `sed`, `xargs`, `printf`, `bc`, `paste` and `nc` over the loopback write what they should |
+| `basic-tools` | core | in the text mode: `dd`, `tac`, `expr`, `strings`, `hostname`, `nproc`, `groups`, `timeout`, `mount`, `free` and `sync` write what they should; `ss` and `lsof` show the user's own programs, those of root only with `sudo` |
+| `accounts` | core | `useradd`, `usermod`, `groupadd` and their opposites; a new user logs in to a folder of their own; refused: bad and taken names, root, the desktop's user, who is logged in, an ordinary user; `userdel -r` follows no link; e2fsck |
 | `app-menus` | core | right-click menus of the desktop (Open Terminal), the Terminal (Clear) and a Files folder (New folder) |
 | `tooltip` | core | resting on the Browser's Forward button shows "Forward"; moving straight onto Back shows "Back"; a click hides it |
 | `caption-buttons` | core | a right click on a window's Close button opens the window menu and the window stays open |

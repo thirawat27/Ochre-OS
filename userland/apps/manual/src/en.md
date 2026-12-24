@@ -1,4 +1,4 @@
-# Getting started
+# Getting started {start}
 
 The **bar** at the bottom of the screen (or at the top, if you choose so in Settings) holds everything that belongs to the system: the button for all programs, the pinned and running ones, the state of the computer, and the time.
 
@@ -6,19 +6,29 @@ The **bar** at the bottom of the screen (or at the top, if you choose so in Sett
 - The time opens *Now*: the month, the notifications, the volume and the switches of the computer.
 - Marks at a program in the bar are its open windows.
 
-Every window has one bar on top, with the name, the tools of the program, and the buttons to minimize, maximize and close. Drag it where there is no tool to move the window, and drag an edge to resize it.
+Every window has one bar on top, with the name, the tools of the program, and the buttons to minimize, maximize and close.
 
-# Keyboard
+**Three things to do first:**
+
+1. Choose colors and a picture in *Settings*, Appearance and Desktop.
+2. Set a password in *Settings*, Account and lock.
+3. Get the programs that you need from the *App Store*.
+
+Press **F1** in any window to open the page of this help about it.
+
+# Keyboard {keyboard}
 
 | Keys | What they do |
 |---|---|
+| F1 | Help about the program in front |
 | Windows key | All programs, and the search |
 | Windows key + A | *Now* |
 | Alt + Tab | The open windows |
+| Windows key + D | The desktop |
+| Windows key + E | Files |
+| Windows key + I | Settings |
 | Windows key + L | Lock |
-| Windows key + Left, Right | The window on one half of the screen |
-| Windows key + Up | Maximize, and back to the size before |
-| Windows key + Down | Back to the size before, then minimize |
+| Alt + F4 | Close the window |
 | Esc | Close what opened last |
 | ~ | Type English or Thai |
 | Ctrl + Alt + Delete | Task Manager |
@@ -35,7 +45,7 @@ In nearly every program:
 | Ctrl + O, Ctrl + S | Open, save |
 | Tab | Go to the next button or field |
 
-# Mouse
+# Mouse {mouse}
 
 - **Right-click** nearly anything for a menu of what can be done with it.
 - What belongs to a selection also shows in a small bar at the bottom of the window.
@@ -43,13 +53,45 @@ In nearly every program:
 - Rest the pointer on a button that only has an icon to see its name.
 - Ctrl and the wheel make text larger or smaller in Notepad.
 
-# Files
+The speed of the pointer, its size, and the side of the main button are in Settings, Mouse and keys.
+
+# Windows {windows}
+
+- Drag the bar on top to **move** a window, where there is no tool. Drag an edge or a corner to **resize** it.
+- A right click on the bar on top has more, such as *always on top*.
+- A middle click on the bar on top puts the window behind the others. On a program in the bar of the system it opens another window.
+
+| Keys | What they do |
+|---|---|
+| Windows key + Left, Right | The window on one half of the screen |
+| Windows key + Up | Maximize, and back to the size before |
+| Windows key + Down | Back to the size before, then minimize |
+| Alt + Tab | Go through the open windows; Shift goes back |
+
+# Files {files}
 
 Your files are in `/home`: Documents, Pictures, Music and folders of your own. `/sys` holds the system and cannot be changed. `/tmp` is empty again after every start.
 
-Sticks and cards show up in Files when they are plugged in. Archives such as `.zip` and `.tar.gz` open in Archives, an app from the App Store; in the Terminal `unzip` and `tar` do it. *Disks* shows how full every disk is, and looks for damage.
+| Keys | What they do |
+|---|---|
+| Ctrl + T, Ctrl + W | New tab, close the tab |
+| Ctrl + L | Type where to go |
+| Ctrl + F | Find files |
+| Ctrl + Shift + N | New folder |
+| Ctrl + D | Make a copy beside it |
+| Ctrl + H | Show or hide hidden files |
+| Ctrl + 1, Ctrl + 2 | A list, or pictures |
+| Ctrl + Z | Take back what was done |
 
-# Writing
+What you delete goes to the **Trash**, from where it can be put back until you empty it.
+
+**Sticks and cards** show up at the side when they are plugged in. Wait until copying has ended before you pull one out.
+
+**Archives** such as `.zip` and `.tar.gz` open in Archives, an app from the App Store. In the Terminal `unzip` and `tar` do it.
+
+If no program on this computer opens a kind of file, the App Store shows the one that does.
+
+# Writing {notepad}
 
 **Notepad** opens text in tabs. It keeps the encoding and the line ends of a file.
 
@@ -59,39 +101,166 @@ Sticks and cards show up in Files when they are plugged in. Archives such as `.z
 
 **Markdown Reader** shows `.md` files laid out, with their headings at the side. It comes from the App Store.
 
-# Browser
+# Browser {browser}
 
 Type an address or words to search for in the field at the top, and press Enter.
 
-- Ctrl+T opens a tab, Ctrl+W closes it, Ctrl+Tab goes to the next one.
-- Ctrl+L goes to the address, F5 loads again, Alt+Left goes back.
-- Ctrl+F finds words in the page.
-- Files that are not pages are saved in Downloads, a folder that is made for the first one.
+| Keys | What they do |
+|---|---|
+| Ctrl + T, Ctrl + W | New tab, close the tab |
+| Ctrl + Tab, Ctrl + 1 to 9 | Go to another tab |
+| Ctrl + L | Go to the address |
+| F5, Ctrl + R | Load again |
+| Alt + Left | Go back |
+| Ctrl + F | Find words in the page |
+| Ctrl + D | Keep a bookmark of the page |
+| Ctrl + H, Ctrl + J | History, downloads |
+| Ctrl + plus, minus, 0 | Size of the page |
 
-# Apps
+Files that are not pages are saved in `/home/Downloads`, a folder that is made for the first one.
 
-Ochre comes with what a computer needs to work. The **App Store** has the rest: Photos, Paint, Music, Calculator, Clock, Calendar, Archives, games and more. It installs apps, updates them and removes them. Every app must be exactly the file that the list names. Anything else is refused.
+Some pages need more than this browser can do, and look different from what you know, or do not work.
 
-In the Terminal, `pkg list`, `pkg install NAME` and `pkg remove NAME` do the same.
-
-An app can also be a single file that ends in `.oapp`. Ochre asks before it runs one from elsewhere for the first time. Only open apps from people you trust.
-
-# Terminal
+# Terminal {terminal}
 
 Type a command and press Enter. The name of any program opens it, with a file after it if you like: `notepad /home/Documents/list.txt`.
 
-- `sudo` runs one command as the administrator, after it asked for your password.
-- `passwd` sets or changes your password.
-- `manual --search WORD` lists the pages of this help that have a word.
+- `help` lists the commands, and `help NAME` explains one.
+- **Tab** completes a command or the name of a file.
+- **Up** brings back the lines typed before, and **Ctrl+R** finds one of them.
+- **Ctrl+C** stops a program, **Ctrl+D** ends what you type into it.
+- Ctrl+T opens a tab, Ctrl+Shift+W closes it.
 
-# Look and language
+`manual --search WORD` lists the pages of this help that have a word, and `manual --show NAME` prints one.
 
-Settings has the colors, light and dark, the picture of the desktop, the size of text, and the language. English and Thai are there. In Thai, years are Buddhist (B.E.) unless you choose otherwise in Settings, under Time and language.
+# Useful commands {commands}
 
-# When something goes wrong
+| To do | Command |
+|---|---|
+| See what is in a folder | `ls -l` |
+| Find a file by its name | `find /home -name "*.txt"` |
+| Find a word in files | `grep -r word /home/Documents` |
+| Read a long text | `less file.txt` |
+| See how full the disks are | `df` |
+| See what takes the space | `du -sh /home/*` |
+| See what runs | `ps`, `top` |
+| Pack a folder | `tar -czf all.tar.gz folder` |
+| Get a file from the internet | `wget https://example.com/file` |
+| See the computer at a glance | `info` |
 
-A program that fails is closed, and the rest goes on. System Log keeps what happened, and can save it to a file.
+Commands can be joined: `ls /home | sort`, `ls > list.txt`, `cd work && ls`.
 
-If a program does not answer, press Ctrl+Alt+Delete and end it in Task Manager.
+Every tool shows its options with `--help`.
 
-If the system does not start, choose *recovery* or *safe mode* in the menu at the start of the computer. **Repair & Recovery** checks disks and the files of the system, and can reset the settings.
+# App Store {store}
+
+Ochre comes with what a computer needs to work. The **App Store** has the rest: Photos, Paint, Music, Calculator, Clock, Calendar, Archives, games and more. It installs apps, updates them and removes them.
+
+In the Terminal, `pkg list`, `pkg install NAME`, `pkg upgrade` and `pkg remove NAME` do the same.
+
+An app can also be a single file that ends in `.oapp`. Ochre asks before it runs one from elsewhere for the first time.
+
+**Is it safe?** Every app must be exactly the file that its author published; anything else is refused. Nobody checks what an app does, and an app can read and change your files. Only open apps from people you trust.
+
+# Settings {settings}
+
+Settings opens with **Windows key + I**. The search at its side finds a single setting by a word, such as *wallpaper*.
+
+- **Appearance**: light and dark, colors, the size of text, movement.
+- **Desktop**, **Bar**, **Windows**: the picture, the clock, what the bar shows and where it is.
+- **Display**, **Sound**: size of the screen, night light, volume.
+- **Default apps**: which program opens a kind of file.
+- **Startup**: programs that start with the computer.
+- **Save and restore**: takes your settings to another computer, or back to the first ones.
+
+# Language and time {language}
+
+English and Thai are there, in Settings, Time and language. The **~** key changes what the keyboard types.
+
+In Thai, years are Buddhist (B.E.) unless you choose otherwise. The time zone and a clock with 12 or 24 hours are on the same page.
+
+# Accounts and safety {accounts}
+
+- **Set a password** in Settings, Account and lock. Without one, everybody who sits at the computer can use it.
+- **Lock** the computer with Windows key + L. It can also lock by itself after some minutes.
+- The administrator is called `root`. `sudo` in front of a command runs it as the administrator, after it asked for your password.
+- `ls -l` shows who may read and change a file. `chmod` and `chown` change that.
+- A program that you do not trust can run in a box of its own: `contain --help` shows how.
+
+# Network {network}
+
+A cable is enough: the address comes by itself. Ochre has no Wi-Fi yet.
+
+Settings, Network shows the address of the computer. If a page does not open, try this in the Terminal:
+
+1. `ip` shows whether the computer has an address.
+2. `ping 1.1.1.1` asks whether the internet can be reached.
+3. `nslookup example.com` asks whether names are found.
+
+A phone that shares its internet over USB works like a network card.
+
+# Pictures of the screen {shot}
+
+**PrintScreen** keeps a picture of the whole screen in `/home/Pictures`. Click the small picture in the corner to open it.
+
+For a window, a part of the screen, or a picture after some seconds, type `shot --choose` in the Terminal.
+
+# Task Manager {taskmgr}
+
+It opens with **Ctrl+Alt+Delete**.
+
+- *Programs* shows what runs and how much of the processor and the memory it takes. *End task* closes a program that does not answer. What you did not save in it is lost.
+- *System* shows how busy the processor, the memory and the network are.
+- *Startup* has the programs that start with the computer.
+
+In the Terminal, `top` shows the same, and `kill` ends a program by its number.
+
+# Disks {disks}
+
+*Disks* shows every disk and how full its volumes are. *Check* looks for damage and changes nothing.
+
+If something is wrong, **Repair & Recovery** repairs it. Close open files on the disk before.
+
+In the Terminal: `disks --list`, and `disks --check /home`.
+
+# Repair & Recovery {recovery}
+
+- **Disks**: checks a disk and repairs it.
+- **Verify system files**: compares every file of the system with what it should be.
+- **Reset settings**: back to the first ones. A backup of yours is kept.
+- **Crash reports**: what happened when a program failed.
+
+If the system does not start, choose *recovery* or *safe mode* in the menu at the start of the computer.
+
+# Without the desktop {text}
+
+Ochre can also start with terminals only, for a server or an old computer. `sudo mode text` chooses that for the next start, and `sudo mode desktop` goes back.
+
+There, Alt+F1, Alt+F2 and so on go to another terminal, and you log in with your name and password.
+
+# Installing Ochre {installer}
+
+Start the computer from the medium with Ochre and choose *Install Ochre-OS* in its menu. The installer shows the disks and asks before it changes anything.
+
+**Everything on the disk that you choose is erased.** Copy what you want to keep to another disk before.
+
+# Making apps {develop}
+
+Apps for Ochre are written in Rust or C, on another computer, with the tools in the source of Ochre. An app becomes one file that ends in `.oapp`.
+
+`docs/APPS.md` in the source goes from an empty folder to an app in the App Store, and `docs/C.md` is about C.
+
+# When something goes wrong {trouble}
+
+| What happens | What to do |
+|---|---|
+| A program does not answer | Ctrl+Alt+Delete, choose it, *End task* |
+| A program closed by itself | The rest goes on. The report is in Repair & Recovery, Crash reports |
+| No sound | Look at the volume in *Now*, and in Settings, Sound |
+| No network | See the page *Network* |
+| The disk is full | `du -sh /home/*` shows what takes the space. Empty the Trash in Files |
+| The keyboard types other letters | Press **~** to change between English and Thai |
+| The screen is too small or too large | Settings, Display |
+| The system does not start | Choose *recovery* or *safe mode* at the start |
+
+What the system does is in its log: `dmesg` in the Terminal prints it.

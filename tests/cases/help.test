@@ -1,0 +1,49 @@
+about: Help: F1 opens the page about the program in front, the search for apps finds pages of Help, and "help NAME" in Terminal explains a command or prints a page
+arch: all
+machine: usb-hid
+markers: selftest: PASS | desktop: ready
+after: manual: page terminal | manual: page accounts | manual: page files | terminal: help chmod: ok | terminal: help nosuch: nothing
+forbidden: panic | recovery: crash report | (manual) killed | (terminal) killed | (desktop) killed
+script:
+sleep 2000
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type help chmod
+key ret
+sleep 1000
+type help network
+key ret
+sleep 1000
+type help nosuch
+key ret
+sleep 1000
+shot help-terminal
+key f1
+wait manual: page terminal
+sleep 2500
+shot help-page
+key alt+f4
+sleep 1000
+# Only a page of Help has this word.
+key meta_l
+sleep 1500
+type administrator
+sleep 1000
+shot help-search
+key ret
+wait manual: page accounts
+sleep 1500
+key alt+f4
+sleep 1000
+key meta_l+e
+wait apps/files
+sleep 2500
+key f1
+wait manual: page files
+sleep 1500
+shot help-files

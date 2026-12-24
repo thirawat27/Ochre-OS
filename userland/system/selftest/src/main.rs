@@ -12,6 +12,7 @@ mod env;
 mod files;
 mod fonts;
 mod locals;
+mod memory;
 mod netcalls;
 mod notes;
 mod perms;
@@ -72,6 +73,8 @@ fn main() -> i32 {
             core::hint::spin_loop();
         },
         Some("cat") => return cat(),
+        Some("eat") => return memory::eat(args.get(1).map_or("", |a| a.as_str())),
+        Some("memory") => return memory::fill(),
         Some("stress") => return stress(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(20)),
         Some("badutf8") => return edge::bad_utf8_path(),
         Some("munmaphole") => return edge::touch_unmapped_hole(),
@@ -104,10 +107,13 @@ fn main() -> i32 {
         Some(n) if n.starts_with("poll-") => return polls::child(n),
         Some(n) if n.starts_with("local-") => return locals::child(n, &args[1..]),
         Some(n) if n.starts_with("pty-") => return ptys::child(n),
+        Some("perm-user") => {
+            let number = |i: usize| args.get(i).and_then(|n| n.parse().ok()).unwrap_or(0);
+            return perms::user_child(number(1), number(2) as usize);
+        }
         Some("perm-as") => return perms::as_child(),
         Some("server") => return server::main(),
         Some("service") => return services::main(&args[1..]),
-        Some("perm-user") => return perms::user_child(),
         Some("box-outer") => return boxes::outer(),
         Some("box-inner") => return boxes::inner(),
         Some("disk-user") => return disks::user_child(),

@@ -1,0 +1,21 @@
+about: Programs that take all the memory (pages, shared memory, files in /tmp): each is ended or refused, the kernel keeps its reserve and the desktop goes on
+markers: selftest: PASS | desktop: ready
+after: memory: PASS | apps/files
+forbidden: panic | memory: FAIL | (desktop) killed
+timeout: 240
+script:
+sleep 2000
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type run selftest memory
+key ret
+wait memory: PASS
+key meta_l+e
+wait apps/files
+sleep 2000
+shot memory-full

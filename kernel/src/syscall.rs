@@ -64,6 +64,7 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::LOGIN => crate::users::sys_login(a[0], a[1], a[2], a[3]),
         sys::PASSWD => crate::users::sys_passwd(a[0], a[1], a[2], a[3]),
         sys::USER_NAME => crate::users::sys_user_name(a[0], a[1], a[2]),
+        sys::GROUP_NAME => crate::users::sys_group_name(a[0], a[1], a[2]),
         sys::SANDBOX => crate::sandbox::sys_sandbox(a[0], a[1], a[2]),
         sys::POWER_INFO => user::write_val(a[0], &crate::acpi_ns::power_info()).map(|_| 0).map_err(|f| f.into()),
         sys::LSTAT => path_arg(a[0], a[1]).and_then(|p| fs::lookup_nofollow_as(cred(), &p)).and_then(|i| {

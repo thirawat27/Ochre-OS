@@ -881,6 +881,7 @@ dependencies = [
  "abi",
  "alovira-ochre",
  "archive",
+ "manual",
  "pkg",
  "rt",
 ]
@@ -3512,6 +3513,7 @@ dependencies = [
  "alovira-ochre",
  "archive",
  "gfx",
+ "manual",
  "rt",
  "text",
 ]

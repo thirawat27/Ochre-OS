@@ -1,0 +1,89 @@
+about: Accounts and groups: root makes users who log in to a folder of their own; what they and others may not do is refused; userdel leaves the folder, and with -r removes only the user's own one and nothing behind links
+machine: boot=text
+fixture: fresh-home
+markers: selftest: PASS
+after: expect: ok /home/made.txt | expect: ok /home/refused.txt | bob logged in | expect: ok /home/bob/who.txt | expect: ok /home/busy.txt | expect: ok /home/gone.txt | expect: ok /home/kept/x.txt | expect: ok /home/left.txt | expect: ok /home/end.txt
+forbidden: panic | expect: FAIL | (console) killed | (sh) killed
+script:
+sleep 1500
+# An ordinary user may not.
+type useradd bob || echo no > /home/user.txt; mkdir kept; echo stays > kept/x.txt
+key ret
+sleep 1500
+type passwd
+key ret
+sleep 900
+key ret
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+sleep 1500
+type sudo sh
+key ret
+sleep 1200
+type abc123
+key ret
+sleep 2500
+type useradd bob && useradd -a eve && groupadd team && usermod -g team eve && groups bob eve > /home/made.txt; ls -l /home >> /home/made.txt; run selftest expect /home/made.txt eve: team
+key ret
+wait expect: ok /home/made.txt
+# Each of them has to fail: the last echo runs only then.
+type useradd bob || useradd Bad || useradd team || useradd apps || userdel root || userdel user || userdel nobody || groupdel team || groupadd eve || usermod -l bob eve || echo all > /home/refused.txt
+key ret
+sleep 4000
+type cat /home/user.txt >> /home/refused.txt; paste -s -d, /home/refused.txt > /home/r; mv /home/r /home/refused.txt; run selftest expect /home/refused.txt all,no
+key ret
+wait expect: ok /home/refused.txt
+# The new user, at another terminal.
+key alt+f2
+sleep 2500
+type bob
+key ret
+sleep 700
+key ret
+wait bob logged in
+sleep 1500
+type pwd > who.txt; id >> who.txt; ls /home/eve || echo closed >> who.txt; userdel eve || echo refused >> who.txt; cat /home/.ochre/passwd || echo secret >> who.txt
+key ret
+sleep 2000
+type mkdir d; ln -s /home/kept d/link; ln -s /home/kept/x.txt x; paste -s -d, who.txt > w; mv w who.txt; run selftest expect /home/bob/who.txt /home/bob,uid=1001(bob) gid=1001(bob),closed,refused,secret
+key ret
+wait expect: ok /home/bob/who.txt
+key alt+f1
+sleep 700
+type userdel -r bob || echo busy > /home/busy.txt; run selftest expect /home/busy.txt busy
+key ret
+wait expect: ok /home/busy.txt
+key alt+f2
+sleep 700
+type exit
+key ret
+sleep 2000
+key alt+f1
+sleep 700
+type userdel -r bob && test ! -e /home/bob && echo gone > /home/gone.txt; run selftest expect /home/gone.txt gone
+key ret
+wait expect: ok /home/gone.txt
+type run selftest expect /home/kept/x.txt stays
+key ret
+wait expect: ok /home/kept/x.txt
+# The folder of eve stays; what only looks like the folder of sam does too.
+type userdel eve && groupdel team && test -d /home/eve && useradd -M sam && ln -s /home/kept /home/sam && echo ready > /home/left.txt
+key ret
+sleep 3000
+type userdel -r sam || test -L /home/sam && test -f /home/kept/x.txt && echo left >> /home/left.txt; paste -s -d, /home/left.txt > /home/r; mv /home/r /home/left.txt; run selftest expect /home/left.txt ready,left
+key ret
+wait expect: ok /home/left.txt
+# A new one gets none of the old numbers, and the old number gets the folder back.
+type useradd tom && id > /home/end.txt; ls -l /home | grep tom >> /home/end.txt; useradd -u 1002 eve && groups eve >> /home/end.txt; run selftest expect /home/end.txt eve: eve
+key ret
+wait expect: ok /home/end.txt
+shot accounts
+post:
+e2fsck-clean
+home-file /kept/x.txt stays
+home-file /.ochre/passwd tom:1003:1003:0::
+home-file /.ochre/passwd eve:1002:1002:0::

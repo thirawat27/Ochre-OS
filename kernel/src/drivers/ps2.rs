@@ -31,6 +31,15 @@ fn wait_read() -> bool {
     }
     false
 }
+/// Throws away what the controller still has. It keeps 16 bytes at most.
+fn flush() {
+    for _ in 0..16 {
+        if unsafe { inb(STATUS) } & 1 == 0 {
+            return;
+        }
+        unsafe { inb(DATA) };
+    }
+}
 fn cmd(c: u8) {
     wait_write();
     unsafe { outb(CMD, c) };
@@ -49,15 +58,15 @@ fn mouse_write(d: u8) -> Option<u8> {
 }
 
 pub fn init() {
+    // Nothing answers: a computer without this controller.
+    if unsafe { inb(STATUS) } == 0xff {
+        klog!("ps2: no controller");
+        return;
+    }
     // Disable both ports, flush.
     cmd(0xad);
     cmd(0xa7);
-    for _ in 0..16 {
-        if unsafe { inb(STATUS) } & 1 == 0 {
-            break;
-        }
-        unsafe { inb(DATA) };
-    }
+    flush();
     // Configuration: enable IRQ1 + IRQ12, keep translation (scancode set 1).
     cmd(0x20);
     let mut conf = read().unwrap_or(0);
@@ -79,10 +88,7 @@ pub fn init() {
         MOUSE_BYTES.store(4, Ordering::Relaxed);
     }
     mouse_write(0xf4);
-    // flush
-    while unsafe { inb(STATUS) } & 1 != 0 {
-        unsafe { inb(DATA) };
-    }
+    flush();
     crate::irq::register(KBD_VECTOR as u32, kbd_irq, 0);
     crate::irq::register(MOUSE_VECTOR as u32, mouse_irq, 0);
     crate::arch::route_isa_irq(1, KBD_VECTOR);

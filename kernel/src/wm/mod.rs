@@ -930,6 +930,16 @@ fn bar_is_at_top() -> bool {
     crate::config::get(abi::config::BAR_TOP) == 1
 }
 
+/// Whether there is memory to decode this picture. A large one takes hundreds of MB, and the kernel
+/// stops where it cannot get what it needs. The space stays in the heap for the decoder.
+fn fits(data: &[u8]) -> bool {
+    /// 8 for the pixels of the file and 8 for those it becomes.
+    const FOR_A_PIXEL: usize = 16;
+    let Some((w, h)) = image::dimensions(data) else { return false };
+    let bytes = (w as usize).saturating_mul(h as usize).saturating_mul(FOR_A_PIXEL);
+    bytes <= frame::free_for_programs() / 2 && Vec::<u8>::new().try_reserve_exact(bytes).is_ok()
+}
+
 impl Wm {
     fn work_area(&self) -> Rect {
         let stays = crate::config::get(abi::config::BAR_HIDES) == 0;
@@ -1079,6 +1089,10 @@ impl Wm {
         };
         for f in files {
             let Ok(data) = crate::fs::read_file(&f) else { continue };
+            if !fits(&data) {
+                klog!("wm: no memory for the picture {}", f);
+                continue;
+            }
             if let Ok((iw, ih, px)) = image::decode_png64(&data) {
                 wp = Some(wallpaper::fitted(&px, iw as i32, ih as i32, self.w, self.h, fit, ground));
             } else if let Ok(img) = image::decode(&data)
@@ -1153,7 +1167,7 @@ impl Wm {
         let pages = bytes.div_ceil(PAGE_SIZE).max(1);
         let mut frames = Vec::with_capacity(pages);
         for _ in 0..pages {
-            match frame::alloc_zeroed() {
+            match frame::alloc_for_program() {
                 Some(f) => frames.push(f),
                 None => {
                     for f in frames {
