@@ -27,7 +27,7 @@ click 1400 790
 wait wm: notification opened notepad
 wait apps/notepad
 sleep 2000
-# Close the Calculator so the Terminal has the keyboard again.
+# Close Notepad so the Terminal has the keyboard again.
 key alt+f4
 sleep 1500
 type selftest post quiet

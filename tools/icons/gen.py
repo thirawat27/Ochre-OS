@@ -145,7 +145,6 @@ ICONS["usb"] = svg(turn(slab(box(90, 16, 76, 72, 8), ASH, 12) + flat(box(106, 36
 ICONS["archives"] = svg(slab(path("M40,92 H216 V196 Q216,214 198,214 H58 Q40,214 40,196 Z"), OCHRE) + slab(box(24, 40, 208, 58, 16), CLAY)
                         + flat(box(108, 44, 40, 54, 0), SAND) + flat(box(108, 114, 40, 48, 8), SAND) + flat(box(118, 138, 20, 14, 5), dark(OCHRE)))
 
-
 ICONS["store"] = svg(line("M88,92 V66 A40,40 0 0,1 168,66 V92", dark(ROSE), 17) + slab(path("M42,82 H214 L228,198 Q229,216 210,216 H46 Q27,216 28,198 Z"), ROSE)
                      + flat(path("M36,142 C76,120 108,164 148,144 C182,126 196,142 220,134 L228,200 Q228,220 210,220 H46 Q28,220 28,200 Z"), mix(ROSE, PLUM, 0.45))
                      + line("M88,112 V84 M168,112 V84", BONE, 15))
@@ -165,14 +164,11 @@ ICONS["notepad"] = svg(slab(box(36, 26, 164, 192, 18), BONE) + flat(path("M36,72
                        + "".join(flat(box(58, y, w, 11, 5.5), ASH) for y, w in ((96, 116), (124, 92), (152, 70), (180, 50)))
                        + turn(at(PENCIL, 178, 146, 1.0), 38, 178, 146))
 
-
 ICONS["manual"] = svg(slab(path("M20,54 Q74,34 128,58 Q182,34 236,54 V200 Q182,184 128,206 Q74,184 20,200 Z"), LAGOON)
                       + flat(path("M36,48 Q84,32 128,54 V188 Q84,168 36,184 Z"), BONE) + flat(path("M220,48 Q172,32 128,54 V188 Q172,168 220,184 Z"), SAND)
                       + "".join(line(f"M54,{y} Q84,{y - 8} 108,{y + 2}", ASH, 9) for y in (82, 110, 138)) + "".join(line(f"M202,{y} Q172,{y - 8} 148,{y + 2}", mix(ASH, OCHRE, 0.35), 9) for y in (82, 110)))
 
-
 # ---- look and make -------------------------------------------------------------------
-
 
 ICONS["imageview"] = svg(slab(box(18, 38, 220, 178, 22), BONE) + f'<g clip-path="url(#v)">{flat(box(38, 58, 180, 138, 0), SKY)}{flat(disc(172, 94, 19), BONE)}'
                          f'{flat(path("M30,160 C70,120 98,126 130,152 C164,178 190,150 226,140 V210 H30 Z"), OCHRE)}{flat(path("M30,186 C80,156 120,186 156,188 C190,190 206,176 226,172 V210 H30 Z"), RUST)}</g>',
@@ -184,12 +180,7 @@ ICONS["wavplay"] = svg(slab(disc(128, 118, 104), BASALT) + "".join(disc(128, 122
 ICONS["shot"] = svg(slab(path("M84,54 L98,32 H158 L172,54 H210 Q234,54 234,78 V188 Q234,212 210,212 H46 Q22,212 22,188 V78 Q22,54 46,54 Z"), STONE) + slab(disc(128, 128, 54), BONE, 8)
                     + flat(disc(128, 132, 36), INDIGO) + flat(disc(116, 120, 11), light(INDIGO, 0.7)) + flat(disc(204, 84, 9), AMBER))
 
-
-# ---- learn and play ------------------------------------------------------------------
-
-
 # ---- other programs and files --------------------------------------------------------
-
 
 ICONS["app"] = svg(slab(box(30, 24, 196, 194, 36), ASH) + flat(path("M30,120 C74,94 112,150 156,122 C186,104 204,116 226,104 V186 Q226,222 190,222 H66 Q30,222 30,186 Z"), OCHRE)
                    + flat(path("M30,166 C78,144 116,190 160,170 C190,156 206,164 226,156 V186 Q226,222 190,222 H66 Q30,222 30,186 Z"), RUST))
