@@ -1382,6 +1382,7 @@ dependencies = [
 name = "ochre"
 version = "0.1.0"
 dependencies = [
+ "abi",
  "addr2line",
  "archive",
  "exfat",

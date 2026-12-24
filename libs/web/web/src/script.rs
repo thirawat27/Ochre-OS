@@ -42,8 +42,11 @@ const MAX_TEXT: usize = 128 << 20;
 /// Largest `localStorage` and `sessionStorage` of a site (bytes of keys and values).
 pub const MAX_STORAGE: usize = 5 << 20;
 /// What `navigator.userAgent` says: the same as `rt::http::user_agent`.
-const USER_AGENT: &str =
-    if cfg!(target_arch = "aarch64") { "Mozilla/5.0 (Ochre OS; aarch64) Ochre/0.1.0" } else { "Mozilla/5.0 (Ochre OS; x86_64) Ochre/0.1.0" };
+const USER_AGENT: &str = if cfg!(target_arch = "aarch64") {
+    concat!("Mozilla/5.0 (Ochre OS; aarch64) Ochre/", env!("CARGO_PKG_VERSION"))
+} else {
+    concat!("Mozilla/5.0 (Ochre OS; x86_64) Ochre/", env!("CARGO_PKG_VERSION"))
+};
 
 struct Listener {
     id: u64,

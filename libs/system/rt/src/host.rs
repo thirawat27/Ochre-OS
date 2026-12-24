@@ -480,7 +480,7 @@ impl Host {
             }
             sys::SYSINFO => {
                 let mut version = [0; 32];
-                version[..9].copy_from_slice(b"Ochre 0.1");
+                version[..abi::VERSION.len()].copy_from_slice(abi::VERSION.as_bytes());
                 put(
                     a[0],
                     abi::SysInfo {

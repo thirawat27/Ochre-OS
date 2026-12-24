@@ -1767,6 +1767,8 @@ pub mod config {
     /// Display mode of an output: [`screen_size`]. It may be one that is not plugged in yet. Reads
     /// as the last one that was set.
     pub const SCREEN_SIZE: usize = 62;
+    /// The desktop looks for a new version of the system once a day (1).
+    pub const UPDATES: usize = 63;
     /// As many screens as the window server uses.
     pub const MAX_SCREENS: usize = 8;
 
@@ -1834,7 +1836,7 @@ pub mod config {
             MOUSE_SPEED => 5,
             ROUNDNESS | TEXT_SIZE | MOTION_SPEED | BOUNCE | SHADOWS | BRIGHTNESS | SCROLL_SPEED => 100,
             GLASS_TINT => 35,
-            EFFECTS | BAR_SIZE | SOUNDS | STARTUP_SOUND | DESK_CLOCK | SNAP => 1,
+            EFFECTS | BAR_SIZE | SOUNDS | STARTUP_SOUND | DESK_CLOCK | SNAP | UPDATES => 1,
             BAR_SHOWS => 0b01_1111,
             SOUND_EVENTS => 0b11_1111,
             DESK_ICONS => 2,
@@ -1851,7 +1853,7 @@ pub mod config {
         match key {
             CLOCK_12H | ERA_CE | EFFECTS | DND | CONTRAST | BAR_CENTERED | BAR_FOLLOWS | SOUNDS | STARTUP_SOUND => (0, 1),
             BAR_TOP | BAR_HIDES | ACCENT_FOLLOWS | BUTTONS_LEFT | LEFT_HANDED | SCROLL_NATURAL | LOCK_LOOK | SNAP => (0, 1),
-            FOCUS_FOLLOWS | WINDOW_GLASS | DRAW_ON_CARD => (0, 1),
+            FOCUS_FOLLOWS | WINDOW_GLASS | DRAW_ON_CARD | UPDATES => (0, 1),
             ACCENT => (0, OWN_COLOR | 0xff_ffff),
             GROUND => (0, 0xff_ffff),
             MATERIAL => (0, 6),
@@ -1972,7 +1974,9 @@ pub struct AudioInfo {
     pub driver: [u8; 16],
 }
 
-pub const VERSION: &str = "Ochre 0.1";
+/// The one of the workspace (`Cargo.toml`). It is written out because the standard library is built with a
+/// copy of this file; a test of `ochre` compares them.
+pub const VERSION: &str = "Ochre 0.1.0";
 
 /// Longest path (in bytes) a system call accepts, and the longest symbolic
 /// link target. The C library's `PATH_MAX` is the same value.
