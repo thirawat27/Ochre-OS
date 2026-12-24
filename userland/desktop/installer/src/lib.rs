@@ -485,30 +485,35 @@ fn disk_row(ui: &mut Ui, d: &Disk, chosen: Option<bool>) -> Response {
 fn cli(args: &[String]) -> i32 {
     if args.iter().any(|a| a == "--list") {
         for d in rt::disks() {
-            rt::println!("{}\t{}\t{}", d.name, ops::size(d.bytes()), state(&d));
+            println!("{}\t{}\t{}", d.name, ops::size(d.bytes()), state(&d));
         }
         return 0;
     }
     let Some(i) = args.iter().position(|a| a == "--install") else {
-        rt::println!("usage: installer [--list | --install <disk> --yes]");
+        println!("usage: installer [--list | --install <disk> --yes]");
         return 2;
     };
     let Some(name) = args.get(i + 1).filter(|a| !a.starts_with("--")) else {
-        rt::println!("installer: --install needs a disk name (see --list)");
+        println!("installer: --install needs a disk name (see --list)");
         return 2;
     };
     if !args.iter().any(|a| a == "--yes") {
-        rt::println!("installer: this erases everything on {name}; add --yes to go on");
+        println!("installer: this erases everything on {name}; add --yes to go on");
         return 2;
     }
-    let mut progress = |step: &str, percent: u32| rt::println!("{percent:3}% {step}");
+    let mut progress = |step: &str, percent: u32| {
+        println!("{percent:3}% {step}");
+        log(&format!("{percent}% {step}"));
+    };
     match ops::install(name, &mut progress) {
         Ok(()) => {
-            rt::println!("installer: installed on {name}");
+            println!("installer: installed on {name}");
+            log(&format!("installed on {name}"));
             0
         }
         Err(e) => {
-            rt::println!("installer: {e}");
+            println!("installer: {e}");
+            log(&format!("failed: {e}"));
             1
         }
     }
