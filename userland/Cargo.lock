@@ -5554,6 +5554,7 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "alovira-ochre",
+ "image 0.1.0",
  "opus-decoder",
  "rt",
  "symphonia",

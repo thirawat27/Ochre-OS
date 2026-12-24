@@ -8,5 +8,6 @@ license.workspace = true
 abi = { workspace = true }
 alovira = { workspace = true }
 rt = { workspace = true }
+image = { path = "../../../libs/graphics/image" }
 opus-decoder = "0.1"
 symphonia = { version = "0.6", default-features = false, features = ["aac", "adpcm", "flac", "id3v2", "isomp4", "mp3", "ogg", "opt-simd-sse", "pcm", "vorbis", "wav"] }

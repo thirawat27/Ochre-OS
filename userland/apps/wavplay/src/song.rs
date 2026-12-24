@@ -9,7 +9,7 @@ use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Track, TrackType};
 use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
+use symphonia::core::meta::{MetadataOptions, StandardTag, StandardVisualKey};
 use symphonia::core::units::{Time, TimeBase, Timestamp};
 
 /// Endings of the files that it plays.
@@ -26,6 +26,16 @@ const DAMAGED: &str = "The file is damaged, or of a kind that cannot be played."
 enum Engine {
     Symphonia(Box<dyn AudioDecoder>),
     Opus(Box<OpusDecoder>),
+}
+
+/// What a file says about itself. A text is empty when it does not say it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct About {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    /// The file of the picture on the cover.
+    pub cover: Option<Vec<u8>>,
 }
 
 /// A file that is open and gives its sound piece by piece.
@@ -111,6 +121,44 @@ impl Song {
 
     pub fn seconds(&self) -> Option<f64> {
         self.frames.map(|f| f as f64 / f64::from(self.rate))
+    }
+
+    pub fn about(&mut self) -> About {
+        // Files come from anywhere: one line each, and not too long.
+        let line = |s: &str| s.chars().filter(|c| !c.is_control()).take(200).collect::<String>().trim().to_owned();
+        let mut a = About::default();
+        let (mut band, mut front) = (String::new(), false);
+        let mut all = self.format.metadata();
+        while let Some(now) = all.current() {
+            let track = now.per_track.iter().map(|t| &t.metadata);
+            for part in std::iter::once(&now.media).chain(track) {
+                for tag in part.tags.iter().filter_map(|t| t.std.as_ref()) {
+                    let (to, text) = match tag {
+                        StandardTag::TrackTitle(t) => (&mut a.title, t),
+                        StandardTag::Artist(t) => (&mut a.artist, t),
+                        StandardTag::AlbumArtist(t) => (&mut band, t),
+                        StandardTag::Album(t) => (&mut a.album, t),
+                        _ => continue,
+                    };
+                    if to.is_empty() {
+                        *to = line(text);
+                    }
+                }
+                for v in &part.visuals {
+                    let is_front = v.usage == Some(StandardVisualKey::FrontCover);
+                    if a.cover.is_none() || (is_front && !front) {
+                        (a.cover, front) = (Some(v.data.to_vec()), is_front);
+                    }
+                }
+            }
+            if all.pop().is_none() {
+                break;
+            }
+        }
+        if a.artist.is_empty() {
+            a.artist = band;
+        }
+        a
     }
 
     /// The frame at a time of the track.
@@ -338,6 +386,24 @@ mod tests {
             let mut s = open("width.wav", &wav(bits, 1, &data.repeat(500))).unwrap();
             assert_eq!((s.frames, all(&mut s)), (Some(500), vec![0x4000; 500]), "{bits}");
         }
+    }
+
+    #[test]
+    fn a_file_tells_its_title() {
+        let mut tag = Vec::new();
+        for (name, text) in [("TIT2", "Low\u{7} tide"), ("TPE1", "ลมหนาว"), ("TALB", "Harbour")] {
+            tag.extend(name.bytes());
+            tag.extend((text.len() as u32 + 1).to_be_bytes());
+            tag.extend([0, 0, 3]);
+            tag.extend(text.bytes());
+        }
+        let mut d = b"ID3\x03\0\0\0\0\0".to_vec();
+        d.push(tag.len() as u8);
+        d.extend(tag);
+        d.extend(std::fs::read(at("tone.mp3")).unwrap());
+        let a = open("title.mp3", &d).unwrap().about();
+        assert_eq!(a, About { title: "Low tide".into(), artist: "ลมหนาว".into(), album: "Harbour".into(), cover: None });
+        assert_eq!(open("none.wav", &wav(8, 1, &[128; 500])).unwrap().about(), About::default());
     }
 
     #[test]

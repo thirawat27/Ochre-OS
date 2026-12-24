@@ -10,10 +10,12 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
+use alovira::access::{AccessNode, Role};
 use alovira::prelude::*;
-use alovira::{FileDialog, Key, icons, kit, waker};
+use alovira::{FileDialog, Key, Picture, icons, kit, waker};
 
 use player::{Player, Repeat, following, mixed};
+use song::About;
 
 const FOLDER: &str = "/home/Music";
 /// Seconds that an arrow key goes.
@@ -23,6 +25,19 @@ const STEP: f64 = 5.0;
 struct Song {
     path: String,
     seconds: Option<u64>,
+    about: About,
+}
+
+impl Song {
+    /// What the file says, or else its name.
+    fn title(&self) -> &str {
+        if self.about.title.is_empty() { name_of(&self.path) } else { &self.about.title }
+    }
+
+    fn fits(&self, words: &str) -> bool {
+        let a = &self.about;
+        [name_of(&self.path), &a.title, &a.artist, &a.album].iter().any(|t| t.to_lowercase().contains(words))
+    }
 }
 
 struct Now {
@@ -30,6 +45,8 @@ struct Now {
     /// What the file says about its sound, as soon as it is open.
     kind: Option<Kind>,
     picture: Vec<f32>,
+    about: About,
+    cover: Option<ImageId>,
 }
 
 #[derive(Clone, Copy)]
@@ -43,11 +60,27 @@ struct Kind {
 enum News {
     /// The songs next to a file.
     Songs(Vec<Song>),
-    /// How long the songs of the last list are.
-    Times(Vec<Song>),
-    Loaded(String, Result<song::Song, &'static str>),
+    /// How long the songs of the last list are, and what they say about themselves.
+    Details(Vec<Song>),
+    Loaded(String, Result<Loaded, &'static str>),
     /// How loud the parts of a file are.
     Picture(String, Vec<f32>),
+}
+
+struct Loaded {
+    song: song::Song,
+    about: About,
+    cover: Option<Picture>,
+}
+
+/// Opens a song with all that is shown about it.
+fn load(path: &str) -> Result<Loaded, &'static str> {
+    let mut song = song::Song::open(path)?;
+    let mut about = song.about();
+    // The size is asked first: a small file can hold a picture that takes all the memory.
+    let file = about.cover.take().filter(|f| image::dimensions(f).is_some_and(|(w, h)| w.max(h) <= 3000));
+    let cover = file.and_then(|f| alovira::decode(&f)).map(|p| p.smaller(400));
+    Ok(Loaded { song, about, cover })
 }
 
 struct Music {
@@ -60,6 +93,8 @@ struct Music {
     muted: bool,
     search: String,
     now: Option<Now>,
+    /// The picture of the song before, to be given back.
+    old_cover: Option<ImageId>,
     wrong: Option<String>,
     player: Player,
     has_sound: bool,
@@ -84,7 +119,7 @@ fn time(seconds: u64) -> String {
 fn songs_in(folder: &Path) -> Vec<Song> {
     let one = |e: std::fs::DirEntry| {
         let name = e.file_name().into_string().ok().filter(|n| is_song(n))?;
-        Some(Song { seconds: None, path: format!("{}/{name}", folder.display()).replace("//", "/") })
+        Some(Song { seconds: None, about: About::default(), path: format!("{}/{name}", folder.display()).replace("//", "/") })
     };
     let mut all: Vec<Song> = std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(one).collect();
     all.sort_by_key(|s| s.path.to_lowercase());
@@ -102,6 +137,7 @@ impl Music {
             muted: false,
             search: String::new(),
             now: None,
+            old_cover: None,
             wrong: None,
             player: Player::new(),
             has_sound: rt::audio::info().present != 0,
@@ -127,9 +163,13 @@ impl Music {
             _ = tell.send(News::Songs(all.clone()));
             waker().wake();
             for s in &mut all {
-                s.seconds = song::Song::open(&s.path).ok().and_then(|s| s.seconds()).map(|s| s as u64);
+                if let Ok(mut open) = song::Song::open(&s.path) {
+                    s.seconds = open.seconds().map(|s| s as u64);
+                    // The pictures of a whole folder would take much memory.
+                    s.about = About { cover: None, ..open.about() };
+                }
             }
-            News::Times(all)
+            News::Details(all)
         });
     }
 
@@ -141,11 +181,14 @@ impl Music {
         }
         self.player.load(None);
         self.wrong = None;
-        self.now = Some(Now { path: path.to_owned(), kind: None, picture: Vec::new() });
+        // The list may know it already, so that the title does not jump.
+        let about = self.songs.iter().find(|s| s.path == path).map(|s| s.about.clone()).unwrap_or_default();
+        self.old_cover = self.now.take().and_then(|n| n.cover).or(self.old_cover.take());
+        self.now = Some(Now { path: path.to_owned(), kind: None, picture: Vec::new(), about, cover: None });
         self.turn.fetch_add(1, Relaxed);
         let path = path.to_owned();
         self.work(move || {
-            let got = song::Song::open(&path);
+            let got = load(&path);
             News::Loaded(path, got)
         });
     }
@@ -235,13 +278,16 @@ impl Music {
         if let Some(f) = ctx.chosen_files("song").and_then(|f| f.into_iter().next()) {
             self.open(&f.to_string_lossy());
         }
+        if let Some(old) = self.old_cover.take() {
+            ctx.remove_image(old);
+        }
         while let Ok(n) = self.news.1.try_recv() {
             match n {
                 News::Songs(s) => {
                     self.songs = s;
                     self.arrange();
                 }
-                News::Times(s) => {
+                News::Details(s) => {
                     if s.len() == self.songs.len() && s.iter().zip(&self.songs).all(|(a, b)| a.path == b.path) {
                         self.songs = s;
                     }
@@ -254,7 +300,8 @@ impl Music {
                 News::Loaded(path, got) => {
                     let Some(now) = self.now.as_mut().filter(|n| n.path == path) else { continue };
                     match got {
-                        Ok(song) => {
+                        Ok(Loaded { song, about, cover }) => {
+                            (now.about, now.cover) = (about, cover.and_then(|c| c.upload(ctx)));
                             rt::log(&format!("wavplay: playing {path} ({} Hz)", song.rate));
                             now.kind = Some(Kind { rate: song.rate, channels: song.channels, frames: song.frames });
                             self.player.load(Some(song));
@@ -306,19 +353,22 @@ impl Music {
         if ui.ctx.input.take_shortcut('f') {
             ui.ctx.set_focus(Some(field.id));
         }
-        let words = self.search.to_lowercase();
-        let shown: Vec<usize> = (0..self.songs.len()).filter(|i| words.is_empty() || name_of(&self.songs[*i].path).to_lowercase().contains(&words)).collect();
+        let words = self.search.trim().to_lowercase();
+        let shown: Vec<usize> = (0..self.songs.len()).filter(|i| words.is_empty() || self.songs[*i].fits(&words)).collect();
         let mut chosen = shown.first().copied().filter(|_| field.submitted(ui));
         if shown.is_empty() {
             ui.secondary(if self.songs.is_empty() { tr("No songs in this folder.") } else { tr("Nothing found") });
         }
         ui.spacing = 2.0;
         let seen = ui.clip();
+        let (body, small) = (ui.ctx.theme.body().max_lines(1), ui.ctx.theme.caption().max_lines(1));
+        let height = (3.0 * ui.ctx.theme.body_size + 7.0).round();
+        let round = ui.ctx.theme.corners(9.0, vec2(100.0, height));
         for i in shown {
             let s = &self.songs[i];
             let is_now = self.now.as_ref().is_some_and(|n| n.path == s.path);
             let id = ui.name(("song", &s.path));
-            let r = ui.allocate_response(id, vec2(ui.available_width(), 34.0), Sense::Click);
+            let r = ui.allocate_response(id, vec2(ui.available_width(), height), Sense::Click);
             ui.focusable(&r);
             if r.clicked {
                 chosen = Some(i);
@@ -327,21 +377,30 @@ impl Music {
             if r.rect.max.y < seen.min.y || r.rect.min.y > seen.max.y {
                 continue;
             }
-            let ink = if is_now { ui.ctx.theme.accent } else { ui.surface.text() };
-            let (fill, faint) = (if r.hovered { ui.surface.fill() } else { Color::TRANSPARENT }, ui.surface.secondary());
-            ui.painter().fill(r.rect, Corners::Round(8.0), fill);
-            ui.focus_ring(id, r.rect, 8.0);
-            let long = ui.layout_text(&s.seconds.map_or("–".into(), time), &TextStyle::new(11.5), None);
-            let mut left = r.rect.min.x + 10.0;
-            if is_now {
-                ui.painter().icon(vec2(left + 7.0, r.rect.center().y), 14.0, icons::MUSIC, ink);
-                left += 20.0;
+            let accent = ui.ctx.theme.accent;
+            let ink = if is_now { accent } else { ui.surface.text() };
+            let (hover, faint) = (ui.surface.fill(), ui.surface.secondary());
+            let fill = if is_now {
+                accent.alpha(0.12)
+            } else if r.hovered {
+                hover
+            } else {
+                Color::TRANSPARENT
+            };
+            ui.painter().fill(r.rect, round, fill);
+            ui.focus_ring(id, r.rect, round);
+            let long = ui.layout_text(&s.seconds.map_or("–".into(), time), &small, None);
+            let (left, end) = (r.rect.min.x + 10.0, r.rect.max.x - 10.0 - long.size.x);
+            let room = Some((end - 8.0 - left).max(20.0));
+            let title = ui.layout_text(s.title(), &body.clone().weight(if is_now { Weight::Semibold } else { Weight::Regular }), room);
+            let artist = (!s.about.artist.is_empty()).then(|| ui.layout_text(&s.about.artist, &small, room));
+            let y = r.rect.center().y - 0.5 * (title.size.y + artist.as_ref().map_or(0.0, |a| a.size.y));
+            ui.painter().text(vec2(left, y), &title, ink);
+            if let Some(a) = &artist {
+                ui.painter().text(vec2(left, y + title.size.y), a, faint);
             }
-            let end = r.rect.max.x - 10.0 - long.size.x;
-            let style = ui.ctx.theme.body().max_lines(1).weight(if is_now { Weight::Semibold } else { Weight::Regular });
-            let name = ui.layout_text(name_of(&s.path), &style, Some((end - 8.0 - left).max(20.0)));
-            ui.painter().text(vec2(left, r.rect.center().y - 0.5 * name.size.y), &name, ink);
             ui.painter().text(vec2(end, r.rect.center().y - 0.5 * long.size.y), &long, faint);
+            ui.describe(|| AccessNode::new(id, Role::Button, r.rect, s.title()).value(s.about.artist.as_str()));
         }
         if let Some(i) = chosen {
             let path = self.songs[i].path.clone();
@@ -389,59 +448,120 @@ impl Music {
         }
     }
 
+    /// How it goes on, the song itself, and how loud it is: in one line where there is room.
     fn controls(&mut self, ui: &mut Ui) {
-        ui.row_centered(|ui| {
-            let button = |ui: &mut Ui, icon: Icon, tip: &str, on: bool| ui.add(Button::icon_only(icon).id(tip).selected(on).plain()).tooltip(ui, tip).clicked;
-            if button(ui, icons::SHUFFLE, tr("Shuffle"), self.shuffle) {
-                self.shuffle = !self.shuffle;
-                self.arrange();
+        const SIDE: f32 = 150.0;
+        let (all, height) = (ui.available_width(), 1.4 * ui.ctx.theme.control_height);
+        if all < 2.0 * SIDE + 170.0 {
+            ui.row_centered(|ui| {
+                self.order(ui);
+                self.transport(ui);
+            });
+            ui.row_centered(|ui| self.loud(ui, 150.0));
+            return;
+        }
+        let r = ui.allocate(vec2(all, height));
+        let id = ui.id().with("controls");
+        ui.at(id.with("order"), rect(r.min.x, r.min.y, SIDE, height), |ui| in_middle(ui, height, |ui| self.order(ui)));
+        ui.at(id.with("song"), rect(r.min.x + SIDE, r.min.y, all - 2.0 * SIDE, height), |ui| ui.row_centered(|ui| self.transport(ui)));
+        ui.at(id.with("loud"), rect(r.max.x - SIDE, r.min.y, SIDE, height), |ui| in_middle(ui, height, |ui| self.loud(ui, SIDE - 40.0)));
+    }
+
+    fn order(&mut self, ui: &mut Ui) {
+        if ui.add(Button::icon_only(icons::SHUFFLE).id("shuffle").selected(self.shuffle).plain()).tooltip(ui, tr("Shuffle")).clicked {
+            self.shuffle = !self.shuffle;
+            self.arrange();
+        }
+        let tip = match self.repeat {
+            Repeat::Off => tr("Repeat: off"),
+            Repeat::All => tr("Repeat: all"),
+            Repeat::One => tr("Repeat: this one"),
+        };
+        if ui.add(Button::icon_only(icons::REPEAT).id("repeat").selected(self.repeat != Repeat::Off).plain()).tooltip(ui, tip).clicked {
+            self.repeat = self.repeat.next();
+        }
+        if self.repeat == Repeat::One {
+            ui.badge("1");
+        }
+        if ui.add(Button::icon_only(icons::STOP).plain()).tooltip(ui, tr("Stop")).clicked {
+            self.stop();
+        }
+    }
+
+    fn transport(&mut self, ui: &mut Ui) {
+        if ui.add(Button::icon_only(icons::SKIP_PREVIOUS).plain()).tooltip(ui, tr("Previous")).clicked {
+            self.back();
+        }
+        let playing = self.player.is_playing();
+        let play = Button::icon_only(if playing { icons::PAUSE } else { icons::PLAY }).id("play").prominent().large();
+        if ui.add(play).tooltip(ui, if playing { tr("Pause") } else { tr("Play") }).clicked {
+            self.toggle();
+        }
+        if ui.add(Button::icon_only(icons::SKIP_NEXT).plain()).tooltip(ui, tr("Next")).clicked {
+            self.go(1, false);
+        }
+    }
+
+    fn loud(&mut self, ui: &mut Ui, width: f32) {
+        let icon = if self.muted || self.volume == 0 { icons::SPEAKER_MUTE } else { icons::SPEAKER };
+        if ui.add(Button::icon_only(icon).id("mute").plain().small()).tooltip(ui, tr("Mute")).clicked {
+            self.mute();
+        }
+        let mut v = if self.muted { 0 } else { self.volume };
+        if ui.add(Slider::new(tr("Volume"), &mut v, 0..=100).width(width)).changed {
+            self.loudness(v);
+        }
+    }
+
+    /// The cover next to the title, and who made it.
+    fn title(&self, ui: &mut Ui, now: &Now, side: f32) {
+        let song = Song { path: now.path.clone(), seconds: None, about: now.about.clone() };
+        let r = ui.allocate(vec2(ui.available_width(), side));
+        let place = rect(r.min.x, r.min.y, side, side);
+        let round = ui.ctx.theme.corners(14.0, place.size());
+        match now.cover {
+            Some(cover) => ui.painter().image(place, round, cover),
+            // Songs of one album get the same color.
+            None => {
+                let colors = [kit::CLAY, kit::LAGOON, kit::INDIGO, kit::MOSS, kit::BRICK];
+                let name = if now.about.album.is_empty() { song.title() } else { &now.about.album };
+                let color = colors[name.bytes().fold(7usize, |n, b| n.wrapping_mul(31).wrapping_add(b.into())) % colors.len()];
+                ui.painter().fill(place, round, Paint::vertical(color.lerp(Color::WHITE, 0.14), color));
+                ui.painter().icon(place.center(), 0.42 * side, icons::MUSIC, Color::WHITE.alpha(0.9));
             }
-            if button(ui, icons::SKIP_PREVIOUS, tr("Previous"), false) {
-                self.back();
-            }
-            let playing = self.player.is_playing();
-            let play = Button::icon_only(if playing { icons::PAUSE } else { icons::PLAY }).id("play").prominent().large();
-            if ui.add(play).tooltip(ui, if playing { tr("Pause") } else { tr("Play") }).clicked {
-                self.toggle();
-            }
-            if button(ui, icons::SKIP_NEXT, tr("Next"), false) {
-                self.go(1, false);
-            }
-            let tip = match self.repeat {
-                Repeat::Off => tr("Repeat: off"),
-                Repeat::All => tr("Repeat: all"),
-                Repeat::One => tr("Repeat: this one"),
-            };
-            if ui.add(Button::icon_only(icons::REPEAT).id("repeat").selected(self.repeat != Repeat::Off).plain()).tooltip(ui, tip).clicked {
-                self.repeat = self.repeat.next();
-            }
-            if self.repeat == Repeat::One {
-                ui.badge("1");
-            }
-        });
-        ui.row_centered(|ui| {
-            if ui.add(Button::icon_only(icons::STOP).plain().small()).tooltip(ui, tr("Stop")).clicked {
-                self.stop();
-            }
-            let icon = if self.muted || self.volume == 0 { icons::SPEAKER_MUTE } else { icons::SPEAKER };
-            if ui.add(Button::icon_only(icon).id("mute").plain().small()).tooltip(ui, tr("Mute")).clicked {
-                self.mute();
-            }
-            let mut v = if self.muted { 0 } else { self.volume };
-            if ui.add(Slider::new(tr("Volume"), &mut v, 0..=100).width(150.0)).changed {
-                self.loudness(v);
-            }
-        });
+        }
+        let room = Some((r.width() - side - 18.0).max(40.0));
+        let detail = match now.kind {
+            Some(k) => format!("{:.1} kHz  ·  {}", k.rate as f32 / 1000.0, if k.channels == 2 { tr("Stereo") } else { tr("Mono") }),
+            None if self.wrong.is_none() => tr("Loading…").into(),
+            None => String::new(),
+        };
+        let who: Vec<&str> = [now.about.artist.as_str(), now.about.album.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+        let (big, body, small) = (ui.ctx.theme.title().max_lines(2), ui.ctx.theme.body().max_lines(1), ui.ctx.theme.caption().max_lines(1));
+        let lines = [
+            (ui.layout_text(song.title(), &big, room), ui.surface.text()),
+            (ui.layout_text(&who.join("  ·  "), &body, room), ui.surface.secondary()),
+            (ui.layout_text(&detail, &small, room), ui.surface.tertiary()),
+        ];
+        let mut y = r.center().y - 0.5 * lines.iter().map(|l| l.0.size.y + 3.0).sum::<f32>();
+        for (l, ink) in &lines {
+            ui.painter().text(vec2(place.max.x + 18.0, y), l, *ink);
+            y += l.size.y + 3.0;
+        }
+        let id = ui.id().with("title");
+        ui.describe(|| AccessNode::new(id, Role::Heading, r, song.title()).value(who.join(", ")));
     }
 
     fn playing(&mut self, ui: &mut Ui, narrow: bool) {
-        let Some(now) = &self.now else { return self.nothing(ui) };
-        let title = name_of(&now.path).to_owned();
-        let detail = now.kind.map(|k| format!("{} Hz · {}", k.rate, if k.channels == 2 { tr("Stereo") } else { tr("Mono") }));
         let room = ui.available_height();
+        if self.now.is_none() {
+            return self.nothing(ui);
+        }
         ui.padded(24.0, |ui| {
+            let side = if narrow { 84.0 } else { (0.3 * room).clamp(84.0, 180.0) };
+            let wave = if narrow { 56.0 } else { (room - side - 210.0).clamp(56.0, 150.0) };
             if !narrow {
-                ui.space(((room - 380.0) * 0.4).max(0.0));
+                ui.space(((room - side - wave - 200.0) * 0.4).max(0.0));
             }
             let failed = self.player.has_failed();
             if let Some(e) = &self.wrong {
@@ -449,11 +569,11 @@ impl Music {
             } else if !self.has_sound || failed {
                 Banner::error(tr("No audio device found")).show(ui);
             }
-            let style = ui.ctx.theme.title().max_lines(2);
-            let ink = ui.surface.text();
-            ui.text(&title, &style, ink);
-            ui.secondary(detail.unwrap_or_else(|| if self.wrong.is_none() { tr("Loading…").into() } else { String::new() }));
-            self.wave(ui, if narrow { 56.0 } else { (room - 260.0).clamp(56.0, 160.0) });
+            if let Some(now) = &self.now {
+                self.title(ui, now, side);
+            }
+            ui.space(10.0);
+            self.wave(ui, wave);
             let (at, all) = self.kind().map_or((0.0, None), |k| (self.player.at() as f64 / f64::from(k.rate), k.frames.map(|f| f as f64 / f64::from(k.rate))));
             ui.row(|ui| {
                 ui.caption(time(at as u64));
@@ -462,6 +582,16 @@ impl Music {
             self.controls(ui);
         });
     }
+}
+
+/// A row whose content stands in the middle of this height.
+fn in_middle(ui: &mut Ui, height: f32, content: impl FnOnce(&mut Ui)) {
+    ui.row(|ui| {
+        let spacing = std::mem::replace(&mut ui.spacing, 0.0);
+        ui.allocate(vec2(0.0, height));
+        ui.spacing = spacing;
+        content(ui);
+    });
 }
 
 fn choose(ctx: &mut Context) {
