@@ -2,7 +2,7 @@ about: Start menu: a right click on an app pins it to the bar and its icon appea
 arch: all
 machine: usb-hid
 markers: selftest: PASS | desktop: ready
-after: desktop: start menu with | desktop: pinned clock | desktop: unpinned clock
+after: desktop: start menu with | desktop: pinned manual | desktop: unpinned manual
 forbidden: panic | desktop: cannot save pinned apps
 script:
 sleep 2000
@@ -10,19 +10,19 @@ key meta_l
 wait desktop: start menu with
 sleep 1500
 shot sheet
-# Clock is not on the bar at first; its icon comes after the pinned ones.
-rclick 85 462
+# Help is not on the bar at first; its icon comes after the pinned ones.
+rclick 290 589
 sleep 1000
 shot pin-menu
-click 145 518
-wait desktop: pinned clock
+click PIN
+wait desktop: pinned manual
 sleep 1500
 shot pinned
 changed sheet pinned 382 850 40 40
-rclick 85 462
+rclick 290 589
 sleep 1000
-click 145 518
-wait desktop: unpinned clock
+click PIN
+wait desktop: unpinned manual
 sleep 1500
 shot unpinned
 changed pinned unpinned 382 850 40 40

@@ -203,10 +203,10 @@ fn command(args: &[String]) -> Option<i32> {
         "--list" => {
             for d in rt::disks() {
                 let (detail, tags) = describe(&d);
-                rt::println!("{}\t{detail}\t{tags}", d.name);
+                println!("{}\t{detail}\t{tags}", d.name);
             }
             for (m, src, fs) in mounts() {
-                rt::println!("{m}\t{fs}\t{src}");
+                println!("{m}\t{fs}\t{src}");
             }
             log("listed");
             Some(0)
@@ -214,12 +214,12 @@ fn command(args: &[String]) -> Option<i32> {
         "--check" => {
             let p = args.get(1).cloned().unwrap_or_default();
             if !mounts().iter().any(|m| m.0 == p) {
-                rt::println!("disks: {p:?} is not a mounted volume");
+                println!("disks: {p:?} is not a mounted volume");
                 log(&format!("refused to check {p:?}: not a mounted volume"));
                 return Some(1);
             }
             let c = check(&p);
-            rt::println!("{}", c.text);
+            println!("{}", c.text);
             log(&c.text);
             Some(i32::from(!c.fine))
         }

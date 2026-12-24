@@ -141,14 +141,14 @@ impl Program for Manual {
 /// Prints the pages that have some words.
 fn search(wanted: &str) -> i32 {
     if wanted.trim().is_empty() || wanted.chars().count() > 100 {
-        rt::println!("manual: give a word to search for");
+        println!("manual: give a word to search for");
         rt::log("manual: refused an empty search");
         return 2;
     }
     let all = own_pages();
     let found: Vec<&Page> = all.iter().filter(|p| p.matches(wanted)).collect();
     for p in &found {
-        rt::println!("{}", p.title);
+        println!("{}", p.title);
     }
     rt::log(&format!("manual: {} of {} pages match {wanted:?}", found.len(), all.len()));
     0
