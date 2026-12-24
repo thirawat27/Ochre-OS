@@ -28,6 +28,7 @@ programs! {
     disks = disks::main,
     files = files::main,
     focus = focus::main,
+    fonts = fonts::main,
     hexview = hexview::main,
     imageview = imageview::main,
     installer = installer::main,

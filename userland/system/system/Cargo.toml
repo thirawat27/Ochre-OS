@@ -19,6 +19,7 @@ desktop = { path = "../../desktop/desktop" }
 disks = { path = "../../apps/disks" }
 files = { path = "../../apps/files" }
 focus = { path = "../../apps/focus" }
+fonts = { path = "../../apps/fonts" }
 hexview = { path = "../../apps/hexview" }
 imageview = { path = "../../apps/imageview" }
 installer = { path = "../../desktop/installer" }
