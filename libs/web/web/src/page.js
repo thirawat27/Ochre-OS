@@ -244,6 +244,9 @@ const letters = Object.create(h.Node);
 add(letters, data);
 face("CharacterData", letters);
 for (const p of [h.Text, h.Comment]) Object.setPrototypeOf(p, letters);
+// Neither is in a page of HTML, but scripts look for them.
+face("CDATASection", Object.create(h.Text));
+face("ProcessingInstruction", Object.create(letters));
 made.doctype = Object.create(h.Node);
 face("DocumentType", made.doctype);
 add(made.doctype, { get name() { return this.nodeName; }, publicId: "", systemId: "" });
@@ -746,8 +749,8 @@ add(h.Element, {
     // Pictures: what scripts can know of them is that they are here.
     get complete() { return !this.getAttribute("src") || this.isConnected && g.document.readyState === "complete"; },
     get currentSrc() { return this.src; },
-    get naturalWidth() { return this.offsetWidth; },
-    get naturalHeight() { return this.offsetHeight; },
+    get naturalWidth() { return h.pictureSize(this)?.[0] ?? this.offsetWidth; },
+    get naturalHeight() { return h.pictureSize(this)?.[1] ?? this.offsetHeight; },
     get x() { return this.offsetLeft; },
     get y() { return this.offsetTop; },
     decode() { return Promise.resolve(); },

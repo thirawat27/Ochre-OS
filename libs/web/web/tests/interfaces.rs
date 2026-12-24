@@ -81,6 +81,17 @@ fn each_kind_of_element_has_its_interface() {
 }
 
 #[test]
+fn kinds_of_nodes_that_no_page_has_are_there() {
+    check(
+        "",
+        &[(
+            "[CDATASection.prototype instanceof Text, ProcessingInstruction.prototype instanceof CharacterData, ProcessingInstruction.prototype instanceof Text].join()",
+            "true,true,false",
+        )],
+    );
+}
+
+#[test]
 fn elements_that_are_there_can_be_extended() {
     let mut h = page("<button is=x-b id=b data-n=1>t</button><button id=o></button>");
     eval(

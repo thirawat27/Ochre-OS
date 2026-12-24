@@ -27,6 +27,7 @@ use crate::dom::{Attr, Document, NodeData, NodeId};
 use crate::fetch;
 use crate::url::Url;
 
+pub mod canvas;
 mod load;
 mod watch;
 
@@ -208,6 +209,8 @@ pub struct Dom {
     shadows: BTreeMap<NodeId, NodeId>,
     hosts: BTreeMap<NodeId, NodeId>,
     pub computed: Option<Computed>,
+    /// What draws on `<canvas>`.
+    pub canvas: Option<Box<dyn canvas::Canvas>>,
     /// The entries that this page has in the history, and which one is shown.
     entries: (Vec<String>, usize),
     /// They changed; true if one was added after this one.
@@ -1205,6 +1208,7 @@ impl ScriptHost {
             shadows: BTreeMap::new(),
             hosts: BTreeMap::new(),
             computed: None,
+            canvas: None,
             entries: (vec![String::from(url)], 0),
             entered: None,
             travel: None,
@@ -1237,9 +1241,13 @@ impl ScriptHost {
         ] {
             it.put(h, k, Value::Obj(p));
         }
-        for (name, src) in
-            [("page", include_str!("page.js")), ("time", include_str!("time.js")), ("tree", include_str!("tree.js")), ("net", include_str!("net.js"))]
-        {
+        for (name, src) in [
+            ("page", include_str!("page.js")),
+            ("time", include_str!("time.js")),
+            ("tree", include_str!("tree.js")),
+            ("net", include_str!("net.js")),
+            ("canvas", include_str!("canvas.js")),
+        ] {
             let made = match it.run_library(src, name, Value::Obj(h)) {
                 Ok(v) => v,
                 Err(Ctl::Throw(e)) => {
@@ -1278,11 +1286,11 @@ impl ScriptHost {
                     let d = dom(&mut it);
                     (d.hooks.changed, d.hooks.looked) = (changed, looked);
                 }
-                "time" => {}
-                _ => {
+                "net" => {
                     let answer = part("answer");
                     dom(&mut it).hooks.answer = answer;
                 }
+                _ => {}
             }
         }
         dom(&mut it).dirty = false;
@@ -2705,6 +2713,7 @@ fn install_helpers(it: &mut Interp, h: ObjId) {
     });
     watch::install(it, h);
     load::install(it, h);
+    canvas::install(it, h);
     let agent = Value::str(USER_AGENT);
     it.put(h, "agent", agent);
 }
