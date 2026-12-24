@@ -330,15 +330,10 @@ pub struct Wm {
     gui_alone: bool,
 }
 
-static FONT_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
-static FONT_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Bold.ttf");
-static FONT_THAI: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-Regular.ttf");
-static FONT_THAI_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-Bold.ttf");
-
-/// The CJK font straight from the initrd (no copy, no file system call, so
-/// it can be fetched while the window server's lock is held).
-fn cjk_font() -> &'static [u8] {
-    crate::splash::initrd_file("fonts/NotoSansCJK-Regular.otf").unwrap_or(&[])
+/// A font straight from the initrd (no copy, no file system call, so it can
+/// be fetched while the window server's lock is held).
+fn font(name: &str) -> &'static [u8] {
+    crate::splash::initrd_file(name).unwrap_or(&[])
 }
 
 // ---- public kernel API ----------------------------------------------------------
@@ -513,12 +508,12 @@ fn wm_main(display: Box<dyn Display>) {
     let (w, h) = display.size();
     let t0 = crate::hal::now_ns();
     let fonts = text::FontSet::new(&text::FontData {
-        regular: FONT_REGULAR,
-        bold: FONT_BOLD,
+        regular: font("fonts/NotoSans-Regular.ttf"),
+        bold: font("fonts/NotoSans-Bold.ttf"),
         mono: &[],
-        thai: FONT_THAI,
-        thai_bold: FONT_THAI_BOLD,
-        cjk: Some(cjk_font),
+        thai: font("fonts/NotoSansThai-Regular.ttf"),
+        thai_bold: font("fonts/NotoSansThai-Bold.ttf"),
+        cjk: Some(|| font("fonts/NotoSansCJK-Regular.otf")),
     });
     let mut wm = Wm {
         display,
