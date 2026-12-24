@@ -251,6 +251,7 @@ And the system-call edge cases (`userland/system/selftest/src/edge.rs`, also `se
 | touching the unmapped page faults | stale mappings |
 | `munmap` / `mprotect` with a length near 2^64 give `EINVAL` and change nothing | address arithmetic overflow |
 | `munmap` of nothing, misaligned or empty gives `EINVAL` | |
+| while two threads write to an area that a third one unmaps, new memory of another process stays zero (`guard.rs`; `selftest guard-long MS` goes on for so long) | pages given back before every processor had forgotten them |
 | a thread with an entry or a stack outside of user space is `EINVAL`; a program whose entry is not in an executable segment, or with a segment in the last page of user space, is `ENOEXEC` (`guard.rs`) | addresses taken over unchecked: an x86 processor faults on some of them while still in the kernel |
 | a futex wait with a timeout near 2^64 ms waits and is woken | deadline overflow (an immediate time-out) |
 | waiting for a process with a timeout near 2^64 ms waits until it ends | the same, in `WAIT` |

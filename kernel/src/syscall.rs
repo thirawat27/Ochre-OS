@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use crate::hal::TrapFrame;
 use crate::mm::user::{self, Fault};
+use crate::mm::vmm::VmError;
 use crate::proc::{self, FdObj};
 use crate::users::Cred;
 use crate::{fs, sched};
@@ -387,7 +388,11 @@ fn sys_munmap(addr: usize, len: usize) -> SysResult {
     let p = cur();
     let mut a = p.aspace.lock();
     // Window buffers (shared areas) are released with WIN_DESTROY only.
-    a.unmap_anon(addr, len).map(|_| 0).map_err(|_| -err::EINVAL)
+    match a.unmap_anon(addr, len) {
+        // Gone for the program in any case.
+        Ok(()) | Err(VmError::Busy) => Ok(0),
+        Err(_) => Err(-err::EINVAL),
+    }
 }
 
 fn sys_open(path: usize, len: usize, flags: usize) -> SysResult {

@@ -29,6 +29,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::input::{self, InputEvent};
 use crate::mm::paging::flags;
+use crate::mm::vmm::VmError;
 use crate::mm::{PAGE_SIZE, frame, kvm, user};
 use crate::proc;
 use crate::sched::{self, Mutex, WaitQueue};
@@ -1215,9 +1216,8 @@ impl Wm {
             Some(p) => match p.aspace.lock().map_shared(&frames, flags::WRITE) {
                 Ok(v) => v,
                 Err(_) => {
-                    kvm::unmap_frames(kva, frames.len());
-                    for f in frames {
-                        frame::free(f);
+                    if kvm::unmap_frames(kva, frames.len()) {
+                        frames.into_iter().for_each(frame::free);
                     }
                     return Err(-err::ENOMEM);
                 }
@@ -1310,14 +1310,14 @@ impl Wm {
             self.anims.retain(|a| a.win != id);
         }
         let w = self.windows.remove(i);
+        let mut unused = true;
         if w.user_va != 0
             && let Some(p) = proc::get(w.pid)
         {
-            let _ = p.aspace.lock().unmap(w.user_va, w.frames.len() * PAGE_SIZE);
+            unused = p.aspace.lock().unmap(w.user_va, w.frames.len() * PAGE_SIZE) != Err(VmError::Busy);
         }
-        kvm::unmap_frames(w.kva, w.frames.len());
-        for &f in &w.frames {
-            frame::free(f);
+        if kvm::unmap_frames(w.kva, w.frames.len()) && unused {
+            w.frames.iter().for_each(|&f| frame::free(f));
         }
         self.add_damage(w.paint_rect());
         if self.capture == Some(id) {

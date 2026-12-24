@@ -5,7 +5,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use super::port::{read_cr3, read_cr4, write_cr3, write_cr4};
 use crate::mm::paging::flags;
 
-const P: u64 = 1;
+pub const P: u64 = 1;
 const RW: u64 = 2;
 const US: u64 = 4;
 const PWT: u64 = 8;
@@ -79,9 +79,17 @@ pub fn pte_flags(e: u64) -> usize {
     f
 }
 
+/// The page table that each processor has loaded. Changed with interrupts off; for a program's
+/// table also with its address space locked, so whoever holds that lock sees who uses it.
+pub static ACTIVE: [AtomicUsize; crate::percpu::MAX_CPUS] = [const { AtomicUsize::new(0) }; crate::percpu::MAX_CPUS];
+
 pub fn activate(root: usize) {
+    let active = &ACTIVE[crate::hal::cpu_id()];
     unsafe {
         if read_cr3() as usize & !0xfff != root {
+            // The old table may be off the list a moment before it is forgotten: the kernel uses
+            // nothing of it, and no program runs here until then.
+            active.store(root, Ordering::SeqCst);
             write_cr3(root as u64);
         }
     }

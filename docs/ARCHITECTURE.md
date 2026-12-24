@@ -139,6 +139,11 @@ The four-level page-table walker is shared (`kernel/src/mm/paging.rs`).
   first touch) or shared (window buffers). Every page is writable or executable, never
   both. `munmap` and `mprotect` act on exactly the pages they name, splitting areas;
   lengths are checked for overflow before any arithmetic.
+  `munmap` first makes the entries invalid, then lets the processors that have this address
+  space loaded forget them, and only then gives the pages back. On x86 that is an interrupt to
+  exactly those processors, so none for a program that runs on one; ARM does it in hardware. If
+  a processor does not answer within seconds the pages are never used again (a line in the log).
+  The last page of user space stays empty.
 - **User memory access** (`mm/user.rs`): the kernel never dereferences a user pointer.
   Each page is checked against the areas, faulted in if needed, translated and copied
   through the direct map; SMAP/PAN stay on. A bad pointer is `EFAULT` and kills the
