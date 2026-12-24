@@ -5,7 +5,7 @@
 //! `json FILE` opens a file. `json --check FILE…` tells whether files are right, and
 //! `json --format FILE` prints one so that it is easy to read.
 
-mod parse;
+pub mod parse;
 mod shape;
 mod tree;
 

@@ -1379,6 +1379,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fonts"
+version = "0.1.0"
+dependencies = [
+ "alovira-ochre",
+ "notepad",
+ "rt",
+ "ttf-parser",
+]
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2113,6 +2123,15 @@ checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
 dependencies = [
  "bitflags",
  "serde",
+]
+
+[[package]]
+name = "keys"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "alovira-ochre",
+ "rt",
 ]
 
 [[package]]
@@ -4026,10 +4045,12 @@ dependencies = [
  "disks",
  "files",
  "focus",
+ "fonts",
  "hexview",
  "imageview",
  "installer",
  "json",
+ "keys",
  "ledger",
  "logs",
  "magnifier",
@@ -4059,6 +4080,7 @@ dependencies = [
  "usage",
  "vault",
  "wavplay",
+ "weather",
 ]
 
 [[package]]
@@ -4721,6 +4743,18 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "alovira-ochre",
+ "rt",
+]
+
+[[package]]
+name = "weather"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "alovira-ochre",
+ "json",
+ "notepad",
+ "notes",
  "rt",
 ]
 

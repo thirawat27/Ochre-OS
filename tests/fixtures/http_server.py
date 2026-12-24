@@ -34,10 +34,13 @@ prints `HTTP_PORT=<port>`; a UDP echo service (each datagram comes back with
   /loop-a.html, /loop-b.html  scripts that send the page to each other for ever
   /file.zip            a download (Content-Disposition: attachment; filename="report.zip")
   /evil                a download whose name tries to leave the folder ("../../etc/passwd")
+  /v1/search?name=     cities as the weather service lists them: one for "Bangkok", else none
+  /v1/forecast?...     a forecast as the weather service sends it (the one of the app's tests)
 """
 import base64
 import gzip
 import http.server
+import pathlib
 import socketserver
 import struct
 import sys
@@ -51,6 +54,8 @@ INDEX = b"""<html><head><title>Ochre test page</title></head>
 <p><a href="/next.html">Next page</a></p>
 </body></html>
 """
+FORECAST = pathlib.Path(__file__).resolve().parents[2] / "userland/apps/weather/tests/forecast.json"
+CITY = b'{"results":[{"id":1609350,"name":"Bangkok","latitude":13.754,"longitude":100.5014,"country":"Thailand","admin1":"Bangkok"}]}'
 NEXT = b"""<html><head><title>Second page</title></head>
 <body><h1>Second page</h1><p>ochre-link-followed</p></body></html>
 """
@@ -226,6 +231,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.page(b"PK\x05\x06" + b"\0" * 18, ctype="application/zip", extra=[("Content-Disposition", 'attachment; filename="report.zip"')])
         elif self.path == "/evil":
             self.page(b"ochre-evil-download", ctype="application/octet-stream", extra=[("Content-Disposition", 'attachment; filename="../../etc/passwd"')])
+        elif self.path.startswith("/v1/search?"):
+            self.page(CITY if "name=Bangkok&" in self.path else b"{}", ctype="application/json")
+        elif self.path.startswith("/v1/forecast?"):
+            self.page(FORECAST.read_bytes(), ctype="application/json")
         elif self.path == "/broken.png":
             self.page(b"this is not a png", ctype="image/png")
         else:

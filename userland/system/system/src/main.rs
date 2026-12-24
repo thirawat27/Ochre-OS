@@ -61,6 +61,7 @@ programs! {
     usage = usage::main,
     vault = vault::main,
     wavplay = wavplay::main,
+    weather = weather::main,
 }
 
 fn main() {

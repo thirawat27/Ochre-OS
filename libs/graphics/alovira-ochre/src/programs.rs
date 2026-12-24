@@ -45,6 +45,7 @@ const TITLES: &[(&str, &str, &str)] = &[
     ("ledger", "Money Book", "บัญชีรายรับรายจ่าย"),
     ("vault", "Password Vault", "ตู้เก็บรหัสผ่าน"),
     ("network", "Network Tools", "เครื่องมือเครือข่าย"),
+    ("weather", "Weather", "สภาพอากาศ"),
 ];
 
 /// The title of a program in `/sys/apps`, by its file name.

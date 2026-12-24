@@ -126,6 +126,7 @@ the whole suite.
 | `basic` | core | scripts in BASIC: started by their name with its ending (arguments, a loop, files, running a program, in a pipe), `backup` alone names `backup.bas`, a mistake tells its line and gives 1, one in the script itself 2, Ctrl+C 130; `open` asks before a script runs for the first time, then runs it in a Terminal |
 | `everyday-apps` | core | Clock, Calendar, Archives, System Log and Characters by their command-line modes: right and wrong times, dates, archives and code points |
 | `small-tools` | rest | To-do, Focus Timer, Password Maker, Colour Picker, Hex Viewer and Markdown Reader by their command-line modes |
+| `weather` | rest | Weather with a host server in place of the real service: a city is looked up, its forecast is read, an unknown city and a missing server are told; the window keeps a city |
 | `units` | rest | conversions by the command-line mode of Unit Converter, and that impossible ones are refused |
 | `pdfview` | rest | a page of a document becomes a picture, damaged and missing files are named, a document opens in its window |
 | `disks-help` | core | the command-line modes of Disks and Help: `/home` is checked, a volume that is not mounted and an empty search are refused |
