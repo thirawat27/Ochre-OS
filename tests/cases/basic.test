@@ -62,7 +62,10 @@ type run selftest expect /home/r0 completed
 key ret
 wait expect: ok /home/r0
 # After SHELL the keyboard belongs to the script again.
-type echo 'SHELL "true"' > loop.bas; echo 'DO: LOOP' >> loop.bas; loop.bas
+type echo 'SHELL "true"' > loop.bas; echo 'DO: LOOP' >> loop.bas; basic --check loop.bas > r14; run selftest expect /home/r14 no mistakes found
+key ret
+wait expect: ok /home/r14
+type loop.bas
 key ret
 sleep 2500
 key ctrl+c
@@ -89,7 +92,7 @@ type PRINT x + 1
 key ret
 type RUN
 key ret
-sleep 4000
+sleep 8000
 type HELP
 key ret
 sleep 800
@@ -97,9 +100,12 @@ shot basic-typing
 type BYE
 key ret
 sleep 800
-type echo "'"'$IMPORT:'"'ochre.dialog'" > ask.bas; echo 'IF Dialog_Ask&("Go on?", "A question") THEN PRINT "it was yes"' >> ask.bas; ask.bas > r10
+type echo "'"'$IMPORT:'"'ochre.dialog'" > ask.bas; echo 'IF Dialog_Ask&("Go on?", "A question") THEN PRINT "it was yes"' >> ask.bas; basic --check ask.bas > r14; run selftest expect /home/r14 ask.bas: no mistakes found
 key ret
-sleep 6000
+waitn 2 expect: ok /home/r14
+type ask.bas > r10
+key ret
+sleep 4000
 shot basic-question
 key tab
 key tab
@@ -118,7 +124,7 @@ sleep 1500
 type Downloads/d.bas; run selftest expect /home/r11 it may
 key ret
 wait expect: ok /home/r11
-type cp lib win.bas; echo 'System_WriteFile "/home/r12", _CWD$' >> win.bas; echo 'PRINT "Done"' >> win.bas; open /home/win.bas
+type cp lib win.bas; echo 'System_WriteFile "/home/r12", _CWD$' >> win.bas; echo 'PRINT "Done"' >> win.bas; basic --check win.bas; open /home/win.bas
 key ret
 wait apps/opener
 sleep 2500

@@ -237,7 +237,14 @@ pub fn compile(path: &Path, name: &str, source: &[u8]) -> Result<Program, String
         return Err(format!("{name}, line {line}: {what}"));
     }
     let qir = fs::read_to_string(shop.0.join("target/qb-temp/program.qir")).map_err(failed)?;
-    Program::from_qir(qir).map_err(|e| format!("{name}: {e}"))
+    Program::from_qir(without(&qir, &shop.0)).map_err(|e| format!("{name}: {e}"))
+}
+
+/// The names of files in it, which are in hex, without the folder of this process: the same program
+/// is always the same bytes then, and the user is not asked about it again.
+fn without(qir: &str, shop: &Path) -> String {
+    let hex = |s: &str| s.bytes().map(|b| format!("{b:02X}")).collect::<String>();
+    qir.replace(&hex(&shop.to_string_lossy()), &hex("/sys/basic"))
 }
 
 /// The mistakes that the compiler tells, one in a line: `backup.bas, line 12: …`.

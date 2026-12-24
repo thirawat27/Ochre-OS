@@ -26,7 +26,7 @@ hello.bas
 | `backup.bas /home/work` | runs `backup.bas` with an argument. It is looked for in the current folder, then in `/home/scripts` |
 | `scripts/backup.bas`, `/home/a/backup.bas` | runs that file |
 | `basic FILE [argument…]` | the same with the program's name in front; the file may have any name |
-| `basic --check FILE…` | only looks for mistakes |
+| `basic --check FILE…` | only looks for mistakes. The next start of the program is quick then |
 | `basic` | takes a program as you type it: `RUN` runs the lines, `HELP` tells the rest |
 | `echo 'PRINT 6 * 7' \| basic` | runs what comes from another program |
 
@@ -63,7 +63,8 @@ The compiler decides it, by the rules of QBNex:
 
 The first start compiles the program. The result is kept in `/home/.cache/basic`, by the content of
 the source, so the next start is quick. Files named with `$INCLUDE` count too. The folder may be
-deleted at any time.
+deleted at any time. An app file with a BASIC program is compiled at each start: nobody but the app
+may change what runs with its permissions.
 
 ## The language
 

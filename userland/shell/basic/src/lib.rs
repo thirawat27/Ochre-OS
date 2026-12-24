@@ -131,7 +131,7 @@ pub fn main() {
     }
     match args.first().map(String::as_str) {
         None if rt::pty::is_terminal(0) => typing::main(&mut typing::Typed),
-        None => run("-", "basic", &["-".into()]),
+        None => run("-", "basic", &["-".into()], true),
         Some("--help" | "-h") => println!("{HELP}"),
         Some(dialog::OPTION) => dialog::main(&args[1..]),
         Some(compile::OPTION) => exit(compile::main(&args[1..])),
@@ -139,7 +139,8 @@ pub fn main() {
             let mut code = 0;
             for f in &args[1..] {
                 let whole = std::path::absolute(f).unwrap_or_else(|_| f.into());
-                match read(f).map_err(|e| format!("basic: {f}: {e}")).and_then(|s| compile::compile(&whole, name_of(f), &s)) {
+                // What is kept had no mistakes.
+                match read(f).map_err(|e| format!("basic: {f}: {e}")).and_then(|s| compile::program(&whole, name_of(f), &s)) {
                     Ok(_) => println!("{f}: no mistakes found"),
                     Err(e) => {
                         eprintln!("{e}");
@@ -150,13 +151,13 @@ pub fn main() {
             exit(code)
         }
         // What was typed into `basic`.
-        Some("--typed") if args.len() > 1 => run(&args[1], "basic", &["basic".into()]),
+        Some("--typed") if args.len() > 1 => run(&args[1], "basic", &["basic".into()], true),
         // The Terminal and `sh` start a script like this when its name was typed.
         Some("--start") if args.len() > 1 => {
             if is_strange(&args[1]) {
                 agree(&args[1]);
             }
-            run(&args[1], name_of(&args[1]), &args[1..])
+            run(&args[1], name_of(&args[1]), &args[1..], false)
         }
         Some(o) if o.starts_with('-') && o != "-" => fail(&format!("basic: unknown option {o}\n{HELP}"), 2),
         // Files has the Terminal start those that write in one.
@@ -174,7 +175,7 @@ pub fn main() {
             if !fs::exists(&path).unwrap_or(false) && script(&format!("{name}.bas"), &here).is_some() {
                 fail(&format!("basic: {name}: not found. Did you mean {name}.bas?"), 127);
             }
-            run(&path, name_of(&path), &args)
+            run(&path, name_of(&path), &args, path == "-")
         }
     }
 }
@@ -204,7 +205,8 @@ fn agree(path: &str) {
 }
 
 /// Runs a program and ends as it does: 1 after a mistake while it ran, 2 if it could not begin.
-fn run(path: &str, name: &str, args: &[String]) -> ! {
+/// `is_typed`: it has no file of its own, and acts for the one who typed it.
+fn run(path: &str, name: &str, args: &[String], is_typed: bool) -> ! {
     let mut text = read(path).unwrap_or_else(|e| fail(&format!("basic: {path}: {e}"), if fs::exists(path).unwrap_or(true) { 126 } else { 127 }));
     let whole = if path == "-" { PathBuf::new() } else { std::path::absolute(path).unwrap_or_else(|_| path.into()) };
     let program = compile::program(&whole, name, &text).unwrap_or_else(|e| fail(&e, 2));
@@ -212,7 +214,7 @@ fn run(path: &str, name: &str, args: &[String]) -> ! {
     // program could have changed it. It holds until the end.
     text.extend_from_slice(&program.code);
     let _acts =
-        (path != "-").then(|| rt::permission::act_for(path, &text, false).unwrap_or_else(|e| fail(&format!("basic: {path}: {}", abi::err::name(e)), 126)));
+        (!is_typed).then(|| rt::permission::act_for(path, &text, false).unwrap_or_else(|e| fail(&format!("basic: {path}: {}", abi::err::name(e)), 126)));
     drop(text);
     let title = Path::new(name).file_stem().map_or_else(|| name.into(), |s| s.to_string_lossy().into_owned());
     start(program, name, &title, whole, args)

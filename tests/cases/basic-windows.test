@@ -21,9 +21,13 @@ sleep 800
 type echo 'OPEN "/home/r1" FOR OUTPUT AS #1: PRINT #1, "key "; k$: CLOSE #1' >> s.bas; echo 'DO: _LIMIT 60: LOOP' >> s.bas
 key ret
 sleep 800
+# A start compiles the program; the next one is quick.
+type basic --check s.bas > r0; run selftest expect /home/r0 no mistakes found
+key ret
+wait expect: ok /home/r0
 type s.bas; echo ended > r2
 key ret
-sleep 7000
+sleep 4000
 shot basic-screen
 type k
 sleep 1500
@@ -49,13 +53,12 @@ key ret
 sleep 800
 type echo 'OPEN "/home/r3" FOR OUTPUT AS #1: PRINT #1, Window_Text$(a): CLOSE #1: RETURN' >> files/app.bas; basic --check files/app.bas > ../r4
 key ret
-sleep 6000
 type run selftest expect /home/r4 no mistakes found
 key ret
 wait expect: ok /home/r4
 type basic files/app.bas
 key ret
-sleep 6000
+sleep 4000
 shot basic-controls
 type Ann
 key ret
@@ -72,7 +75,7 @@ key ret
 sleep 800
 type zip -r ../greeter.oapp PACKAGE files; chmod 755 ../greeter.oapp; open /home/greeter.oapp
 key ret
-sleep 9000
+sleep 15000
 shot basic-app
 type Bob
 key ret
@@ -88,7 +91,7 @@ key ret
 sleep 800
 type echo 'OPEN "/home/r5" FOR OUTPUT AS #1: PRINT #1, "counted"' >> files/app.bas; zip -r ../counter.oapp PACKAGE files; chmod 755 ../counter.oapp; open /home/counter.oapp
 key ret
-sleep 10000
+sleep 15000
 shot basic-app-terminal
 type run selftest expect /home/r5 counted
 key ret

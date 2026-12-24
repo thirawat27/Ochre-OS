@@ -157,8 +157,19 @@ fn programs_are_kept_until_they_change(s: &System) {
     assert_eq!(kept(), before + 1);
     s.file("number.bi", "n = 2");
     assert_eq!(s.basic(&[&f], ""), did(0, " 2 \n", ""));
+    // The same program is always the same bytes: permissions depend on them.
+    let f = s.file("same.bas", "'$IMPORT:'ochre.system'\nPRINT System_HasFile&(\"none\")");
+    let folder = s.0.join("home/.cache/basic");
+    let compiled = || {
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(s.basic(&[&f], ""), did(0, " 0 \n", ""));
+        fs::read(fs::read_dir(&folder).unwrap().next().unwrap().unwrap().path()).unwrap()
+    };
+    assert_eq!(compiled(), compiled());
     // A damaged one is made again.
-    for e in fs::read_dir(s.0.join("home/.cache/basic")).unwrap().flatten() {
+    let f = s.file("kept.bas", "'$INCLUDE:'number.bi'\nPRINT n");
+    assert_eq!(s.basic(&[&f], ""), did(0, " 2 \n", ""));
+    for e in fs::read_dir(&folder).unwrap().flatten() {
         let bytes = fs::read(e.path()).unwrap();
         fs::write(e.path(), &bytes[..bytes.len() / 2]).unwrap();
     }
