@@ -337,7 +337,7 @@ fn fx_free_expand(s: &str) -> String {
 }
 
 /// Crates whose tests run on the host.
-const HOST_CRATES: [&str; 26] = [
+const HOST_CRATES: [&str; 28] = [
     "abi",
     "basiclang",
     "gfx",
@@ -345,6 +345,7 @@ const HOST_CRATES: [&str; 26] = [
     "image",
     "fat",
     "ext4",
+    "filelock",
     "gpt",
     "sha256",
     "aml",
