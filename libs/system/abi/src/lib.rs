@@ -223,6 +223,17 @@ pub mod sys {
     /// `SCREEN_PART(*const Rect, *mut u64, n)` -> pixels: a picture of a part of the desktop, over
     /// several screens if it is so large. What no screen shows is 0.
     pub const SCREEN_PART: usize = 171;
+    /// `DRAG_START(window, kind, ptr, len)`: what the pressed button drags out of a window of the
+    /// caller may go to other programs from now on ([`crate::drag`]). `EACCES` while that window
+    /// does not hold the pressed button, or for a file that a sandboxed program may not read;
+    /// `EBUSY` while something is dragged already. The window gets `ev::DRAG_END` in the end,
+    /// except when it is let go over that window itself.
+    pub const DRAG_START: usize = 230;
+    /// `DRAG_ANSWER(window, effect)`: what a window would do with what is over it.
+    pub const DRAG_ANSWER: usize = 231;
+    /// `DRAG_TAKE(window, *mut u8, len)` -> length of what was dropped on a window. The data is
+    /// copied and forgotten only when all of it fits; `ENOENT` when there is none.
+    pub const DRAG_TAKE: usize = 232;
     /// `(uid, *mut u8, len)` -> length of the account name of `uid`
     /// (`ENOENT` for an unknown id).
     pub const USER_NAME: usize = 126;
@@ -985,6 +996,33 @@ pub mod ev {
     /// (desktop only) `code` 1 = the screen was locked (`x` 1: the account has
     /// a password), 0 = unlocked, 2 = the password was wrong.
     pub const LOCKED: u16 = 25;
+    /// Something from another window is over this one, at (`x`, `y`): `code` says what kind
+    /// ([`crate::drag`]), but not what it is. Answer with `DRAG_ANSWER`.
+    pub const DRAG_OVER: u16 = 40;
+    /// It went away, or will not come.
+    pub const DRAG_LEAVE: u16 = 41;
+    /// It was dropped at (`x`, `y`): `DRAG_TAKE` gives it.
+    pub const DROP: u16 = 42;
+    /// (to the window it came from) It is over. `code`: what the other window said that it does.
+    pub const DRAG_END: u16 = 43;
+}
+
+/// Dragging from one program to another.
+pub mod drag {
+    /// Whole paths, one in a line. Only the paths travel: who may not read a file still may not.
+    pub const FILES: u32 = 1;
+    pub const TEXT: u32 = 2;
+
+    /// Effects: what the window under the pointer would do.
+    pub const NOTHING: u32 = 0;
+    pub const COPY: u32 = 1;
+    pub const MOVE: u32 = 2;
+    /// It takes it, and says no more.
+    pub const TAKE: u32 = 3;
+
+    /// Most bytes.
+    pub const MAX: usize = 256 * 1024;
+    pub const MOST_PATHS: usize = 10_000;
 }
 
 /// Modifier bits in `Event::mods`.
