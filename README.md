@@ -231,6 +231,7 @@ libs/         alovira-ochre (windows and widgets), alovira-soft (its renderer), 
 stdapps/      the programs; stdapps/system links most of them into one file
 apps/         selftest, and usertools (sudo, passwd, chmod, ...)
 capps/        programs written in C
+ports/        programs from elsewhere as app files: Player, SVG Viewer, SQLite
 gom/          the build / run / test tool (cargo gom)
 tools/        hostcmd (Linux tools natively or through WSL), generators for icons, boot art,
               wallpapers and sounds

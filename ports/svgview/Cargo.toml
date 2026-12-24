@@ -1,0 +1,27 @@
+[package]
+name = "svgview"
+version = "0.51.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Shows SVG drawings and saves them as PNG, with resvg"
+
+[dependencies]
+alovira = { package = "alovira-ochre", path = "../../libs/alovira-ochre" }
+rt = { path = "../../libs/rt" }
+# The renderer, as it was published. `system-fonts` and `memmap-fonts` look for the fonts of
+# Linux, Windows and macOS: src/fonts.rs gives it those of Ochre.
+resvg = { version = "=0.51.0", default-features = false, features = ["svgz", "text", "raster-images"] }
+skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+
+# What people see of the app, before they start it.
+[package.metadata.ochre]
+title = "SVG Viewer"
+title-th = "โปรแกรมดูภาพ SVG"
+summary = "Shows SVG drawings at any size and saves them as PNG pictures"
+summary-th = "เปิดภาพวาด SVG ดูได้ทุกขนาด และบันทึกเป็นภาพ PNG"
+category = "graphics"
+opens = "svg svgz"
+
+[profile.release]
+panic = "abort"

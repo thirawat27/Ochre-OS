@@ -1,0 +1,28 @@
+[package]
+name = "player"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Plays MP3, FLAC, Ogg Vorbis, WAV and tracker music"
+
+[dependencies]
+alovira = { package = "alovira-ochre", path = "../../libs/alovira-ochre" }
+rt = { path = "../../libs/rt" }
+# The decoders, as they were published.
+symphonia = { version = "=0.6.1", default-features = false, features = ["mp2", "mp3", "aiff", "flac", "ogg", "vorbis", "wav", "adpcm", "pcm", "id3v1", "id3v2", "ape"] }
+xmrs = { version = "=0.15.2", default-features = false, features = ["std"] }
+# Without the music of the Commodore 64 (`import_sid`) and the Amiga player programs (`import_dw`).
+xmrsplayer = { version = "=0.15.0", default-features = false, features = ["std", "import_mod", "import_xm", "import_s3m", "import_it"] }
+
+# What people see of the app, before they start it.
+[package.metadata.ochre]
+title = "Player"
+title-th = "เครื่องเล่นเพลง"
+summary = "Plays MP3, FLAC, Ogg Vorbis, WAV and tracker music (MOD, XM, S3M, IT)"
+summary-th = "เล่นเพลง MP3, FLAC, Ogg Vorbis, WAV และเพลงแทร็กเกอร์ (MOD, XM, S3M, IT)"
+category = "other"
+# WAV has a program in Ochre already.
+opens = "mp3 mp2 flac ogg oga aif aiff mod xm s3m it"
+
+[profile.release]
+panic = "abort"

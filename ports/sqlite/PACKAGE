@@ -1,0 +1,7 @@
+name: sqlite
+version: 3.55.0
+title: SQLite
+title.th: ฐานข้อมูล SQLite
+summary: Databases in a single file, with SQL from the Terminal
+summary.th: ฐานข้อมูลในไฟล์เดียว สั่งงานด้วย SQL จากเทอร์มินัล
+category: development
