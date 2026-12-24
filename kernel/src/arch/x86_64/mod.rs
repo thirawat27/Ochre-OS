@@ -444,6 +444,11 @@ pub fn hw_random() -> Option<u64> {
     if c1 & (1 << 30) != 0 { try_insn(false) } else { None }
 }
 
+/// Out of the caches into the memory, for what has to be there after a restart.
+pub fn write_back(_of: &[u8]) {
+    unsafe { asm!("wbinvd", options(nostack, preserves_flags)) };
+}
+
 /// x86 keeps instruction and data caches coherent.
 pub fn sync_icache(_kva: usize, _len: usize) {}
 

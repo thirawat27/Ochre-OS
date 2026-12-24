@@ -532,6 +532,7 @@ pub fn timer_tick() {
         }
         return;
     }
+    watch_next(cpu);
     let cs = &CPUS[cpu];
     if cpu == 0 {
         crate::time::tick();
@@ -554,6 +555,8 @@ pub fn timer_tick() {
 /// Turns the tick of this CPU, which has nothing to do, off until something happens. Returns false
 /// if there is something already. Interrupts are off.
 fn rest(cpu: usize) -> bool {
+    // Interrupts that come more than once a second would keep it from ever having a tick.
+    watch_next(cpu);
     let mut ns = LONGEST_REST_NS;
     if cpu == 0 {
         let s = SLEEPERS.lock();
@@ -571,6 +574,46 @@ fn rest(cpu: usize) -> bool {
     CPUS[cpu].resting.store(true, Ordering::Relaxed);
     <Arch as hal::Timer>::interrupt_in(ns);
     true
+}
+
+/// Seconds that a CPU may go without a tick.
+const MOST_SILENT_S: u32 = 20;
+static WATCHING: AtomicBool = AtomicBool::new(true);
+
+/// What a CPU knows of the one that it watches.
+struct Watched {
+    /// When it looked last.
+    at: AtomicU64,
+    /// The interrupts that the other had handled then, and how many times in a row they are the same.
+    interrupts: AtomicU64,
+    same: AtomicU32,
+}
+
+static WATCHED: [Watched; percpu::MAX_CPUS] =
+    [const { Watched { at: AtomicU64::new(0), interrupts: AtomicU64::new(0), same: AtomicU32::new(0) } }; percpu::MAX_CPUS];
+
+pub fn stop_watch() {
+    WATCHING.store(false, Ordering::Relaxed);
+}
+
+/// Once a second: every CPU looks after the next one. One that has not handled its timer for so
+/// long hangs with interrupts off, maybe with locks that the others need; one that rests has at
+/// least an interrupt each [`LONGEST_REST_NS`]. What counts is how often the watcher looked, so a
+/// machine that was paused as a whole is not taken for a hanging one.
+fn watch_next(cpu: usize) {
+    let (w, now) = (&WATCHED[cpu], hal::now_ns());
+    if now.saturating_sub(w.at.load(Ordering::Relaxed)) < 1_000_000_000 {
+        return;
+    }
+    w.at.store(now, Ordering::Relaxed);
+    let n = percpu::count();
+    let Some(next) = (1..n).map(|i| (cpu + i) % n).find(|&c| percpu::get(c).online.load(Ordering::Relaxed)) else { return };
+    let handled = percpu::get(next).interrupts.load(Ordering::Relaxed);
+    if w.interrupts.swap(handled, Ordering::Relaxed) != handled {
+        w.same.store(0, Ordering::Relaxed);
+    } else if w.same.fetch_add(1, Ordering::Relaxed) >= MOST_SILENT_S && WATCHING.load(Ordering::Relaxed) {
+        panic!("cpu {} hangs: no tick for {} s, last spin lock '{}'", next, MOST_SILENT_S, crate::sync::last_spin_lock(next));
+    }
 }
 
 fn wake_sleepers() {

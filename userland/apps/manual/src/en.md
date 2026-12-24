@@ -152,6 +152,35 @@ Commands can be joined: `ls /home | sort`, `ls > list.txt`, `cd work && ls`.
 
 Most tools show their options with `--help`. For what the Terminal does itself, such as `ls`, `ps` and `df`, write `help ls`.
 
+# BASIC {basic}
+
+A script does for you what you would do again and again. Write it in Notepad, save it with the ending `.bas`, and type its name in the Terminal:
+
+- `backup.bas /home/Documents` runs a script of the current folder, or of `/home/scripts`.
+- `basic` alone runs every line as you type it. `HELP` there explains all words.
+- `basic --check FILE.bas` only looks for mistakes.
+
+A double click in Files runs a script, too. The first time Ochre asks; *Edit* opens it in Notepad.
+
+| To do | Written |
+|---|---|
+| Show something | `PRINT "Hello"; name$` |
+| Ask for something | `INPUT "Your name"; name$` |
+| Do it only if | `IF x > 5 THEN` … `ELSE` … `END IF` |
+| Repeat and count | `FOR i = 1 TO 10` … `NEXT` |
+| Repeat as long as | `WHILE x < 5` … `WEND` |
+| A command of your own | `SUB hello(name$)` … `END SUB` |
+| What was typed behind the name | `ARG$(1)`, `ARGC` |
+| Read and write files | `READFILE$(file$)`, `WRITEFILE file$, text$` |
+| Run a program | `RUN "tar", "-czf", "all.tar.gz", "folder"` |
+| Run a line of the Terminal | `SHELL "ls > list.txt"` |
+| Show a window | `MSGBOX "Done"` |
+| Go on after a mistake | `TRY` … `CATCH` … `END TRY` |
+
+A mistake tells the file and the line. **Ctrl+C** stops a script.
+
+There are examples in `/sys/basic`: `/sys/basic/guess.bas` is a game, and `backup.bas` packs a folder. Copy one to `/home/scripts` to change it.
+
 # App Store {store}
 
 Ochre comes with what a computer needs to work. The **App Store** has the rest: Photos, Paint, Music, Calculator, Clock, Calendar, Archives, games and more. It installs apps, updates them and removes them.
@@ -257,6 +286,7 @@ Apps for Ochre are written in Rust or C, on another computer, with the tools in 
 |---|---|
 | A program does not answer | Ctrl+Alt+Delete, choose it, *End task* |
 | A program closed by itself | The rest goes on. The report is in Repair & Recovery, Crash reports |
+| The whole system stopped and started again | The report is in the same place, for "the kernel". After three times in a row it stays stopped: start it with *safe mode* or *recovery* from the boot menu |
 | No sound | Look at the volume in *Now*, and in Settings, Sound |
 | No network | See the page *Network* |
 | The disk is full | `du -sh /home/*` shows what takes the space. Empty the Trash in Files |

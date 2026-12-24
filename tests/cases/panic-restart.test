@@ -1,0 +1,9 @@
+about: Incident: the kernel fails; the system restarts by itself and the report of the panic is with the crash reports
+fixture: fresh-home
+machine: cmdline=fail=once
+markers: The system restarts in 10 seconds (1 in a row) | recovery: the kernel failed before this start, report /home/logs/crash- | selftest: PASS | desktop: ready
+panics: 1
+timeout: 300
+post:
+e2fsck-clean
+home-file /logs/crash-*-kernel.txt Reason:   panic asked for on the command line

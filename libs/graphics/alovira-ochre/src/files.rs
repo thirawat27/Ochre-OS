@@ -72,12 +72,21 @@ pub fn open(path: &str) -> bool {
         let own = if crate::apps::is_trusted(path) { rt::proc::spawn(path, &[]) } else { rt::proc::spawn("opener", &[path]) };
         return own.is_ok();
     }
+    if is_script(path) {
+        let own = if crate::apps::is_trusted(path) { rt::proc::spawn("terminal", &["--run", path]) } else { rt::proc::spawn("opener", &[path]) };
+        return own.is_ok();
+    }
     if let Some(program) = starter(program_for(path), crate::apps::is_installed, || crate::apps::opener_of(path)) {
         return start(&program, &[path]).is_ok();
     }
     let mut magic = [0u8; 4];
     let is_program = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && &magic == b"\x7fELF";
     if is_program { rt::proc::spawn(path, &[]).is_ok() } else { rt::proc::spawn("notepad", &[path]).is_ok() }
+}
+
+/// Whether it is a script in BASIC, which runs in a Terminal.
+pub fn is_script(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, end)| end.eq_ignore_ascii_case("bas"))
 }
 
 /// What [`crate::program_icon`] shows for the file at a path: app files have an icon of their own.

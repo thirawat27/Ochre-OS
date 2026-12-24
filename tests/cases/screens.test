@@ -1,5 +1,6 @@
 about: A second monitor of another size on a virtio-gpu: it is plugged in while the system runs, the Terminal is dragged over to it and maximized there, and comes back when it is pulled out
 arch: x86_64
+fixture: fresh-home
 machine: usb-hid, gpu=virtio, screens=2
 markers: selftest: PASS | gpu: virtio-gpu 1600x900
 after: gpu: output 1 plugged in, 1280x720 | wm: screen 1 at 1600: 1280x720 | selftest: screens: ok | gpu: output 1 unplugged

@@ -3,13 +3,15 @@ name = "player"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
-description = "Plays MP3, FLAC, Ogg Vorbis, WAV and tracker music"
+description = "Plays MP3, AAC, ALAC, FLAC, Opus, Vorbis, WAV and tracker music"
 
 [dependencies]
 alovira = { package = "alovira-ochre", path = "../../../libs/graphics/alovira-ochre" }
 rt = { path = "../../../libs/system/rt" }
 # The decoders, as they were published.
-symphonia = { version = "=0.6.1", default-features = false, features = ["mp2", "mp3", "aiff", "flac", "ogg", "vorbis", "wav", "adpcm", "pcm", "id3v1", "id3v2", "ape"] }
+symphonia = { version = "=0.6.1", default-features = false, features = ["mp2", "mp3", "aiff", "flac", "ogg", "vorbis", "wav", "adpcm", "pcm", "id3v1", "id3v2", "ape", "aac", "alac", "isomp4", "mkv"] }
+# Symphonia reads Opus files, and this decodes them.
+opuscule = "=0.2.2"
 xmrs = { version = "=0.15.2", default-features = false, features = ["std"] }
 # Without the music of the Commodore 64 (`import_sid`) and the Amiga player programs (`import_dw`).
 xmrsplayer = { version = "=0.15.0", default-features = false, features = ["std", "import_mod", "import_xm", "import_s3m", "import_it"] }
@@ -18,11 +20,11 @@ xmrsplayer = { version = "=0.15.0", default-features = false, features = ["std",
 [package.metadata.ochre]
 title = "Player"
 title-th = "เครื่องเล่นเพลง"
-summary = "Plays MP3, FLAC, Ogg Vorbis, WAV and tracker music (MOD, XM, S3M, IT)"
-summary-th = "เล่นเพลง MP3, FLAC, Ogg Vorbis, WAV และเพลงแทร็กเกอร์ (MOD, XM, S3M, IT)"
+summary = "Plays MP3, AAC, ALAC, FLAC, Opus, Vorbis, WAV and tracker music (MOD, XM, S3M, IT)"
+summary-th = "เล่นเพลง MP3, AAC, ALAC, FLAC, Opus, Vorbis, WAV และเพลงแทร็กเกอร์ (MOD, XM, S3M, IT)"
 category = "other"
 # WAV has a program in Ochre already.
-opens = "mp3 mp2 flac ogg oga aif aiff mod xm s3m it"
+opens = "mp3 mp2 m4a m4b mp4 aac opus flac ogg oga webm weba mkv mka aif aiff mod xm s3m it"
 
 [profile.release]
 panic = "abort"

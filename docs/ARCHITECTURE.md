@@ -44,6 +44,7 @@ listed in `Cargo.lock`.
 | `libs/storage/fat` | FAT12/16/32 with long names, formatter, checker/repairer |
 | `libs/storage/ext4` | ext4 with extents, `metadata_csum`, jbd2 journal, checker/repairer, formatter (`format`) |
 | `libs/storage/gpt` | GUID partition tables (UEFI specification) and the installer's disk layout |
+| `libs/system/basiclang` | The script language: compiles BASIC to small steps and runs them within limits; the system behind a trait; see [BASIC.md](BASIC.md) |
 | `libs/system/libc` | The C library (`libc.a` and the headers in `include/`), written from C11 and POSIX on top of `rt`; see [C.md](C.md) |
 | `libs/system/cmath` | The C library's mathematics: plain `no_std` functions, tested on the host against its C library |
 | `libs/net/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider) |
@@ -190,6 +191,13 @@ User layout (`libs/system/abi`, `layout`): programs from `0x40_0000`, `mmap` are
   ends the wait with `EINTR`.
 - A crashing app (fault or Rust panic) is ended, with a notification and a report in
   `/home/logs`; the rest of the system continues (`kernel/src/recovery.rs`).
+- A kernel panic (`kernel/src/panic.rs`) stops all processors, shows the reason and restarts the
+  system after 10 s; after three in a row (each within 5 minutes of its start) it stays halted.
+  The end of the log stays in 32 KiB of memory that nobody else gets (`kernel/src/kept.rs`), and
+  the next start writes it to `/home/logs/crash-<time>-kernel.txt`. After a power cut, or if the
+  memory map has changed, there is no report. The word `restart=off` on the kernel command line
+  turns the restart off. Every processor watches that the next one goes on handling its timer: one
+  that hangs for 20 s with interrupts off is a panic too (with one processor nobody watches).
 - `kernel/src/signal.rs`: POSIX signals (the usual numbering). Handlers and pending
   signals per process, a blocked set per thread. Delivery happens on the way back
   to user mode: registers and FPU state go into a frame on the user stack and the
@@ -339,11 +347,11 @@ A device whose interrupt cannot be set up is polled.
 
 | Area | Drivers (`kernel/src/drivers`) |
 |---|---|
-| Storage | virtio-blk, AHCI, NVMe, parallel ATA / IDE (PIO, LBA28/48, x86 I/O ports), USB mass storage, SD cards in SD host controllers (`sdhci.rs`: programmed I/O, card detect and removal polled, standard and high capacity; removable, so a FAT card mounts on `/usb`); every request is range-checked by the block layer (`block::in_range`), and each disk is probed with out-of-range reads when it is registered |
+| Storage | virtio-blk, virtio-scsi (disks are looked for at boot; sectors of 512 bytes), AHCI, NVMe, parallel ATA / IDE (PIO, LBA28/48, x86 I/O ports), USB mass storage, SD cards in SD host controllers (`sdhci.rs`: programmed I/O, card detect and removal polled, standard and high capacity; removable, so a FAT card mounts on `/usb`); every request is range-checked by the block layer (`block::in_range`), and each disk is probed with out-of-range reads when it is registered |
 | USB | xHCI, hubs (nested), HID keyboard / mouse / tablet (report-descriptor driven), network adapters (CDC-ECM and RNDIS, i.e. phone tethering; framing in the host-tested `libs/net/usbnet`), hot-plug |
 | Input | PS/2, virtio-input, USB HID |
 | Display | virtio-gpu (2D, hardware cursor, mode setting; 3D for programs where the host offers virgl, `virtio/gpu3d.rs`), Bochs/QEMU standard VGA (mode setting), or the firmware framebuffer |
-| Network | e1000, Realtek RTL8139 and RTL8168/8111, virtio-net, USB (CDC-ECM, RNDIS); TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP, IPv6 SLAAC). One card is in use: the first with a link; the others are spares that take over when it is unplugged or has had no link for 3 s (`net/device.rs`); a change of card starts a new interface (sockets closed, DHCP again) |
+| Network | Intel e1000 and igb (82576; I350 and I210 are not tried), Realtek RTL8139 and RTL8168/8111, virtio-net, USB (CDC-ECM, RNDIS); TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP, IPv6 SLAAC). One card is in use: the first with a link; the others are spares that take over when it is unplugged or has had no link for 3 s (`net/device.rs`); a change of card starts a new interface (sockets closed, DHCP again) |
 | Audio | Intel HDA, AC'97 and Sound Blaster 16 (x86), virtio-sound; a mixer thread resamples and mixes up to 16 streams. The PC speaker (x86) sounds single tones through `/dev/speaker` |
 | Entropy | virtio-rng: 64 bytes at start-up, 32 more every minute, mixed into the ChaCha20 generator's key (`random::add_seed`: combined with the secret key and run through ChaCha20, so a device's bytes can add but never weaken); besides it the generator uses RDSEED/RDRAND or RNDR, timer jitter and interrupt timestamps |
 | Guest integration | VirtualBox VMMDev (`vbox.rs`): absolute mouse and display-size hints from the host; QEMU has no VMMDev, so it is untested |

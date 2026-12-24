@@ -6,7 +6,7 @@ Two layers, both run by one command:
 ochre suite --arch all
 ```
 
-1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
+1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `basiclang`, `gfx`,
    `text`, `image`, `fat`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
    `web`, `js`, `tls`, `usbnet`, `usbhid`, `sdcard`, `browserdata`, `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
@@ -80,6 +80,7 @@ the whole suite.
 | `text-mode` | rest | the text mode: commands and a pipe, a second terminal, login with a password (a wrong one is refused), and the way to the desktop |
 | `safe-mode` | core | the safe-mode entry runs on one CPU |
 | `disk-nvme`, `disk-ahci` | compatibility | `/home` on NVMe and SATA; virtio-net; firmware framebuffer |
+| `disk-scsi` | compatibility | `/home` on a disk behind a virtio-scsi controller that is not its first unit; the CD drive beside it is no disk |
 | `arm-gicv2-dt` | compatibility | AArch64 with GICv2 and a device tree (like a Raspberry Pi 4) |
 | `disk-repair-mounted` | incident | the Recovery app's check and repair of the mounted `/home`, twice (it used to deadlock the machine and damage the journal); `/tmp` gives an error; `e2fsck` clean afterwards |
 | `poll-net` | core | `POLL` on a TCP socket: writable after connecting, readable when the reply arrives, `IN`+`HUP` when the server closes |
@@ -92,6 +93,7 @@ the whole suite.
 | `screens` | core | a second monitor (1280×720) is plugged into a virtio-gpu while the system runs; the Terminal is dragged over to it and maximised there, and comes back when it is pulled out; `selftest screens` logs the screens and windows, and pictures of parts that no screen has are refused |
 | `screens-layout` | core | the main screen, the order and the size of the second screen are chosen in Settings and are the same after a restart |
 | `net-rtl8139` | compatibility | DHCP, IPv6, HTTP and ping through a Realtek RTL8139; a 404 and a closed port give errors |
+| `net-igb` | compatibility | the same through an Intel 82576 server card |
 | `net-usb` | compatibility | QEMU's USB network adapter (CDC-ECM) as the only card: DHCP, IPv6 SLAAC, HTTP (a 404 too) and ping; the USB keyboard and tablet beside it are not taken for network cards, no frame is dropped |
 | `net-usb-rndis` | compatibility | the same adapter through RNDIS (Android tethering's protocol, chosen with the kernel word `usbnet=rndis`): initialise, MAC query, packet filter, DHCP, SLAAC, HTTP; a closed port gives an error |
 | `net-usb-unplug` | incident | the adapter is unplugged while in use: the network goes down cleanly and a request gets an error; another adapter plugged in gets DHCP and serves HTTP |
@@ -113,6 +115,7 @@ the whole suite.
 | `audio-ac97` | compatibility | the self-test's tone through an AC'97 controller (x86_64) reaches the recorded output |
 | `graphics-perf` | core | windows open, maximise and switch with Alt+Tab; `selftest wmstats` logs the compositor's frames and time per frame (drawing, present, flush), pixels and hidden areas; the self-test checks that the vector pixel conversion equals the per-pixel formula |
 | `help` | core | F1 opens the page about the program in front, the search for apps finds pages of Help, `help NAME` in Terminal explains a command, prints a page, and says when there is nothing |
+| `basic` | core | scripts in BASIC: started by their name with its ending (arguments, a loop, files, running a program, in a pipe), `backup` alone names `backup.bas`, a mistake tells its line and gives 1, one in the script itself 2, Ctrl+C 130; `open` asks before a script runs for the first time, then runs it in a Terminal |
 | `disks-help` | core | the command-line modes of Disks and Help: `/home` is checked, a volume that is not mounted and an empty search are refused |
 | `settings-pages` | core | Settings: *Account and lock* refuses two different new passwords (and the password stays as it was), then other pages are opened with the mouse (USB tablet); the self-test refuses bad switch values, odd text settings and default apps that do not handle the kind |
 | `store` | core | `pkg` installs an app from an HTTP source and runs it, upgrades and removes it; refuses unknown and malformed names, removing a system program, non-HTTP sources, an index changed after signing, one signed by an untrusted key, a package whose SHA-256 differs from its index; the App Store installs the same app from its page |
@@ -145,6 +148,9 @@ the whole suite.
 | `home-owners` | core | a `/home` whose files belong to uid 1001 (as `mkfs.ext4 -d` leaves it on CI runners) is given to the desktop's account on first boot and the self-test's owner checks pass |
 | `system-folder` | core | in a `/home/.ochre` of root, foreign files for group names and the start mode are moved aside and have no effect; the account file beside them is used |
 | `system-folder-foreign` | core | a `/home/.ochre` of another user is moved aside as a whole and does not rename an account |
+| `panic-restart` | incident | the kernel fails once: a restart after 10 s, the desktop, and the report in `/home/logs` |
+| `panic-stop` | incident | the kernel fails at every start: halted after three, with the reason on the screen (standard VGA; virtio-gpu cannot show it) |
+| `panic-hang` | incident | one processor hangs with interrupts off: another one notices, then as in `panic-restart` |
 | `libc` | core | the C library's test program passes (`ctest: PASS`, about 260 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a typed line and reports through `syslog` (`%m` included, filtered priorities dropped) |
 | `symlinks` | core | `ln -s` in the Terminal on ext4 `/home` and reading through the link; a missing folder and an existing name are refused; `e2fsck` clean |
 | `services` | core | three boots in text mode: a service that crashes comes back, one that always crashes is given up, an ordinary user is refused every change (also by raw requests and with the places for clients taken), a stubborn one is killed, the killed manager comes back, `disable` and `enable` last over a boot; `httpd` serves the host (`tests/fixtures/web_client.py`: ranges, dates, keep-alive, ways out of the folder, wrong requests, 300 clients that vanish, 300 that say nothing, slow ones, 150 at once) |
@@ -275,6 +281,7 @@ machine: usb-hid, disk=nvme             # QEMU devices and boot entry
 markers: selftest: PASS | on /home      # serial text before the script starts
 after: expect: ok /home/x.txt           # serial text after the script
 forbidden: killed                       # serial text that must never appear
+panics: 1                               # the kernel fails this often, on purpose (default 0)
 timeout: 300                            # seconds (default 120)
 script:
 key meta_l
@@ -311,7 +318,7 @@ failed post check fails the case.
 | `app-files` | a fresh `/home` with `/hello.oapp`, made from `userland/system/hello`, and `/broken.oapp`, half of it; neither has the permission to run | |
 
 **Machine options**: `usb-hid`, `usb-hub`, `wav` (record sound), `gic2`, `acpi-off`,
-`disk=virtio|ahci|nvme|ide`, `net=none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`,
+`disk=virtio|ahci|nvme|ide|scsi`, `net=none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`, `igb`,
 `usb` for QEMU's `usb-net`, `user` for the architecture's default PCI card; e.g. `net=user+usb`;
 each card has its own user network, the devices are `nic0`, `nic1`, ... and `usbnet<N>`),
 `gpu=std|virtio`, `smp=N`, `audio=hda|ac97|sb16|virtio|none`, `rng` (a virtio entropy device) or
@@ -338,7 +345,7 @@ clicks needs `machine: usb-hid` (the USB tablet; x86_64's PS/2 mouse is relative
 with wrong arguments (`move 10`, `sleep soon`, `click 5`) fails the case instead of being
 skipped.
 
-**Post checks**: `e2fsck-clean`, `home-file PATH TEXT`, `usb-fsck-clean`, `sd-fsck-clean`,
+**Post checks**: `e2fsck-clean`, `home-file PATH TEXT` (one `*` in the name stands for anything), `usb-fsck-clean`, `sd-fsck-clean`,
 `sd-file PATH TEXT` (the file on the SD card image contains TEXT), `wav-sound`,
 `disk2-blank` (the extra disk is still all zeros), `installed-boots` (QEMU starts again from
 the extra disk alone, without the boot medium and the /home disk, and must reach the
@@ -375,6 +382,10 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   hostile tables: endless loops and recursion, 2000-deep nesting, huge buffers and
   packages, fields outside their region, every truncation and single-byte change of a
   table, 3000 random tables, looping aliases. None may panic.
+- `libs/system/basiclang`: every statement and function of BASIC, about 80 wrong scripts with the
+  line and the message they give, the limits (calls, texts, arrays, memory, nesting), 150,000 scripts
+  of random words, random characters and damaged examples, the scripts of `assets/basic`, and
+  `docs/BASIC.md` (its examples are right and it has every word).
 - `libs/system/sha256`: FIPS 180-4 vectors, HMAC (RFC 4231) and PBKDF2 (RFC 7914) vectors.
 - `libs/storage/ext4` also checks owners and modes against `debugfs` (ids above 65535, sticky
   bits, `chmod`/`chown` refusals).

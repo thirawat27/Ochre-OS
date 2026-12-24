@@ -808,12 +808,20 @@ pub fn ending(code: i32) -> (i32, Option<String>) {
 /// Starts a program with the variables of the shell and `extra` ones. An error comes with the result it stands for.
 pub fn spawn(shell: &Shell, args: &[String], extra: &[(String, String)], stdio: [i32; 3]) -> Result<u32, (String, i32)> {
     let name = &args[0];
-    let path = if name.contains('/') { shell.path(name) } else { name.clone() };
-    let rest: Vec<&str> = args[1..].iter().map(String::as_str).collect();
+    let mut path = if name.contains('/') { shell.path(name) } else { name.clone() };
+    let mut rest: Vec<&str> = args[1..].iter().map(String::as_str).collect();
+    let script = basic::script(name, &shell.folder);
+    if let Some(s) = &script {
+        path = "basic".into();
+        rest.splice(0..0, ["--start", s]);
+    }
     let mut vars: BTreeMap<&str, &str> = shell.vars.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
     vars.extend(extra.iter().map(|(n, v)| (n.as_str(), v.as_str())));
     let vars: Vec<(&str, &str)> = vars.into_iter().collect();
     rt::proc::spawn_env(&path, &rest, &shell.folder, stdio, &vars).map_err(|e| match e {
+        e if e == -err::ENOENT && basic::script(&format!("{name}.bas"), &shell.folder).is_some() => {
+            (format!("{name}: not found. Did you mean {name}.bas?"), 127)
+        }
         e if e == -err::ENOENT && !name.contains('/') => (format!("{name}: command not found (try 'help')"), 127),
         e if e == -err::ENOENT => (format!("{name}: {}", why(e)), 127),
         e => (format!("{name}: {}", why(e)), 126),
