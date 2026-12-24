@@ -19,7 +19,7 @@ sleep 800
 type echo 'System_WriteFile "/tmp/o", COMMAND$(2) + _TOSTR$(s): x = System_Run&("false")' >> t.bas
 key ret
 sleep 800
-type echo 'PRINT System_ReadFile$("/tmp/o"); _COMMANDCOUNT; System_Output$("echo hi | tr h H")' >> t.bas; echo 'SYSTEM x + 5' >> t.bas
+type echo 'PRINT System_ReadFile$("/tmp/o"); _COMMANDCOUNT; System_Output$("sh", "-c" + CHR$(10) + "echo hi | tr h H")' >> t.bas; echo 'SYSTEM x + 5' >> t.bas
 key ret
 sleep 800
 # The first start compiles.
