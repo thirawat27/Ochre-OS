@@ -132,7 +132,9 @@ The four-level page-table walker is shared (`kernel/src/mm/paging.rs`).
 ## Memory
 
 - **Frames** (`mm/frame.rs`): a bitmap over the usable memory map.
-- **Heap** (`mm/heap.rs`): per-CPU slab caches in front of a multi-region allocator.
+- **Heap** (`mm/heap.rs`): per-CPU slab caches in front of a multi-region allocator, which begins
+  with 16 MiB and grows by as much. Blocks of 256 KiB and more (pictures, files) are frames of
+  their own and go back when they are freed.
 - **Kernel virtual area** (`mm/kvm.rs`, from `0xffff_c000_0000_0000`): guard-paged kernel
   stacks, MMIO, window buffers.
 - **User address spaces** (`mm/vmm.rs`): areas (`Vma`) are anonymous (zero-filled on
