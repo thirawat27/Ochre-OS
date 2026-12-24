@@ -328,7 +328,7 @@ script:
 key meta_l
 type terminal
 key ret
-wait apps/terminal
+wait wm: terminal is on the screen
 type run selftest expect /home/x.txt hello
 key ret
 post:
@@ -406,12 +406,16 @@ that the text mode is expected).
 Tips:
 
 - Prefer the keyboard to coordinates: <kbd>Win</kbd>, type an app's name, <kbd>Enter</kbd>
-  opens it, and `wait apps/<name>` waits for the kernel's `proc: started` line.
+  opens it, and `wait wm: <name> is on the screen` waits until its window is there and takes
+  what is typed. (`wait apps/<name>`, the kernel's `proc: started` line, is too early for that.)
 - The Terminal's `run <program>` starts a program in the background; its output goes to
   the serial log, so `run selftest expect <file> <text>` turns a file check into a
   marker (`expect: ok <file>`).
 - A failed case leaves `build/hang-<arch>.txt` (every CPU's registers, twice) and the
   last 60 serial lines in the output.
+- When QEMU itself stops answering (three commands of its monitor in a row, 10 s each), the
+  case runs once more and the report says so. `build/hang-<arch>-<case>.txt` then has what
+  the command in `OCHRE_STACKS` prints about the process.
 
 To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview)).
 

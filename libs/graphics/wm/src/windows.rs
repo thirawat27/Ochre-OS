@@ -97,6 +97,11 @@ impl<H: Host> Wm<H> {
         let Some(w) = self.get_mut(id) else { return };
         w.presented = true;
         let (r, flags, framed, minimized) = (w.rect, w.flags, w.framed(), w.minimized);
+        let app = w.app.clone();
+        if flags & (win::DESKTOP | win::POPUP | win::DOCK | win::NO_FOCUS | win::TOPMOST | win::LOCK | win::ASK) == 0 {
+            // From here on it is there and takes what is typed.
+            log!(self.host, "wm: {} is on the screen", app);
+        }
         if flags & win::DESKTOP != 0 {
             log!(self.host, "wm: desktop is up");
             if self.lock.is_some() {

@@ -11,7 +11,11 @@ use rt::net::{Addr, TcpStream};
 
 pub const DOWNLOADS: &str = "/home/Downloads";
 pub const MOST_PORTS: usize = 64;
+/// Between two pings.
 const PING_MS: u64 = 1000;
+/// For an answer: the first ping may have to wait a second until the network asks for the address of
+/// a neighbour.
+const ANSWER_MS: u64 = 4000;
 /// At a time. The kernel waits up to ten seconds for a computer that does not answer.
 const PORTS_AT_ONCE: usize = 4;
 /// Of a download. The rest of the disk stays free for others.
@@ -162,8 +166,8 @@ pub fn ping(host: String) -> Job<Ping> {
             n = n.wrapping_add(1);
             let start = Instant::now();
             let answer = match to {
-                Addr::V4(ip) => rt::net::ping(ip, n, PING_MS),
-                Addr::V6(ip) => rt::net::ping6(ip, n, PING_MS),
+                Addr::V4(ip) => rt::net::ping(ip, n, ANSWER_MS),
+                Addr::V6(ip) => rt::net::ping6(ip, n, ANSWER_MS),
             };
             out.say(match answer {
                 Ok(us) => Ping::Answer(us as f32 / 1000.0),

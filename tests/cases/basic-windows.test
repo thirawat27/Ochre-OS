@@ -9,8 +9,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 # A screen: a red box, a key that is told to the Terminal, then its close button.
 type echo 'SCREEN _NEWIMAGE(320, 200, 32)' > s.bas; echo 'LINE (20, 20)-(120, 120), _RGB32(220, 30, 30), BF' >> s.bas
 key ret
@@ -27,7 +27,8 @@ key ret
 wait expect: ok /home/r0
 type s.bas; echo ended > r2
 key ret
-sleep 4000
+wait wm: basic is on the screen
+sleep 1000
 shot basic-screen
 type k
 sleep 1500
@@ -56,7 +57,8 @@ key ret
 wait expect: ok /home/r4
 type basic files/app.bas
 key ret
-sleep 4000
+waitn 2 wm: basic is on the screen
+sleep 1000
 shot basic-controls
 type Ann
 key ret

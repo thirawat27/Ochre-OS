@@ -9,8 +9,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 5000
+wait wm: terminal is on the screen
+sleep 1000
 type selftest load 10
 key ret
 sleep 13000
@@ -24,13 +24,13 @@ sleep 1500
 type files
 sleep 500
 key ret
-wait apps/files
+wait wm: files is on the screen
 sleep 1500
 key meta_l
 sleep 1500
 type settings
 sleep 500
 key ret
-wait apps/settings
+wait wm: settings is on the screen
 sleep 30000
 shot memory

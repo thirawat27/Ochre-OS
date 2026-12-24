@@ -9,8 +9,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type newfolder w/one
 key ret
 sleep 500
@@ -35,7 +35,7 @@ sleep 1200
 shot plain-words
 type notepad
 key ret
-wait apps/notepad
+wait wm: notepad is on the screen
 sleep 2500
 key alt+tab
 sleep 1500

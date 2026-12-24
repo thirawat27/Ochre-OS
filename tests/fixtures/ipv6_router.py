@@ -110,6 +110,7 @@ class Network:
             return
         router = next((r for r, m in MACS.items() if m == to_mac), R1)
         if kind == ICMP and data[0] == 133:
+            log(f"asked for routers by {ipaddress.IPv6Address(src)}")
             self.advertise(R1)
             self.advertise(R2)
         elif kind == ICMP and data[0] == 135:

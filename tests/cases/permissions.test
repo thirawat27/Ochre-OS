@@ -12,8 +12,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type cp /sys/apps/selftest /home/ask-me
 key ret
 sleep 2000
@@ -69,8 +69,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-waitn 2 apps/terminal
-sleep 2500
+waitn 2 wm: terminal is on the screen
+sleep 1000
 type /home/ask-me ask screen
 key ret
 waitn 3 selftest: ask screen: operation not permitted
@@ -81,7 +81,7 @@ sleep 1000
 # Settings, with a card for the only program that was asked about: Allow for pictures of the screen.
 type settings permissions
 key ret
-wait apps/settings
+wait wm: settings is on the screen
 sleep 5000
 shot permissions-page
 click 994 381

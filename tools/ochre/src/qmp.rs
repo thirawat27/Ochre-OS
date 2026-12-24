@@ -96,7 +96,13 @@ pub struct Qmp {
     /// Input device (QEMU id) that key and pointer events are sent to, set by
     /// the script command `device <id>` (`device` alone: QEMU's default).
     device: Option<String>,
+    /// So many commands in a row got no answer in time.
+    unanswered: u32,
 }
+
+/// After so many commands without an answer, 10 s each, QEMU itself has stopped: nothing that
+/// the system in it does keeps its monitor from answering.
+const FROZEN_AFTER: u32 = 3;
 
 impl Qmp {
     /// Connect to QEMU's QMP server (retrying while QEMU starts) and leave
@@ -106,7 +112,7 @@ impl Qmp {
         for _ in 0..100 {
             if let Ok(s) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
                 s.set_read_timeout(Some(Duration::from_secs(10))).ok();
-                let mut q = Qmp { s: BufReader::new(s), device: None };
+                let mut q = Qmp { s: BufReader::new(s), device: None, unanswered: 0 };
                 q.line(); // greeting
                 q.cmd(r#"{"execute":"qmp_capabilities"}"#);
                 return Some(q);
@@ -129,9 +135,15 @@ impl Qmp {
         loop {
             let l = self.line();
             if l.is_empty() || l.contains("\"return\"") || l.contains("\"error\"") {
+                self.unanswered = if l.is_empty() { self.unanswered + 1 } else { 0 };
                 return l;
             }
         }
+    }
+
+    /// Whether QEMU no longer answers.
+    pub fn is_frozen(&self) -> bool {
+        self.unanswered >= FROZEN_AFTER
     }
 
     /// `"device":"id",` for input-send-event when a target device is set.
@@ -364,6 +376,10 @@ pub fn run_script(q: &mut Qmp, text: &str, env: &ScriptEnv) -> Vec<String> {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
+        }
+        if q.is_frozen() {
+            failed.push(format!("line {}: QEMU does not answer any more", n + 1));
+            break;
         }
         let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
         let bad = |what: &str| format!("line {}: `{}`: {}", n + 1, line, what);

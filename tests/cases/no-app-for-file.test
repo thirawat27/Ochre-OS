@@ -10,8 +10,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type cp /sys/icons/logo-128.png /tmp/a.docx
 key ret
 sleep 1000
@@ -26,7 +26,7 @@ key tab
 key tab
 key spc
 wait opener: opens the App Store
-wait apps/store
+wait wm: store is on the screen
 sleep 5000
 shot no-app-store
 key alt+f4
@@ -36,4 +36,4 @@ key ret
 sleep 1000
 type open /tmp/plain.zzz
 key ret
-wait apps/notepad
+wait wm: notepad is on the screen

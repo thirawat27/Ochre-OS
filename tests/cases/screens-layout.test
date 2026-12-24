@@ -16,11 +16,11 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type settings display
 key ret
-wait apps/settings
+wait wm: settings is on the screen
 sleep 4000
 shot layout-settings 0
 # The second screen goes to the left.

@@ -1,6 +1,6 @@
 about: Mail against a mailbox on the host, encrypted from the start and with STARTTLS: the messages are listed, one in Thai with TIS-620 and one with a file are read; a wrong password and a wrong certificate are refused; a message is sent and comes back; then the window signs in, reads and answers
 arch: all
-fixture: mail, fresh-home
+fixture: fresh-home, mail
 markers: selftest: PASS
 after: mail: listed 50 of 63 messages | expect: ok /tmp/list | expect: ok /tmp/later | expect: ok /tmp/thai | expect: ok /tmp/file | expect: ok /tmp/wrong | expect: ok /tmp/bad | mail: sent a message | mail: listed 50 of 64 messages | expect: ok /tmp/back | mail: ready with 0 accounts | mail: 5 folders | mail: 50 of 64 messages | mail: a message with 0 files | mail: 50 of 65 messages
 forbidden: panic | recovery: crash report | expect: FAIL | (mail) killed | ochre-mail
@@ -11,8 +11,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 # A password from a pipe is one that the tests may show; the window below asks for it.
 type echo ochre-mail | mail --list me@example.com ${HOST_IP}:${IMAPS_PORT} > /tmp/list; run selftest expect /tmp/list Letter number 60
 key ret

@@ -11,8 +11,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type write /home/Documents/persist.txt ochre-persist-42
 key ret
 sleep 1500
@@ -28,8 +28,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type run selftest expect /home/Documents/persist.txt ochre-persist-42
 key ret
 sleep 1500

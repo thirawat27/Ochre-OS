@@ -10,8 +10,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 # The first line is '$IMPORT:'ochre.system'
 type echo "'"'$IMPORT:'"'ochre.system'" > lib; cp lib t.bas; echo 'FOR i = 1 TO 3: s = s + i: NEXT' >> t.bas
 key ret

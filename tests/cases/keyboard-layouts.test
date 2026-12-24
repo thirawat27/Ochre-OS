@@ -11,8 +11,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 # The first and the sixth layout.
 type echo keyboards=33 >> /home/settings.ini
 key ret
@@ -29,11 +29,11 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-waitn 2 apps/terminal
-sleep 2500
+waitn 2 wm: terminal is on the screen
+sleep 1000
 type notepad /home/a.txt
 key ret
-wait apps/notepad
+wait wm: notepad is on the screen
 sleep 3000
 key meta_l+spc
 sleep 800

@@ -11,8 +11,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type help chmod
 key ret
 sleep 1000
@@ -41,7 +41,7 @@ sleep 1500
 key alt+f4
 sleep 1000
 key meta_l+e
-wait apps/files
+wait wm: files is on the screen
 sleep 2500
 key f1
 wait manual: page files

@@ -38,14 +38,14 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x86_64, aarch64]
-        # Every case runs, in two jobs next to each other.
-        part: [core, rest]
+        # Every case runs, in three jobs next to each other.
+        part: [core, desktop, rest]
     steps:
       - uses: actions/checkout@v5
       - name: Install QEMU, firmware and image tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-system-arm qemu-utils ovmf qemu-efi-aarch64 \
+          sudo apt-get install -y qemu-system-x86 qemu-system-arm qemu-utils ovmf qemu-efi-aarch64 gdb \
                                   xorriso mtools dosfstools e2fsprogs clang lld python3-cryptography
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup show
@@ -61,11 +61,14 @@ jobs:
         timeout-minutes: 90
         env:
           OCHRE_ACCEL: tcg
+          # What a QEMU that stopped answering is doing.
+          OCHRE_STACKS: sudo -n gdb -batch -nx -x tests/stacks.gdb -p
           CORE: boot,edge-runtime,stress,memory-full,power-cut,home-repair,home-owners,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc,everyday-apps,disks-help,help,settings-pages,store,std,std-net,idle,window-drag,switcher,browser-css,browser-hostile,std-server,no-network,browser-js,net-usb,net-usb-rndis,net-usb-unplug,net-usb-spare,rng-virtio,rng-slow,sd-card,sd-card-hc,sd-empty,sd-eject
+          DESKTOP: accounts,app-file,app-menus,basic,basic-tools,basic-windows,browser,browser-async,browser-download,browser-history,browser-late,browser-suggest,browser-tabs,browser-text,caption-buttons,clipboard,context-menu,drag-between,first-start,fonts-keys,info-live,keyboard-layouts,lock-screen,mail,menu-events,music,no-app-for-file,notifications,pdfview,permissions,plain-words,print,recorder,screens,screens-layout,screenshot,small-tools,spelling,start-menu,symlinks,text-select,tooltip,users,video,weather,window-menu,window-resize
         run: >
           cargo run -q -p ochre -- suite --arch ${{ matrix.arch }} --timeout 240
           --no-build
-          ${{ matrix.part == 'core' && '--skip host-unit-tests --only "$CORE"' || '--skip "host-unit-tests,$CORE"' }}
+          ${{ matrix.part == 'core' && '--skip host-unit-tests --only "$CORE"' || matrix.part == 'desktop' && '--skip host-unit-tests --only "$DESKTOP"' || '--skip "host-unit-tests,$CORE,$DESKTOP"' }}
       - name: Upload logs and screenshots
         if: always()
         uses: actions/upload-artifact@v5

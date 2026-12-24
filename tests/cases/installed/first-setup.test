@@ -39,8 +39,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type run selftest expect /home/.desktop/name Somchai
 key ret
 wait expect: ok /home/.desktop/name

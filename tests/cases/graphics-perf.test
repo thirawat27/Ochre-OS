@@ -9,7 +9,7 @@ sleep 1500
 type taskmgr
 sleep 500
 key ret
-wait apps/taskmgr
+wait wm: taskmgr is on the screen
 sleep 2000
 key tab
 key right
@@ -23,8 +23,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 key alt+tab
 sleep 1500
 key alt+tab

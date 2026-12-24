@@ -10,14 +10,14 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type write /home/Documents/ctx.txt hello
 key ret
 sleep 1000
 type notepad /home/Documents/ctx.txt
 key ret
-wait apps/notepad
+wait wm: notepad is on the screen
 sleep 3000
 shot before-menu
 rclick 380 139
@@ -47,7 +47,7 @@ key ret
 sleep 1500
 type notepad
 key ret
-wait apps/notepad
+wait wm: notepad is on the screen
 sleep 3000
 dclick 700 92
 sleep 2000
@@ -63,7 +63,7 @@ sleep 1500
 type browser
 sleep 500
 key ret
-wait apps/browser
+wait wm: browser is on the screen
 sleep 4000
 rclick 600 84
 sleep 1000

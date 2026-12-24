@@ -16,14 +16,14 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type write /home/Documents/clip.txt one two
 key ret
 sleep 1000
 type notepad /home/Documents/clip.txt
 key ret
-wait apps/notepad
+wait wm: notepad is on the screen
 sleep 3000
 # "one", then "two": from the ends of the first line. An empty line follows it.
 click 700 400
