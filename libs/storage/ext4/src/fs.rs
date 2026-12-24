@@ -10,8 +10,9 @@ use crate::cache::{Cache, Kind};
 use crate::crc::crc32c_le;
 use crate::dir::{FT_DIR, FT_REG, ftype_of_mode};
 use crate::extent::{Map, init_root};
-use crate::inode::{FL_EXTENTS, Inode, ROOT_INO, S_IFDIR, S_IFLNK, S_IFREG};
+use crate::inode::{FL_ENCRYPT, FL_EXTENTS, FL_PROJINHERIT, Inode, ROOT_INO, S_IFDIR, S_IFLNK, S_IFREG};
 use crate::journal::Journal;
+use crate::quota::QuotaFile;
 use crate::sb::*;
 use crate::{BlockDev, DirEntryInfo, Error, FileKind, Meta, Node, ReplayStats, SECTOR_SIZE};
 
@@ -59,12 +60,16 @@ pub(crate) fn geometry_ok(sb: &Superblock, sectors: u64) -> Result<(), Error> {
     if !isz.is_power_of_two()
         || !(128..=bs).contains(&isz)
         || bpg == 0
-        || bpg as usize > bs * 8
+        || !(sb.log_block_size()..=20).contains(&sb.log_cluster_size())
+        || (sb.log_cluster_size() != sb.log_block_size()) && !sb.has_ro_compat(RO_COMPAT_BIGALLOC)
+        || bpg as u64 > bs as u64 * 8 * sb.cluster_ratio() as u64
+        || !bpg.is_multiple_of(sb.cluster_ratio())
+        || sb.cluster_ratio() > 1 && bpg / sb.cluster_ratio() != sb.clusters_per_group()
         || ipg == 0
         || ipg as usize > bs * 8
         || sb.blocks_count() <= sb.first_data_block() as u64
         || sb.blocks_count().checked_mul((bs / SECTOR_SIZE) as u64).is_none_or(|n| n > sectors)
-        || (sb.first_data_block() != 0) != (bs == 1024)
+        || (sb.first_data_block() != 0) != (bs == 1024 && sb.cluster_ratio() == 1)
     {
         return Err(Error::Corrupt);
     }
@@ -93,6 +98,10 @@ pub struct Ext4Fs<D: BlockDev> {
     pub(crate) gdt_start: u64,
     /// Number of group descriptor table blocks.
     pub(crate) gdt_blocks: u64,
+    /// Blocks per cluster (1 without `bigalloc`).
+    pub(crate) ratio: u32,
+    /// The quota files kept up to date.
+    pub(crate) quota: Vec<QuotaFile>,
     pub(crate) csum_seed: u32,
     pub(crate) ro_reason: Option<&'static str>,
     pub(crate) clock: fn() -> u64,
@@ -119,6 +128,9 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// unless the volume is read-only.
     pub fn mount_with(dev: D, opts: MountOptions) -> Result<Self, Error> {
         let mut fs = Self::open(dev, opts, false)?;
+        if fs.ro_reason.is_none() && !fs.quota_open()? {
+            fs.ro_reason = Some("quota files are damaged or of a version this driver cannot write");
+        }
         if fs.ro_reason.is_none() && (fs.sb.last_orphan() != 0 || fs.sb.has_ro_compat(RO_COMPAT_ORPHAN_PRESENT)) {
             fs.process_orphans()?;
         }
@@ -156,9 +168,6 @@ impl<D: BlockDev> Ext4Fs<D> {
             return Err(Error::Unsupported);
         }
         let bs = 1024usize.checked_shl(sb.log_block_size()).filter(|&b| b <= 65536).ok_or(Error::Unsupported)?;
-        if sb.log_cluster_size() != sb.log_block_size() {
-            return Err(Error::Unsupported); // bigalloc
-        }
         geometry_ok(&sb, dev.sectors())?;
         if sb.has_incompat(INCOMPAT_META_BG) {
             return Err(Error::Unsupported);
@@ -168,7 +177,8 @@ impl<D: BlockDev> Ext4Fs<D> {
         let group_count = (sb.blocks_count() - sb.first_data_block() as u64).div_ceil(bpg as u64) as u32;
         let ds = sb.desc_size();
         let gdt_blocks = (group_count as u64 * ds as u64).div_ceil(bs as u64);
-        let gdt_start = sb.first_data_block() as u64 + 1;
+        let gdt_start = sb.gdt_start();
+        let ratio = sb.cluster_ratio();
 
         let mut ro_reason = None;
         if opts.read_only {
@@ -181,6 +191,8 @@ impl<D: BlockDev> Ext4Fs<D> {
             ro_reason = Some("superblock checksum mismatch");
         } else if sb.has_compat(COMPAT_HAS_JOURNAL) && sb.journal_inum() == 0 {
             ro_reason = Some("external journals are not supported");
+        } else if ratio > 1 && (!sb.has_incompat(INCOMPAT_EXTENTS) || !sb.blocks_count().is_multiple_of(ratio as u64)) {
+            ro_reason = Some("volume uses clusters in a way this driver cannot write");
         }
         let csum_seed = sb.csum_seed();
         let seed = u64::from_le_bytes(sb.uuid()[..8].try_into().unwrap_or([1; 8])) | 1;
@@ -196,6 +208,8 @@ impl<D: BlockDev> Ext4Fs<D> {
             group_count,
             gdt_start,
             gdt_blocks,
+            ratio,
+            quota: Vec::new(),
             csum_seed,
             ro_reason,
             clock: default_clock,
@@ -223,8 +237,14 @@ impl<D: BlockDev> Ext4Fs<D> {
             }
             if fs.sb.has_incompat(INCOMPAT_RECOVER) {
                 if fs.ro_reason.is_none() && fs.journal.is_some() {
-                    fs.journal_replay()?;
-                    fs.load_groups(for_check)?;
+                    match fs.journal_replay() {
+                        Ok(()) => fs.load_groups(for_check)?,
+                        Err(Error::Unsupported) => {
+                            fs.journal_problem = Some("the journal holds fast commits, which cannot be replayed here,");
+                            fs.ro_reason = Some("journal holds fast commits this driver cannot replay");
+                        }
+                        Err(e) => return Err(e),
+                    }
                 } else if fs.ro_reason.is_none() {
                     fs.ro_reason = Some("journal needs recovery but cannot be replayed");
                 }
@@ -362,6 +382,13 @@ impl<D: BlockDev> Ext4Fs<D> {
         self.node_inode(n)
     }
 
+    /// [`inode_of`](Self::inode_of) for its contents: an encrypted file or
+    /// folder has none to give (or change) without its key.
+    fn plain_inode(&mut self, n: Node) -> Result<Inode, Error> {
+        let ind = self.inode_of(n)?;
+        if ind.flags() & FL_ENCRYPT != 0 { Err(Error::Unsupported) } else { Ok(ind) }
+    }
+
     fn node_of(&self, ind: &Inode) -> Node {
         if ind.ino == ROOT_INO { self.root() } else { ind.node() }
     }
@@ -410,7 +437,7 @@ impl<D: BlockDev> Ext4Fs<D> {
 
     /// Look up `name` in directory `dir`.
     pub fn lookup(&mut self, dir: Node, name: &str) -> Result<Node, Error> {
-        let d = self.inode_of(dir)?;
+        let d = self.plain_inode(dir)?;
         if !d.is_dir() {
             return Err(Error::NotDir);
         }
@@ -436,7 +463,7 @@ impl<D: BlockDev> Ext4Fs<D> {
 
     /// List a directory (without `.` and `..`).
     pub fn readdir(&mut self, dir: Node) -> Result<Vec<DirEntryInfo>, Error> {
-        let d = self.inode_of(dir)?;
+        let d = self.plain_inode(dir)?;
         if !d.is_dir() {
             return Err(Error::NotDir);
         }
@@ -459,7 +486,7 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// Read file data at `offset`; returns the number of bytes read (0 at
     /// end of file). Symbolic links read as their target.
     pub fn read(&mut self, n: Node, offset: u64, buf: &mut [u8]) -> Result<usize, Error> {
-        let mut ind = self.inode_of(n)?;
+        let mut ind = self.plain_inode(n)?;
         match ind.kind() {
             FileKind::Dir => return Err(Error::IsDir),
             FileKind::Other => return Ok(0),
@@ -545,7 +572,7 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// number of bytes written.
     pub fn write(&mut self, n: Node, offset: u64, data: &[u8]) -> Result<usize, Error> {
         self.check_writable()?;
-        let mut ind = self.inode_of(n)?;
+        let mut ind = self.plain_inode(n)?;
         match ind.kind() {
             FileKind::Dir => return Err(Error::IsDir),
             FileKind::File => {}
@@ -568,6 +595,11 @@ impl<D: BlockDev> Ext4Fs<D> {
         let written = match r {
             Ok(()) => data.len(),
             Err(e) => {
+                // Blocks past the end of the file would be an error.
+                if ind.has_extents() {
+                    let from = ind.size().div_ceil(bs) as u32;
+                    self.extent_truncate(&mut ind, from)?;
+                }
                 self.write_inode(&mut ind)?;
                 return Err(e);
             }
@@ -624,12 +656,7 @@ impl<D: BlockDev> Ext4Fs<D> {
                 Map::Hole { len } => {
                     let need = (last_blk - lblk as u64 + 1).min(len as u64).min(u32::MAX as u64) as u32;
                     let goal = self.data_goal(ind, lblk)?;
-                    let (p, got) = self.alloc_blocks(goal, need.min(crate::extent::MAX_INIT_LEN))?;
-                    if let Err(e) = self.extent_insert(ind, lblk, p, got) {
-                        let _ = self.free_blocks(p, got as u64);
-                        return Err(e);
-                    }
-                    self.add_inode_blocks(ind, got as i64);
+                    let (p, got) = self.map_new(ind, lblk, need, goal)?;
                     (p, got, true)
                 }
                 Map::Mapped { unwritten: true, .. } => {
@@ -691,7 +718,7 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// Set the size of a file (growing makes a sparse tail).
     pub fn truncate(&mut self, n: Node, size: u64) -> Result<(), Error> {
         self.check_writable()?;
-        let mut ind = self.inode_of(n)?;
+        let mut ind = self.plain_inode(n)?;
         match ind.kind() {
             FileKind::Dir => return Err(Error::IsDir),
             FileKind::File => {}
@@ -767,7 +794,7 @@ impl<D: BlockDev> Ext4Fs<D> {
         }
         self.check_writable()?;
         let nb = Self::check_name(name)?;
-        let mut d = self.inode_of(dir)?;
+        let mut d = self.plain_inode(dir)?;
         if !d.is_dir() {
             return Err(Error::NotDir);
         }
@@ -789,6 +816,7 @@ impl<D: BlockDev> Ext4Fs<D> {
             ind.set_flags(FL_EXTENTS);
             init_root(&mut ind);
         }
+        self.inherit_project(&d, &mut ind);
         ind.set_links(if is_dir { 2 } else { 1 });
         let r = (|| -> Result<(), Error> {
             if is_dir {
@@ -823,6 +851,16 @@ impl<D: BlockDev> Ext4Fs<D> {
         Ok(ind.node())
     }
 
+    /// New files in a folder with the flag belong to the folder's project.
+    fn inherit_project(&self, dir: &Inode, ind: &mut Inode) {
+        if self.sb.has_ro_compat(RO_COMPAT_PROJECT) && dir.flags() & FL_PROJINHERIT != 0 {
+            ind.set_project(dir.project());
+            if ind.is_dir() {
+                ind.set_flags(ind.flags() | FL_PROJINHERIT);
+            }
+        }
+    }
+
     /// Create a symbolic link `name` in `dir` whose target is `target`, stored
     /// as given (never resolved here). A target shorter than 60 bytes lives in
     /// the inode itself (a "fast" link, as `ln -s` makes them); a longer one in
@@ -843,7 +881,7 @@ impl<D: BlockDev> Ext4Fs<D> {
         if t.len() >= self.bs {
             return Err(Error::NoSpace);
         }
-        let mut d = self.inode_of(dir)?;
+        let mut d = self.plain_inode(dir)?;
         if !d.is_dir() {
             return Err(Error::NotDir);
         }
@@ -857,12 +895,13 @@ impl<D: BlockDev> Ext4Fs<D> {
         let (u, g) = owner.unwrap_or((d.uid(), d.gid()));
         ind.set_uid(u);
         ind.set_gid(g);
+        self.inherit_project(&d, &mut ind);
         ind.set_links(1);
         let fast = t.len() < 60;
         if fast {
             ind.i_block_mut()[..t.len()].copy_from_slice(t);
         } else if self.sb.has_incompat(INCOMPAT_EXTENTS) {
-            ind.set_flags(FL_EXTENTS);
+            ind.set_flags(ind.flags() | FL_EXTENTS);
             init_root(&mut ind);
         }
         let r = (|| -> Result<(), Error> {
@@ -978,7 +1017,7 @@ impl<D: BlockDev> Ext4Fs<D> {
             self.cache.get_new(&self.dev, blk, Kind::Meta)?.copy_from_slice(&b);
         }
         ind.set_file_acl(0);
-        self.add_inode_blocks(ind, -1);
+        self.add_inode_blocks(ind, -(self.ratio as i64));
         Ok(())
     }
 
@@ -986,7 +1025,7 @@ impl<D: BlockDev> Ext4Fs<D> {
     pub fn remove(&mut self, dir: Node, name: &str) -> Result<(), Error> {
         self.check_writable()?;
         let nb = Self::check_name(name)?;
-        let mut d = self.inode_of(dir)?;
+        let mut d = self.plain_inode(dir)?;
         if !d.is_dir() {
             return Err(Error::NotDir);
         }
@@ -1031,8 +1070,8 @@ impl<D: BlockDev> Ext4Fs<D> {
         self.check_writable()?;
         let ob = Self::check_name(old)?;
         let nbn = Self::check_name(new)?;
-        let od = self.inode_of(dir)?;
-        let nd = self.inode_of(new_dir)?;
+        let od = self.plain_inode(dir)?;
+        let nd = self.plain_inode(new_dir)?;
         if !od.is_dir() || !nd.is_dir() {
             return Err(Error::NotDir);
         }
@@ -1042,6 +1081,10 @@ impl<D: BlockDev> Ext4Fs<D> {
         }
         let mut src = self.read_inode(sino)?;
         let src_dir = src.is_dir();
+        if nd.flags() & FL_PROJINHERIT != 0 && src.project() != nd.project() {
+            // The folder only takes files of its project.
+            return Err(Error::Unsupported);
+        }
         if src_dir && od.ino != nd.ino && self.is_inside(nd.ino, sino)? {
             return Err(Error::InvalidName);
         }
@@ -1152,10 +1195,11 @@ impl<D: BlockDev> Ext4Fs<D> {
     }
 
     fn finish_orphan(&mut self, mut ind: Inode) -> Result<(), Error> {
-        if ind.mode() == 0 || (ind.ino < self.sb.first_ino()) {
+        if ind.mode() == 0 || ind.ino < self.sb.first_ino() || !self.inode_in_use(ind.ino)? {
             return Ok(());
         }
         if ind.links() == 0 {
+            self.quota_orphan(&ind)?;
             return self.release_inode(&mut ind);
         }
         if ind.kind() == FileKind::File && !ind.is_inline() {

@@ -19,6 +19,8 @@ pub const FL_INDEX: u32 = 0x1000;
 pub const FL_HUGE_FILE: u32 = 0x40000;
 pub const FL_EXTENTS: u32 = 0x80000;
 pub const FL_INLINE_DATA: u32 = 0x1000_0000;
+/// New files in the folder get its project.
+pub const FL_PROJINHERIT: u32 = 0x2000_0000;
 pub const FL_CASEFOLD: u32 = 0x4000_0000;
 
 /// Root directory inode number.
@@ -195,6 +197,16 @@ impl Inode {
         }
     }
 
+    /// The project the file belongs to (0: none).
+    pub fn project(&self) -> u32 {
+        if self.has_extra(0xA0) { le32(&self.raw, 0x9C) } else { 0 }
+    }
+    pub fn set_project(&mut self, id: u32) {
+        if self.has_extra(0xA0) {
+            set_le32(&mut self.raw, 0x9C, id);
+        }
+    }
+
     /// Checksum seed of this inode (also used for its extent and directory
     /// blocks).
     pub fn csum_seed(&self, fs_seed: u32) -> u32 {
@@ -278,6 +290,7 @@ impl<D: BlockDev> Ext4Fs<D> {
         if self.sb.metadata_csum() {
             ind.update_checksum(self.csum_seed);
         }
+        self.quota_change(ind)?;
         let (blk, off) = self.inode_location(ind.ino)?;
         let isz = self.inode_size;
         let b = self.cache.get_mut(&self.dev, blk, Kind::Meta)?;

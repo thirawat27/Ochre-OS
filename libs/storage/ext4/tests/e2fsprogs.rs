@@ -332,15 +332,15 @@ fn unsupported_features_mount_read_only() {
     }
     let t = TempDir::new("ro");
     let img = t.path("img");
-    mkfs(&img, 32, &["-O", "inline_data"], None);
+    mkfs(&img, 32, &["-O", "ea_inode"], None);
     let mut fs = mount(&img);
     assert!(fs.read_only());
     let root = fs.root();
     assert_eq!(fs.create(root, "x", false), Err(Error::ReadOnly));
     assert!(fs.readdir(root).is_ok());
-    mkfs(&img, 32, &["-O", "quota"], None);
+    mkfs(&img, 32, &["-O", "casefold"], None);
     let fs = mount(&img);
-    assert!(fs.read_only(), "quota is not maintained, must be read-only");
+    assert!(fs.read_only(), "names are not folded, must be read-only");
 }
 
 /// Symbolic links: created by the crate (inline "fast" targets under 60

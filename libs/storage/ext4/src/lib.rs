@@ -49,6 +49,7 @@ mod inline;
 mod inode;
 mod journal;
 mod mkfs;
+mod quota;
 mod sb;
 
 pub use check::{CheckOptions, Issue, IssueKind, Report, check_device};

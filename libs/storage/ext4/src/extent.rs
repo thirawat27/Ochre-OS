@@ -203,6 +203,63 @@ impl<D: BlockDev> Ext4Fs<D> {
         }
     }
 
+    /// Give logical block `lblk`, which is not mapped, and up to `need - 1`
+    /// after it new blocks; returns the first one and how many there are.
+    pub(crate) fn map_new(&mut self, ind: &mut Inode, lblk: u32, need: u32, goal: u64) -> Result<(u64, u32), Error> {
+        let r = self.ratio;
+        let mut need = need.min(MAX_INIT_LEN);
+        if r == 1 {
+            let (p, got) = self.alloc_blocks(goal, need)?;
+            if let Err(e) = self.extent_insert(ind, lblk, p, got) {
+                let _ = self.free_blocks(p, got as u64);
+                return Err(e);
+            }
+            self.add_inode_blocks(ind, got as i64);
+            return Ok((p, got));
+        }
+        // The blocks of a logical cluster are all in the same cluster on disk.
+        let off = lblk % r;
+        if let Some(p) = self.mapped_cluster(ind, lblk - off)? {
+            let mut n = 1;
+            while n < need.min(r - off) && matches!(self.map_block(ind, lblk + n)?, Map::Hole { .. }) {
+                n += 1;
+            }
+            let p = p + off as u64;
+            // What a cut file had here may still be cached.
+            self.cache.discard(p, n as u64);
+            self.extent_insert(ind, lblk, p, n)?;
+            return Ok((p, n));
+        }
+        let end = lblk as u64 + need as u64;
+        let tail = (end % r as u64) as u32;
+        if tail != 0 && off + need > r && self.mapped_cluster(ind, (end - tail as u64) as u32)?.is_some() {
+            need -= tail;
+        }
+        let (p, got) = self.alloc_blocks(goal, off + need)?;
+        let n = (got - off).min(need);
+        if let Err(e) = self.extent_insert(ind, lblk, p + off as u64, n) {
+            let _ = self.free_blocks(p, got as u64);
+            return Err(e);
+        }
+        self.add_inode_blocks(ind, got as i64);
+        Ok((p + off as u64, n))
+    }
+
+    /// The cluster holding the blocks mapped so far in the logical cluster
+    /// starting at `lblk`, if there are any.
+    fn mapped_cluster(&mut self, ind: &Inode, lblk: u32) -> Result<Option<u64>, Error> {
+        let r = self.ratio as u64;
+        let mut l = lblk as u64;
+        while l < lblk as u64 + r && l < u32::MAX as u64 {
+            match self.map_block(ind, l as u32)? {
+                Map::Hole { len } => l += len as u64,
+                Map::Mapped { pblk, .. } if pblk % r == l % r => return Ok(Some(pblk - l % r)),
+                Map::Mapped { .. } => return Err(Error::Corrupt),
+            }
+        }
+        Ok(None)
+    }
+
     /// Map `len` blocks at `lblk` to `pblk` (the range must be unmapped).
     pub(crate) fn extent_insert(&mut self, ind: &mut Inode, lblk: u32, pblk: u64, len: u32) -> Result<(), Error> {
         let mut l = lblk;
@@ -269,8 +326,8 @@ impl<D: BlockDev> Ext4Fs<D> {
         }
         // Overflow.
         let goal = e.pblk;
-        let nb = self.alloc_block(goal)?;
-        self.add_inode_blocks(ind, 1);
+        let (nb, got) = self.alloc_blocks(goal, 1)?;
+        self.add_inode_blocks(ind, got as i64);
         let bmax = self.block_node_max();
         if loc == Loc::Root {
             // Grow the tree: move the root's entries into a new block.
@@ -335,8 +392,55 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// Free every block mapped at or after logical block `from` (extent
     /// files) and the tree blocks that become empty.
     pub(crate) fn extent_truncate(&mut self, ind: &mut Inode, from: u32) -> Result<(), Error> {
+        if self.ratio > 1 {
+            self.free_clusters(ind, from)?;
+        }
         let root = self.load_node(ind, Loc::Root, None)?;
         self.remove_rec(ind, Loc::Root, root, from)?;
+        Ok(())
+    }
+
+    /// Free the clusters whose blocks are all mapped at or after `from`:
+    /// extents may share a cluster, so this is done before they are removed.
+    fn free_clusters(&mut self, ind: &mut Inode, from: u32) -> Result<(), Error> {
+        let r = self.ratio as u64;
+        let ext = self.extent_list(ind)?;
+        if ext.iter().any(|&(l, p, _, _)| l as u64 % r != p % r) {
+            return Err(Error::Corrupt);
+        }
+        // Logical cluster up to which the clusters are kept or freed already.
+        let mut done = 0;
+        for (l, p, n, _) in ext {
+            let end = l as u64 + n as u64;
+            let keep = (from as u64).clamp(l as u64, end);
+            if keep > l as u64 {
+                done = keep.div_ceil(r);
+            }
+            let first = (keep / r).max(done);
+            if keep < end && first < end.div_ceil(r) {
+                let count = (end.div_ceil(r) - first) * r;
+                let start = (p + first * r).checked_sub(l as u64).ok_or(Error::Corrupt)?;
+                self.free_blocks(start, count)?;
+                self.add_inode_blocks(ind, -(count as i64));
+                done = end.div_ceil(r);
+            }
+        }
+        Ok(())
+    }
+
+    /// Free the blocks of an extent (with clusters, `free_clusters` did).
+    fn free_extent(&mut self, ind: &mut Inode, pblk: u64, len: u32) -> Result<(), Error> {
+        if self.ratio == 1 {
+            self.free_blocks(pblk, len as u64)?;
+            self.add_inode_blocks(ind, -(len as i64));
+        }
+        Ok(())
+    }
+
+    /// Free a block of the tree itself.
+    fn free_node(&mut self, ind: &mut Inode, blk: u64) -> Result<(), Error> {
+        self.free_blocks(blk, 1)?;
+        self.add_inode_blocks(ind, -(self.ratio as i64));
         Ok(())
     }
 
@@ -354,15 +458,13 @@ impl<D: BlockDev> Ext4Fs<D> {
                 if e.lblk >= from {
                     let (p, l) = (e.pblk, e.len());
                     node.ents.pop();
-                    self.free_blocks(p, l as u64)?;
-                    self.add_inode_blocks(ind, -(l as i64));
+                    self.free_extent(ind, p, l)?;
                 } else {
                     let keep = from - e.lblk;
                     let (p, l) = (e.pblk + keep as u64, e.len() - keep);
                     let uw = e.unwritten();
                     e.raw_len = (keep + if uw { MAX_INIT_LEN } else { 0 }) as u16;
-                    self.free_blocks(p, l as u64)?;
-                    self.add_inode_blocks(ind, -(l as i64));
+                    self.free_extent(ind, p, l)?;
                     break;
                 }
             }
@@ -379,8 +481,7 @@ impl<D: BlockDev> Ext4Fs<D> {
                 if empty {
                     changed = true;
                     node.ents.pop();
-                    self.free_blocks(e.pblk, 1)?;
-                    self.add_inode_blocks(ind, -1);
+                    self.free_node(ind, e.pblk)?;
                 }
                 if !whole {
                     break;
@@ -405,13 +506,11 @@ impl<D: BlockDev> Ext4Fs<D> {
     fn free_subtree(&mut self, ind: &mut Inode, node: NodeBuf) -> Result<(), Error> {
         for e in node.ents {
             if node.depth == 0 {
-                self.free_blocks(e.pblk, e.len() as u64)?;
-                self.add_inode_blocks(ind, -(e.len() as i64));
+                self.free_extent(ind, e.pblk, e.len())?;
             } else {
                 let child = self.load_node(ind, Loc::Block(e.pblk), Some(node.depth - 1))?;
                 self.free_subtree(ind, child)?;
-                self.free_blocks(e.pblk, 1)?;
-                self.add_inode_blocks(ind, -1);
+                self.free_node(ind, e.pblk)?;
             }
         }
         Ok(())
@@ -464,6 +563,10 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// Free the blocks of an indirect-mapped file from logical block `from`
     /// on.
     pub(crate) fn indirect_truncate(&mut self, ind: &mut Inode, from: u32) -> Result<(), Error> {
+        if self.ratio > 1 {
+            // Volumes with clusters have no such files.
+            return Err(Error::Unsupported);
+        }
         let per = (self.bs / 4) as u64;
         let mut ib = ind.i_block().to_vec();
         let mut freed = 0;

@@ -246,7 +246,7 @@ impl<D: BlockDev> Ext4Fs<D> {
         Ok(())
     }
 
-    fn put_entry(&self, b: &mut [u8], off: usize, rec_len: usize, ino: u32, name: &[u8], ftype: u8) {
+    pub(crate) fn put_entry(&self, b: &mut [u8], off: usize, rec_len: usize, ino: u32, name: &[u8], ftype: u8) {
         set_le32(b, off, ino);
         let rl = self.rec_len_to_disk(rec_len);
         set_le16(b, off + 4, rl);
@@ -413,12 +413,7 @@ impl<D: BlockDev> Ext4Fs<D> {
             return Err(Error::NoSpace);
         }
         let goal = blocks.last().map(|&(_, p)| p + 1).unwrap_or_else(|| self.inode_goal(dir.ino));
-        let nb = self.alloc_block(goal)?;
-        if let Err(e) = self.extent_insert(dir, lblk as u32, nb, 1) {
-            let _ = self.free_blocks(nb, 1);
-            return Err(e);
-        }
-        self.add_inode_blocks(dir, 1);
+        let (nb, _) = self.map_new(dir, lblk as u32, 1, goal)?;
         let mut b = alloc::vec![0u8; self.bs];
         self.put_entry(&mut b, 0, self.bs - ts, ino, name, ftype);
         self.write_dir_block(dir, nb, &mut b)?;
@@ -484,12 +479,7 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// returns the block.
     fn dir_init_block(&mut self, dir: &mut Inode, parent: u32) -> Result<u64, Error> {
         let goal = self.inode_goal(dir.ino);
-        let nb = self.alloc_block(goal)?;
-        if let Err(e) = self.extent_insert(dir, 0, nb, 1) {
-            let _ = self.free_blocks(nb, 1);
-            return Err(e);
-        }
-        self.add_inode_blocks(dir, 1);
+        let (nb, _) = self.map_new(dir, 0, 1, goal)?;
         let ts = self.tail_size();
         let mut b = alloc::vec![0u8; self.bs];
         self.put_entry(&mut b, 0, 12, dir.ino, b".", FT_DIR);

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use common::*;
-use ext4::{CheckOptions, Error, Ext4Fs, Owner, check_device};
+use ext4::{CheckOptions, Error, Ext4Fs, IssueKind, Owner, check_device};
 
 type Fs = Ext4Fs<MemDev>;
 
@@ -56,7 +56,9 @@ struct Model {
 impl Model {
     fn verify(&self, fs: &mut Fs) {
         for (p, d) in &self.files {
-            assert!(read_path(fs, p) == *d, "{p} differs ({} bytes)", d.len());
+            let got = read_path(fs, p);
+            let at = got.iter().zip(d).position(|(a, b)| a != b);
+            assert!(got == *d, "{p} differs ({} bytes, should be {}, from {at:?} on)", got.len(), d.len());
         }
         for d in &self.dirs {
             let n = fs.lookup_path(d).unwrap();
@@ -399,4 +401,203 @@ fn inline_files_interoperate() {
         m.host_mount(&t, &img);
         m.verify(&mut mount(&img));
     }
+}
+
+/// The usage in the quota files stays right (`e2fsck` compares it with the
+/// inodes) while files grow, shrink and change hands, also on a full volume.
+#[test]
+fn quota_follows_random_changes() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    churn("quota", 48, &["-O", "quota"], 1000);
+    churn("quota-1k-project", 48, &["-b", "1024", "-O", "quota,project", "-E", "quotatype=usrquota:grpquota:prjquota"], 1000);
+    churn("quota-inline-nojournal", 32, &["-b", "1024", "-O", "quota,inline_data,^has_journal,^metadata_csum"], 1000);
+    churn("quota-full", 9, &["-b", "1024", "-O", "quota"], 1500);
+}
+
+/// A debugfs request that changes the volume.
+fn debugfs_w(img: &Path, req: &str) {
+    let out = tool("debugfs").args(["-w", "-R", req]).arg(hp(img)).output().unwrap();
+    assert!(out.status.success(), "debugfs {req} failed: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// Folders with a project hand it to what is made in them, and take no files
+/// of other projects.
+#[test]
+fn projects_are_inherited() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    let t = TempDir::new("projects");
+    let img = t.path("img");
+    mkfs(&img, 32, &["-O", "quota,project", "-E", "quotatype=usrquota:grpquota:prjquota"], None);
+    let mut fs = mount(&img);
+    let root = fs.root();
+    fs.create(root, "p", true).unwrap();
+    fs.create(root, "outside", false).unwrap();
+    unmount(fs, &img);
+    debugfs_w(&img, "sif /p projid 77");
+    debugfs_w(&img, "sif /p flags 0x20080000");
+    // The volume was changed behind the quota's back: the check repairs it.
+    let (r, dev) = check_device(MemDev::load(&img), &CheckOptions::REPAIR).unwrap();
+    assert_eq!(r.fixed(), r.problems(), "{}", r.to_text());
+    assert!(r.issues.iter().any(|i| i.kind == IssueKind::Quota), "{}", r.to_text());
+    dev.save(&img);
+    fsck_clean(&img);
+    let mut fs = mount(&img);
+    let p = fs.lookup(root, "p").unwrap();
+    let sub = fs.create(p, "sub", true).unwrap();
+    let f = fs.create(sub, "file", false).unwrap();
+    fs.write(f, 0, &[7; 10_000]).unwrap();
+    fs.symlink(sub, "link", "file").unwrap();
+    assert_eq!(fs.rename(root, "outside", p, "in"), Err(Error::Unsupported));
+    fs.rename(sub, "file", p, "file").unwrap();
+    fs.rename(p, "file", root, "file").unwrap();
+    unmount(fs, &img);
+    for (path, id) in [("p/sub", 77), ("p/sub/link", 77), ("file", 77), ("outside", 0)] {
+        let s = String::from_utf8_lossy(&debugfs(&img, &format!("stat /{path}"))).into_owned();
+        assert!(s.contains(&format!("Project: {id:5}")) || s.contains(&format!("Project:    {id}")) || id == 0, "{path}: {s}");
+    }
+}
+
+/// Clusters: every size of blocks and clusters, with holes, shared clusters
+/// at the ends of extents, and a full volume.
+#[test]
+fn bigalloc_survives_random_changes() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    churn("bigalloc-4k-16k", 128, &["-O", "bigalloc", "-C", "16384"], 1200);
+    churn("bigalloc-4k-64k", 256, &["-O", "bigalloc,quota", "-C", "65536"], 1200);
+    churn("bigalloc-1k-8k", 160, &["-b", "1024", "-O", "bigalloc,inline_data", "-C", "8192"], 1200);
+    churn("bigalloc-2k-nojournal", 64, &["-b", "2048", "-O", "bigalloc,^has_journal,^metadata_csum", "-C", "32768"], 1200);
+    churn("bigalloc-full", 14, &["-b", "1024", "-O", "bigalloc", "-C", "4096", "-J", "size=1"], 1500);
+}
+
+/// Many blocks of one file written one by one in a bad order: extents that
+/// share clusters split the tree and join again.
+#[test]
+fn bigalloc_scattered_writes() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    let t = TempDir::new("scattered");
+    let img = t.path("img");
+    mkfs(&img, 128, &["-b", "1024", "-O", "bigalloc", "-C", "16384"], None);
+    let mut fs = mount(&img);
+    let root = fs.root();
+    let n = fs.create(root, "f", false).unwrap();
+    let blocks = 6000u64;
+    let mut v = vec![0u8; blocks as usize * 1024];
+    let mut rng = Rng(5);
+    for i in 0..blocks {
+        // Every block once; every third stays a hole.
+        let l = i * 1031 % blocks;
+        if l % 3 != 0 {
+            let d = rng.bytes(1024);
+            v[l as usize * 1024..][..1024].copy_from_slice(&d);
+            fs.write(n, l * 1024, &d).unwrap();
+        }
+    }
+    v.truncate((blocks as usize - if blocks % 3 == 1 { 1 } else { 0 }) * 1024);
+    assert!(read_path(&mut fs, "f") == v);
+    unmount(fs, &img);
+    debugfs_same(&img, "f", &v);
+    let mut fs = mount(&img);
+    let n = fs.lookup(root, "f").unwrap();
+    for to in [5_000_123usize, 3_333_333, 1_000_000, 40_000, 17_000, 15_000, 1024, 1] {
+        fs.truncate(n, to as u64).unwrap();
+        v.truncate(to);
+        assert!(read_path(&mut fs, "f") == v, "cut to {to}");
+        fs.flush().unwrap();
+        std::fs::write(&img, &*fs.device().data.borrow()).unwrap();
+        fsck_clean(&img);
+    }
+    unmount(fs, &img);
+}
+
+/// Give inode `ino` the flag and the attribute of encrypted files (its
+/// checksum is then wrong).
+fn encrypt_inode(img: &Path, v: &mut [u8], ino: u32) {
+    let s = String::from_utf8_lossy(&debugfs(img, &format!("imap <{ino}>"))).into_owned();
+    // "... part of block group 0\n located at block 37, offset 0x0b00"
+    let (blk, off) = s.split_once("at block ").and_then(|(_, r)| r.trim().split_once(", offset 0x")).unwrap_or_else(|| panic!("{s}"));
+    let at = blk.parse::<usize>().unwrap() * 4096 + usize::from_str_radix(off, 16).unwrap();
+    let r = &mut v[at..at + 256];
+    r[0x21] |= 0x08;
+    r[160..].fill(0);
+    r[160..164].copy_from_slice(&0xEA02_0000u32.to_le_bytes());
+    // Name length, index (encryption), offset of the value, its inode and size.
+    r[164..176].copy_from_slice(&[1, 9, 64, 0, 0, 0, 0, 0, 28, 0, 0, 0]);
+    r[180] = b'c';
+    // Version, modes, flags, key descriptor, nonce.
+    r[228..232].copy_from_slice(&[1, 1, 4, 0]);
+    r[232..240].fill(0xAA);
+    r[240..256].fill(ino as u8);
+}
+
+/// On a volume with encrypted files the others work as usual; the encrypted
+/// ones are refused, and are the same afterwards.
+#[test]
+fn encrypted_files_are_left_alone() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    let t = TempDir::new("encrypt");
+    let img = t.path("img");
+    mkfs(&img, 32, &["-O", "encrypt"], None);
+    let mut fs = mount(&img);
+    let root = fs.root();
+    let dir = fs.create(root, "secret", true).unwrap();
+    let names: Vec<String> = (0..5).map(|i| format!("sixteen-letters{i}")).collect();
+    for n in &names {
+        let f = fs.create(dir, n, false).unwrap();
+        fs.write(f, 0, n.repeat(1000).as_bytes()).unwrap();
+    }
+    let f = fs.create(root, "secret-file", false).unwrap();
+    fs.write(f, 0, &[9; 5000]).unwrap();
+    let mut inos: Vec<u32> = fs.readdir(dir).unwrap().iter().map(|e| e.node.ino()).collect();
+    inos.extend([dir.ino(), f.ino()]);
+    unmount(fs, &img);
+    // Make them encrypted: the flag, and the context as an attribute.
+    let mut v = std::fs::read(&img).unwrap();
+    for i in &inos {
+        encrypt_inode(&img, &mut v, *i);
+    }
+    // Encrypted names may hold any byte.
+    let at = v.windows(16).position(|w| w == names[1].as_bytes()).unwrap();
+    v[at + 3] = b'/';
+    v[at + 7] = 0;
+    let (r, dev) = check_device(MemDev::from_vec(v), &CheckOptions::REPAIR).unwrap();
+    assert!(r.issues.iter().all(|i| matches!(i.kind, IssueKind::DirChecksum | IssueKind::InodeChecksum)), "{}", r.to_text());
+    dev.save(&img);
+    fsck_clean(&img);
+    let data = |img: &Path| inos.iter().map(|i| debugfs(img, &format!("cat <{i}>"))).collect::<Vec<_>>();
+    let before = data(&img);
+
+    let mut fs = mount(&img);
+    let (dir, f) = (fs.lookup(root, "secret").unwrap(), fs.lookup(root, "secret-file").unwrap());
+    assert!(fs.meta(dir).unwrap().is_dir);
+    let mut b = [0; 10];
+    assert_eq!(fs.read(f, 0, &mut b), Err(Error::Unsupported));
+    assert_eq!(fs.write(f, 0, b"x"), Err(Error::Unsupported));
+    assert_eq!(fs.truncate(f, 0), Err(Error::Unsupported));
+    assert_eq!(fs.readdir(dir).err(), Some(Error::Unsupported));
+    assert_eq!(fs.lookup(dir, &names[0]), Err(Error::Unsupported));
+    assert_eq!(fs.create(dir, "new", false), Err(Error::Unsupported));
+    assert_eq!(fs.symlink(dir, "new", "x"), Err(Error::Unsupported));
+    assert_eq!(fs.remove(dir, &names[0]), Err(Error::Unsupported));
+    assert_eq!(fs.rename(dir, &names[0], root, "out"), Err(Error::Unsupported));
+    let plain = fs.create(root, "plain", false).unwrap();
+    assert_eq!(fs.rename(root, "plain", dir, "in"), Err(Error::Unsupported));
+    assert_eq!(fs.remove(root, "secret"), Err(Error::NotEmpty));
+    fs.write(plain, 0, &[1; 70_000]).unwrap();
+    fs.rename(root, "secret", root, "moved").unwrap();
+    unmount(fs, &img);
+    assert!(data(&img) == before, "encrypted data changed");
+    let mut fs = mount(&img);
+    assert_eq!(read_path(&mut fs, "plain"), vec![1; 70_000]);
+    fs.remove(root, "secret-file").unwrap();
+    unmount(fs, &img);
 }
