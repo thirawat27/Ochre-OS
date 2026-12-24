@@ -449,20 +449,8 @@ fn head(ui: &mut Ui, c: &City, f: &Forecast, unit: bool, t: u64) {
         facts.push((icons::SUNRISE, "Sunrise", clock_text(&d.sunrise)));
         facts.push((icons::SUNSET, "Sunset", clock_text(&d.sunset)));
     }
-    let columns = if width < 480.0 { 2 } else { facts.len().max(1) };
-    ui.grid(columns, 10.0, |ui, i| {
-        if let Some((icon, name, value)) = facts.get(i) {
-            fact(ui, *icon, tr(name), value);
-        }
-    });
-    if columns < facts.len() {
-        ui.space(10.0);
-        ui.grid(columns, 10.0, |ui, i| {
-            if let Some((icon, name, value)) = facts.get(i + columns) {
-                fact(ui, *icon, tr(name), value);
-            }
-        });
-    }
+    let all: Vec<kit::Stat> = facts.iter().map(|(icon, name, value)| kit::Stat { icon: *icon, name: tr(name), value, detail: "", share: None }).collect();
+    kit::stats(ui, &all);
     ui.spacing = 16.0;
     ui.space(14.0);
 }
@@ -481,47 +469,42 @@ fn half(hour: u8) -> &'static str {
     if hour < 12 { "AM" } else { "PM" }
 }
 
-fn fact(ui: &mut Ui, icon: Icon, name: &str, value: &str) {
-    let r = ui.allocate(vec2(ui.available_width(), 62.0));
-    let s = ui.surface;
-    let caption = ui.ctx.theme.caption().max_lines(1);
-    let name = ui.layout_text(name, &caption, Some(r.width() - 34.0));
-    let value = ui.layout_text(value, &ui.ctx.theme.body().weight(Weight::Semibold).max_lines(1), Some(r.width() - 20.0));
-    let mut p = ui.painter();
-    p.fill(r, Corners::Round(10.0), s.fill());
-    p.icon(vec2(r.min.x + 17.0, r.min.y + 18.0), 15.0, icon, s.secondary());
-    p.text(vec2(r.min.x + 29.0, r.min.y + 18.0 - 0.5 * name.size.y), &name, s.secondary());
-    p.text(vec2(r.min.x + 10.0, r.min.y + 43.0 - 0.5 * value.size.y), &value, s.text());
-}
-
 fn hour_strip(ui: &mut Ui, hours: &[data::Hour], unit: bool) {
     const WIDTH: f32 = 58.0;
     const HEIGHT: f32 = 112.0;
-    Scroll::horizontal().id("hours").height(HEIGHT + 12.0).show(ui, |ui| {
-        let r = ui.allocate(vec2(WIDTH * hours.len() as f32, HEIGHT));
-        let (s, caption, body) = (ui.surface, ui.ctx.theme.caption(), ui.ctx.theme.body().weight(Weight::Semibold));
-        ui.painter().fill(r, Corners::Round(10.0), s.fill());
-        for (i, h) in hours.iter().take(HOURS).enumerate() {
-            let x = r.min.x + WIDTH * (i as f32 + 0.5);
-            let (kind, _) = sky(h.code);
-            let ink = ink_of(ui, kind, h.day);
-            let time = match (i, twelve()) {
-                (0, _) => tr("Now").to_owned(),
-                (_, true) => format!("{} {}", (h.hour + 11) % 12 + 1, half(h.hour)),
-                _ => format!("{:02}:00", h.hour),
-            };
-            let rain = h.rain.filter(|r| *r >= 5.0).map(|r| format!("{} %", r.min(100.0).round()));
-            let texts = [
-                (15.0, time, caption, s.secondary()),
-                (73.0, degrees_text(h.temp, unit), body, s.text()),
-                (96.0, rain.unwrap_or_default(), caption, s.secondary()),
-            ];
-            ui.painter().icon(vec2(x, r.min.y + 44.0), 24.0, icon_of(kind, h.day), ink);
-            for (y, text, style, color) in texts {
-                let l = ui.layout_text(&text, &style, None);
-                ui.painter().text(vec2(x - 0.5 * l.size.x, r.min.y + y - 0.5 * l.size.y), &l, color);
-            }
-        }
+    let all = WIDTH * hours.len().min(HOURS) as f32;
+    let place = ui.allocate(vec2(ui.available_width().min(all), HEIGHT + 12.0));
+    kit::plate(ui, place, 14.0);
+    // The ground stays, and the hours go under its edges.
+    let inner = place.expand2(vec2(-6.0, 0.0));
+    ui.at(ui.id().with("hours"), inner, |ui| {
+        _ = ui.clipped(inner, |ui| {
+            Scroll::horizontal().id("hours").height(HEIGHT + 12.0).show(ui, |ui| {
+                let r = ui.allocate(vec2(all, HEIGHT));
+                let (s, caption, body) = (ui.surface, ui.ctx.theme.caption(), ui.ctx.theme.body().weight(Weight::Semibold));
+                for (i, h) in hours.iter().take(HOURS).enumerate() {
+                    let x = r.min.x + WIDTH * (i as f32 + 0.5);
+                    let (kind, _) = sky(h.code);
+                    let ink = ink_of(ui, kind, h.day);
+                    let time = match (i, twelve()) {
+                        (0, _) => tr("Now").to_owned(),
+                        (_, true) => format!("{} {}", (h.hour + 11) % 12 + 1, half(h.hour)),
+                        _ => format!("{:02}:00", h.hour),
+                    };
+                    let rain = h.rain.filter(|r| *r >= 5.0).map(|r| format!("{} %", r.min(100.0).round()));
+                    let texts = [
+                        (15.0, time, caption, s.secondary()),
+                        (73.0, degrees_text(h.temp, unit), body, s.text()),
+                        (96.0, rain.unwrap_or_default(), caption, s.secondary()),
+                    ];
+                    ui.painter().icon(vec2(x, r.min.y + 44.0), 24.0, icon_of(kind, h.day), ink);
+                    for (y, text, style, color) in texts {
+                        let l = ui.layout_text(&text, &style, None);
+                        ui.painter().text(vec2(x - 0.5 * l.size.x, r.min.y + y - 0.5 * l.size.y), &l, color);
+                    }
+                }
+            })
+        })
     });
 }
 
@@ -533,7 +516,7 @@ fn day_list(ui: &mut Ui, f: &Forecast, days: &[data::Day], unit: bool, t: u64) {
     let r = ui.allocate(vec2(width, ROW * days.len() as f32));
     let (s, accent) = (ui.surface, ui.ctx.theme.accent);
     let (body, caption) = (ui.ctx.theme.body().max_lines(1), ui.ctx.theme.caption().max_lines(1));
-    ui.painter().fill(r, Corners::Round(10.0), s.fill());
+    kit::plate(ui, r, 14.0);
     let name_width = if width < 480.0 { 92.0 } else { 150.0 };
     for (i, d) in days.iter().enumerate() {
         let y = r.min.y + ROW * (i as f32 + 0.5);

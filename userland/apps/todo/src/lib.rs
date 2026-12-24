@@ -182,6 +182,21 @@ impl Todo {
         });
     }
 
+    /// How much is done, and what is left.
+    fn progress(&self, ui: &mut Ui) {
+        let (all, done) = (self.tasks.len(), self.tasks.iter().filter(|t| t.done).count());
+        let small = ui.ctx.theme.caption().max_lines(1);
+        let left = ui.layout_text(&tr("{n} left to do").replace("{n}", &(all - done).to_string()), &small, None);
+        let part = ui.layout_text(&format!("{done} / {all}"), &small, None);
+        let r = ui.allocate(vec2(ui.available_width(), left.size.y + 12.0));
+        let (quiet, track, accent) = (ui.surface.secondary(), ui.surface.fill(), ui.ctx.theme.accent);
+        ui.painter().text(vec2(r.min.x + 2.0, r.min.y), &left, quiet);
+        ui.painter().text(vec2(r.max.x - 2.0 - part.size.x, r.min.y), &part, quiet);
+        kit::meter(ui, rect(r.min.x, r.max.y - 7.0, r.width(), 5.0), done as f32 / all.max(1) as f32, track, accent);
+        let id = ui.id().with("progress");
+        ui.describe(|| AccessNode::new(id, Role::Label, r, tr("{n} left to do").replace("{n}", &(all - done).to_string())).value(format!("{done} / {all}")));
+    }
+
     fn filters(&mut self, ui: &mut Ui) {
         ui.add(Segmented::new(&mut self.filter, &[tr("All"), tr("Open tasks"), tr("Done")]).fit());
     }
@@ -252,7 +267,10 @@ fn row(ui: &mut Ui, t: &Task, moves: bool) -> Option<Act> {
     let r = ui.allocate_response(id, vec2(width, (text.size.y + 22.0).max(42.0)), Sense::Press);
     ui.focusable(&r);
     let (s, accent) = (ui.surface, ui.ctx.theme.accent);
-    ui.painter().fill(r.rect, Corners::Round(12.0), if r.hovered { s.strong_fill() } else { s.fill() });
+    kit::plate(ui, r.rect, 12.0);
+    if r.hovered {
+        ui.painter().fill(r.rect, Corners::Round(12.0), s.fill().fade(0.6));
+    }
     let mark = Rect::from_center_size(vec2(r.rect.min.x + PAD + 10.0, r.rect.center().y), vec2(20.0, 20.0));
     if t.done {
         ui.painter().fill(mark, Corners::Capsule, accent);
@@ -352,12 +370,11 @@ impl Program for Todo {
             if let Some(e) = &self.trouble {
                 Banner::error(tr("Cannot save")).text(e.as_str()).show(ui);
             }
-            let left = self.tasks.iter().filter(|t| !t.done).count();
             if !self.tasks.is_empty() {
                 if ui.ctx.screen().width() < ROOMY {
                     self.filters(ui);
                 }
-                ui.caption(format!("{left} {}", tr("left to do")));
+                self.progress(ui);
             }
             self.list(ui);
         });
