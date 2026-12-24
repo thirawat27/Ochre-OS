@@ -596,8 +596,52 @@ pub fn gunzip(d: &[u8], limit: u64) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Decompress what [`gzip`] made, part by part, for files that are too large for the memory. `read`
+/// fills a buffer and returns how much, 0 at the end; `take` gets the contents. The checksum at the
+/// end is not looked at: the caller has a better one of the whole contents.
+pub fn gunzip_parts<E: From<Error>>(
+    read: &mut dyn FnMut(&mut [u8]) -> core::result::Result<usize, E>,
+    take: &mut dyn FnMut(&[u8]) -> core::result::Result<(), E>,
+) -> core::result::Result<(), E> {
+    use miniz_oxide::inflate::stream::{InflateState, inflate};
+    use miniz_oxide::{DataFormat, MZFlush, MZStatus};
+    let (mut packed, mut out) = (alloc::vec![0; 64 << 10], alloc::vec![0; 256 << 10]);
+    let mut have = 0;
+    while have < GZIP_HEAD.len() {
+        match read(&mut packed[have..])? {
+            0 => return Err(Error::Truncated.into()),
+            n => have += n,
+        }
+    }
+    if packed[..GZIP_HEAD.len()] != GZIP_HEAD {
+        return Err(Error::UnknownFormat.into());
+    }
+    let (mut state, mut at) = (InflateState::new_boxed(DataFormat::Raw), GZIP_HEAD.len());
+    loop {
+        let r = inflate(&mut state, &packed[at..have], &mut out, MZFlush::None);
+        at += r.bytes_consumed;
+        if r.bytes_written > 0 {
+            take(&out[..r.bytes_written])?;
+        }
+        match r.status {
+            Ok(MZStatus::StreamEnd) => return Ok(()),
+            // Nothing more comes out of what is there.
+            Ok(_) | Err(miniz_oxide::MZError::Buf) if at == have && r.bytes_written < out.len() => {
+                (at, have) = (0, read(&mut packed)?);
+                if have == 0 {
+                    return Err(Error::Truncated.into());
+                }
+            }
+            Ok(_) => {}
+            Err(_) => return Err(Error::Corrupt.into()),
+        }
+    }
+}
+
+const GZIP_HEAD: [u8; 10] = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+
 pub fn gzip(data: &[u8]) -> Vec<u8> {
-    let mut out = alloc::vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+    let mut out = GZIP_HEAD.to_vec();
     out.extend_from_slice(&deflate(data));
     out.extend_from_slice(&crc32(data).to_le_bytes());
     out.extend_from_slice(&(data.len() as u32).to_le_bytes());

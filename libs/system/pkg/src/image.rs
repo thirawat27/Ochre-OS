@@ -165,6 +165,14 @@ fn members(image: &[u8]) -> Result<Vec<Member<'_>>> {
     }
 }
 
+/// The menu of the boot loader for the version that the image belongs to.
+pub fn boot_menu(image: &[u8]) -> Result<String> {
+    const MENU: &str = "boot/limine.conf";
+    let all = members(image)?;
+    let menu = all.iter().find(|m| m.kind == b'0' && m.name == MENU).and_then(|m| core::str::from_utf8(m.data).ok());
+    menu.map(ToOwned::to_owned).ok_or(Error::Missing(MENU))
+}
+
 /// The image without what [`DESKTOP_LIST`] names, with a manifest of its own.
 pub fn text_only(whole: &[u8]) -> Result<Vec<u8>> {
     let all = members(whole)?;
