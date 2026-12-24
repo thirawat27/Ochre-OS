@@ -323,6 +323,27 @@ pub mod sys {
     /// `GPU_COPY(fd, &GpuCopy)`: copies between a resource and the memory behind it. What was
     /// submitted before is done when it returns.
     pub const GPU_COPY: usize = 164;
+
+    // Files, as POSIX has them.
+    /// `FILE_INFO(path, path_len, follow, *mut FileInfo)`: [`FileInfo`](crate::FileInfo) of
+    /// `path`; with `follow` 0, of the link itself.
+    pub const FILE_INFO: usize = 200;
+    /// `FD_INFO(fd, *mut FileInfo)`: the same of a descriptor of any kind.
+    pub const FD_INFO: usize = 201;
+    /// `SET_TIMES(path, path_len, follow, *const FileTimes)`: for the owner and root; with both
+    /// [`times::NOW`](crate::times::NOW), for all who may write to it.
+    pub const SET_TIMES: usize = 202;
+    /// `FD_SET_TIMES(fd, *const FileTimes)`.
+    pub const FD_SET_TIMES: usize = 203;
+    /// `LINK(old, old_len, new, new_len)`: a second name for a file (a link is not followed).
+    /// `EPERM` for a directory, for a file of others that the caller cannot read and write, and
+    /// on a file system without such links.
+    pub const LINK: usize = 204;
+    /// `FILE_LOCK(fd, command, *mut FileLock)`: see [`lock`](crate::lock).
+    pub const FILE_LOCK: usize = 205;
+    /// `ITIMER(*const Timer, *mut Timer)`: starts, changes or stops (`value` 0) the process's
+    /// timer, which raises `SIGALRM`, and writes what it was before. Either may be 0.
+    pub const ITIMER: usize = 206;
 }
 
 /// Flags in [`sys::DISK_LIST`] lines.
@@ -443,6 +464,51 @@ pub mod fcntl {
     pub const DUPFD: usize = 0;
     /// The descriptor's access flags ([`open`](crate::open) `READ`/`WRITE`/`APPEND`).
     pub const GETFL: usize = 3;
+    /// Sets `APPEND` and `NONBLOCK` as they are in `arg`; its other bits do not count. `EINVAL`
+    /// for `NONBLOCK` on what cannot wait less.
+    pub const SETFL: usize = 4;
+}
+
+/// Commands of `FILE_LOCK`, for the bytes of [`FileLock`](crate::FileLock).
+///
+/// The locks of a process: it has a lock once, replaces it with the next one for the same bytes,
+/// and loses all on a file when it closes any descriptor of that file. `WHOLE` instead locks the
+/// file for the open file that `fd` is, until its last descriptor is closed; the two kinds do not
+/// see each other. No lock stops a read or write. Waiting ends with `EINTR` at a signal, and is
+/// refused with `EDEADLK` where it would never end; `ENOLCK`: there are too many locks.
+pub mod lock {
+    /// Takes the lock, or lets go of it with `UNLOCK`; `EAGAIN` if somebody else has one.
+    pub const SET: usize = 0;
+    /// The same, and waits.
+    pub const SET_WAIT: usize = 1;
+    /// Writes a lock that is in the way, or `UNLOCK` as the kind.
+    pub const GET: usize = 2;
+    /// Added to `SET` and `SET_WAIT`.
+    pub const WHOLE: usize = 4;
+
+    /// Kinds. `SHARED` needs a descriptor to read from and `EXCLUSIVE` one to write to, but not
+    /// with `WHOLE`.
+    pub const SHARED: u32 = 0;
+    pub const EXCLUSIVE: u32 = 1;
+    pub const UNLOCK: u32 = 2;
+}
+
+/// Instead of a time in [`FileTimes`](crate::FileTimes).
+pub mod times {
+    /// The time stays.
+    pub const KEEP: i64 = i64::MIN;
+    pub const NOW: i64 = i64::MIN + 1;
+}
+
+/// What a file is ([`FileInfo`](crate::FileInfo)).
+pub mod kind {
+    pub const FILE: u8 = 0;
+    pub const DIR: u8 = 1;
+    pub const LINK: u8 = 2;
+    pub const DEVICE: u8 = 3;
+    pub const PIPE: u8 = 4;
+    pub const SOCKET: u8 = 5;
+    pub const TERMINAL: u8 = 6;
 }
 
 /// POSIX signals (the usual numbers, so a C library maps them one to one).
@@ -585,9 +651,12 @@ pub mod err {
     pub const ENOSPC: isize = 28;
     pub const ESPIPE: isize = 29;
     pub const EROFS: isize = 30;
+    pub const EMLINK: isize = 31;
     pub const EPIPE: isize = 32;
     pub const ERANGE: isize = 34;
+    pub const EDEADLK: isize = 35;
     pub const ENAMETOOLONG: isize = 36;
+    pub const ENOLCK: isize = 37;
     /// Too many symbolic links in a path (a loop).
     pub const ELOOP: isize = 40;
     pub const ENOSYS: isize = 38;
@@ -630,7 +699,10 @@ pub mod err {
             ENOSPC => "no space left on device",
             ESPIPE => "illegal seek",
             EROFS => "read-only file system",
+            EMLINK => "too many links",
             EPIPE => "broken pipe",
+            EDEADLK => "deadlock avoided",
+            ENOLCK => "too many locks",
             ENAMETOOLONG => "name too long",
             ELOOP => "too many levels of symbolic links",
             ENOSYS => "not implemented",
@@ -656,6 +728,10 @@ pub mod open {
     pub const TRUNCATE: usize = 8;
     pub const APPEND: usize = 16;
     pub const DIRECTORY: usize = 32;
+    /// With `CREATE`: `EEXIST` if there is anything with that name, also a link.
+    pub const EXCLUSIVE: usize = 64;
+    /// `EAGAIN` instead of waiting (no difference for a file).
+    pub const NONBLOCK: usize = 128;
 }
 
 /// Flags for `PIPE`.
@@ -1218,6 +1294,60 @@ pub struct Stat {
     /// A symbolic link (only seen by calls that do not follow links).
     pub is_link: u8,
     pub _pad: [u8; 3],
+}
+
+/// What a file system knows of a file (`FILE_INFO`, `FD_INFO`). Times are Unix time in seconds.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileInfo {
+    pub size: u64,
+    /// The file system and the file's number on it: together they tell files apart.
+    pub dev: u64,
+    pub ino: u64,
+    pub atime: i64,
+    pub mtime: i64,
+    pub ctime: i64,
+    /// Space it takes, in bytes.
+    pub allocated: u64,
+    /// How many names it has.
+    pub links: u32,
+    pub uid: u32,
+    pub gid: u32,
+    /// Permission bits.
+    pub mode: u16,
+    /// [`kind`](crate::kind).
+    pub kind: u8,
+    pub read_only: u8,
+}
+
+/// `SET_TIMES`: Unix time in seconds, or one of [`times`](crate::times).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileTimes {
+    pub atime: i64,
+    pub mtime: i64,
+}
+
+/// `FILE_LOCK`: bytes `start..end` of a file, `end` 0 for "up to the end, however far it grows".
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileLock {
+    pub start: u64,
+    pub end: u64,
+    /// [`lock::SHARED`](crate::lock::SHARED) and so on.
+    pub kind: u32,
+    /// `GET`: the process that has the lock.
+    pub pid: u32,
+}
+
+/// `ITIMER`, in nanoseconds.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Timer {
+    /// Until it goes off, 0 for never.
+    pub value: u64,
+    /// Then again and again after this time, 0 for only once.
+    pub interval: u64,
 }
 
 /// A resource of the graphics card (`GPU_CREATE`), in the numbers of Gallium and virgl.
@@ -1791,6 +1921,10 @@ mod tests {
         assert_eq!(core::mem::size_of::<CpuStat>(), 8 + 8 + 4 + 4);
         assert_eq!(core::mem::size_of::<PowerInfo>(), 4 + 6 + 2);
         assert_eq!(core::mem::size_of::<Stat>(), 8 + 8 + 4 + 4 + 2 + 1 + 1 + 1 + 3);
+        assert_eq!(core::mem::size_of::<FileInfo>(), 7 * 8 + 3 * 4 + 2 + 1 + 1);
+        assert_eq!(core::mem::size_of::<FileTimes>(), 2 * 8);
+        assert_eq!(core::mem::size_of::<FileLock>(), 2 * 8 + 2 * 4);
+        assert_eq!(core::mem::size_of::<Timer>(), 2 * 8);
         assert_eq!(core::mem::size_of::<ScreenInfo>(), 6 * 4);
         assert_eq!(core::mem::size_of::<ScreenPlace>(), 2 * 4 + 2 * 16);
         assert_eq!(core::mem::size_of::<WmStats>(), 8 * 8);

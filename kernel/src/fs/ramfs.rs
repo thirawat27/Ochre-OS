@@ -2,13 +2,14 @@
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::any::Any;
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use super::{FileSystem, FsResult, Inode, Owner, dirent};
 use crate::sync::SpinLock;
-use abi::{DirEntry, Stat, err};
+use abi::{DirEntry, FileInfo, Stat, err};
 
 enum Content {
     File(Vec<u8>),
@@ -17,18 +18,40 @@ enum Content {
     Link(String),
 }
 
+/// Unix time in seconds.
+#[derive(Clone, Copy)]
+struct Times {
+    read: i64,
+    written: i64,
+    /// Anything about it.
+    changed: i64,
+}
+
 pub struct RamInode {
+    /// No two have the same, also in other file systems of this kind.
+    number: u64,
+    /// For a second name (`link`).
+    me: Weak<RamInode>,
+    dir: bool,
+    /// Names of a file.
+    links: AtomicU32,
     content: SpinLock<Content>,
-    mtime: SpinLock<u64>,
+    times: SpinLock<Times>,
     /// Owner, group, permission bits.
     attr: SpinLock<(u32, u32, u16)>,
 }
 
 impl RamInode {
-    fn new(dir: bool, o: Owner) -> Arc<RamInode> {
-        Arc::new(RamInode {
-            content: SpinLock::new(if dir { Content::Dir(BTreeMap::new()) } else { Content::File(Vec::new()) }),
-            mtime: SpinLock::new(crate::time::unix_time()),
+    fn new(content: Content, o: Owner) -> Arc<RamInode> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let now = now();
+        Arc::new_cyclic(|me| RamInode {
+            me: me.clone(),
+            number: NEXT.fetch_add(1, Ordering::Relaxed),
+            dir: matches!(content, Content::Dir(_)),
+            links: AtomicU32::new(1),
+            content: SpinLock::new(content),
+            times: SpinLock::new(Times { read: now, written: now, changed: now }),
             attr: SpinLock::new((o.uid, o.gid, o.perm)),
         })
     }
@@ -40,8 +63,22 @@ impl RamInode {
         })
     }
     fn touch(&self) {
-        *self.mtime.lock() = crate::time::unix_time();
+        let now = now();
+        let mut t = self.times.lock();
+        (t.written, t.changed) = (now, now);
     }
+    fn changed(&self) {
+        self.times.lock().changed = now();
+    }
+    /// One of its names is gone.
+    fn unlinked(&self) {
+        self.links.fetch_sub(1, Ordering::Relaxed);
+        self.changed();
+    }
+}
+
+fn now() -> i64 {
+    crate::time::unix_time() as i64
 }
 
 /// Grow file data to `len` bytes (zero-filled). Files live in kernel memory,
@@ -68,7 +105,7 @@ fn grow(d: &mut Vec<u8>, len: u64) -> FsResult<()> {
 
 impl Inode for RamInode {
     fn stat(&self) -> Stat {
-        let m = *self.mtime.lock();
+        let m = self.times.lock().written as u64;
         let (uid, gid, mode) = *self.attr.lock();
         let base = Stat { mtime: m, uid, gid, mode, ..Default::default() };
         match &*self.content.lock() {
@@ -76,6 +113,42 @@ impl Inode for RamInode {
             Content::Dir(_) => Stat { is_dir: 1, ..base },
             Content::Link(t) => Stat { size: t.len() as u64, is_link: 1, ..base },
         }
+    }
+    fn id(&self) -> Option<(u64, u64)> {
+        Some((super::DEV_RAMFS, self.number))
+    }
+    fn info(&self) -> FileInfo {
+        let t = *self.times.lock();
+        let links = match &*self.content.lock() {
+            // Its own `.`, its name, and the `..` of those in it.
+            Content::Dir(c) => 2 + c.values().filter(|n| n.dir).count() as u32,
+            _ => self.links.load(Ordering::Relaxed),
+        };
+        FileInfo { atime: t.read, mtime: t.written, ctime: t.changed, links, ..super::info_of(&self.stat(), (super::DEV_RAMFS, self.number)) }
+    }
+    fn set_times(&self, atime: Option<i64>, mtime: Option<i64>) -> FsResult<()> {
+        let now = now();
+        let mut t = self.times.lock();
+        *t = Times { read: atime.unwrap_or(t.read), written: mtime.unwrap_or(t.written), changed: now };
+        Ok(())
+    }
+    fn link(&self, name: &str, file: &Arc<dyn Inode>) -> FsResult<()> {
+        let file = file.as_any().downcast_ref::<RamInode>().ok_or(-err::EXDEV)?;
+        // The directory needs the counted reference that is behind `file`.
+        let file = file.me.upgrade().ok_or(-err::ENOENT)?;
+        match &mut *self.content.lock() {
+            Content::Dir(c) => {
+                if c.contains_key(name) {
+                    return Err(-err::EEXIST);
+                }
+                file.links.fetch_add(1, Ordering::Relaxed);
+                file.changed();
+                c.insert(String::from(name), file);
+            }
+            _ => return Err(-err::ENOTDIR),
+        }
+        self.touch();
+        Ok(())
     }
     fn set_attr(&self, perm: Option<u16>, owner: Option<(u32, u32)>) -> FsResult<()> {
         let mut a = self.attr.lock();
@@ -86,9 +159,12 @@ impl Inode for RamInode {
             a.0 = u;
             a.1 = g;
         }
+        drop(a);
+        self.changed();
         Ok(())
     }
     fn read_at(&self, off: u64, buf: &mut [u8]) -> FsResult<usize> {
+        self.times.lock().read = now();
         match &*self.content.lock() {
             Content::File(d) => {
                 let off = off as usize;
@@ -121,6 +197,7 @@ impl Inode for RamInode {
         r
     }
     fn truncate(&self, size: u64) -> FsResult<()> {
+        self.touch();
         match &mut *self.content.lock() {
             Content::File(d) => {
                 if size < d.len() as u64 {
@@ -162,7 +239,7 @@ impl Inode for RamInode {
                 if c.contains_key(name) {
                     return Err(-err::EEXIST);
                 }
-                let n = RamInode::new(dir, o);
+                let n = RamInode::new(if dir { Content::Dir(BTreeMap::new()) } else { Content::File(Vec::new()) }, o);
                 c.insert(String::from(name), n.clone());
                 Ok(n as Arc<dyn Inode>)
             }
@@ -180,35 +257,43 @@ impl Inode for RamInode {
                 {
                     return Err(-err::ENOTEMPTY);
                 }
+                n.unlinked();
                 c.remove(name);
-                Ok(())
             }
-            _ => Err(-err::ENOTDIR),
+            _ => return Err(-err::ENOTDIR),
         }
+        self.touch();
+        Ok(())
     }
     fn rename(&self, old: &str, new_dir: &Arc<dyn Inode>, new: &str) -> FsResult<()> {
         let target = new_dir.as_any().downcast_ref::<RamInode>().ok_or(-err::EXDEV)?;
-        if core::ptr::eq(self, target) {
-            return match &mut *self.content.lock() {
-                Content::Dir(c) => {
-                    let n = c.remove(old).ok_or(-err::ENOENT)?;
-                    c.insert(String::from(new), n);
-                    Ok(())
-                }
-                _ => Err(-err::ENOTDIR),
-            };
-        }
-        let node = match &mut *self.content.lock() {
-            Content::Dir(c) => c.remove(old).ok_or(-err::ENOENT)?,
-            _ => return Err(-err::ENOTDIR),
-        };
-        match &mut *target.content.lock() {
-            Content::Dir(c) => {
-                c.insert(String::from(new), node);
-                Ok(())
-            }
+        // With one lock at a time: all that change names have `FS_LOCK`.
+        let entry = |dir: &RamInode, name: &str| match &*dir.content.lock() {
+            Content::Dir(c) => Ok(c.get(name).cloned()),
             _ => Err(-err::ENOTDIR),
+        };
+        let node = entry(self, old)?.ok_or(-err::ENOENT)?;
+        // Two names of one file: both stay (POSIX).
+        if entry(target, new)?.is_some_and(|there| Arc::ptr_eq(&there, &node)) {
+            return Ok(());
         }
+        let change = |dir: &RamInode, name: &str, to: Option<Arc<RamInode>>| {
+            let before = match &mut *dir.content.lock() {
+                Content::Dir(c) => match to {
+                    Some(n) => c.insert(String::from(name), n),
+                    None => c.remove(name),
+                },
+                _ => None,
+            };
+            dir.touch();
+            before
+        };
+        change(self, old, None);
+        if let Some(replaced) = change(target, new, Some(node.clone())) {
+            replaced.unlinked();
+        }
+        node.changed();
+        Ok(())
     }
     fn readlink(&self) -> FsResult<String> {
         match &*self.content.lock() {
@@ -223,11 +308,7 @@ impl Inode for RamInode {
                 if c.contains_key(name) {
                     return Err(-err::EEXIST);
                 }
-                let n = Arc::new(RamInode {
-                    content: SpinLock::new(Content::Link(String::from(target))),
-                    mtime: SpinLock::new(crate::time::unix_time()),
-                    attr: SpinLock::new((o.uid, o.gid, 0o777)),
-                });
+                let n = RamInode::new(Content::Link(String::from(target)), Owner { perm: 0o777, ..o });
                 c.insert(String::from(name), n.clone());
                 Ok(n as Arc<dyn Inode>)
             }
@@ -249,7 +330,7 @@ impl RamFs {
     /// An empty file system whose root is shared by everyone like `/tmp`:
     /// root-owned, writable by all, sticky (only owners remove their entries).
     pub fn new() -> RamFs {
-        RamFs { root: RamInode::new(true, Owner { uid: 0, gid: 0, perm: 0o1777 }) }
+        RamFs { root: RamInode::new(Content::Dir(BTreeMap::new()), Owner { uid: 0, gid: 0, perm: 0o1777 }) }
     }
 }
 
