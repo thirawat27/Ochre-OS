@@ -10,6 +10,10 @@
 //!
 //! File lines: `name:uid:gid:admin(0|1):salt-hex:hash-hex` (both empty when
 //! no password is set).
+//!
+//! Every account is in one group, its gid. Groups that are not just those of
+//! one account have their names in `/home/.ochre/groups`, lines `name:gid`.
+//! `useradd` and the tools beside it (`userland/shell/tools`) write both files.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -73,6 +77,7 @@ pub fn current() -> Cred {
 
 const DB_DIR: &str = "/home/.ochre";
 const DB: &str = "/home/.ochre/passwd";
+const GROUPS: &str = "/home/.ochre/groups";
 const ROUNDS: u32 = 20_000;
 /// Wait after a wrong password, so guessing is slow.
 const FAIL_DELAY_MS: u64 = 1000;
@@ -173,7 +178,6 @@ fn save(list: &[Account]) -> Result<(), isize> {
         let _ = crate::fs::unlink(&tmp);
         return Err(-err::EPERM);
     }
-    let _ = crate::fs::unlink(DB);
     crate::fs::rename(&tmp, DB)
 }
 
@@ -263,8 +267,8 @@ pub fn sys_passwd(old: usize, old_len: usize, new: usize, new_len: usize) -> Res
     let c = current();
     let attempt = ATTEMPT.lock();
     let _g = LOCK.lock();
-    let mut list = load();
-    let a = list.iter_mut().find(|a| a.uid == c.uid).ok_or(-err::ENOENT)?;
+    let list = load();
+    let a = list.iter().find(|a| a.uid == c.uid).ok_or(-err::ENOENT)?;
     let allowed = match a.hash {
         Some(_) => verify(a, &old),
         None => old.is_empty(),
@@ -276,12 +280,15 @@ pub fn sys_passwd(old: usize, old_len: usize, new: usize, new_len: usize) -> Res
         return Err(e);
     }
     drop(attempt);
-    if new.is_empty() {
-        a.hash = None;
-    } else {
-        crate::random::fill(&mut a.salt);
-        a.hash = Some(hash_of(&new, &a.salt));
+    let (mut salt, mut hash) = ([0; 16], None);
+    if !new.is_empty() {
+        crate::random::fill(&mut salt);
+        hash = Some(hash_of(&new, &salt));
     }
+    // Hashing takes a while. What an account tool wrote meanwhile has to stay.
+    let mut list = load();
+    let a = list.iter_mut().find(|a| a.uid == c.uid).ok_or(-err::ENOENT)?;
+    (a.salt, a.hash) = (salt, hash);
     save(&list)?;
     klog!("users: password of uid {} {}", c.uid, if new.is_empty() { "removed" } else { "changed" });
     Ok(0)
@@ -294,6 +301,24 @@ pub fn sys_user_name(uid: usize, buf: usize, len: usize) -> Result<isize, isize>
         let _g = LOCK.lock();
         load().into_iter().find(|a| a.uid == uid).map(|a| a.name).ok_or(-err::ENOENT)?
     };
+    give_name(&name, buf, len)
+}
+
+/// `GROUP_NAME(gid, buf, len)`. Without a name of its own a group is called like the account with
+/// the same number.
+pub fn sys_group_name(gid: usize, buf: usize, len: usize) -> Result<isize, isize> {
+    let gid = u32::try_from(gid).map_err(|_| -err::ENOENT)?;
+    let name = {
+        let _g = LOCK.lock();
+        let data = crate::fs::read_file(GROUPS).unwrap_or_default();
+        let text = String::from_utf8_lossy(&data);
+        let named = text.lines().filter_map(|l| l.split_once(':')).find(|(n, g)| !n.is_empty() && g.parse() == Ok(gid)).map(|g| String::from(g.0));
+        named.or_else(|| load().into_iter().find(|a| a.uid == gid).map(|a| a.name)).ok_or(-err::ENOENT)?
+    };
+    give_name(&name, buf, len)
+}
+
+fn give_name(name: &str, buf: usize, len: usize) -> Result<isize, isize> {
     if len < name.len() {
         return Err(-err::ERANGE);
     }

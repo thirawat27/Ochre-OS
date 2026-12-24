@@ -399,6 +399,8 @@ fn mount_of(path: &str) -> String {
 pub struct OpenFile {
     pub inode: Arc<dyn Inode>,
     pub flags: usize,
+    /// What it was opened as (empty for a whole disk), for `/proc/PID/fd`.
+    pub path: String,
     pub offset: SpinLock<u64>,
     /// Directory listing snapshot for readdir.
     pub dir: SpinLock<Option<(Vec<DirEntry>, usize)>>,
@@ -407,7 +409,7 @@ pub struct OpenFile {
 impl OpenFile {
     /// An open file on `inode` at offset 0.
     pub fn new(inode: Arc<dyn Inode>, flags: usize) -> OpenFile {
-        OpenFile { inode, flags, offset: SpinLock::new(0), dir: SpinLock::new(None) }
+        OpenFile { inode, flags, path: String::new(), offset: SpinLock::new(0), dir: SpinLock::new(None) }
     }
     pub fn read(&self, buf: &mut [u8]) -> FsResult<usize> {
         if self.flags & abi::open::READ == 0 {
@@ -527,7 +529,7 @@ fn open_inner(path: &str, flags: usize, cred: Option<Cred>) -> FsResult<Arc<Open
     if fl & (READ | WRITE) == 0 {
         fl |= READ;
     }
-    Ok(Arc::new(OpenFile { inode: ino, flags: fl, offset: SpinLock::new(0), dir: SpinLock::new(None) }))
+    Ok(Arc::new(OpenFile { inode: ino, flags: fl, path: String::from(path), offset: SpinLock::new(0), dir: SpinLock::new(None) }))
 }
 
 pub fn stat(path: &str) -> FsResult<Stat> {
