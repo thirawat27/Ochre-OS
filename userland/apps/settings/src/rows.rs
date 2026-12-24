@@ -4,6 +4,7 @@
 use std::cell::Cell;
 
 use alovira::access::{AccessNode, Role};
+pub use alovira::kit::{badge, headline};
 use alovira::prelude::*;
 use alovira::{Key, icons};
 
@@ -33,25 +34,13 @@ pub fn go_in(title: &'static str) {
 
 /// Groups rows on the card of the library.
 pub fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
-    // The card takes its inner space from what is left of the visible page, which is nothing for one
-    // that begins below it. So it gets a place that is always high enough.
-    const ENOUGH: f32 = 10_000.0;
     let before = ROWS.replace(Some(0));
-    let (id, at, width) = (ui.name("card"), ui.cursor(), ui.available_width());
-    let placed = ui.at(id, rect(at.x, at.y, width, ENOUGH), |ui| {
-        ui.card(|ui| {
-            ui.spacing = 8.0;
-            content(ui)
-        })
+    let r = alovira::kit::card(ui, |ui| {
+        ui.spacing = 8.0;
+        content(ui)
     });
-    let r = ui.allocate(vec2(width, placed.inner.rect.height()));
-    if ui.ctx.theme.regular.finish.is_glass() {
-        // The thin edge that tiles have as well: a dark card is hardly lighter than the ground.
-        let (round, line) = (ui.ctx.theme.corners(20.0, r.size()), ui.surface.separator());
-        ui.painter().stroke(r, round, 1.0, line);
-    }
     ROWS.set(before);
-    placed.inner.inner
+    r
 }
 
 /// A card with a title above it.
@@ -82,16 +71,6 @@ pub fn open_section<R>(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui) -
     .inner
 }
 
-/// The title of a group, in line with what is in the card below it.
-pub fn headline(ui: &mut Ui, title: &str) {
-    let style = TextStyle::new(ui.ctx.theme.body_size).weight(Weight::Semibold).max_lines(1);
-    let l = ui.layout_text(title, &style, Some(ui.available_width() - 16.0));
-    let (r, ink) = (ui.allocate(vec2(ui.available_width(), l.size.y)), ui.surface.secondary());
-    ui.painter().text(vec2(r.min.x + 4.0, r.min.y), &l, ink);
-    let id = ui.name(("headline", title));
-    ui.describe(|| AccessNode::new(id, Role::Heading, r, title));
-}
-
 /// A line between this row and the one before it.
 fn part(ui: &mut Ui) {
     let Some(before) = ROWS.get() else { return };
@@ -101,15 +80,6 @@ fn part(ui: &mut Ui) {
         let line = ui.surface.separator();
         ui.painter().fill(rect(at.x, (at.y - 4.0).round(), width, 1.0), 0.0, line);
     }
-}
-
-/// The colored square behind an icon.
-pub fn badge(ui: &mut Ui, center: Vec2, size: f32, icon: Icon, color: Color) {
-    let r = Rect::from_center_size(center, Vec2::splat(size));
-    let round = ui.ctx.theme.corners(0.3 * size, r.size());
-    let mut p = ui.painter();
-    p.fill(r, round, Paint::vertical(color.lerp(Color::WHITE, 0.14), color));
-    p.icon(center, (0.6 * size).round(), icon, Color::WHITE);
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]

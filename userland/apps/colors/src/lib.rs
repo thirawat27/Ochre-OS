@@ -3,8 +3,9 @@
 
 mod color;
 
+use alovira::access::{AccessNode, Role};
 use alovira::prelude::*;
-use alovira::{Command, Key, Outline, kit};
+use alovira::{Command, Key, Outline, icons, kit};
 
 use color::{contrast, describe, hsl_to_rgb, luminance, palettes, parse_hex, rgb_to_hsl};
 
@@ -134,18 +135,32 @@ impl Colors {
     fn values(&mut self, ui: &mut Ui) {
         ui.spacing = 10.0;
         let c = self.rgb();
-        if ui.add(TextField::new("#RRGGBB", &mut self.hex).name(tr("Color")).max_length(9)).changed
-            && let Some(c) = parse_hex(&self.hex)
-        {
+        let (mut typed, mut copies) = (false, None);
+        ui.row(|ui| {
+            ui.spacing = 8.0;
+            let height = ui.ctx.theme.control_height;
+            let r = ui.allocate(Vec2::splat(height));
+            let (round, edge) = (ui.ctx.theme.corners(9.0, r.size()), ui.surface.separator());
+            ui.painter().fill(r, round, paint(c));
+            ui.painter().stroke(r, round, 1.0, edge);
+            let width = ui.available_width() - height - 8.0;
+            typed = ui.add(TextField::new("#RRGGBB", &mut self.hex).name(tr("Color")).max_length(9).width(width)).changed;
+            if ui.add(Button::icon_only(icons::COPY).plain().id(("copy", 0))).tooltip(ui, tr("Copy")).clicked {
+                copies = Some(0);
+            }
+        });
+        if typed && let Some(c) = parse_hex(&self.hex) {
             let typed = self.hex.clone();
             self.set(c);
             self.hex = typed;
         }
-        for (i, text) in describe(c.0, c.1, c.2).into_iter().enumerate() {
-            let width = ui.available_width();
-            if ui.add(Button::new(text).icon(Icon::Copy).width(width).id(("copy", i))).tooltip(ui, tr("Copy")).clicked {
-                self.copy(ui, i);
+        for (i, text) in describe(c.0, c.1, c.2).iter().enumerate().skip(1) {
+            if value(ui, i, text) {
+                copies = Some(i);
             }
+        }
+        if let Some(i) = copies {
+            self.copy(ui, i);
         }
         let y = luminance(c.0, c.1, c.2);
         for (name, ink, other) in [(tr("Black text"), Color::BLACK, 0.0), (tr("White text"), Color::WHITE, 1.0)] {
@@ -180,6 +195,32 @@ impl Colors {
             self.row(ui, "recent", &all);
         }
     }
+}
+
+/// A way to write the color. A click copies it.
+fn value(ui: &mut Ui, i: usize, text: &str) -> bool {
+    let id = ui.name(("copy", i));
+    let r = ui.allocate_response(id, vec2(ui.available_width(), 40.0), Sense::Click);
+    ui.focusable(&r);
+    kit::plate(ui, r.rect, 12.0);
+    let round = ui.ctx.theme.corners(12.0, r.rect.size());
+    let (ink, quiet, hover) = (ui.surface.text(), ui.surface.secondary(), ui.surface.fill());
+    if r.hovered {
+        ui.ctx.set_cursor(Cursor::Hand);
+        ui.painter().fill(r.rect, round, hover.fade(0.7));
+    }
+    // "rgb(1, 2, 3)" tells its name itself.
+    let (name, numbers) = text.split_once('(').map_or(("", text), |t| (t.0, t.1.trim_end_matches(')')));
+    let (small, body) = (ui.ctx.theme.caption().weight(Weight::Semibold), ui.ctx.theme.body().max_lines(1));
+    let a = ui.layout_text(&name.to_uppercase(), &small, None);
+    let b = ui.layout_text(numbers, &body, Some((r.rect.width() - 92.0).max(20.0)));
+    let y = r.rect.center().y;
+    ui.painter().text(vec2(r.rect.min.x + 12.0, y - 0.5 * a.size.y), &a, quiet);
+    ui.painter().text(vec2(r.rect.min.x + 54.0, y - 0.5 * b.size.y), &b, ink);
+    ui.painter().icon(vec2(r.rect.max.x - 20.0, y), 16.0, icons::COPY, quiet);
+    ui.focus_ring(id, r.rect, round);
+    ui.describe(|| AccessNode::new(id, Role::Button, r.rect, text));
+    r.tooltip(ui, tr("Copy")).clicked
 }
 
 impl Program for Colors {

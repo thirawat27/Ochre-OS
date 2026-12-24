@@ -3,25 +3,26 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
-pub const BLOCKS: [(&str, u32, u32); 18] = [
-    ("Basic Latin", 0x20, 0x7f),
-    ("Latin-1", 0xa0, 0xff),
-    ("Latin Extended-A", 0x100, 0x17f),
-    ("Greek", 0x370, 0x3ff),
-    ("Cyrillic", 0x400, 0x4ff),
-    ("Thai", 0xe00, 0xe7f),
-    ("Vietnamese", 0x1ea0, 0x1eff),
-    ("Punctuation", 0x2000, 0x206f),
-    ("Currency", 0x20a0, 0x20cf),
-    ("Arrows", 0x2190, 0x21ff),
-    ("Math", 0x2200, 0x22ff),
-    ("Box drawing", 0x2500, 0x257f),
-    ("Shapes", 0x25a0, 0x25ff),
-    ("CJK symbols", 0x3000, 0x303f),
-    ("Hiragana", 0x3040, 0x309f),
-    ("Katakana", 0x30a0, 0x30ff),
-    ("Hangul", 0xac00, 0xac00 + 255),
-    ("CJK ideographs", 0x4e00, 0x4e00 + 255),
+/// Name, first and last code, and a character that everyone knows it by.
+pub const BLOCKS: [(&str, u32, u32, char); 18] = [
+    ("Basic Latin", 0x20, 0x7f, 'A'),
+    ("Latin-1", 0xa0, 0xff, 'é'),
+    ("Latin Extended-A", 0x100, 0x17f, 'ő'),
+    ("Greek", 0x370, 0x3ff, 'Ω'),
+    ("Cyrillic", 0x400, 0x4ff, 'Ж'),
+    ("Thai", 0xe00, 0xe7f, 'ก'),
+    ("Vietnamese", 0x1ea0, 0x1eff, 'ợ'),
+    ("Punctuation", 0x2000, 0x206f, '†'),
+    ("Currency", 0x20a0, 0x20cf, '€'),
+    ("Arrows", 0x2190, 0x21ff, '→'),
+    ("Math", 0x2200, 0x22ff, '∑'),
+    ("Box drawing", 0x2500, 0x257f, '┼'),
+    ("Shapes", 0x25a0, 0x25ff, '●'),
+    ("CJK symbols", 0x3000, 0x303f, '々'),
+    ("Hiragana", 0x3040, 0x309f, 'あ'),
+    ("Katakana", 0x30a0, 0x30ff, 'ア'),
+    ("Hangul", 0xac00, 0xac00 + 255, '가'),
+    ("CJK ideographs", 0x4e00, 0x4e00 + 255, '中'),
 ];
 
 /// "U+0E01", "0x0e01" or "e01" to a character (not a surrogate, at most U+10FFFF).

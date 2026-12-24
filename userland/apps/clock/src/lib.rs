@@ -345,12 +345,16 @@ impl Clock {
             ui.row_centered(|ui| ui.add(Gauge::new(hms(left.div_ceil(1000) * 1000), part).diameter(210.0).thickness(12.0).font_size(40.0).tint(accent)));
         } else {
             big(ui, &parse_duration(&self.timer.text).map_or("--:--".into(), |s| hms(s * 1000)));
-            ui.flow(6, |ui, i| {
-                let minutes = [1, 3, 5, 10, 25, 60][i];
-                if ui.add(Chip::new(format!("{minutes} {}", tr("min")))).clicked {
-                    self.start_timer(minutes * 60);
-                }
-            });
+            // In the middle, as all else on this page.
+            for row in [1, 3, 5, 10, 25, 60].chunks(if ui.available_width() < 520.0 { 3 } else { 6 }) {
+                ui.row_centered(|ui| {
+                    for minutes in row {
+                        if ui.add(Chip::new(format!("{minutes} {}", tr("min")))).clicked {
+                            self.start_timer(minutes * 60);
+                        }
+                    }
+                });
+            }
         }
         let mut turn = false;
         ui.row_centered(|ui| {

@@ -201,9 +201,30 @@ impl Manager {
                 self.field(ui, width);
             }
             let m = rt::sysinfo();
-            let used = files::size(m.total_mem.saturating_sub(m.free_mem));
+            let used = m.total_mem.saturating_sub(m.free_mem);
             let cpu = sample::last(&self.stats.cpu);
-            ui.secondary(format!("{} {}  ·  {} {cpu:.0}%  ·  {} {used}", self.stats.rows.len(), tr("programs"), tr("Processor"), tr("Memory")));
+            // Nothing is known in the first moment.
+            let percent = if cpu.is_finite() { format!("{cpu:.0}%") } else { "–".into() };
+            kit::stats(
+                ui,
+                &[
+                    kit::Stat {
+                        icon: icons::GAUGE,
+                        name: tr("Processor"),
+                        value: &percent,
+                        detail: &format!("{} {}", m.ncpu, tr("cores")),
+                        share: Some(cpu / 100.0),
+                    },
+                    kit::Stat {
+                        icon: icons::MEMORY,
+                        name: tr("Memory"),
+                        value: &files::size(used),
+                        detail: &format!("{} {}", tr("of"), files::size(m.total_mem)),
+                        share: Some(used as f32 / m.total_mem.max(1) as f32),
+                    },
+                    kit::Stat { icon: icons::APPS, name: tr("Programs"), value: &self.stats.rows.len().to_string(), detail: "", share: None },
+                ],
+            );
             clicked = self.table(ui, &rows);
         });
         let chosen = rows.iter().find(|r| Some(r.pid) == self.chosen).cloned();
@@ -237,7 +258,12 @@ impl Manager {
     fn table(&mut self, ui: &mut Ui, rows: &[Row]) -> bool {
         let width = ui.available_width();
         let mut all = vec![(By::Name, Column::new(tr("Name")).fill().sortable().width(130.0))];
-        let number = |title: &'static str, w: f32| Column::new(tr(title)).at_end().largest_first().width(w);
+        // The title needs room for the arrow next to it, in every language.
+        let style = ui.ctx.theme.body().weight(Weight::Semibold);
+        let mut number = |title: &'static str, w: f32| {
+            let words = ui.layout_text(tr(title), &style, None).size.x;
+            Column::new(tr(title)).at_end().largest_first().width(w.max(words + 44.0))
+        };
         all.push((By::Cpu, number("Processor", 104.0)));
         all.push((By::Memory, number("Memory", 104.0)));
         if width > 520.0 {
@@ -400,7 +426,7 @@ impl Manager {
         } else {
             kit::page(ui, "startup", tr("Startup"), |ui| {
                 ui.secondary(tr("These programs open by themselves after the computer has started."));
-                ui.card(|ui| {
+                kit::card(ui, |ui| {
                     let mut gone = None;
                     for (i, e) in new.iter_mut().enumerate() {
                         ui.keyed(e.name.clone(), |ui| {

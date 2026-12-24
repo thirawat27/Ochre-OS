@@ -67,6 +67,11 @@ are windows of one program, `userland/desktop/desktop`.
 - Forms are one column of at most 640 points (`kit::page`), not a grid of boxes. Settings has its
   own rules, below.
 - An empty screen says what to do, with the button that does it (`kit::empty`).
+- Things stand on white cards with a thin edge (`kit::card`, or `kit::plate` for what a program draws
+  itself), with a quiet title above them (`kit::headline`). A thing that has a card of its own gets a
+  colored square with an icon (`kit::badge`).
+- What is only read is a row with its value at the end (`kit::facts`). The two to five numbers that
+  matter most are tiles (`kit::stats`), and a share of something is a thin bar (`kit::meter`).
 
 What can be selected can be dragged, also into another program: files, and marked text.
 

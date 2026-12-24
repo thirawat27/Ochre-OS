@@ -13,8 +13,9 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use abi::{Rect as Area, ScreenPlace, win};
+use alovira::access::{AccessNode, Role};
 use alovira::prelude::*;
-use alovira::{Command, Key, Picture, files, icons};
+use alovira::{Command, Key, Picture, files, icons, kit};
 
 use notepad::parts::tool;
 use record::{Done, Plan, Shared, Source};
@@ -140,6 +141,30 @@ struct Wish {
     wait: usize,
 }
 
+/// A screen or an area, to choose what is filmed.
+fn part_tile(ui: &mut Ui, icon: Icon, name: &str, on: bool) -> bool {
+    let id = ui.name(("part", name));
+    let r = ui.allocate_response(id, vec2(ui.available_width(), 80.0), Sense::Click);
+    ui.focusable(&r);
+    kit::plate(ui, r.rect, 14.0);
+    let round = ui.ctx.theme.corners(14.0, r.rect.size());
+    let (accent, text, quiet, hover) = (ui.ctx.theme.accent, ui.surface.text(), ui.surface.secondary(), ui.surface.fill());
+    if on {
+        ui.painter().fill(r.rect, round, accent.alpha(0.12));
+        ui.painter().stroke(r.rect, round, 2.0, accent);
+    } else if r.hovered {
+        ui.painter().fill(r.rect, round, hover.fade(0.6));
+    }
+    let style = ui.ctx.theme.body().weight(if on { Weight::Semibold } else { Weight::Regular }).max_lines(1);
+    let l = ui.layout_text(name, &style, Some((r.rect.width() - 12.0).max(20.0)));
+    let x = r.rect.center().x;
+    ui.painter().icon(vec2(x, r.rect.min.y + 28.0), 26.0, icon, if on { accent } else { quiet });
+    ui.painter().text(vec2(x - 0.5 * l.size.x, r.rect.min.y + 48.0), &l, text);
+    ui.focus_ring(id, r.rect, round);
+    ui.describe(|| AccessNode::new(id, Role::Button, r.rect, name).selected(on));
+    r.clicked
+}
+
 /// Asks how to record. Nothing when the user closes the window.
 fn choose(mut w: Wish, wrong: Option<&str>) -> Option<Wish> {
     let mut chosen = None;
@@ -147,24 +172,35 @@ fn choose(mut w: Wish, wrong: Option<&str>) -> Option<Wish> {
     let mut parts: Vec<String> = (1..=count).map(|n| if count == 1 { tr("Whole screen").to_owned() } else { format!("{} {n}", tr("Screen")) }).collect();
     parts.push(tr("Area").into());
     w.part = w.part.min(count);
-    let height = if wrong.is_some() { 540.0 } else { 456.0 };
-    App::new("Screen Recorder").size(460.0, height).fixed_size().run(|ui| {
+    let height = if wrong.is_some() { 520.0 } else { 436.0 };
+    App::new("Screen Recorder").size(540.0, height).fixed_size().run(|ui| {
         ui.padded(20.0, |ui| {
             let width = ui.available_width();
             if let Some(text) = wrong {
                 Banner::error(tr("Nothing was recorded")).text(text).show(ui);
                 ui.space(4.0);
             }
-            let mut ask = |title: &str, now: &mut usize, names: &[String]| {
-                ui.caption(title);
-                ui.add(Segmented::new(now, names).width(width));
-                ui.space(4.0);
-            };
-            ask(tr("What to record"), &mut w.part, &parts);
-            ask(tr("Pictures in a second"), &mut w.rate, &RATES.map(|r| r.to_string()));
-            ask(tr("Size of the picture"), &mut w.half, &[tr("Full").to_owned(), tr("Half").to_owned()]);
-            ask(tr("Ends by itself after"), &mut w.limit, &LIMITS.map(|m| format!("{m} {}", tr("min"))));
-            ask(tr("Wait before it starts"), &mut w.wait, &WAITS.map(|d| if d == 0 { tr("No wait").to_owned() } else { format!("{d} {}", tr("sec")) }));
+            kit::headline(ui, tr("What to record"));
+            ui.grid(parts.len(), 10.0, |ui, i| {
+                if part_tile(ui, if i < count { icons::DISPLAY } else { icons::CROP }, &parts[i], w.part == i) {
+                    w.part = i;
+                }
+            });
+            ui.space(4.0);
+            kit::card(ui, |ui| {
+                ui.spacing = 9.0;
+                let mut ask = |title: &str, now: &mut usize, names: &[String]| {
+                    ui.row(|ui| {
+                        let room = ui.available_width();
+                        ui.column(0.42 * room, |ui| ui.label(title));
+                        ui.row_right(|ui| ui.add(Segmented::new(now, names).width(0.56 * room)));
+                    });
+                };
+                ask(tr("Pictures in a second"), &mut w.rate, &RATES.map(|r| r.to_string()));
+                ask(tr("Size of the picture"), &mut w.half, &[tr("Full").to_owned(), tr("Half").to_owned()]);
+                ask(tr("Ends by itself after"), &mut w.limit, &LIMITS.map(|m| format!("{m} {}", tr("min"))));
+                ask(tr("Wait before it starts"), &mut w.wait, &WAITS.map(|d| if d == 0 { tr("No wait").to_owned() } else { format!("{d} {}", tr("sec")) }));
+            });
             ui.space(4.0);
             let go = ui.add(Button::new(tr("Record")).icon(icons::RECORD_SOLID).prominent().large().width(width)).clicked;
             ui.space(2.0);

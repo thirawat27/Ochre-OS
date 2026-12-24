@@ -377,7 +377,11 @@ impl Program for Tester {
             let side = (0.4 * rest.width()).clamp(280.0, 460.0);
             (rect(rest.min.x, rest.min.y, rest.width() - side - 16.0, rest.height()), rect(rest.max.x - side - 8.0, rest.min.y, side - 8.0, rest.height()))
         };
-        ui.at(id.with("text"), text, |ui| self.sample(ui));
+        // Without a ground nobody sees where one can write.
+        let sheet = Rect::from_min_max(vec2(text.min.x + 16.0, text.min.y), vec2(text.max.x, text.max.y - if narrow { 0.0 } else { 16.0 }));
+        let sheet = if narrow { rect(sheet.min.x, sheet.min.y, sheet.width() - 16.0, sheet.height()) } else { sheet };
+        kit::plate(ui, sheet, 14.0);
+        ui.at(id.with("text"), sheet.shrink(4.0), |ui| self.sample(ui));
         ui.at(id.with("results"), results, |ui| self.results(ui));
         // What was typed in this frame is looked for in the next.
         let q = self.asked.as_ref().map(|a| &a.0);

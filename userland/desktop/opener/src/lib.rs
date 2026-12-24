@@ -106,14 +106,36 @@ impl Opener {
     }
 }
 
+/// The picture of a file with its name, and how large it is and where it lies.
+fn file_head(ui: &mut Ui, path: &str, name: &str) {
+    ui.row(|ui| {
+        ui.spacing = 16.0;
+        let place = ui.allocate(vec2(52.0, 52.0));
+        if let Some(icon) = program_icon(ui.ctx, files::icon_of(path), 52.0) {
+            ui.painter().image(place, 0.0, icon);
+        }
+        let width = ui.available_width();
+        ui.column(width, |ui| {
+            ui.spacing = 3.0;
+            let (title, small) = (ui.ctx.theme.title().max_lines(1), ui.ctx.theme.caption().max_lines(1));
+            let (ink, quiet) = (ui.surface.text(), ui.surface.secondary());
+            ui.text(name, &title, ink);
+            let folder = path.rsplit_once('/').map_or("/", |p| if p.0.is_empty() { "/" } else { p.0 });
+            let folder = apps::in_one_line(folder, 48);
+            let detail = std::fs::metadata(path).map_or(folder.clone(), |m| format!("{}  ·  {folder}", files::size(m.len())));
+            ui.text(&detail, &small, quiet);
+        });
+    });
+    ui.space(14.0);
+}
+
 /// Asks whether a script runs, in a Terminal. It could also be read first.
 fn script(path: String) {
     let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
     let mut failed = None;
-    App::new("Run a script").size(480.0, 250.0).fixed_size().run(move |ui: &mut Ui| {
+    App::new("Run a script").size(480.0, 270.0).fixed_size().run(move |ui: &mut Ui| {
         ui.padded(24.0, |ui| {
-            ui.heading(name.as_str());
-            ui.space(10.0);
+            file_head(ui, &path, &name);
             match &failed {
                 Some(text) => _ = Banner::error(String::as_str(text)).show(ui),
                 None => {
@@ -154,10 +176,9 @@ fn unknown(path: String) {
     let ending = apps::ending_of(&path).map(|e| apps::in_one_line(&format!(".{e}"), 16));
     rt::println!("opener: no program for {path}");
     let mut failed = None;
-    App::new("Open a file").size(520.0, 250.0).fixed_size().run(move |ui: &mut Ui| {
+    App::new("Open a file").size(520.0, 280.0).fixed_size().run(move |ui: &mut Ui| {
         ui.padded(24.0, |ui| {
-            ui.heading(name.as_str());
-            ui.space(10.0);
+            file_head(ui, &path, &name);
             match (&failed, &ending) {
                 (Some(text), _) => _ = Banner::error(String::as_str(text)).show(ui),
                 (None, Some(e)) => _ = ui.label(format!("{} {e}", tr("This computer has no app yet for files that end in"))),

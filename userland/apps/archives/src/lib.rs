@@ -32,6 +32,8 @@ struct Row {
     path: String,
     is_dir: bool,
     size: u64,
+    /// How many files are in it, for a folder.
+    files: usize,
     special: bool,
 }
 
@@ -50,14 +52,29 @@ fn rows_in(items: &[Item], folder: &str) -> Vec<Row> {
         }
         let path = if folder.is_empty() { first.to_owned() } else { format!("{folder}/{first}") };
         let at = *known.entry(path.clone()).or_insert_with(|| {
-            rows.push(Row { path, is_dir: below || i.is_dir, size: 0, special: i.special && !below });
+            rows.push(Row { path, is_dir: below || i.is_dir, size: 0, files: 0, special: i.special && !below });
             rows.len() - 1
         });
         rows[at].is_dir |= below;
         rows[at].size += i.size;
+        rows[at].files += usize::from(!i.is_dir);
     }
     rows.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.path.to_lowercase().cmp(&b.path.to_lowercase())));
     rows
+}
+
+fn count(files: usize) -> String {
+    if files == 1 { tr("1 file").into() } else { tr("{n} files").replace("{n}", &files.to_string()) }
+}
+
+/// Files and bytes in an archive, and how small it made them.
+fn about(path: &str, items: &[Item]) -> String {
+    let (files, size) = items.iter().filter(|i| !i.is_dir).fold((0, 0u64), |a, i| (a.0 + 1, a.1.saturating_add(i.size)));
+    let all = format!("{}  ·  {}", count(files), files::size(size));
+    match std::fs::metadata(path) {
+        Ok(m) if m.len() < size => format!("{all}  ·  {}", tr("{size} packed").replace("{size}", &files::size(m.len()))),
+        _ => all,
+    }
 }
 
 enum News {
@@ -69,6 +86,8 @@ enum News {
 #[derive(Default)]
 struct Opened {
     path: String,
+    /// How much is in it, for the head of the window.
+    about: String,
     items: Vec<Item>,
     folder: String,
     rows: Vec<Row>,
@@ -136,7 +155,7 @@ impl Archives {
             match news {
                 News::Listed(path, Ok(items)) => {
                     log(&format!("opened {path}, {} entries", items.len()));
-                    self.open = Some(Opened { rows: rows_in(&items, ""), path, items, ..Opened::default() });
+                    self.open = Some(Opened { about: about(&path, &items), rows: rows_in(&items, ""), path, items, ..Opened::default() });
                 }
                 News::Took(_, Ok(x)) => {
                     log(&format!("extracted {} files to {} ({} skipped)", x.files, x.dir, x.skipped));
@@ -232,12 +251,47 @@ impl Archives {
         }
     }
 
+    /// What the archive is, and the way to get everything out of it. Returns whether that is wanted.
+    fn summary(&self, ui: &mut Ui) -> bool {
+        let Some(o) = &self.open else { return false };
+        let name = o.path.rsplit('/').next().unwrap_or_default();
+        let label = tr("Extract all");
+        let button = ui.layout_text(label, &TextStyle::new(14.0).weight(Weight::Semibold), None).size.x + 60.0;
+        let mut wants = false;
+        ui.row(|ui| {
+            ui.spacing = 12.0;
+            let place = ui.allocate(Vec2::splat(40.0));
+            kit::badge(ui, place.center(), 40.0, icons::ARCHIVE, kit::CLAY);
+            let room = (ui.available_width() - button - 12.0).max(60.0);
+            ui.column(room, |ui| {
+                ui.spacing = 2.0;
+                let (title, small) = (ui.ctx.theme.body().weight(Weight::Bold).max_lines(1), ui.ctx.theme.caption().max_lines(2));
+                let (ink, quiet) = (ui.surface.text(), ui.surface.secondary());
+                ui.text(name, &title, ink);
+                ui.text(&o.about, &small, quiet);
+            });
+            ui.row_right(|ui| {
+                wants = ui.add(Button::new(label).icon(icons::FOLDER_OPEN).prominent().id("all")).tooltip(ui, tr("Extract all (Ctrl+E)")).clicked;
+            });
+        });
+        wants
+    }
+
     /// The way to the folder that is shown, and what is in it.
     fn list(&mut self, ui: &mut Ui) {
+        let mut head = ui.available().shrink(12.0);
+        let top = ui.at(ui.id().with("summary"), head, |ui| self.summary(ui));
+        head.min.y = top.rect.max.y + 10.0;
+        if top.inner {
+            if let Some(o) = &mut self.open {
+                o.chosen.clear();
+            }
+            return self.extract(None);
+        }
         let Some(o) = &mut self.open else { return };
         let name = o.path.rsplit('/').next().unwrap_or_default();
         let mut go = None;
-        ui.padded(12.0, |ui| {
+        ui.at(ui.id().with("list"), head, |ui| {
             let names: Vec<&str> = std::iter::once(name).chain(o.folder.split('/').filter(|p| !p.is_empty())).collect();
             if let Some(i) = ui.breadcrumbs(&names) {
                 go = Some(names[1..=i].join("/"));
@@ -317,7 +371,12 @@ fn row(ui: &mut Ui, line: Rect, r: &Row, chosen: &mut BTreeSet<String>) -> Optio
     }
     let style = ui.ctx.theme.body().max_lines(1);
     let (ink, quiet) = (ui.surface.text(), ui.surface.secondary());
-    let size = if r.special { tr("link").to_owned() } else { files::size(r.size) };
+    let size = match () {
+        () if r.special => tr("link").to_owned(),
+        // The number of files goes first when there is little room.
+        () if r.is_dir && line.width() > 380.0 => format!("{}  ·  {}", count(r.files), files::size(r.size)),
+        () => files::size(r.size),
+    };
     let size = ui.layout_text(&size, &style, None);
     ui.painter().text(vec2(line.max.x - 12.0 - size.size.x, line.center().y - 0.5 * size.size.y), &size, quiet);
     let words = ui.layout_text(name, &style, Some((line.width() - 98.0 - size.size.x).max(20.0)));
@@ -336,13 +395,10 @@ fn row(ui: &mut Ui, line: Rect, r: &Row, chosen: &mut BTreeSet<String>) -> Optio
 impl Program for Archives {
     fn header(&mut self, ui: &mut Ui) {
         let free = self.busy.is_none();
-        let (mut open, mut all, mut pack) = (false, false, None);
+        let (mut open, mut pack) = (false, None);
         ui.row_right(|ui| {
             ui.enabled(free, |ui| {
-                if self.open.is_some() {
-                    all = ui.add(Button::icon_only(icons::FOLDER_OPEN).clear().small().id("all")).tooltip(ui, tr("Extract all (Ctrl+E)")).clicked;
-                }
-                open = ui.add(Button::icon_only(icons::ARCHIVE).clear().small()).tooltip(ui, tr("Open archive (Ctrl+O)")).clicked;
+                open = ui.add(Button::icon_only(icons::FOLDER_OPEN).clear().small()).tooltip(ui, tr("Open archive (Ctrl+O)")).clicked;
                 MenuButton::icon_only(icons::PLUS).name(tr("New archive")).menu_width(220.0).show(ui, |ui| {
                     if ui.add(MenuItem::new(tr("Pack a folder…")).icon(icons::FOLDER)).clicked {
                         pack = Some(FileDialog::folder("folder").title(tr("Pack a folder…")));
@@ -357,11 +413,6 @@ impl Program for Archives {
             Self::ask_open(ui.ctx);
         } else if let Some(d) = pack {
             ui.ctx.choose_files(d.starts_in("/home/Documents"));
-        } else if all {
-            if let Some(o) = &mut self.open {
-                o.chosen.clear();
-            }
-            self.extract(None);
         }
     }
 
@@ -500,6 +551,7 @@ mod tests {
         let names = |f: &str| rows_in(&items, f).into_iter().map(|r| (r.path, r.is_dir, r.size)).collect::<Vec<_>>();
         assert_eq!(names(""), [("a".into(), true, 7), ("z.txt".into(), false, 1)]);
         assert_eq!(names("a"), [("a/b".into(), true, 3), ("a/d.txt".into(), false, 4)]);
+        assert_eq!(rows_in(&items, "").iter().map(|r| r.files).collect::<Vec<_>>(), [2, 1]);
         assert!(names("a/b/c.txt").is_empty() && names("no").is_empty());
     }
 }
