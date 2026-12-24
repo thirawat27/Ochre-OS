@@ -1,5 +1,5 @@
 //! Compiles programs and runs them, on the computer of the developer: this file is a test and the
-//! program `basic` at once, because `basic` starts itself again to compile.
+//! program `qb` at once, because `qb` starts itself again to compile.
 
 use std::fs;
 use std::io::Write;
@@ -36,7 +36,7 @@ impl System {
         }
         let qbnex = source("userland/vendor/qbnex");
         copy(&qbnex.join("compiler/stdlib"), &root.join("sys/basic/stdlib"));
-        copy(&source("userland/shell/basic/stdlib"), &root.join("sys/basic/stdlib"));
+        copy(&source("userland/shell/qb/stdlib"), &root.join("sys/basic/stdlib"));
         copy(&qbnex.join("compiler/support"), &root.join("sys/basic/support"));
         copy(&source("assets/basic"), &root.join("sys/basic"));
         let compiler = fs::read(qbnex.join("bootstrap/qbnex.qir")).unwrap();
@@ -74,7 +74,7 @@ fn did(code: i32, out: &str, err: &str) -> Did {
 
 fn main() {
     if std::env::var_os(ROOT).is_some() {
-        return basic::main();
+        return qb::main();
     }
     let s = System::new();
     type Test = (&'static str, fn(&System));
@@ -111,12 +111,12 @@ fn arguments_input_and_results(s: &System) {
     assert_eq!(s.basic(&[&f, "x", "y z"], "ก ข, 4\n"), did(7, "x|y z 2 \n? ก ข 8 \n", ""));
     assert_eq!(s.basic(&[], "PRINT 6 * 7"), did(0, " 42 \n", ""));
     assert_eq!(s.basic(&["-"], "PRINT 6 * 7"), did(0, " 42 \n", ""));
-    assert_eq!(s.run("#!/sys/apps/basic\nPRINT 1"), did(0, " 1 \n", ""));
+    assert_eq!(s.run("#!/sys/apps/qb\nPRINT 1"), did(0, " 1 \n", ""));
     // A name without its ending.
     s.file("scripts/hello.bas", "PRINT 1");
     s.file("here.bas", "PRINT 1");
-    assert_eq!(s.basic(&["here"], ""), did(127, "", "basic: here: not found. Did you mean here.bas?\n"));
-    assert_eq!(s.basic(&["nothing.bas"], ""), did(127, "", "basic: nothing.bas: it is not there\n"));
+    assert_eq!(s.basic(&["here"], ""), did(127, "", "qb: here: not found. Did you mean here.bas?\n"));
+    assert_eq!(s.basic(&["nothing.bas"], ""), did(127, "", "qb: nothing.bas: it is not there\n"));
 }
 
 fn mistakes_tell_their_line(s: &System) {
@@ -126,7 +126,7 @@ fn mistakes_tell_their_line(s: &System) {
     let said = "t.bas, line 2: Unknown statement 'PRIMT'. Did you mean 'PRINT'?\n";
     assert_eq!(s.basic(&[&f], ""), did(2, "", said));
     assert_eq!(s.basic(&["--check", &f], ""), did(2, "", said));
-    assert_eq!(s.basic(&[], "\nPRIMT 1"), did(2, "", "basic, line 2: Unknown statement 'PRIMT'. Did you mean 'PRINT'?\n"));
+    assert_eq!(s.basic(&[], "\nPRIMT 1"), did(2, "", "qb, line 2: Unknown statement 'PRIMT'. Did you mean 'PRINT'?\n"));
     let f = s.file("t.bas", "PRINT 1");
     assert_eq!(s.basic(&["--check", &f], ""), did(0, &format!("{f}: no mistakes found\n"), ""));
     // In a file that belongs to it, and in the library.

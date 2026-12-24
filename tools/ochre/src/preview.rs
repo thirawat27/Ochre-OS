@@ -18,7 +18,7 @@ use crate::{appfile, build_dir, cc, image, root, run_cmd, target_dir, userland};
 const USAGE: &str = "usage: ochre preview NAME|FOLDER [options] [-- arguments of the program]
 
 Builds a program for this computer, runs it without Ochre and takes pictures of its window.
-An app in BASIC (a folder with files/app.bas) needs only `basic` to be built.
+An app in BASIC (a folder with files/app.bas) needs only `qb` to be built.
 
   --shot NAME       the name of the picture at the end (the name of the program)
   --script STEPS    what to do before, divided by ;   @FILE reads the steps from a file
@@ -232,14 +232,14 @@ pub fn command(args: &[String]) -> Result<(), String> {
     let work = build_dir().join("preview");
     let (program, name) = if appfile::is_basic(&dir) {
         let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        (build(&userland::folder("basic").ok_or("there is no userland/shell/basic")?, &work)?.0, name)
+        (build(&userland::folder("qb").ok_or("there is no userland/shell/qb")?, &work)?.0, name)
     } else {
         build(&dir, &work)?
     };
 
     let there = work.join("root");
     sync(&root().join("assets"), &there.join("sys")).map_err(|e| format!("{}: {e}", there.display()))?;
-    if program.file_stem().is_some_and(|n| n == "run-basic") {
+    if program.file_stem().is_some_and(|n| n == "run-qb") {
         for (from, to) in image::basic_folders() {
             sync(&from, &there.join("sys").join(to)).map_err(|e| format!("{to}: {e}"))?;
         }

@@ -221,7 +221,7 @@ impl Write for Output {
             Err(e) if e.kind() == io::ErrorKind::BrokenPipe => std::process::exit(128 + abi::sig::PIPE as i32),
             Err(e) => {
                 if !self.0.replace(true) {
-                    eprintln!("basic: cannot print: {}", crate::why(&e));
+                    eprintln!("qb: cannot print: {}", crate::why(&e));
                 }
                 Err(e)
             }

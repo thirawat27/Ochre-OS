@@ -93,7 +93,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | On-Screen Keyboard | English and Thai, types into the window in front |
 | JSON Viewer, Hex Viewer, Pattern Tester, Text Converter, Markdown Reader, Colour Picker, QR Maker, Network Tools, System Log | for people who write programs |
 | Piano, 3D Studio | keys for the pointer and the keyboard with a recorder; 3D shapes drawn by the CPU |
-| BASIC | QBNex, the language of QBasic with graphics, sound, a standard library, dialogs and windows of the system; its compiler runs in Ochre. `backup.bas` in Terminal or a double click in Files runs a program, `basic` alone takes one as it is typed; see [docs/BASIC.md](docs/BASIC.md) |
+| BASIC | QBNex, the language of QBasic with graphics, sound, a standard library, dialogs and windows of the system; its compiler runs in Ochre. `backup.bas` in Terminal or a double click in Files runs a program, `qb` alone takes one as it is typed; see [docs/BASIC.md](docs/BASIC.md) |
 | Help | 24 pages with search (English and Thai): <kbd>F1</kbd> opens the one about the program in front, the search for apps finds them, `help NAME` prints them in Terminal |
 | App Store, `pkg` | install, update and remove apps from the [registry](https://github.com/thirawat27/ochre-registry) and from signed repositories (`http://` / `https://`) |
 

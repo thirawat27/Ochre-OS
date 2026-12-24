@@ -309,25 +309,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
-name = "basic"
-version = "0.1.0"
-dependencies = [
- "abi",
- "alovira-ochre",
- "archive",
- "getrandom 0.4.4",
- "gfx",
- "pkg",
- "qb-audio",
- "qb-exec",
- "qb-ext",
- "qb-runtime",
- "rt",
- "sha256",
- "text",
-]
-
-[[package]]
 name = "bit-set"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3374,6 +3355,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea015e6c901a4b227b5ac92585b059d1720fe90df351638af4557da4823a5aca"
 
 [[package]]
+name = "qb"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "alovira-ochre",
+ "archive",
+ "getrandom 0.4.4",
+ "gfx",
+ "pkg",
+ "qb-audio",
+ "qb-exec",
+ "qb-ext",
+ "qb-runtime",
+ "rt",
+ "sha256",
+ "text",
+]
+
+[[package]]
 name = "qb-audio"
 version = "2.7.0"
 dependencies = [
@@ -4098,10 +4098,10 @@ version = "0.1.0"
 name = "shell"
 version = "0.1.0"
 dependencies = [
- "basic",
  "httpd",
  "installer",
  "peer",
+ "qb",
  "rt",
  "services",
  "store",
@@ -4871,9 +4871,9 @@ dependencies = [
  "abi",
  "alovira-ochre",
  "archive",
- "basic",
  "gfx",
  "manual",
+ "qb",
  "rt",
  "text",
 ]

@@ -1,5 +1,5 @@
 [package]
-name = "basic"
+name = "qb"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -25,7 +25,7 @@ getrandom = "0.4"
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("ochre"))'] }
 
-# Compiles and runs programs; it is its own `basic`.
+# Compiles and runs programs; it is its own `qb`.
 [[test]]
 name = "programs"
 harness = false

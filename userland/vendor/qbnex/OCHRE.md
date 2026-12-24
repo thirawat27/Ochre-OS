@@ -3,7 +3,7 @@
 This is a part of [QBNex](https://github.com/thirawat27/QBNex) 2.7.0, commit
 `3e8d6d8`: the runner `qb-exec` (`crates`), the compiler (`compiler`, which is written in BASIC, and
 `bootstrap/qbnex.qir`, what it makes of itself) and the standard library (`compiler/stdlib`).
-`userland/shell/basic` links the runner, and starts the compiler with it.
+`userland/shell/qb` links the runner, and starts the compiler with it.
 
 Licence: GPL-3.0-or-later with the QBNex Compiled Program Exception (`LICENSE`,
 `LICENSE-EXCEPTION.txt`, `NOTICE.txt`; `licenses` has those of the parts that QBNex took from others).

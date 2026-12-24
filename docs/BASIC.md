@@ -25,10 +25,10 @@ hello.bas
 |---|---|
 | `backup.bas /home/work` | runs `backup.bas` with an argument. It is looked for in the current folder, then in `/home/scripts` |
 | `scripts/backup.bas`, `/home/a/backup.bas` | runs that file |
-| `basic FILE [argument…]` | the same with the program's name in front; the file may have any name |
-| `basic --check FILE…` | only looks for mistakes. The next start of the program is quick then |
-| `basic` | takes a program as you type it: `RUN` runs the lines, `HELP` tells the rest |
-| `echo 'PRINT 6 * 7' \| basic` | runs what comes from another program |
+| `qb FILE [argument…]` | the same for a file with any name, such as one without the ending |
+| `qb --check FILE…` | only looks for mistakes. The next start of the program is quick then |
+| `qb` | takes a program as you type it: `RUN` runs the lines, `HELP` tells the rest |
+| `echo 'PRINT 6 * 7' \| qb` | runs what comes from another program |
 
 - The ending belongs to the name: `backup` alone does not run `backup.bas`, but the Terminal tells
   you that there is one.
@@ -403,5 +403,5 @@ They are in `/sys/basic` (`assets/basic` in the source). Copy one to `/home/scri
 ## For developers
 
 `userland/vendor/qbnex` is the part of QBNex that Ochre needs, with the few changes that
-`OCHRE.md` there lists. `userland/shell/basic` is the program: it compiles, keeps what it compiled,
+`OCHRE.md` there lists. `userland/shell/qb` is the program: it compiles, keeps what it compiled,
 and connects the runtime of QBNex with the windows, the sound and the clipboard of Ochre.

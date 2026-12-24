@@ -52,7 +52,7 @@ pub fn main() {
         let file = shell::normal(file);
         let (folder, name) = file.rsplit_once('/').unwrap_or(("", &file));
         let program = Terminal::new(if folder.is_empty() { "/".into() } else { folder.into() });
-        program.tabs[0].session.enter(format!("basic {}", lang::quote(&format!("./{name}"))));
+        program.tabs[0].session.enter(format!("qb {}", lang::quote(&format!("./{name}"))));
         return App::new("Terminal").size(780.0, 480.0).run_program(program);
     }
     let folder = args.first().filter(|a| !a.is_empty()).map(|a| shell::normal(a)).filter(|p| rt::fs::stat(p).is_ok_and(|s| s.is_dir != 0));

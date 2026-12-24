@@ -2,7 +2,7 @@ about: Programs in BASIC (QBNex) are compiled in the system and start by their n
 fixture: fresh-home, http
 markers: selftest: PASS
 after: opener: runs win.bas
-forbidden: panic | recovery: crash report | expect: FAIL | (basic) killed | (opener) killed | (terminal) killed
+forbidden: panic | recovery: crash report | expect: FAIL | (qb) killed | (opener) killed | (terminal) killed
 timeout: 420
 script:
 key meta_l
@@ -44,10 +44,10 @@ sleep 1500
 type run selftest expect /home/r6 bad.bas, line 2: Illegal function call (error 5) code 1
 key ret
 wait expect: ok /home/r6
-type echo 'PRIMT 1' | basic 2> r7; echo code $? >> r7; type t.bas >> r7; run selftest expect /home/r7 code 2
+type echo 'PRIMT 1' | qb 2> r7; echo code $? >> r7; type t.bas >> r7; run selftest expect /home/r7 code 2
 key ret
 wait expect: ok /home/r7
-type run selftest expect /home/r7 basic, line 1: Unknown statement; run selftest expect /home/r7 t.bas is /home/t.bas, a script
+type run selftest expect /home/r7 qb, line 1: Unknown statement; run selftest expect /home/r7 t.bas is /home/t.bas, a script
 key ret
 waitn 3 expect: ok /home/r7
 type cp lib tabbed.bas; echo 'System_WriteFile "/home/r0", "completed"' >> tabbed.bas
@@ -62,7 +62,7 @@ type run selftest expect /home/r0 completed
 key ret
 wait expect: ok /home/r0
 # After SHELL the keyboard belongs to the script again.
-type echo 'SHELL "true"' > loop.bas; echo 'DO: LOOP' >> loop.bas; basic --check loop.bas > r14; run selftest expect /home/r14 no mistakes found
+type echo 'SHELL "true"' > loop.bas; echo 'DO: LOOP' >> loop.bas; qb --check loop.bas > r14; run selftest expect /home/r14 no mistakes found
 key ret
 wait expect: ok /home/r14
 type loop.bas
@@ -83,7 +83,7 @@ wait expect: ok /home/r13
 type echo one two one > w; /sys/basic/words.bas w > r9; run selftest expect /home/r9 2 different words
 key ret
 wait expect: ok /home/r9
-type basic
+type qb
 key ret
 sleep 1500
 type x = 20
@@ -100,7 +100,7 @@ shot basic-typing
 type BYE
 key ret
 sleep 800
-type echo "'"'$IMPORT:'"'ochre.dialog'" > ask.bas; echo 'IF Dialog_Ask&("Go on?", "A question") THEN PRINT "it was yes"' >> ask.bas; basic --check ask.bas > r14; run selftest expect /home/r14 ask.bas: no mistakes found
+type echo "'"'$IMPORT:'"'ochre.dialog'" > ask.bas; echo 'IF Dialog_Ask&("Go on?", "A question") THEN PRINT "it was yes"' >> ask.bas; qb --check ask.bas > r14; run selftest expect /home/r14 ask.bas: no mistakes found
 key ret
 waitn 2 expect: ok /home/r14
 type ask.bas > r10
@@ -124,7 +124,7 @@ sleep 1500
 type Downloads/d.bas; run selftest expect /home/r11 it may
 key ret
 wait expect: ok /home/r11
-type cp lib win.bas; echo 'System_WriteFile "/home/r12", _CWD$' >> win.bas; echo 'PRINT "Done"' >> win.bas; basic --check win.bas; open /home/win.bas
+type cp lib win.bas; echo 'System_WriteFile "/home/r12", _CWD$' >> win.bas; echo 'PRINT "Done"' >> win.bas; qb --check win.bas; open /home/win.bas
 key ret
 wait apps/opener
 sleep 2500

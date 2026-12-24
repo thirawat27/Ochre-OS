@@ -204,8 +204,8 @@ Most tools show their options with `--help`. For what the Terminal does itself, 
 A program in BASIC does for you what you would do again and again, or is a game or an app with a window. The language is QBNex, which knows everything of QBasic. Write it in Notepad, save it with the ending `.bas`, and type its name in the Terminal:
 
 - `backup.bas /home/Documents` runs a script of the current folder, or of `/home/scripts`.
-- `basic` alone takes a program line by line. `RUN` runs it, and `HELP` tells the rest.
-- `basic --check FILE.bas` only looks for mistakes.
+- `qb` alone takes a program line by line. `RUN` runs it, and `HELP` tells the rest.
+- `qb --check FILE.bas` only looks for mistakes.
 
 The first start takes a moment, because Ochre compiles the program. A double click in Files runs it, too. The first time Ochre asks; *Edit* opens it in Notepad.
 

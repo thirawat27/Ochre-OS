@@ -1,7 +1,7 @@
 about: Programs in BASIC with a window: a screen in 32 bits draws, gets the keyboard and ends with its close button; a window of ochre.window with a field and a button; an app file in BASIC with such a window starts under its own name, and one that only writes text starts in a Terminal
 fixture: fresh-home
 markers: selftest: PASS
-forbidden: panic | recovery: crash report | expect: FAIL | (basic) killed: page fault | (greeter) killed | (counter) killed
+forbidden: panic | recovery: crash report | expect: FAIL | (qb) killed: page fault | (greeter) killed | (counter) killed
 timeout: 420
 script:
 key meta_l
@@ -22,12 +22,12 @@ type echo 'OPEN "/home/r1" FOR OUTPUT AS #1: PRINT #1, "key "; k$: CLOSE #1' >> 
 key ret
 sleep 800
 # A start compiles the program; the next one is quick.
-type basic --check s.bas > r0; run selftest expect /home/r0 no mistakes found
+type qb --check s.bas > r0; run selftest expect /home/r0 no mistakes found
 key ret
 wait expect: ok /home/r0
 type s.bas; echo ended > r2
 key ret
-wait wm: basic is on the screen
+wait wm: qb is on the screen
 sleep 1000
 shot basic-screen
 type k
@@ -52,12 +52,12 @@ sleep 800
 type echo 'CASE WINDOW_CLOSED: SYSTEM' >> files/app.bas; echo 'END SELECT: LOOP' >> files/app.bas; echo 'hi: Window_SetText a, "Hello " + Window_Text$(w)' >> files/app.bas
 key ret
 sleep 800
-type echo 'OPEN "/home/r3" FOR OUTPUT AS #1: PRINT #1, Window_Text$(a): CLOSE #1: RETURN' >> files/app.bas; basic --check files/app.bas > ../r4; run selftest expect /home/r4 no mistakes found
+type echo 'OPEN "/home/r3" FOR OUTPUT AS #1: PRINT #1, Window_Text$(a): CLOSE #1: RETURN' >> files/app.bas; qb --check files/app.bas > ../r4; run selftest expect /home/r4 no mistakes found
 key ret
 wait expect: ok /home/r4
-type basic files/app.bas
+type files/app.bas
 key ret
-waitn 2 wm: basic is on the screen
+waitn 2 wm: qb is on the screen
 sleep 1000
 shot basic-controls
 type Ann

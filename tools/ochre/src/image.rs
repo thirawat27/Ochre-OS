@@ -102,7 +102,7 @@ pub fn basic_compiler() -> Vec<u8> {
 /// What it needs, and the modules of the language: where they are, and where they are in the system.
 pub fn basic_folders() -> [(PathBuf, &'static str); 3] {
     let qbnex = root().join("userland/vendor/qbnex/compiler");
-    [(qbnex.join("support"), "basic/support"), (qbnex.join("stdlib"), "basic/stdlib"), (root().join("userland/shell/basic/stdlib/ochre"), "basic/stdlib/ochre")]
+    [(qbnex.join("support"), "basic/support"), (qbnex.join("stdlib"), "basic/stdlib"), (root().join("userland/shell/qb/stdlib/ochre"), "basic/stdlib/ochre")]
 }
 
 fn add_tree(tar: &mut Tar, src: &Path, prefix: &str) {

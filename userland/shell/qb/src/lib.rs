@@ -1,4 +1,4 @@
-//! `basic`: runs programs in BASIC. The language is QBNex (docs/BASIC.md): its compiler and its
+//! `qb`: runs programs in BASIC. The language is QBNex (docs/BASIC.md): its compiler and its
 //! runner are in `userland/vendor/qbnex`, and this connects them with the system. The Terminal and
 //! `sh` start it for names that end in `.bas`, and the kernel for apps that are such a program.
 
@@ -30,7 +30,7 @@ const MAX_SCRIPT: u64 = 16 << 20;
 /// Procedures that call themselves need it; memory is only used as far as they get.
 const STACK: usize = 64 << 20;
 
-const HELP: &str = "basic [file.bas [argument…]]
+const HELP: &str = "qb [file.bas [argument…]]
 Runs a program in the language BASIC (QBNex), or without a file one that you type.
   --check file…  only looks for mistakes
 A program also runs by its name, with the ending: backup.bas, scripts/backup.bas.
@@ -80,7 +80,7 @@ fn why(e: &io::Error) -> String {
 
 /// This program, to start it again.
 fn own_program() -> PathBuf {
-    if cfg!(target_os = "ochre") { "/sys/apps/basic".into() } else { std::env::current_exe().unwrap_or_default() }
+    if cfg!(target_os = "ochre") { "/sys/apps/qb".into() } else { std::env::current_exe().unwrap_or_default() }
 }
 
 /// A place in the system. Tests on another system have a folder for it.
@@ -94,13 +94,13 @@ fn place(path: &str) -> PathBuf {
 fn with_stack(f: impl FnOnce() -> i32 + Send + 'static) -> i32 {
     match std::thread::Builder::new().stack_size(STACK).spawn(f).map(|t| t.join()) {
         Ok(Ok(code)) => code,
-        _ => fail("basic: there is not enough memory to start", 1),
+        _ => fail("qb: there is not enough memory to start", 1),
     }
 }
 
 /// The name of a program for the user.
 fn name_of(path: &str) -> &str {
-    if path == "-" { "basic" } else { path.rsplit('/').next().unwrap_or(path) }
+    if path == "-" { "qb" } else { path.rsplit('/').next().unwrap_or(path) }
 }
 
 fn read(path: &str) -> Result<Vec<u8>, String> {
@@ -131,7 +131,7 @@ pub fn main() {
     }
     match args.first().map(String::as_str) {
         None if rt::pty::is_terminal(0) => typing::main(&mut typing::Typed),
-        None => run("-", "basic", &["-".into()], true),
+        None => run("-", "qb", &["-".into()], true),
         Some("--help" | "-h") => println!("{HELP}"),
         Some(dialog::OPTION) => dialog::main(&args[1..]),
         Some(compile::OPTION) => exit(compile::main(&args[1..])),
@@ -140,7 +140,7 @@ pub fn main() {
             for f in &args[1..] {
                 let whole = std::path::absolute(f).unwrap_or_else(|_| f.into());
                 // What is kept had no mistakes.
-                match read(f).map_err(|e| format!("basic: {f}: {e}")).and_then(|s| compile::program(&whole, name_of(f), &s)) {
+                match read(f).map_err(|e| format!("qb: {f}: {e}")).and_then(|s| compile::program(&whole, name_of(f), &s)) {
                     Ok(_) => println!("{f}: no mistakes found"),
                     Err(e) => {
                         eprintln!("{e}");
@@ -150,8 +150,8 @@ pub fn main() {
             }
             exit(code)
         }
-        // What was typed into `basic`.
-        Some("--typed") if args.len() > 1 => run(&args[1], "basic", &["basic".into()], true),
+        // What was typed into `qb`.
+        Some("--typed") if args.len() > 1 => run(&args[1], "qb", &["qb".into()], true),
         // The Terminal and `sh` start a script like this when its name was typed.
         Some("--start") if args.len() > 1 => {
             if is_strange(&args[1]) {
@@ -159,21 +159,21 @@ pub fn main() {
             }
             run(&args[1], name_of(&args[1]), &args[1..], false)
         }
-        Some(o) if o.starts_with('-') && o != "-" => fail(&format!("basic: unknown option {o}\n{HELP}"), 2),
+        Some(o) if o.starts_with('-') && o != "-" => fail(&format!("qb: unknown option {o}\n{HELP}"), 2),
         // Files has the Terminal start those that write in one.
         Some(name) if archive::app::stem(name).is_some() => {
             let mut c = Command::new(name);
             c.args(&args[1..]);
             match system::child(c, None) {
                 Ok((code, _)) => exit(code),
-                Err(e) => fail(&format!("basic: {name}: {}", why(&e)), 126),
+                Err(e) => fail(&format!("qb: {name}: {}", why(&e)), 126),
             }
         }
         Some(name) => {
             let here = std::env::current_dir().map_or_else(|_| "/".into(), |d| d.to_string_lossy().into_owned());
             let path = if fs::exists(name).unwrap_or(false) { name.to_owned() } else { script(name, &here).unwrap_or_else(|| name.to_owned()) };
             if !fs::exists(&path).unwrap_or(false) && script(&format!("{name}.bas"), &here).is_some() {
-                fail(&format!("basic: {name}: not found. Did you mean {name}.bas?"), 127);
+                fail(&format!("qb: {name}: not found. Did you mean {name}.bas?"), 127);
             }
             run(&path, name_of(&path), &args, path == "-")
         }
@@ -184,7 +184,7 @@ pub fn main() {
 fn agree(path: &str) {
     let name = name_of(path);
     if !rt::pty::is_terminal(0) || !rt::pty::is_terminal(2) {
-        fail(&format!("{name}: this script came from elsewhere. Start it once in a Terminal, where it can ask you, or with 'basic {name}'."), 126);
+        fail(&format!("{name}: this script came from elsewhere. Start it once in a Terminal, where it can ask you, or with 'qb {name}'."), 126);
     }
     eprint!("{name} came from elsewhere. It can read and change your files, so run it only if you trust it.\nRun it, edit it, or cancel? (r/e/C) ");
     let mut answer = String::new();
@@ -207,14 +207,13 @@ fn agree(path: &str) {
 /// Runs a program and ends as it does: 1 after a mistake while it ran, 2 if it could not begin.
 /// `is_typed`: it has no file of its own, and acts for the one who typed it.
 fn run(path: &str, name: &str, args: &[String], is_typed: bool) -> ! {
-    let mut text = read(path).unwrap_or_else(|e| fail(&format!("basic: {path}: {e}"), if fs::exists(path).unwrap_or(true) { 126 } else { 127 }));
+    let mut text = read(path).unwrap_or_else(|e| fail(&format!("qb: {path}: {e}"), if fs::exists(path).unwrap_or(true) { 126 } else { 127 }));
     let whole = if path == "-" { PathBuf::new() } else { std::path::absolute(path).unwrap_or_else(|_| path.into()) };
     let program = compile::program(&whole, name, &text).unwrap_or_else(|e| fail(&e, 2));
     // The user is asked about the script, not about this program. What was kept counts, too: another
     // program could have changed it. It holds until the end.
     text.extend_from_slice(&program.code);
-    let _acts =
-        (!is_typed).then(|| rt::permission::act_for(path, &text, false).unwrap_or_else(|e| fail(&format!("basic: {path}: {}", abi::err::name(e)), 126)));
+    let _acts = (!is_typed).then(|| rt::permission::act_for(path, &text, false).unwrap_or_else(|e| fail(&format!("qb: {path}: {}", abi::err::name(e)), 126)));
     drop(text);
     let title = Path::new(name).file_stem().map_or_else(|| name.into(), |s| s.to_string_lossy().into_owned());
     start(program, name, &title, whole, args)
@@ -293,7 +292,7 @@ fn start(program: Program, name: &str, title: &str, file: PathBuf, args: &[Strin
         })
     };
     if std::thread::Builder::new().stack_size(STACK).spawn(run).is_err() {
-        fail("basic: there is not enough memory to start", 1);
+        fail("qb: there is not enough memory to start", 1);
     }
     if place == Place::Screen {
         qb_exec::run_window_main(title, is_hidden, resize);

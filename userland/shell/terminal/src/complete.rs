@@ -80,8 +80,8 @@ fn commands(word: &str, shell: &Shell) -> Vec<Candidate> {
     names.extend(programs(shell));
     // Those in Thai only where one is begun: nobody could type them otherwise.
     names.extend(words::all().flat_map(|w| w.names.iter().chain(if word.is_empty() { &[] } else { w.thai })).map(|n| (*n).to_owned()));
-    for folder in ["", basic::FOLDER] {
-        names.extend(shell.list(folder).into_iter().filter(|(n, is_folder)| !is_folder && basic::is_script(n)).map(|(n, _)| n));
+    for folder in ["", qb::FOLDER] {
+        names.extend(shell.list(folder).into_iter().filter(|(n, is_folder)| !is_folder && qb::is_script(n)).map(|(n, _)| n));
     }
     names.retain(|n| n.starts_with(word));
     names.sort();

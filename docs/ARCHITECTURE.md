@@ -63,7 +63,7 @@ listed in `Cargo.lock`.
 | `userland/system/selftest`, `userland/shell/usertools` | Programs on `rt` alone, built with the kernel: the self-test, and (`admin`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
 | `userland/system/ctest` | The test of the C library, written in C. A folder with C files and no `Cargo.toml` is built as C |
 | `userland/ports/` | Programs from elsewhere as app files |
-| `userland/vendor/qbnex` | QBNex: the compiler of BASIC, which is a BASIC program itself, and the runner that interprets both. `userland/shell/basic` starts them and connects them with the system; see [BASIC.md](BASIC.md) |
+| `userland/vendor/qbnex` | QBNex: the compiler of BASIC, which is a BASIC program itself, and the runner that interprets both. `userland/shell/qb` starts them and connects them with the system; see [BASIC.md](BASIC.md) |
 | `tools/ochre` | Build, run and test tool (`ochre`) |
 | `tools/hostcmd` | Runs the image tools natively, or through WSL on Windows |
 | `tools/boot`, `tools/icons`, `tools/wallpapers`, `tools/sounds` | Generators for the boot artwork, the icon PNGs, the wallpapers and the sounds (Python) |
@@ -395,7 +395,7 @@ was changed while it ran matches no answer.
 A script counts as itself. Its interpreter says so with `ACT_FOR(path, text)` before it runs the
 script; that call only ever adds to the chain, so it needs no permission. `sh` does it for files with
 commands and for the file that it reads at its start, also when an alias from there is typed later;
-`wasm` for the module, `basic` for its script. What is typed at a prompt is the user.
+`wasm` for the module, `qb` for its script. What is typed at a prompt is the user.
 
 **The question.** It is a window with the flag `ASK`, which only the desktop gets, and only while the
 kernel waits for an answer. It covers the screen above everything but the lock screen, and while

@@ -1,4 +1,4 @@
-//! `basic` without a file: takes a program line by line and runs it.
+//! `qb` without a file: takes a program line by line and runs it.
 
 use std::fs;
 use std::io::{self, BufRead, Write};
@@ -86,7 +86,7 @@ impl Around for Typed {
         });
         _ = fs::remove_file(&file);
         match done {
-            Err(e) => self.say(&format!("basic: {}\n", crate::why(&e))),
+            Err(e) => self.say(&format!("qb: {}\n", crate::why(&e))),
             Ok((code, _)) if code == 128 + abi::sig::INT as i32 => self.say("\nStopped\n"),
             Ok(_) => {}
         }

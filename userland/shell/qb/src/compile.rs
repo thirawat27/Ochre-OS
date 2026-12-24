@@ -1,5 +1,5 @@
 //! Compiles a program with the compiler of QBNex, which is a BASIC program itself and runs in a
-//! process of its own (`basic --compile`), and keeps what comes out.
+//! process of its own (`qb --compile`), and keeps what comes out.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -207,7 +207,7 @@ fn link(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Compiles, whatever is kept.
 pub fn compile(path: &Path, name: &str, source: &[u8]) -> Result<Program, String> {
-    let failed = |e: io::Error| format!("basic: cannot compile: {}", crate::why(&e));
+    let failed = |e: io::Error| format!("qb: cannot compile: {}", crate::why(&e));
     let shop = Workshop::new().map_err(failed)?;
     let text = String::from_utf8_lossy(source);
     // The compiler reads the file itself, except when it cannot: from a pipe, or with a first line
@@ -291,7 +291,7 @@ fn explain(said: &str, main: &Path, name: &str, source: &str) -> String {
     all.join("\n")
 }
 
-/// `basic --compile FILE OUT`, in the folder of a [`Workshop`]: this process is the compiler.
+/// `qb --compile FILE OUT`, in the folder of a [`Workshop`]: this process is the compiler.
 pub fn main(args: &[String]) -> i32 {
     let ([from, to], Ok(folder)) = (args, std::env::current_dir()) else { return 2 };
     let qir = fs::read(place(COMPILER)).map_err(|e| crate::why(&e)).and_then(|b| archive::gunzip(&b, MOST).map_err(|e| e.to_string()));

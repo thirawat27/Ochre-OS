@@ -349,7 +349,7 @@ fn data_folder() -> io::Result<String> {
         .and_then(|a| a.manifest())
         .and_then(|m| pkg::parse_app(&m).ok())
         .map(|m| m.name)
-        .unwrap_or_else(|| ABOUT.get().map_or_else(|| "basic".into(), |a| a.name.clone()));
+        .unwrap_or_else(|| ABOUT.get().map_or_else(|| "qb".into(), |a| a.name.clone()));
     let name: String = name.chars().map(|c| if c == '/' || c.is_control() { '_' } else { c }).collect();
     let folder = crate::place("/home/.basic").join(name);
     fs::create_dir_all(&folder)?;

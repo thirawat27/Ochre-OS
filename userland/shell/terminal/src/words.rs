@@ -118,7 +118,7 @@ pub fn plain(args: &mut Vec<String>, shell: &Shell) {
     }
     let small = name.to_lowercase();
     let known = find(&small);
-    let is_file = !name.contains('/') && name.contains('.') && !name.ends_with(".oapp") && !basic::is_script(&name);
+    let is_file = !name.contains('/') && name.contains('.') && !name.ends_with(".oapp") && !qb::is_script(&name);
     if known.is_none() && small == name && !is_file && args.len() > 1 {
         return;
     }

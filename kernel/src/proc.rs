@@ -273,7 +273,7 @@ fn program_in(path: &str, file: &(impl archive::app::Source + ?Sized)) -> Result
     let app = App::open(file).map_err(|e| refuse(&e))?;
     if app.is_basic() {
         // The system has what runs it.
-        return read_program("/sys/apps/basic").map(|(image, _)| image);
+        return read_program("/sys/apps/qb").map(|(image, _)| image);
     }
     let wanted = alloc::format!("{}{}", PROGRAMS, crate::arch::NAME);
     let program = app.part(&wanted).ok_or_else(|| refuse(&"it has no program for this processor"))?;

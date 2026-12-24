@@ -449,7 +449,7 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   hostile tables: endless loops and recursion, 2000-deep nesting, huge buffers and
   packages, fields outside their region, every truncation and single-byte change of a
   table, 3000 random tables, looping aliases. None may panic.
-- `userland/shell/basic` (in the workspace `userland`): `tests/programs.rs` compiles and runs programs
+- `userland/shell/qb` (in the workspace `userland`): `tests/programs.rs` compiles and runs programs
   as in the system: arguments and results, mistakes with their file and line, hints for scripts of the
   earlier language, what is kept, the library, the modules of Ochre, a screen, the scripts of
   `assets/basic`, and every program in `docs/BASIC.md` and the manual. `userland/vendor/qbnex` has the
