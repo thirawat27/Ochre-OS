@@ -1,0 +1,8 @@
+Not a WAV file = ไม่ใช่ไฟล์ WAV
+Damaged WAV file = ไฟล์ WAV เสียหาย
+Only PCM WAV files are supported = รองรับเฉพาะไฟล์ WAV แบบ PCM
+Only mono and stereo files are supported = รองรับเฉพาะเสียงโมโนและสเตอริโอ
+Unsupported sample format = รูปแบบตัวอย่างเสียงไม่รองรับ
+No WAV files in this folder. = ไม่มีไฟล์ WAV ในโฟลเดอร์นี้
+The file has no sound in it = ไฟล์นี้ไม่มีเสียง
+Put WAV files into the Music folder, or open one from another place. = ใส่ไฟล์ WAV ไว้ในโฟลเดอร์เพลง หรือเปิดไฟล์จากที่อื่น

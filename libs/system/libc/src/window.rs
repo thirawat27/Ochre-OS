@@ -2,7 +2,7 @@
 //!
 //! A program has its picture in memory of its own, 0xRRGGBB for each pixel,
 //! and shows it in the window. The title bar is drawn here, where the window
-//! server expects its buttons (`kernel/src/wm/draw.rs`).
+//! server expects its buttons (`libs/graphics/wm/src/draw.rs`).
 
 use alloc::boxed::Box;
 use alloc::string::String;

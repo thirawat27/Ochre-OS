@@ -539,6 +539,7 @@ fn programs_for_files(ui: &mut Ui, openers: &mut Openers) {
                 "audio" => tr("Sound (.wav)"),
                 "json" => tr("Data (.json)"),
                 "contact" => tr("Contacts (.vcf)"),
+                "pdf" => tr("Documents (.pdf)"),
                 _ => tr("Archives (.zip, .tar, .gz)"),
             };
             let chosen = files::choose(kind, choice.as_deref(), |p| installed.contains(&p));

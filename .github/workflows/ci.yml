@@ -22,7 +22,10 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Unit and interoperability tests
-        run: cargo test -p abi -p basiclang -p gfx -p text -p image -p fat -p filelock -p ext4 -p gpt -p sha256 -p aml -p cmath -p archive -p pkg -p js -p web -p tls -p peers -p usbnet -p ip6conf -p usbhid -p permit -p sdcard -p browserdata -p rt -p virgl -p alovira-soft -p alovira-virgl -p alovira-ochre -p hostcmd -p ochre
+        run: cargo test -p abi -p basiclang -p gfx -p windowing -p text -p image -p fat -p filelock -p ext4 -p gpt -p sha256 -p aml -p cmath -p archive -p pkg -p js -p web -p tls -p peers -p usbnet -p ip6conf -p usbhid -p permit -p sdcard -p browserdata -p rt -p virgl -p alovira-soft -p alovira-virgl -p alovira-ochre -p hostcmd -p ochre
+      - name: Tests of the apps
+        working-directory: userland
+        run: cargo test -p alovira-ochre -p archives -p calc -p calendar -p charmap -p clock -p colors -p compare -p contacts -p convert -p focus -p hexview -p imageview -p json -p ledger -p logs -p magnifier -p mdview -p network -p notes -p paint -p passgen -p pdfview -p piano -p qr -p regex -p studio3d -p todo -p units -p usage -p vault -p wavplay
 
   boot:
     name: Boot cases (${{ matrix.arch }}, ${{ matrix.part }})
@@ -54,7 +57,7 @@ jobs:
         timeout-minutes: 90
         env:
           OCHRE_ACCEL: tcg
-          CORE: boot,edge-runtime,stress,memory-full,power-cut,home-repair,home-owners,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc,disks-help,help,settings-pages,store,std,std-net,idle,window-drag,switcher,browser-css,browser-hostile,std-server,no-network,browser-js,net-usb,net-usb-rndis,net-usb-unplug,net-usb-spare,rng-virtio,rng-slow,sd-card,sd-card-hc,sd-empty,sd-eject
+          CORE: boot,edge-runtime,stress,memory-full,power-cut,home-repair,home-owners,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc,everyday-apps,disks-help,help,settings-pages,store,std,std-net,idle,window-drag,switcher,browser-css,browser-hostile,std-server,no-network,browser-js,net-usb,net-usb-rndis,net-usb-unplug,net-usb-spare,rng-virtio,rng-slow,sd-card,sd-card-hc,sd-empty,sd-eject
         run: >
           cargo run -q -p ochre -- suite --arch ${{ matrix.arch }} --timeout 240
           --no-build

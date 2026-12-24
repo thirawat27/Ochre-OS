@@ -1,0 +1,12 @@
+Strength = ความแข็งแรง
+Type or paste a text = พิมพ์หรือวางข้อความ
+Link = ลิงก์
+Name of the network = ชื่อเครือข่าย
+The network hides its name = เครือข่ายซ่อนชื่อไว้
+So much of the code may be dirty or covered. A stronger code is larger. = สัดส่วนที่เปื้อนหรือถูกบังได้โดยยังอ่านออก ยิ่งทนมากโค้ดยิ่งใหญ่
+Save as a picture… = บันทึกเป็นรูปภาพ…
+This is too much for a code = ข้อมูลมากเกินกว่าจะใส่ในโค้ดเดียว
+Make it shorter, or choose less strength. = ทำให้สั้นลง หรือเลือกความทนทานน้อยลง
+Nothing to show yet = ยังไม่มีอะไรแสดง
+The code appears as soon as something is written. = โค้ดจะแสดงทันทีที่พิมพ์ข้อมูล
+No password = ไม่มีรหัสผ่าน

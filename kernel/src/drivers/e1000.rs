@@ -63,7 +63,8 @@ const TX_CMD_RS: u8 = 1 << 3;
 const DD: u8 = 1 << 0;
 const RX_EOP: u8 = 1 << 1;
 
-const NRX: usize = 64;
+/// Room for a burst: what comes while the ring is full is lost.
+const NRX: usize = 256;
 const NTX: usize = 64;
 const BUF: usize = 2048;
 
@@ -97,6 +98,7 @@ pub struct E1000 {
     rx_bufs: DmaBuf,
     tx_bufs: DmaBuf,
     rx_next: usize,
+    rx_tail: usize,
     tx_tail: usize,
     tx_clean: usize,
     mac: [u8; 6],
@@ -126,6 +128,17 @@ impl E1000 {
     }
     fn tx_desc(&self, i: usize) -> *mut TxDesc {
         self.tx_ring.ptr::<TxDesc>(i * 16)
+    }
+    /// Gives the emptied descriptors back, many at a time: when a full ring has room again, QEMU
+    /// delivers what waited for it, and drops all that does not fit.
+    fn give_back(&mut self) {
+        // The tail points at the last valid one.
+        let last = (self.rx_next + NRX - 1) % NRX;
+        if last != self.rx_tail {
+            dma_barrier();
+            wr(self.mmio, RDT, last as u32);
+            self.rx_tail = last;
+        }
     }
 }
 
@@ -181,6 +194,7 @@ impl NetDevice for E1000 {
             dma_barrier();
             let d = unsafe { self.rx_desc(i).read_volatile() };
             if d.status & DD == 0 {
+                self.give_back();
                 return None;
             }
             // Frames never span buffers (2 KiB > max frame), so a descriptor
@@ -190,10 +204,10 @@ impl NetDevice for E1000 {
             unsafe {
                 self.rx_desc(i).write_volatile(RxDesc { addr: (self.rx_bufs.pa + i * BUF) as u64, len: 0, csum: 0, status: 0, errors: 0, special: 0 });
             }
-            dma_barrier();
-            // Give the descriptor back: the tail points at the last valid one.
-            wr(self.mmio, RDT, i as u32);
             self.rx_next = (i + 1) % NRX;
+            if self.rx_next.is_multiple_of(NRX / 2) {
+                self.give_back();
+            }
             if frame.is_some() {
                 return frame;
             }
@@ -321,6 +335,6 @@ fn probe(pci: PciDevice) {
         wr(mmio, IMS, INT_RXT0 | INT_RXO | INT_RXDMT0 | INT_LSC);
     }
     klog!("{}: {:04x} with {} rx / {} tx descriptors ({})", name, pci.device, NRX, NTX, if has_irq { "irq" } else { "polled" });
-    let dev = E1000 { mmio, rx_ring, tx_ring, rx_bufs, tx_bufs, rx_next: 0, tx_tail: 0, tx_clean: 0, mac, has_irq, name };
+    let dev = E1000 { mmio, rx_ring, tx_ring, rx_bufs, tx_bufs, rx_next: 0, rx_tail: NRX - 1, tx_tail: 0, tx_clean: 0, mac, has_irq, name };
     device::register(Box::new(dev));
 }

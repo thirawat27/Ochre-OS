@@ -78,7 +78,7 @@ What can be selected can be dragged, also into another program: files, and marke
 
 The window server moves, sizes and closes windows itself, also when the program does not answer. So
 the title bar is drawn in one place, `libs/graphics/alovira-ochre/src/frame.rs`, and its buttons are where
-`kernel/src/wm/draw.rs` expects them.
+`libs/graphics/wm/src/draw.rs` expects them.
 
 ## Material
 

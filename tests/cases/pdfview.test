@@ -1,0 +1,55 @@
+about: PDF Viewer: turns a page of a document into a picture, names what is wrong with others, and opens a document in its window
+arch: all
+fixture: fresh-home
+markers: selftest: PASS
+after: expect: ok /home/a.txt | expect: ok /home/b.txt | expect: ok /home/c.txt | expect: ok /home/d.txt | pdfview: 2 pages
+forbidden: panic | expect: FAIL | recovery: crash report | (pdfview) killed
+timeout: 300
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type echo '%PDF-1.4' > /tmp/a.pdf
+key ret
+sleep 800
+type echo '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>endobj' >> /tmp/a.pdf
+key ret
+sleep 800
+type echo '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]/Contents 5 0 R>>endobj' >> /tmp/a.pdf
+key ret
+sleep 800
+type echo '4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 5 0 R>>endobj' >> /tmp/a.pdf
+key ret
+sleep 800
+type echo '5 0 obj<</Length 30>>stream' >> /tmp/a.pdf
+key ret
+sleep 800
+type echo '0.9 0.5 0.2 rg 20 20 90 60 re f' >> /tmp/a.pdf
+key ret
+sleep 800
+type echo 'endstream endobj trailer<</Root 1 0 R>>' >> /tmp/a.pdf
+key ret
+sleep 800
+type pdfview /tmp/a.pdf /tmp/a.png 2 > /home/a.txt 2>&1; run selftest expect /home/a.txt page 2 of 2, 400 x 200
+key ret
+wait expect: ok /home/a.txt
+type pdfview /tmp/a.pdf /tmp/a.png 3 > /home/b.txt 2>&1; run selftest expect /home/b.txt the pages of this document are 1
+key ret
+wait expect: ok /home/b.txt
+type pdfview /sys/lang/th.txt /tmp/b.png > /home/c.txt 2>&1; run selftest expect /home/c.txt This is not a PDF document.
+key ret
+wait expect: ok /home/c.txt
+type pdfview /tmp/none.pdf /tmp/b.png > /home/d.txt 2>&1; run selftest expect /home/d.txt Cannot read the file
+key ret
+wait expect: ok /home/d.txt
+type run pdfview /tmp/a.pdf
+key ret
+wait pdfview: 2 pages
+sleep 1500
+key f
+sleep 1500
+shot pdfview
