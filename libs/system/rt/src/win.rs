@@ -58,7 +58,21 @@ pub fn timer_set(id: u32, ms: u64) {
 }
 
 pub fn clip_set(text: &str) {
-    call2(sys::CLIP_SET, text.as_ptr() as usize, text.len());
+    call3(sys::CLIP_SET, text.as_ptr() as usize, text.len(), 0);
+}
+
+/// Copies a password or the like, which the desktop does not keep in its list of what was copied.
+pub fn clip_set_secret(text: &str) {
+    call3(sys::CLIP_SET, text.as_ptr() as usize, text.len(), abi::clip::SECRET);
+}
+
+/// What was copied, unless it is a secret or has more than `most` bytes.
+pub fn clip_shown(most: usize) -> Option<alloc::string::String> {
+    // Room for one character more tells whether there is more.
+    let mut buf = alloc::vec![0u8; most + 4];
+    let n = check(call3(sys::CLIP_GET, buf.as_mut_ptr() as usize, buf.len(), abi::clip::SHOWN)).ok()? as usize;
+    buf.truncate(n);
+    alloc::string::String::from_utf8(buf).ok().filter(|t| t.len() <= most)
 }
 
 pub fn clip_get() -> alloc::string::String {

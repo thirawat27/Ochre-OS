@@ -364,6 +364,8 @@ pub struct Wm {
     pub fonts: text::FontSet,
     lang: u32,
     clipboard: String,
+    /// What is on it is a password or the like.
+    clip_secret: bool,
     timers: Vec<Timer>,
     last_click: (u64, i32, i32, u32),
     frames: u64,
@@ -656,6 +658,7 @@ fn wm_main(display: Box<dyn Display>) {
         fonts,
         lang: 0,
         clipboard: String::new(),
+        clip_secret: false,
         timers: Vec::new(),
         last_click: (0, 0, 0, 0),
         frames: 0,
@@ -738,7 +741,10 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
     match num {
         sys::EVENT_WAIT => return event_wait(&p, a[0], a[1]),
         sys::CLIP_GET => {
-            let s = WM.lock().as_ref().map(|w| w.clipboard.clone()).unwrap_or_default();
+            let (s, secret) = WM.lock().as_ref().map(|w| (w.clipboard.clone(), w.clip_secret)).unwrap_or_default();
+            if secret && a[2] & abi::clip::SHOWN != 0 {
+                return Err(-err::EPERM);
+            }
             let n = text::floor_char(&s, s.len().min(a[1]));
             user::copy_to_user(a[0], &s.as_bytes()[..n])?;
             return Ok(n as isize);
@@ -1024,6 +1030,8 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
         sys::CLIP_SET => {
             let b = user::read_bytes(a[0], a[1].min(256 * 1024))?;
             wm.clipboard = String::from_utf8_lossy(&b).into_owned();
+            wm.clip_secret = a[2] & abi::clip::SECRET != 0;
+            wm.tell_desktop(Event { kind: ev::CLIPBOARD_CHANGED, code: wm.clip_secret as u32, x: p.pid as i32, ..Default::default() });
             Ok(0)
         }
         sys::WIN_INFO => {
@@ -1091,6 +1099,12 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
                 op::LOWER => wm.lower(id),
                 op::SHOW_DESKTOP => wm.show_desktop(),
                 op::DRAG => wm.drag_by_program(id),
+                op::PASTE => {
+                    wm.check_desktop(p.pid)?;
+                    let v = Event { kind: ev::KEY_DOWN, code: key::letter(b'v'), mods: mods::CTRL, ..Default::default() };
+                    wm.send(id, v);
+                    wm.send(id, Event { kind: ev::KEY_UP, mods: 0, ..v });
+                }
                 _ => return Err(-err::EINVAL),
             }
             Ok(0)
@@ -2619,6 +2633,10 @@ impl Wm {
             (k, _) if k == key::letter(b'a') => {
                 self.close_popups_except(None);
                 self.send_start_menu(1);
+            }
+            (k, _) if k == key::letter(b'v') => {
+                self.close_popups_except(None);
+                self.send_start_menu(2);
             }
             (k, _) if k == key::letter(b'd') => self.show_desktop(),
             (k, _) if k == key::letter(b'e') => start("files"),

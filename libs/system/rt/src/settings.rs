@@ -77,6 +77,7 @@ pub fn key_of(name: &str) -> Option<usize> {
         "draw_on_card" => DRAW_ON_CARD,
         "screen_main" => SCREEN_MAIN,
         "screen_order" => SCREEN_ORDER,
+        "clip_history" => CLIP_HISTORY,
         _ => return None,
     })
 }

@@ -89,7 +89,7 @@ more, 41 apps of our own and those that others publish. Their sources are in the
 [registry](https://github.com/thirawat27/ochre-registry/tree/main/apps).
 
 Keys: <kbd>Win</kbd> the programs (type to search, arrow keys choose, <kbd>Enter</kbd> opens) ·
-<kbd>Win</kbd>+<kbd>A</kbd> notifications and switches · <kbd>Win</kbd>+<kbd>L</kbd> lock ·
+<kbd>Win</kbd>+<kbd>A</kbd> notifications and switches · <kbd>Win</kbd>+<kbd>V</kbd> what was copied · <kbd>Win</kbd>+<kbd>L</kbd> lock ·
 <kbd>Alt</kbd>+<kbd>Tab</kbd> open windows · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd>
 Task Manager · <kbd>Win</kbd>+<kbd>↑</kbd> maximise · <kbd>~</kbd> Thai / English. All of
 them are in [docs/DESIGN.md](docs/DESIGN.md#keys).

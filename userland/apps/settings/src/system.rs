@@ -312,6 +312,10 @@ impl System {
                 rt::win::lock_screen();
             }
         });
+        ui.section(tr("Clipboard"), |ui| {
+            choose_long(ui, tr("List of what was copied"), "clip_history", config::CLIP_HISTORY, &[tr("Off"), tr("On"), tr("Until the screen locks")]);
+            ui.caption(tr("Win+V shows it. It is only in memory, never on the disk, and passwords are left out."));
+        });
     }
 
     fn change_password(&mut self) {
@@ -510,6 +514,7 @@ fn input(ui: &mut Ui) {
         for (keys, what) in [
             ("Win", "Apps and search"),
             ("Win+A", "Calendar, notifications and switches"),
+            ("Win+V", "What was copied"),
             ("Win+L", "Lock the screen"),
             ("Alt+Tab", "Go to another window"),
             ("Win+←  Win+→", "Window on one half of the screen"),

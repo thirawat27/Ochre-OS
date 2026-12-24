@@ -331,7 +331,8 @@ Left out, and why: the clipboard (every *Paste* needs it, so everybody would say
 reading), the titles of windows and the list of processes (the Task Manager and tools need them, and
 they hold little), the kernel log, locking the screen (does no harm), network, sound and the 3D card
 (ordinary use). Pictures of single windows, unlocking and starting the action of a notification
-were for the desktop only already; accounts and disks need root. No system call makes up input.
+were for the desktop only already; accounts and disks need root. No system call makes up input, but
+for one that only the desktop has: `wm::PASTE` presses Ctrl+V in a window.
 
 **Who asks.** A thread acts for a *chain* of files: the program, whoever started it, and so on.
 Files in `/sys` add nothing to the chain, because nobody can change them; they do what they do for
@@ -482,6 +483,15 @@ windows stay on their screens, and those whose screen is gone come to the main o
 programs the places, `SCREEN_PART` gives a picture over several screens; `SCREEN_INFO`,
 `SCREEN_CAPTURE` and the setting `RESOLUTION` mean the main screen, as before.
 
+**The clipboard** is one text in the window server (`CLIP_SET`, `CLIP_GET`). It tells the desktop when
+something was copied (`CLIPBOARD_CHANGED`), and the desktop keeps the last texts for Win+V
+(`userland/desktop/desktop/src/clips.rs`): 40 of 64 KiB at most each, 1 MiB together, only in its memory. No
+other program can ask for them. A password is copied with the flag `clip::SECRET`
+(`rt::win::clip_set_secret`): it can be pasted, but `CLIP_GET` with `clip::SHOWN`, which the list uses,
+refuses it, so it never gets there. Password fields copy nothing at all. Versions of Password Vault
+and Password Generator without the flag are left out by their names. Who empties the clipboard, as
+Password Vault does after 30 s, also takes the text out of the list.
+
 Dragging between programs goes through the window server, because only it knows the window under
 the pointer. A program hands it paths or text (256 KiB at most) with `DRAG_START`, which works only
 while its own window holds the pressed button. The window under the pointer hears `DRAG_OVER` with
@@ -497,7 +507,7 @@ The window server draws no controls. A window's title bar is the top of its own 
 the program (`libs/graphics/alovira-ochre/src/frame.rs`); the server knows where its buttons are, so moving,
 sizing and closing work also when the program does not answer. The bar, the sheets, the
 notifications and the lock screen are windows of `userland/desktop/desktop`, which gets events for them
-(`START_MENU`, `SWITCHER`, `WINDOW_MENU`, `WINDOWS_CHANGED`, `NOTIFICATIONS_CHANGED`, `LOCKED`, ...).
+(`START_MENU`, `SWITCHER`, `CLIPBOARD_CHANGED`, `WINDOW_MENU`, `WINDOWS_CHANGED`, `NOTIFICATIONS_CHANGED`, `LOCKED`, ...).
 While the screen is locked the server shows and serves only the window with `win::LOCK`.
 
 A program describes its window anew for each frame. Alovira turns that into a list of things to

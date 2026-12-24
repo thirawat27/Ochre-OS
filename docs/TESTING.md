@@ -93,6 +93,7 @@ the whole suite.
 | `display-mode` | core | the resolution changes on QEMU's standard VGA; 1366×768, 9000×9000, 0×0, −5×−5 and text are refused |
 | `power-button` | core | QEMU's power button (`system_powerdown`) shuts the system down cleanly: the ACPI fixed event on x86, the Generic Event Device on ARM |
 | `users` | core | `admin` refused without a password; `passwd` sets one; a wrong password refused, the right one runs `id` as root; `passwd` removes it; passwords never shown |
+| `clipboard` | rest | the list of what was copied (Win+V): empty at first, two texts from Notepad, one pasted again (checked in the saved file), *Clear all* leaves the pinned one |
 | `info-live` | core | `info` keeps its numbers up to date until a key is pressed, and that key is the first one of the next command (screenshots before and after) |
 | `terminal-pty` | core | programs run by the Terminal see a terminal of the window's size and are its foreground process; raw keys (a, ↑ as `ESC [ A`, Ctrl+C as `03`), then line mode again |
 | `gpu-virtio` | core | x86_64 on the paravirtual GPU (the default display): hardware cursor, 1280×800, 1920×1080 and back to 1600×900; 9000×9000 and 0×0 are refused |

@@ -28,6 +28,7 @@ Press **F1** in a program of the system to open the page of this help about it.
 | Windows key + E | Files |
 | Windows key + I | Settings |
 | Windows key + L | Lock |
+| Windows key + V | What was copied |
 | Alt + F4 | Close the window |
 | Esc | Close what opened last |
 | ~ | Type English or Thai |
@@ -44,6 +45,8 @@ In nearly every program:
 | Ctrl + A | Select all |
 | Ctrl + O, Ctrl + S | Open, save |
 | Tab | Go to the next button or field |
+
+**What was copied.** Windows key + V shows the last texts that you copied. Enter or a click pastes one where you were typing, Space pins one so that it stays, Delete removes one, and *Clear all* removes those that are not pinned. The list is only in memory: it is gone when the computer is switched off. Passwords are never in it. In Settings, Account and lock, you can have it forgotten when the screen locks, or switch it off.
 
 # Mouse {mouse}
 

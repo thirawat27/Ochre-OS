@@ -78,6 +78,12 @@ impl State {
         self.status.thai_keys = rt::config_get(config::KBD_LAYOUT) == 1;
     }
 
+    /// The name of the program with a window that has this pid.
+    pub fn program_of(&mut self, pid: u32) -> Option<String> {
+        self.count_windows();
+        self.windows.iter().find(|w| w.pid == pid).map(|w| w.app().to_owned())
+    }
+
     pub fn look_around(&mut self) -> News {
         let (time, status, signature) = (Time::now(), Status::now(), apps::signature());
         let news = News { minute: time != self.time, status: status != self.status, apps: signature != self.signature };
