@@ -3,7 +3,7 @@ arch: all
 fixture: fresh-home
 machine: usb-hid
 markers: selftest: PASS
-after: selftest: ask own: done | (pictures of the screen): the user said no | selftest: ask tool: operation not permitted | shot: saved | (settings): the user said yes | (pictures of the screen): yes from now on | selftest: ask screen: done | the user is asked, the program has changed | selftest: ask settings: operation not permitted | (power): the user said no | selftest: ask power: operation not permitted | selftest: ask programs: operation not permitted | selftest: ask notices: operation not permitted
+after: selftest: ask own: done | (pictures of the screen): the user said no | selftest: ask tool: operation not permitted | shot: saved | (settings): the user said yes | (pictures of the screen): yes from now on | selftest: ask screen: done | the user is asked, the program has changed | selftest: ask settings: operation not permitted | (power): the user said no | selftest: ask power: operation not permitted | selftest: ask programs: operation not permitted | selftest: ask notices: operation not permitted | selftest: ask typing: operation not permitted
 forbidden: panic | (desktop) killed | (terminal) killed | nobody answered | permission: /sys
 timeout: 600
 script:
@@ -126,6 +126,13 @@ wait (notifications): the user is asked
 sleep 2500
 key ret
 wait selftest: ask notices: operation not permitted
+sleep 1500
+type /home/ask-me ask typing
+key ret
+wait (typing): the user is asked
+sleep 2500
+key ret
+wait selftest: ask typing: operation not permitted
 sleep 1000
 
 post:

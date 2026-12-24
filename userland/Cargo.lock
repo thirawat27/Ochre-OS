@@ -1392,6 +1392,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fonts"
+version = "0.1.0"
+dependencies = [
+ "alovira-ochre",
+ "notepad",
+ "rt",
+ "ttf-parser",
+]
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2129,6 +2139,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "keys"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "alovira-ochre",
+ "rt",
+]
+
+[[package]]
 name = "kurbo"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2254,6 +2273,19 @@ dependencies = [
  "alovira-ochre",
  "notepad",
  "rt",
+]
+
+[[package]]
+name = "mail"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "alovira-ochre",
+ "notepad",
+ "notes",
+ "rt",
+ "tls",
+ "zeroize",
 ]
 
 [[package]]
@@ -3207,6 +3239,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "recorder"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "alovira-ochre",
+ "image 0.1.0",
+ "notepad",
+ "rt",
+ "shot",
+]
+
+[[package]]
 name = "recovery"
 version = "0.1.0"
 dependencies = [
@@ -4070,13 +4114,16 @@ dependencies = [
  "disks",
  "files",
  "focus",
+ "fonts",
  "hexview",
  "imageview",
  "installer",
  "json",
+ "keys",
  "ledger",
  "logs",
  "magnifier",
+ "mail",
  "manual",
  "mdview",
  "network",
@@ -4089,6 +4136,7 @@ dependencies = [
  "peer",
  "piano",
  "qr",
+ "recorder",
  "recovery",
  "regex",
  "rt",
@@ -4103,6 +4151,7 @@ dependencies = [
  "usage",
  "vault",
  "wavplay",
+ "weather",
 ]
 
 [[package]]
@@ -4772,6 +4821,18 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "alovira-ochre",
+ "rt",
+]
+
+[[package]]
+name = "weather"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "alovira-ochre",
+ "json",
+ "notepad",
+ "notes",
  "rt",
 ]
 

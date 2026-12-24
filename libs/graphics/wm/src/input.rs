@@ -14,6 +14,23 @@ impl<H: Host> Wm<H> {
         self.only().is_none_or(|kind| w.flags & kind != 0)
     }
 
+    /// The process whose window gets what a program types ([`Wm::press_key`]). `EBUSY` while the lock
+    /// screen or a question of the system is there, which only the user answers.
+    pub fn typed_into(&self) -> Result<u32, isize> {
+        if self.only().is_some() {
+            return Err(-err::EBUSY);
+        }
+        self.focus.and_then(|f| self.get(f)).map(|w| w.pid).ok_or(-err::ENOENT)
+    }
+
+    /// Presses a key and lets it go for a program, in the window with the focus. No shortcut of the
+    /// system begins with it.
+    pub fn press_key(&self, code: u32, ch: u32, mods: u16) {
+        for kind in [ev::KEY_DOWN, ev::KEY_UP] {
+            self.focus.inspect(|f| self.send(*f, Event { kind, code, ch, mods, ..Default::default() }));
+        }
+    }
+
     pub(crate) fn window_at(&self, x: i32, y: i32) -> Option<u32> {
         self.windows.iter().rev().find(|w| w.takes(x, y) && self.is_reached(w)).map(|w| w.id)
     }

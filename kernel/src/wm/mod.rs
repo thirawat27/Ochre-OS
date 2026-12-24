@@ -18,9 +18,9 @@ use crate::permission::{self, Who};
 use crate::proc;
 use crate::sched::{self, Mutex, WaitQueue};
 use crate::users::Cred;
-use abi::permission::{NOTICES, SCREEN, SETTINGS};
+use abi::permission::{INPUT, NOTICES, SCREEN, SETTINGS};
 use abi::win::MAX_HEADER;
-use abi::{Event, Rect, WinCreate, err, ev, win};
+use abi::{Event, Rect, WinCreate, err, ev, key, mods, win};
 use display::Display;
 use host::{HW_CURSOR, Kernel};
 use windowing::notify::{self, Notes};
@@ -379,6 +379,23 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             drop(notes);
             tell_desktop(Event { kind: ev::NOTIFICATIONS_CHANGED, ..Default::default() });
             run_action(&action, cred, who);
+            Ok(0)
+        }
+        sys::PRESS_KEY => {
+            let [code, ch, held, ..] = a.map(|v| u32::try_from(v).unwrap_or(u32::MAX));
+            let is_key = (key::A..key::LCTRL).contains(&code) || code == 0 && ch != 0;
+            if !is_key || char::from_u32(ch).is_none() || held & !u32::from(mods::SHIFT | mods::CTRL | mods::ALT) != 0 {
+                return Err(-err::EINVAL);
+            }
+            permission::check(INPUT)?;
+            let g = WM.lock();
+            let wm = g.as_ref().ok_or(-err::ENODEV)?;
+            let owner = wm.typed_into()?;
+            // What an administrator has opened is for the hands of the user.
+            if !permission::who().is_user() {
+                proc::may_signal(owner)?;
+            }
+            wm.press_key(code, ch, held as u16);
             Ok(0)
         }
         _ => ask(&p, num, a),

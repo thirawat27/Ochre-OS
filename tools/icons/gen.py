@@ -218,6 +218,21 @@ ICONS["opener"] = svg(flat(path("M42,112 H214 V160 H42 Z"), dark(CLAY, 0.6)) + s
                       + slab(path("M42,130 H214 V202 Q214,218 198,218 H58 Q42,218 42,202 Z"), CLAY)
                       + slab(path("M42,128 H122 L98,164 H14 Z") + path("M214,128 H134 L158,164 H242 Z"), SAND, 8))
 
+# ---- the day, letters and the screen ---------------------------------------------------------
+
+CLOUD = "M66,214 A46,46 0 0,1 62,122 A62,62 0 0,1 180,104 A56,56 0 0,1 190,214 Z"
+ICONS["weather"] = svg(line("M92,8 V26 M22,38 L36,50 M8,104 H26 M162,38 L150,50", OCHRE, 15) + slab(disc(92, 96, 50), AMBER, 12) + slab(path(CLOUD), BONE))
+
+ICONS["fonts"] = svg(slab(path("M70,20 H112 L170,178 H128 L117,146 H65 L54,178 H12 Z M91,66 L76,112 H106 Z", 'fill-rule="evenodd"'), INDIGO)
+                     + slab(path("M126,214 V160 L112,146 Q118,92 178,92 Q240,92 240,152 V214 H204 V154 Q204,126 178,126 Q160,126 156,142 L164,152 V214 Z"), OCHRE))
+
+ICONS["keys"] = svg(slab(box(12, 62, 232, 134, 24), STONE) + "".join(slab(box(x, 84, 28, 24, 6), BONE, 4, False) for x in (32, 73, 114, 155, 196))
+                    + "".join(slab(box(x, 120, 28, 24, 6), BONE, 4, False) for x in (32, 73, 114, 155)) + slab(box(196, 120, 28, 24, 6), OCHRE, 4, False) + slab(box(66, 156, 124, 22, 6), BONE, 4, False))
+
+ICONS["mail"] = svg(slab(box(18, 46, 220, 164, 20), SAND) + flat(path("M26,200 L104,128 H152 L230,200 Q226,214 214,214 H42 Q30,214 26,200 Z"), mix(SAND, OCHRE, 0.35)) + slab(path("M26,54 Q30,46 40,46 H216 Q226,46 230,54 L142,138 Q128,150 114,138 Z"), CLAY, 12))
+
+ICONS["recorder"] = svg(slab(path("M100,178 H156 V206 H188 V222 H68 V206 H100 Z"), STONE, 8, False) + slab(box(16, 28, 224, 156, 22), BASALT) + flat(box(34, 50, 188, 120, 10), dark(LAGOON, 0.62)) + slab(disc(128, 106, 40), RUST, 8))
+
 # ---- mouse pointer (32x32, hot spot at (5, 3)) ---------------------------------------
 # A splinter of the same rock: no tail, so that it stays clear at any size.
 POINTER = "M5 3 L5 24.6 L11.6 18.9 L20.8 18.5 Z"

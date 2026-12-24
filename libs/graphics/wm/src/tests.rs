@@ -377,6 +377,23 @@ fn the_keyboard_goes_to_the_next_window_when_one_closes_or_is_minimized() {
 }
 
 #[test]
+fn a_program_types_into_the_window_in_front_but_not_into_questions() {
+    let mut t = Test::one();
+    assert_eq!(t.wm.typed_into(), Err(-err::ENOENT));
+    let a = t.open(ANN, Rect::new(50, 50, 200, 200), 0);
+    let keys = t.open(BOB, Rect::new(400, 50, 200, 200), win::TOPMOST | win::NO_FOCUS);
+    // A click on the keyboard leaves the focus where it is.
+    t.click(450, 200);
+    t.command(BOB, op::ACTIVATE, keys).unwrap();
+    assert_eq!((t.wm.focus, t.wm.typed_into()), (Some(a), Ok(ANN)));
+    t.kinds(ANN);
+    t.wm.press_key(key::TAB, 0, mods::ALT);
+    assert_eq!((t.kinds(ANN), t.wm.focus), (vec![ev::KEY_DOWN, ev::KEY_UP], Some(a)));
+    let (t, ..) = locked();
+    assert_eq!(t.wm.typed_into(), Err(-err::EBUSY));
+}
+
+#[test]
 fn windows_stay_in_their_layers() {
     let mut t = Test::one();
     let r = Rect::new(100, 100, 200, 200);

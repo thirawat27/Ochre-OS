@@ -421,6 +421,16 @@ impl Host {
                 }
                 (w * h) as isize
             }
+            // The same picture for every part.
+            sys::SCREEN_PART => {
+                let r = unsafe { *(a[0] as *const abi::Rect) };
+                let out = bytes_of::<u64>(a[1], a[2].min((r.w * r.h) as usize));
+                for (i, p) in out.iter_mut().enumerate() {
+                    let (x, y) = ((i as i32 % r.w + r.x) as u64, (i as i32 / r.w + r.y) as u64);
+                    *p = 0xffff << 48 | (0x3000 + x * 40) << 32 | (0x5000 + y * 30) << 16 | 0x9000;
+                }
+                out.len() as isize
+            }
             sys::TIMER_SET => {
                 self.timers.retain(|t| t.0 != a[0] as u32);
                 if a[1] > 0 {
@@ -570,6 +580,10 @@ impl Host {
             }
             sys::GETENV => -err::ENOENT,
             sys::ACT_FOR => 0,
+            sys::PRESS_KEY => {
+                println!("preview: key {:#x} {:?} {}", a[0], char::from_u32(a[1] as u32), a[2]);
+                0
+            }
             sys::PERMISSION => match a[0] {
                 op::LIST => give(b"ask\n+-??- /home/apps/player.oapp\n???+? /home/tools/tidy.sh\n", a[1], a[2]),
                 op::ASKED => give(self.question.as_bytes(), a[1], a[2]),

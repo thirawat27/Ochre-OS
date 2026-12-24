@@ -253,7 +253,7 @@ subsystems.
 | users | `GETUID` 118, `GETGID` 119, `SETUID` 120, `SETGID` 121, `CHMOD` 122, `CHOWN` 123, `ELEVATE` 124, `PASSWD` 125, `USER_NAME` 126, `GROUP_NAME` 127 |
 | power | `POWER_INFO` 130 |
 | permissions | `ACT_FOR` 180, `PERMISSION` 181 |
-| windows | `WIN_CREATE` 50 … `LOCK_SCREEN` 69 (windows, clipboard, screen, timers, notifications), `WIN_GLASS` 150 … `WIN_HEADER` 155, `DRAG_START` 230, `DRAG_ANSWER` 231, `DRAG_TAKE` 232 |
+| windows | `WIN_CREATE` 50 … `LOCK_SCREEN` 69 (windows, clipboard, screen, timers, notifications), `WIN_GLASS` 150 … `WIN_HEADER` 155, `DRAG_START` 230, `DRAG_ANSWER` 231, `DRAG_TAKE` 232, `PRESS_KEY` 233 |
 | network | `SOCKET` 70 … `NET_INFO6` 78, `NET_BIND` 140 … `NET_SHUTDOWN` 147 |
 | audio | `AUDIO_OPEN` 80 … `AUDIO_VOLUME` 83 |
 | disks | `DISK_LIST` 131, `DISK_OPEN` 132, `BOOT_FILE` 133 |
@@ -329,12 +329,18 @@ connects them to processes, files and windows. The kernel decides, the desktop s
 | power | `SHUTDOWN`, `REBOOT` |
 | other programs | `KILL`, `SIG_SEND` except signal 0, closing a window of somebody else, a terminal's `SET_FG`; not for what the program started itself |
 | notifications | `NOTIFY_LIST`, `NOTIFY_CLEAR` of what others have posted |
+| typing into other programs | `PRESS_KEY` |
 
 Left out, and why: the clipboard (every *Paste* needs it, so everybody would say yes without
 reading), the titles of windows and the list of processes (the Task Manager and tools need them, and
 they hold little), the kernel log, locking the screen (does no harm), network, sound and the 3D card
 (ordinary use). Pictures of single windows, unlocking and starting the action of a notification
-were for the desktop only already; accounts and disks need root. No system call makes up input.
+were for the desktop only already; accounts and disks need root.
+
+`PRESS_KEY` is the only system call that makes up input, for a keyboard on the screen (`keys`). It
+presses one key in the window that has the focus and cannot choose another one. Nobody can answer a
+question or unlock the screen with it (`EBUSY`), it starts no shortcut of the system, a program that
+acts for itself cannot reach a window of another account, and a sandbox refuses it.
 
 **Who asks.** A thread acts for a *chain* of files: the program, whoever started it, and so on.
 Files in `/sys` add nothing to the chain, because nobody can change them; they do what they do for

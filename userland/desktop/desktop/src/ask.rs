@@ -215,6 +215,10 @@ fn words(kind: usize) -> (&'static str, &'static str) {
             "{app} wants to read and remove the notifications of other programs",
             "Messages and names can be in them. If you don't allow it, {app} does not see them.",
         ),
+        permission::INPUT => (
+            "{app} wants to type into other programs",
+            "It can then enter text and commands wherever you are typing, as if you did. If you don't allow it, only your own keys count.",
+        ),
         _ => ("{app} wants to do something that concerns the whole computer", "If you don't allow it, nothing happens."),
     };
     (tr(title), tr(reason))

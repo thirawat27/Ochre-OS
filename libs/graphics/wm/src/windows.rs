@@ -162,7 +162,7 @@ impl<H: Host> Wm<H> {
     }
 
     pub(crate) fn set_focus(&mut self, id: Option<u32>) {
-        let locked_out = |id| self.get(id).is_some_and(|w| !self.is_reached(w));
+        let locked_out = |id| self.get(id).is_some_and(|w| w.flags & win::NO_FOCUS != 0 || !self.is_reached(w));
         if self.focus == id || id.is_some_and(locked_out) {
             return;
         }

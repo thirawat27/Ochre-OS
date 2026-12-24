@@ -84,6 +84,11 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Calculator, Clock, Calendar, To-do, Focus Timer | world clocks, alarms, stopwatch, timers; month and week with events (Buddhist era in Thai) |
 | Sticky Notes, Contacts, Money Book, Password Vault, Password Maker | notes, people (vCard), income and spending, passwords behind a master password |
 | Archives, Disk Usage, Compare Files, Magnifier, Characters, Unit Converter | zip, tar, tar.gz: list, extract, pack a folder; what takes the space |
+| Weather | now, the next hours and 7 days for the cities that you look up, from [Open-Meteo](https://open-meteo.com); without a connection the last forecast with its age |
+| Mail | the mailboxes of several accounts over IMAP and SMTP, always encrypted: folders, search, files, drafts; messages in HTML are shown as text and load nothing; Thai in every encoding that is in use |
+| Fonts | the fonts of the system or of a `.ttf` / `.otf` file, in Latin and Thai at several sizes, with every character that they have |
+| Screen Recorder | films the screen or a part of it, without sound, into `/home/Videos` (Motion JPEG in AVI): pictures in a second, half the size, a limit, a pause |
+| On-Screen Keyboard | English and Thai, types into the window in front |
 | JSON Viewer, Hex Viewer, Pattern Tester, Text Converter, Markdown Reader, Colour Picker, QR Maker, Network Tools, System Log | for people who write programs |
 | Piano, 3D Studio | keys for the pointer and the keyboard with a recorder; 3D shapes drawn by the CPU |
 | BASIC | scripts with blocks, functions, files, programs, HTTP and windows: `backup.bas` in Terminal or a double click in Files runs one, `basic` alone runs lines as they are typed; see [docs/BASIC.md](docs/BASIC.md) |

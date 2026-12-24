@@ -28,12 +28,15 @@ programs! {
     disks = disks::main,
     files = files::main,
     focus = focus::main,
+    fonts = fonts::main,
+    keys = keys::main,
     hexview = hexview::main,
     imageview = imageview::main,
     installer = installer::main,
     json = json::main,
     ledger = ledger::main,
     logs = logs::main,
+    mail = mail::main,
     magnifier = magnifier::main,
     manual = manual::main,
     mdview = mdview::main,
@@ -46,6 +49,7 @@ programs! {
     pdfview = pdfview::main,
     peerd = peer::peerd,
     piano = piano::main,
+    recorder = recorder::main,
     qr = qr::main,
     recovery = recovery::main,
     regex = regex::main,
@@ -61,6 +65,7 @@ programs! {
     usage = usage::main,
     vault = vault::main,
     wavplay = wavplay::main,
+    weather = weather::main,
 }
 
 fn main() {

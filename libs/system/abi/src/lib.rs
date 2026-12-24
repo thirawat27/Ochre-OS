@@ -244,6 +244,13 @@ pub mod sys {
     /// `DRAG_TAKE(window, *mut u8, len)` -> length of what was dropped on a window. The data is
     /// copied and forgotten only when all of it fits; `ENOENT` when there is none.
     pub const DRAG_TAKE: usize = 232;
+    /// `PRESS_KEY(code, ch, mods)`: press and let go of a key ([`crate::key`]) in the window that has
+    /// the focus, for a keyboard on the screen. `ch` is the character that it types, or 0; `mods` are
+    /// Shift, Ctrl and Alt. The window gets it as from the keyboard, but no shortcut of the system
+    /// starts. The user is asked first ([`permission::INPUT`](crate::permission::INPUT)). `EBUSY`
+    /// while the screen is locked or the user is asked something: a program never answers for the
+    /// user. `ENOENT` if no window has the focus, `EPERM` if the window is of another account.
+    pub const PRESS_KEY: usize = 233;
     /// `RESET(password, len)`: with the next start `/home` is emptied, so that the system is as
     /// after its installation; only the language stays. For root, or for an administrator in person:
     /// `EPERM` for a program that acts for itself, `EACCES` for a wrong password (empty if the
@@ -918,8 +925,10 @@ pub mod permission {
     pub const PROGRAMS: usize = 3;
     /// Reading and removing the notifications of others.
     pub const NOTICES: usize = 4;
+    /// Typing into the windows of others.
+    pub const INPUT: usize = 5;
     /// How many kinds there are.
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 6;
 
     /// The answers: none yet, yes, no.
     pub const ASK: usize = 0;

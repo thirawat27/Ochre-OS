@@ -119,6 +119,12 @@ pub fn screen_part(r: Rect, buf: &mut [u64]) -> Result<usize, isize> {
     check(call3(sys::SCREEN_PART, &r as *const Rect as usize, buf.as_mut_ptr() as usize, buf.len()))
 }
 
+/// Press and let go of a key ([`abi::key`]) in the window that has the focus, which gets `ch` as what
+/// it types. `mods`: Shift, Ctrl and Alt ([`abi::mods`]).
+pub fn press_key(code: u32, ch: Option<char>, mods: u16) -> Result<(), isize> {
+    check(call3(sys::PRESS_KEY, code as usize, ch.map_or(0, |c| c as usize), mods as usize)).map(|_| ())
+}
+
 /// Copy the composed main screen into `buf` (width*height 64-bit pixels).
 pub fn screen_capture(buf: &mut [u64]) -> Result<usize, isize> {
     check(call2(sys::SCREEN_CAPTURE, buf.as_mut_ptr() as usize, buf.len()))

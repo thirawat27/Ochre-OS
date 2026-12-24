@@ -8,7 +8,7 @@ use alloc::string::String;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use rt::abi::permission::TYPED;
-use rt::abi::{Rect, config, err, pty::cmd::SET_FG, sig, wm};
+use rt::abi::{Rect, config, err, key, pty::cmd::SET_FG, sig, wm};
 use rt::permission::{self, State, act_for};
 use rt::{fs, proc, pty, signal, sys, win};
 
@@ -51,6 +51,9 @@ fn refusals() -> bool {
         notices() == NO,
         win::wm_config(wm::RELOAD_WALLPAPER, 0) == NO,
         sys::call1(sys::NOTIFY_CLEAR, 0) == NO,
+        win::press_key(key::SPACE, None, 0) == Err(NO),
+        // What is no key is no question.
+        win::press_key(key::LGUI, None, 0) == Err(-err::EINVAL),
     ];
     drop(acts);
     let after = [setting() == 0, picture() != NO, notices() >= 0];
@@ -158,6 +161,7 @@ pub fn ask(what: &str) -> i32 {
         "settings" => setting(),
         "power" => rt::shutdown(),
         "notices" => notices().min(0),
+        "typing" => win::press_key(rt::abi::key::A, Some('a'), 0).err().unwrap_or(0),
         // What it has posted itself is no question.
         "own" => win::notify("Self-test", "of its own", "").map_or_else(|e| e, |id| sys::call1(sys::NOTIFY_CLEAR, id as usize)),
         // The desktop is the one that is always there.
