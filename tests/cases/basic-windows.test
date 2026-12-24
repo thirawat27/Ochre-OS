@@ -66,9 +66,12 @@ sleep 1500
 shot basic-controls-hello
 key alt+f4
 sleep 2000
-type run selftest expect /home/r3 Hello Ann; rm /home/r3
+type run selftest expect /home/r3 Hello Ann
 key ret
 wait expect: ok /home/r3
+type rm /home/r3
+key ret
+sleep 500
 # The same as an app.
 type echo 'name: greeter' > PACKAGE; echo 'version: 1.0' >> PACKAGE; echo 'title: Greeter' >> PACKAGE; echo 'summary: Says hello' >> PACKAGE; echo 'category: other' >> PACKAGE
 key ret
