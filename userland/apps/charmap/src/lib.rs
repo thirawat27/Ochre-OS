@@ -5,8 +5,9 @@
 mod fonts;
 mod table;
 
+use alovira::access::{AccessNode, Role};
 use alovira::prelude::*;
-use alovira::{Command, Key, kit};
+use alovira::{Command, Key, icons, kit};
 
 use fonts::{BLOCKS, Fonts, parse_cp};
 
@@ -165,7 +166,42 @@ impl Charmap {
 }
 
 fn rows() -> Vec<(Icon, &'static str)> {
-    BLOCKS.iter().map(|b| (Icon::Document, tr(b.0))).collect()
+    BLOCKS.iter().map(|b| (icons::TEXT, tr(b.0))).collect()
+}
+
+/// The blocks in the side column, each with one of its characters: a name alone tells little about
+/// a writing that one does not know.
+fn blocks(ui: &mut Ui, chosen: &mut usize) {
+    ui.spacing = 2.0;
+    for (i, b) in BLOCKS.iter().enumerate() {
+        let (name, on) = (tr(b.0), i == *chosen);
+        let id = ui.name(("block", i));
+        let r = ui.allocate_response(id, vec2(ui.available_width(), 38.0), Sense::Press);
+        ui.focusable(&r);
+        if r.hovered {
+            ui.ctx.set_cursor(Cursor::Hand);
+        }
+        let s = ui.surface;
+        let fill = if on {
+            s.strong_fill()
+        } else if r.hovered {
+            s.fill().fade(0.7)
+        } else {
+            Color::TRANSPARENT
+        };
+        ui.painter().fill(r.rect, Corners::Capsule, fill);
+        let accent = ui.ctx.theme.accent.lerp(Color::WHITE, 0.35 * s.darkness);
+        let sign = rect(r.rect.min.x + 8.0, r.rect.min.y, 28.0, r.rect.height());
+        table::label(ui, sign, b.3.encode_utf8(&mut [0; 4]), 18.0, Weight::Semibold, if on { accent } else { s.secondary() }, 1.0);
+        let style = ui.ctx.theme.body().weight(if on { Weight::Semibold } else { Weight::Medium }).max_lines(1);
+        let l = ui.layout_text(name, &style, Some(r.rect.width() - 54.0));
+        ui.painter().text(vec2(r.rect.min.x + 42.0, r.rect.center().y - 0.5 * l.size.y), &l, s.text());
+        ui.focus_ring(id, r.rect.shrink(3.5), Corners::Capsule);
+        ui.describe(|| AccessNode::new(id, Role::Tab, r.rect, name).selected(on));
+        if r.clicked {
+            *chosen = i;
+        }
+    }
 }
 
 impl Program for Charmap {
@@ -184,25 +220,33 @@ impl Program for Charmap {
     fn ui(&mut self, ui: &mut Ui) {
         self.keys(ui);
         let mut block = self.block;
-        kit::sections(ui, &mut block, &rows(), |ui, _| {
-            let all = ui.area();
-            let id = ui.id();
-            let foot = if self.chosen.is_some() { 84.0 } else { 0.0 };
-            let mut top = all.min.y + 4.0;
-            if kit::is_narrow(ui) {
-                let height = ui.ctx.theme.control_height;
-                ui.at(id.with("field"), rect(all.min.x + 14.0, top, all.width() - 28.0, height), |ui| self.field(ui, all.width() - 28.0));
-                top += height + 8.0;
-            }
-            ui.at(id.with("grid"), rect(all.min.x + 12.0, top, all.width() - 18.0, all.max.y - top - foot), |ui| self.grid(ui));
-            if foot > 0.0 {
-                let line = ui.surface.separator();
-                ui.painter().fill(rect(all.min.x + 14.0, all.max.y - foot, all.width() - 28.0, 1.0), Corners::Sharp, line);
-                ui.at(id.with("details"), rect(all.min.x + 14.0, all.max.y - foot + 4.0, all.width() - 28.0, foot), |ui| self.details(ui));
-            }
-        });
+        let side = |ui: &mut Ui| blocks(ui, &mut block);
+        kit::beside(
+            ui,
+            side,
+            0.0,
+            |_| {},
+            |ui| {
+                let all = ui.area();
+                let id = ui.id();
+                let foot = if self.chosen.is_some() { 84.0 } else { 0.0 };
+                let mut top = all.min.y + 4.0;
+                if kit::is_narrow(ui) {
+                    let height = ui.ctx.theme.control_height;
+                    ui.at(id.with("field"), rect(all.min.x + 14.0, top, all.width() - 28.0, height), |ui| self.field(ui, all.width() - 28.0));
+                    top += height + 8.0;
+                }
+                ui.at(id.with("grid"), rect(all.min.x + 12.0, top, all.width() - 18.0, all.max.y - top - foot), |ui| self.grid(ui));
+                if foot > 0.0 {
+                    let line = ui.surface.separator();
+                    ui.painter().fill(rect(all.min.x + 14.0, all.max.y - foot, all.width() - 28.0, 1.0), Corners::Sharp, line);
+                    ui.at(id.with("details"), rect(all.min.x + 14.0, all.max.y - foot + 4.0, all.width() - 28.0, foot), |ui| self.details(ui));
+                }
+            },
+        );
         if block != self.block {
             self.open(block);
+            ui.ctx.request_repaint();
         }
     }
 }
