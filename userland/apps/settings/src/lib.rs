@@ -233,6 +233,7 @@ impl Settings {
     fn turned(&mut self) {
         self.resets = false;
         self.startup.leave();
+        self.system.look_again();
     }
 }
 
@@ -253,6 +254,9 @@ impl Program for Settings {
     fn system_event(&mut self, ctx: &mut Context, e: &abi::Event) -> bool {
         if e.kind == abi::ev::SETTINGS_CHANGED && e.code as usize == config::WALLPAPER {
             self.desktop.pictures(ctx);
+        }
+        if e.kind == abi::ev::FOCUS {
+            self.system.look_again();
         }
         // Only these pages show something that changes by itself.
         e.kind == abi::ev::TIMER && !matches!(Section::ALL[self.section].0, Section::Network | Section::Time | Section::About)
@@ -297,7 +301,7 @@ impl Program for Settings {
                         Section::Backup => backup.ui(ui),
                         _ => system.page(ui, which),
                     }
-                    backup::reset_button(ui, which, resets);
+                    backup::reset_button(ui, which, system, resets);
                 });
             },
         );
