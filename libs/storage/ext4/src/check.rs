@@ -5,9 +5,11 @@
 //! be repaired safely. It works like `e2fsck` in passes:
 //!
 //! * **superblock and group descriptors**: geometry, checksums; a damaged
-//!   primary superblock or descriptor table is restored from a backup copy;
-//!   the error state and the journal (a dirty journal is replayed first);
-//! * **orphan list**: inodes left by an interrupted delete or truncate are
+//!   primary superblock or descriptor table is restored from a backup copy,
+//!   and damaged copies from the primary ones;
+//!   the error state and the journal (a dirty journal is replayed first; its
+//!   inode is restored from the superblock, its own superblock made anew);
+//! * **orphan list and orphan file**: inodes left by an interrupted delete or truncate are
 //!   released or truncated, as at a mount;
 //! * **inodes**: checksums, file types, deletion times, extent trees
 //!   (headers, checksums, ordering, bounds: a file pointing at invalid
@@ -25,7 +27,12 @@
 //! * **bitmaps and counters**: block and inode bitmaps are compared with
 //!   the use computed from all of the above (and rewritten from it), their
 //!   checksums, the free block / inode / folder counts of every group and
-//!   of the superblock, unused inode table areas.
+//!   of the superblock, unused inode table areas;
+//! * **quota files**: their tree, and the usage of every user, group and
+//!   project. A damaged file is made anew with the limits that can be read.
+//!
+//! With `bigalloc` blocks are claimed in clusters; clusters used by two files
+//! are only reported.
 //!
 //! All changes are first made in a private in-memory overlay of the device:
 //! a check (without repair) runs the very same passes and throws the
@@ -774,7 +781,56 @@ fn finish_issues(ck: &Ck, applied: bool) -> Vec<Issue> {
 /// Whether a superblock can be used: magic, geometry, checksum and the
 /// fields the checker relies on.
 fn sb_usable(sb: &Superblock, sectors: u64) -> bool {
-    sb.magic() == EXT4_MAGIC && geometry_ok(sb, sectors).is_ok() && sb.first_ino() >= 11 && sb.first_ino() < sb.inodes_count()
+    sb.magic() == EXT4_MAGIC
+        && geometry_ok(sb, sectors).is_ok()
+        && sb.first_ino() >= 11
+        && sb.first_ino() < sb.inodes_count()
+        && sb.reserved_gdt_blocks() as u64 <= 256 << sb.log_block_size()
+}
+
+/// Whether two superblocks describe the same layout.
+fn same_layout(a: &Superblock, b: &Superblock) -> bool {
+    a.raw[0x68..0x78] == b.raw[0x68..0x78]
+        && (a.inodes_count(), a.blocks_count()) == (b.inodes_count(), b.blocks_count())
+        && a.raw[0x14..0x2C] == b.raw[0x14..0x2C]
+        && (a.inode_size(), a.desc_size(), a.first_ino(), a.reserved_gdt_blocks()) == (b.inode_size(), b.desc_size(), b.first_ino(), b.reserved_gdt_blocks())
+}
+
+/// Whether two superblocks also have the same features, but for those that
+/// other systems turn on in the primary one only.
+fn same_volume(a: &Superblock, b: &Superblock) -> bool {
+    let inc = INCOMPAT_EXTENTS | INCOMPAT_RECOVER;
+    let ro = RO_COMPAT_LARGE_FILE | RO_COMPAT_DIR_NLINK | RO_COMPAT_ORPHAN_PRESENT;
+    same_layout(a, b) && a.feature_incompat() | inc == b.feature_incompat() | inc && a.feature_ro_compat() | ro == b.feature_ro_compat() | ro
+}
+
+/// The usable backup superblocks in the first groups that have one, with
+/// their group numbers.
+fn find_backups<D: BlockDev>(dev: &Overlay<D>) -> Result<Vec<(Superblock, u64)>, Error> {
+    let sectors = dev.sectors();
+    let mut found = Vec::new();
+    // For every block size (blocks per group default to 8 x block size).
+    for log in 0..=6u32 {
+        let bs = 1024u64 << log;
+        // With clusters, of up to 256 blocks, groups are larger.
+        for (ratio, g) in (0..=8).flat_map(|r| [1u64, 3, 5, 7, 9, 25, 27].map(|g| (1u64 << r, g))) {
+            let blk = g * bs * 8 * ratio + if bs == 1024 && ratio == 1 { 1 } else { 0 };
+            let byte = blk * bs;
+            if byte + 1024 > sectors * SECTOR_SIZE as u64 {
+                continue;
+            }
+            let b = Superblock::from_bytes(&dev.read_raw(byte, 1024)?);
+            if sb_usable(&b, sectors)
+                && b.log_block_size() == log
+                && b.cluster_ratio() as u64 == ratio
+                && b.checksum_ok()
+                && b.first_data_block() as u64 + g * b.blocks_per_group() as u64 == blk
+            {
+                found.push((b, g));
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// The group descriptors of `raw` (the table) are usable: every bitmap and
@@ -812,47 +868,39 @@ fn prepare<D: BlockDev>(dev: &Overlay<D>, ck: &mut Ck) -> Result<bool, Error> {
     }
     let primary = Superblock::from_bytes(&dev.read_raw(1024, 1024)?);
     let mut sb = primary.clone();
-    if !sb_usable(&primary, sectors) {
-        // Look for a backup in the first groups that have one, for every
-        // block size (blocks per group default to 8 x block size).
-        let mut found = None;
-        'search: for log in 0..=6u32 {
-            let bs = 1024u64 << log;
-            // With clusters, of up to 256 blocks, groups are larger.
-            for (g, ratio) in (0..=8).flat_map(|r| [1u64, 3, 5, 7, 9, 25, 27].map(|g| (g, 1u64 << r))) {
-                let blk = g * bs * 8 * ratio + if bs == 1024 && ratio == 1 { 1 } else { 0 };
-                let byte = blk * bs;
-                if byte + 1024 > sectors * SECTOR_SIZE as u64 {
-                    continue;
-                }
-                let b = Superblock::from_bytes(&dev.read_raw(byte, 1024)?);
-                if sb_usable(&b, sectors)
-                    && b.log_block_size() == log
-                    && b.cluster_ratio() as u64 == ratio
-                    && b.checksum_ok()
-                    && b.first_data_block() as u64 + g * b.blocks_per_group() as u64 == blk
-                {
-                    found = Some((b, g));
-                    break 'search;
-                }
-            }
-        }
-        let Some((mut b, g)) = found else {
-            if primary.magic() != EXT4_MAGIC {
-                return Err(Error::Unsupported);
-            }
-            ck.unfixable(IssueKind::Superblock, 0, "the superblock is damaged and no usable backup copy was found".into());
-            return Ok(false);
-        };
+    let usable = sb_usable(&primary, sectors);
+    // Values can be wrong and still look usable: a wrong checksum says so, or
+    // two backups that agree on another layout.
+    let backup = if usable && primary.metadata_csum() && primary.checksum_ok() {
+        None
+    } else {
+        let mut b = find_backups(dev)?;
+        let agree = |b: &[(Superblock, u64)]| b.len() >= 2 && same_layout(&b[0].0, &b[1].0) && !same_layout(&b[0].0, &primary);
+        let wrong = !usable || (!primary.checksum_ok() && b.first().is_some_and(|b| !same_volume(&b.0, &primary))) || (!primary.metadata_csum() && agree(&b));
+        if wrong && !b.is_empty() { Some(b.swap_remove(0)) } else { None }
+    };
+    if let Some((mut b, g)) = backup {
         b.set_block_group_nr(0);
         b.update_checksum();
         dev.write_raw(1024, &b.raw)?;
         ck.fix(IssueKind::Superblock, 0, format!("the superblock is damaged; restored from the backup copy in group {}", g));
         sb = b;
+    } else if !usable {
+        if primary.magic() != EXT4_MAGIC {
+            return Err(Error::Unsupported);
+        }
+        ck.unfixable(IssueKind::Superblock, 0, "the superblock is damaged and no usable backup copy was found".into());
+        return Ok(false);
     } else if !sb.checksum_ok() {
         sb.update_checksum();
         dev.write_raw(1024, &sb.raw)?;
         ck.fix(IssueKind::SuperblockChecksum, 0, "the superblock checksum is wrong".into());
+    }
+    if sb.r_blocks_count() > sb.blocks_count() / 2 {
+        ck.fix(IssueKind::Superblock, 0, format!("{} blocks are reserved, more than half of the volume; set to 5 %", sb.r_blocks_count()));
+        sb.set_r_blocks_count(sb.blocks_count() / 20);
+        sb.update_checksum();
+        dev.write_raw(1024, &sb.raw)?;
     }
     if sb.has_incompat(!(INCOMPAT_WRITE | INCOMPAT_RECOVER))
         || sb.has_ro_compat(!RO_COMPAT_WRITE)
@@ -1010,18 +1058,6 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
     /// could not replace the primary ones. The copies do not follow every
     /// change, so only what stays the same is compared.
     fn ck_backups(&mut self) -> Result<Vec<u32>, Error> {
-        // Features that other systems turn on without telling the copies.
-        let same = |b: &Superblock, sb: &Superblock| {
-            let ro = RO_COMPAT_LARGE_FILE | RO_COMPAT_DIR_NLINK | RO_COMPAT_ORPHAN_PRESENT;
-            b.magic() == EXT4_MAGIC
-                && b.checksum_ok()
-                && b.raw[0x68..0x78] == sb.raw[0x68..0x78]
-                && (b.inodes_count(), b.blocks_count()) == (sb.inodes_count(), sb.blocks_count())
-                && b.raw[0x14..0x2C] == sb.raw[0x14..0x2C]
-                && (b.inode_size(), b.desc_size(), b.first_ino()) == (sb.inode_size(), sb.desc_size(), sb.first_ino())
-                && (b.feature_incompat() | INCOMPAT_EXTENTS | INCOMPAT_RECOVER) == (sb.feature_incompat() | INCOMPAT_EXTENTS | INCOMPAT_RECOVER)
-                && (b.feature_ro_compat() | ro) == (sb.feature_ro_compat() | ro)
-        };
         let mut bad = Vec::new();
         let ds = self.sb.desc_size();
         for g in (1..self.group_count).filter(|&g| group_has_super(&self.sb, g)) {
@@ -1030,7 +1066,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                 continue;
             }
             let b = Superblock::from_bytes(self.cache.get(&self.dev, first)?);
-            let mut ok = same(&b, &self.sb);
+            let mut ok = b.magic() == EXT4_MAGIC && b.checksum_ok() && same_volume(&b, &self.sb);
             for (i, gd) in self.groups.iter().enumerate() {
                 let at = i * ds;
                 let b = self.cache.get(&self.dev, first + 1 + (at / self.bs) as u64)?;

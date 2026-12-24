@@ -5,7 +5,10 @@
 //! * Mounting ext2/3/4 volumes with 1 KiB .. 64 KiB blocks and the features
 //!   `mke2fs` enables by default: extents, 64bit, flex_bg, sparse_super,
 //!   dir_index, filetype, huge_file, dir_nlink, extra_isize, metadata_csum
-//!   (plus metadata_csum_seed, orphan_file and gdt_csum).
+//!   (plus metadata_csum_seed, orphan_file and gdt_csum), and inline_data,
+//!   quota, project and bigalloc. Quota limits are kept but not enforced.
+//! * Volumes with encrypted files: those are refused
+//!   ([`Error::Unsupported`]) and left alone, all others can be used.
 //! * Reading and writing files (extent trees of any depth, leaf / index
 //!   splitting and tree growth, sparse files, unwritten extents read as
 //!   zeros), creating, removing and renaming files and directories,

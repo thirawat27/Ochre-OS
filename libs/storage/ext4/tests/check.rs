@@ -32,6 +32,14 @@ fn e2fsck_n(img: &Path) -> (i32, String) {
     e2fsck(img, "-fn")
 }
 
+/// The output of `e2fsck -fn` with the backup superblock at `blk`. (The free
+/// counts of a backup are old, so it never finds nothing.)
+fn e2fsck_backup(img: &Path, blk: u32) -> String {
+    let out = tool("e2fsck").args(["-fn", "-b", &blk.to_string(), "-B", "1024"]).arg(hp(img)).output().unwrap();
+    assert!(out.status.code().is_some_and(|c| c < 8), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
 /// Whether `e2fsck -fn` found something: a non-zero exit code, or a
 /// question it answered "no" (some problems do not change the exit code).
 fn e2fsck_complains(code: i32, text: &str) -> bool {
@@ -102,10 +110,9 @@ fn flip(img: &Path, off: u64) {
 fn gd_offset(img: &Path, g: u64) -> u64 {
     let sb = read_at(img, 1024, 1024);
     let bs = block_size(img);
-    let first = u32::from_le_bytes(sb[0x14..0x18].try_into().unwrap()) as u64;
     let incompat = u32::from_le_bytes(sb[0x60..0x64].try_into().unwrap());
     let ds = if incompat & 0x80 != 0 { u16::from_le_bytes(sb[0xFE..0x100].try_into().unwrap()) as u64 } else { 32 };
-    (first + 1) * bs + g * ds
+    (1024 / bs + 1) * bs + g * ds
 }
 
 fn gd_u32(img: &Path, g: u64, lo: u64) -> u64 {
@@ -155,6 +162,10 @@ fn fixture(name: &str, extra: &[&str]) -> Fixture {
     symlink("Documents/welcome.txt", &st.join("link"));
     let img = t.path("pristine.img");
     mkfs(&img, 64, extra, Some(&st));
+    if extra.iter().any(|a| a.contains("quota")) {
+        // mke2fs does not count the files it copies.
+        assert_eq!(e2fsck(&img, "-fy").0, 1);
+    }
     let inline = extra.iter().any(|a| a.contains("inline_data"));
     if extra.iter().any(|a| a.contains("^extent")) {
         // The crate only writes extent-mapped files.
@@ -180,6 +191,23 @@ fn fixture(name: &str, extra: &[&str]) -> Fixture {
 }
 
 impl Fixture {
+    /// The journal of the repaired image `name` works: a transaction in it
+    /// is replayed after a crash.
+    fn assert_journal_used(&self, name: &str) {
+        let mut fs = Ext4Fs::mount(MemDev::load(&self.t.path(&format!("{name}.img")))).unwrap();
+        assert!(fs.has_journal() && fs.read_only_reason().is_none());
+        let root = fs.root();
+        fs.create(root, "journaled", false).unwrap();
+        fs.set_crash_after_commit(true);
+        fs.flush().unwrap();
+        let mut fs = Ext4Fs::mount(fs.abandon()).unwrap();
+        assert_eq!(fs.replay_stats().transactions, 1, "{name}");
+        assert!(fs.lookup_path("journaled").is_ok());
+        let img = self.t.path("journaled.img");
+        fs.into_inner().save(&img);
+        fsck_clean(&img);
+    }
+
     fn copy(&self, name: &str) -> PathBuf {
         let p = self.t.path(&format!("{name}.img"));
         std::fs::copy(&self.pristine, &p).unwrap();
@@ -647,6 +675,36 @@ fn superblock_and_unrepairable() {
         write_at(img, gd_offset(img, 0), &vec![0u8; bs as usize]);
     });
     assert!(has(&r, IssueKind::GroupDesc));
+    // One of the copies: e2fsck -n does not look at them unless it needs them.
+    let backup = 8193 * 1024;
+    let r = scenario(&fx, "backup-superblock", &[], false, |img| write_at(img, backup, &[0u8; 1024]));
+    assert!(has(&r, IssueKind::Superblock));
+    let img = fx.t.path("backup-superblock.img");
+    let text = e2fsck_backup(&img, 8193);
+    assert!(text.contains("Pass 5") && !text.contains("inode\nbitmap") && !text.contains("differences: ("), "{text}");
+    let r = scenario(&fx, "backup-descriptors", &[], false, |img| write_at(img, backup + 1024, &[0u8; 1024]));
+    assert!(has(&r, IssueKind::Superblock));
+    // A usable superblock with a wrong value: the checksum tells.
+    let r = scenario(&fx, "superblock-layout", &[], true, |img| write_at(img, 1024 + 4, &40_000u32.to_le_bytes()));
+    assert!(has(&r, IssueKind::Superblock));
+    // One descriptor points elsewhere, two share a block.
+    let r = scenario(&fx, "gdt-moved", &[], true, |img| write_at(img, gd_offset(img, 2) + 8, &30_000u32.to_le_bytes()));
+    assert!(has(&r, IssueKind::GroupDesc));
+    let r = scenario(&fx, "gdt-shared", &[], true, |img| {
+        let b = gd_u32(img, 0, 0) as u32;
+        write_at(img, gd_offset(img, 3) + 4, &b.to_le_bytes());
+    });
+    assert!(has(&r, IssueKind::GroupDesc));
+    // No checksums but those of the descriptors: an old copy of them does
+    // not say which inodes are in use, and two copies outvote the primary
+    // superblock.
+    let old = fixture("super-old", &["-b", "1024", "-O", "^metadata_csum,uninit_bg"]);
+    let r = scenario(&old, "old-gdt-zeroed", &[], true, |img| write_at(img, gd_offset(img, 0), &[0u8; 1024]));
+    assert!(has(&r, IssueKind::GroupDesc));
+    let r = scenario(&old, "old-superblock-layout", &[], true, |img| write_at(img, 1024 + 4, &40_000u32.to_le_bytes()));
+    assert!(has(&r, IssueKind::Superblock));
+    let r = scenario(&old, "reserved-blocks", &[], true, |img| write_at(img, 1024 + 8, &60_000u32.to_le_bytes()));
+    assert!(has(&r, IssueKind::Superblock));
     // A destroyed root folder cannot be repaired here: reported, nothing written.
     let img = fx.copy("root-destroyed");
     debugfs_w(&img, &["clri <2>".into()]);
@@ -668,6 +726,248 @@ fn superblock_and_unrepairable() {
     assert_eq!(check_device(MemDev::load(&img), &opts(false)).err(), Some(ext4::Error::Unsupported));
 }
 
+/// Fields of inodes that have to be zero, flags that do not fit, sizes that
+/// cannot be, links and attributes.
+#[test]
+fn inode_fields() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    let fx = fixture("fields", &["-O", "^metadata_csum"]);
+    let set = |cmd: &'static str| move |img: &Path| debugfs_w(img, &[cmd.into()]);
+    let patch = |path: &'static str, at: u64, data: Vec<u8>| move |img: &Path| write_at(img, inode_offset(img, ino_of(img, path)) + at, &data);
+    for (name, damage) in [
+        ("faddr", Box::new(set("sif /victim.txt faddr 77")) as Box<dyn FnOnce(&Path)>),
+        ("encrypt-flag", Box::new(set("sif /victim.txt flags 0x80800"))),
+        ("index-flag", Box::new(set("sif /victim.txt flags 0x81000"))),
+        ("casefold-flag", Box::new(set("sif /many flags 0x40081000"))),
+        ("extent-flag", Box::new(set("sif /victim.txt flags 0"))),
+        ("huge-size", Box::new(patch("/victim.txt", 0x6C, vec![0, 0, 0x0D, 0]))),
+    ] {
+        let r = scenario(&fx, name, &["victim.txt"], true, damage);
+        assert!(has(&r, IssueKind::BadInode) || has(&r, IssueKind::InodeSize), "{name}: {}", r.to_text());
+    }
+    let r = scenario(&fx, "link-size", &[], true, set("sif /link size 7"));
+    assert!(has(&r, IssueKind::InodeSize));
+    assert!(debugfs_text(&fx.t.path("link-size.img"), "stat /link").contains("Documents/welcome.txt"));
+    let r = scenario(&fx, "link-empty", &[], true, patch("/link", 0x28, vec![0; 60]));
+    assert!(has(&r, IssueKind::BadInode));
+}
+
+/// Orphans in the orphan file of a volume that was not unmounted.
+#[test]
+fn orphan_file() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    for args in [vec!["-O", "orphan_file"], vec!["-O", "orphan_file,^metadata_csum"]] {
+        let fx = fixture("orphans", &args);
+        // One file deleted while it was open, one cut short.
+        let damage = |img: &Path, stale: bool| {
+            let sb = read_at(img, 1024, 1024);
+            let of = u32::from_le_bytes(sb[0x280..0x284].try_into().unwrap());
+            let blk: u64 = debugfs_text(img, &format!("bmap <{of}> 0")).trim().parse().unwrap();
+            let (a, b) = (ino_of(img, "/victim2.bin"), ino_of(img, "/big.bin"));
+            debugfs_w(img, &["unlink /victim2.bin".into(), format!("sif <{a}> links_count 0"), "sif /big.bin size 5000".into()]);
+            let mut block = read_at(img, blk * 4096, 4096);
+            for (i, v) in [b, a].into_iter().chain(stale.then_some(9999)).enumerate() {
+                block[40 + i * 4..44 + i * 4].copy_from_slice(&v.to_le_bytes());
+            }
+            // The checksum: seeded with the inode, then the block number.
+            let ind = read_at(img, inode_offset(img, of), 256);
+            let seed = if u32::from_le_bytes(sb[0x60..0x64].try_into().unwrap()) & 0x2000 != 0 {
+                u32::from_le_bytes(sb[0x270..0x274].try_into().unwrap())
+            } else {
+                crc32c(!0, &sb[0x68..0x78])
+            };
+            let c = crc32c(crc32c(crc32c(seed, &of.to_le_bytes()), &ind[0x64..0x68]), &blk.to_le_bytes());
+            let c = crc32c(c, &block[..4088]);
+            block[4092..].copy_from_slice(&c.to_le_bytes());
+            write_at(img, blk * 4096, &block);
+            let ro = u32::from_le_bytes(sb[0x64..0x68].try_into().unwrap()) | 0x10000;
+            write_at(img, 1024 + 0x64, &ro.to_le_bytes());
+            if args[1].contains("^meta") {
+                return;
+            }
+            let mut sb = read_at(img, 1024, 1020);
+            let c = crc32c(!0, &sb);
+            sb.extend(c.to_le_bytes());
+            write_at(img, 1024, &sb);
+        };
+        let r = scenario(&fx, "orphan-file", &["victim2.bin", "big.bin"], false, |img| damage(img, false));
+        assert!(has(&r, IssueKind::Orphans), "{}", r.to_text());
+        let r = scenario(&fx, "orphan-file-stale", &["victim2.bin", "big.bin"], false, |img| damage(img, true));
+        assert!(has(&r, IssueKind::Orphans), "{}", r.to_text());
+        // A mount does the same.
+        let img = fx.copy("orphan-mount");
+        damage(&img, false);
+        let mut fs = Ext4Fs::mount(MemDev::load(&img)).unwrap();
+        assert_eq!(fs.read_only_reason(), None);
+        let root = fs.root();
+        fs.create(root, "after", false).unwrap();
+        fs.into_inner().save(&img);
+        fsck_clean(&img);
+        assert_eq!(debugfs_cat(&img, "/big.bin"), fx.files["big.bin"][..5000]);
+    }
+}
+
+/// CRC-32C without the final inversion, as ext4 uses it.
+fn crc32c(crc: u32, data: &[u8]) -> u32 {
+    data.iter().fold(crc, |c, &b| (0..8).fold(c ^ b as u32, |c, _| (c >> 1) ^ if c & 1 != 0 { 0x82F6_3B78 } else { 0 }))
+}
+
+/// Damage to the journal of a volume that is not in use, and changes in it
+/// that cannot be replayed.
+#[test]
+fn journal() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    let fx = fixture("journal", &[]);
+    let jsb = |img: &Path| debugfs_text(img, "bmap <8> 0").trim().parse::<u64>().unwrap() * 4096;
+    for (name, at, len) in [("journal-magic", 0u64, 4usize), ("journal-zeroed", 0, 1024), ("journal-length", 0x10, 4)] {
+        let r = scenario(&fx, name, &[], true, |img| write_at(img, jsb(img) + at, &vec![0xEE * (len == 4) as u8; len]));
+        assert!(has(&r, IssueKind::Journal));
+        fx.assert_journal_used(name);
+    }
+    let r = scenario(&fx, "journal-inode", &[], true, |img| write_at(img, inode_offset(img, 8) + 0x28, &[0xEE; 60]));
+    assert!(has(&r, IssueKind::Journal));
+    fx.assert_journal_used("journal-inode");
+    let r = scenario(&fx, "journal-inode-cleared", &[], true, |img| debugfs_w(img, &["clri <8>".into()]));
+    assert!(has(&r, IssueKind::Journal));
+    fx.assert_journal_used("journal-inode-cleared");
+    let r = scenario(&fx, "journal-error", &[], false, |img| write_at(img, jsb(img) + 0x20, &[0xFF, 0xFF, 0xFF, 0xFB]));
+    assert!(has(&r, IssueKind::Journal));
+
+    // Fast commits: a crash of ours, then a block of them behind it.
+    let fc = fixture("fast-commit", &["-O", "fast_commit"]);
+    let img = fc.copy("fast-commit");
+    let crash = |img: &Path| {
+        let mut fs = Ext4Fs::mount(MemDev::load(img)).unwrap();
+        let root = fs.root();
+        fs.create(root, "in-the-journal", false).unwrap();
+        fs.set_crash_after_commit(true);
+        fs.flush().unwrap();
+        fs.abandon().save(img);
+    };
+    crash(&img);
+    let at = jsb(&img);
+    // The journal has the feature once another system mounted the volume.
+    let mut j = read_at(&img, at, 1024);
+    j[0x2B] |= 0x20;
+    j[0x54..0x58].copy_from_slice(&256u32.to_be_bytes());
+    let c = crc32c(!0, &{
+        let mut j = j.clone();
+        j[0xFC..0x100].fill(0);
+        j
+    });
+    j[0xFC..0x100].copy_from_slice(&c.to_be_bytes());
+    write_at(&img, at, &j);
+    let be = |o: usize| u32::from_be_bytes(j[o..o + 4].try_into().unwrap());
+    let area: u64 = debugfs_text(&img, &format!("bmap <8> {}", be(0x10) - 256)).trim().parse().unwrap();
+    let mut head = vec![9u8, 0, 8, 0, 0, 0, 0, 0];
+    head.extend((be(0x18) + 1).to_le_bytes());
+    write_at(&img, area * 4096, &head);
+    let before = std::fs::read(&img).unwrap();
+    let fs = Ext4Fs::mount(MemDev::load(&img)).unwrap();
+    assert!(fs.read_only_reason().is_some_and(|r| r.contains("fast commits")));
+    fs.into_inner().save(&img);
+    let r = check_img(&img, true);
+    assert!(has(&r, IssueKind::Journal) && r.fixed() == 0, "{}", r.to_text());
+    assert!(std::fs::read(&img).unwrap() == before);
+    // Those of an earlier time do not matter.
+    write_at(&img, area * 4096 + 8, &be(0x18).to_le_bytes());
+    let mut fs = Ext4Fs::mount(MemDev::load(&img)).unwrap();
+    assert!(fs.read_only_reason().is_none() && fs.lookup_path("in-the-journal").is_ok());
+}
+
+/// Folders with missing blocks or blocks marked as never written.
+#[test]
+fn directory_holes() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    let fx = fixture("holes", &["-O", "^metadata_csum"]);
+    // Shorten or move the only extent of /many (in its inode at 0x34).
+    let ext = |img: &Path| inode_offset(img, ino_of(img, "/many")) + 0x34;
+    let r = scenario(&fx, "dir-uninit", &[], true, |img| {
+        let len = u16::from_le_bytes(read_at(img, ext(img) + 4, 2).try_into().unwrap());
+        write_at(img, ext(img) + 4, &(len + 32768).to_le_bytes());
+    });
+    assert!(has(&r, IssueKind::ExtentTree));
+    let r = scenario(&fx, "dir-first-block", &["many/"], true, |img| {
+        // The first extent (of one block) is lost; the others stay.
+        let root = read_at(img, ext(img) - 12, 60);
+        let n = root[2] as usize;
+        assert!(n >= 2 && root[6] == 0 && root[12 + 4] == 1, "{root:?}");
+        write_at(img, ext(img) - 12 + 2, &[n as u8 - 1]);
+        write_at(img, ext(img), &root[24..]);
+        write_at(img, ext(img) + 36, &[0; 12]);
+    });
+    assert!(has(&r, IssueKind::DirBlock) && r.moved > 0, "{}", r.to_text());
+}
+
+/// Quota files with a wrong usage, and damaged ones, are made right; the
+/// limits stay.
+#[test]
+fn quota_files() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    let fx = fixture("quota", &["-O", "quota"]);
+    // The record of user 0 is in the first leaf.
+    let leaf = |img: &Path| {
+        let b = u64::from_str_radix(&format!("{:x}", bmap(img, "<3>", 1)), 16).unwrap() * 4096;
+        (b + 1024, read_at(img, b + 1024, 1024))
+    };
+    let img = fx.copy("limits");
+    let (at, b) = leaf(&img);
+    assert_eq!(b[8], 1, "{:?}", &b[..90]);
+    // A hard limit of a million files for user 0.
+    write_at(&img, at + 16 + 8, &1_000_000u64.to_le_bytes());
+    fsck_clean(&img);
+    let limited = Fixture { t: TempDir::new("quota-limits"), pristine: img, files: fx.files.clone(), inline: false };
+    let limit = |name: &str| {
+        let b = leaf(&limited.t.path(&format!("{name}.img"))).1;
+        u64::from_le_bytes(b[24..32].try_into().unwrap())
+    };
+    let r = scenario(&limited, "quota-usage", &[], true, |img| write_at(img, leaf(img).0 + 16 + 48, &[1, 2, 3]));
+    assert!(has(&r, IssueKind::Quota));
+    assert_eq!(limit("quota-usage"), 1_000_000);
+    let r = scenario(&limited, "quota-tree", &[], true, |img| write_at(img, bmap(img, "<3>", 0) * 4096 + 1024 + 80, &[9, 0, 0, 0]));
+    assert!(has(&r, IssueKind::Quota));
+    assert_eq!(limit("quota-tree"), 1_000_000);
+    let r = scenario(&limited, "quota-header", &[], false, |img| write_at(img, bmap(img, "<3>", 0) * 4096, &[0; 32]));
+    assert!(has(&r, IssueKind::Quota));
+    // Such a volume is not written to before that.
+    write_at(&limited.t.path("quota-tree.img"), bmap(&limited.pristine, "<3>", 0) * 4096, &[0; 32]);
+    let fs = Ext4Fs::mount(MemDev::load(&limited.t.path("quota-tree.img"))).unwrap();
+    assert!(fs.read_only_reason().is_some_and(|r| r.contains("quota")));
+}
+
+/// Damage to volumes with clusters.
+#[test]
+fn clusters() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    let fx = fixture("clusters", &["-b", "1024", "-O", "bigalloc", "-C", "8192"]);
+    let r = scenario(&fx, "cluster-bitmap", &[], true, |img| {
+        let b = gd_u32(img, 0, 0) * 1024;
+        write_at(img, b + 100, &[0; 40]);
+    });
+    assert!(has(&r, IssueKind::BlockBitmap));
+    let r =
+        scenario(&fx, "cluster-counts", &[], true, |img| debugfs_w(img, &["set_super_value free_blocks_count 5000".into(), "sif /big.bin blocks 8".into()]));
+    assert!(has(&r, IssueKind::FreeCount) && has(&r, IssueKind::InodeSize));
+    // Two files in one cluster cannot be told apart yet: reported.
+    let img = fx.copy("cluster-shared");
+    let b = bmap(&img, "/victim2.bin", 0);
+    write_at(&img, inode_offset(&img, ino_of(&img, "/victim.txt")) + 0x28 + 12 + 8, &(b as u32).to_le_bytes());
+    let r = check_img(&img, false);
+    assert!(has(&r, IssueKind::CrossLinked), "{}", r.to_text());
+}
+
 #[test]
 fn random_damage_never_panics() {
     if !have_e2fsprogs() {
@@ -676,7 +976,13 @@ fn random_damage_never_panics() {
     // More rounds (EXT4_TEST_ROUNDS=1000) find rarer damage.
     let rounds = std::env::var("EXT4_TEST_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(80);
     let mut rng = Rng(99);
-    for args in [vec![], vec!["-b", "1024", "-O", "^metadata_csum"], vec!["-b", "1024", "-O", "inline_data,^metadata_csum"]] {
+    for args in [
+        vec![],
+        vec!["-b", "1024", "-O", "^metadata_csum"],
+        vec!["-b", "1024", "-O", "inline_data,^metadata_csum"],
+        vec!["-O", "quota,project,^metadata_csum", "-E", "quotatype=usrquota:grpquota:prjquota"],
+        vec!["-b", "1024", "-O", "bigalloc,^metadata_csum", "-C", "4096"],
+    ] {
         let fx = fixture("random", &args);
         let pristine = std::fs::read(&fx.pristine).unwrap();
         let mut clean_after = 0;

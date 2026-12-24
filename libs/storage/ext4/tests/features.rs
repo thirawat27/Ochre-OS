@@ -51,6 +51,8 @@ fn split(path: &str) -> (&str, &str) {
 struct Model {
     dirs: Vec<String>,
     files: BTreeMap<String, Vec<u8>>,
+    /// Writes that found no room.
+    full: u32,
 }
 
 impl Model {
@@ -87,7 +89,7 @@ impl Model {
         run("mount", &["-o", "loop", &hp(img), &hp(&at)]);
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             for (i, (p, d)) in self.files.iter_mut().enumerate() {
-                let f = at.join(&*p);
+                let f = at.join(p.as_str());
                 assert!(std::fs::read(&f).unwrap() == *d, "the host reads {p} differently");
                 if i % 5 == 0 {
                     let more = vec![i as u8; 1 + i * 37 % 6000];
@@ -238,6 +240,7 @@ impl Model {
             }
             Err(e) => {
                 assert_eq!(e, Error::NoSpace, "{p}");
+                self.full += 1;
                 // Part of the data may be there: take what the file holds.
                 let got = read_path(fs, p);
                 self.files.insert(p.to_string(), got);
@@ -269,6 +272,7 @@ fn churn(name: &str, mb: usize, args: &[&str], steps: u32) {
         }
     }
     drop(fs);
+    assert!(m.full > 0 || !name.ends_with("-full"), "the volume never ran full");
     for (p, d) in m.files.iter().step_by(1 + m.files.len() / 25) {
         debugfs_same(&img, p, d);
     }
@@ -494,7 +498,7 @@ fn bigalloc_scattered_writes() {
     for i in 0..blocks {
         // Every block once; every third stays a hole.
         let l = i * 1031 % blocks;
-        if l % 3 != 0 {
+        if !l.is_multiple_of(3) {
             let d = rng.bytes(1024);
             v[l as usize * 1024..][..1024].copy_from_slice(&d);
             fs.write(n, l * 1024, &d).unwrap();

@@ -274,8 +274,12 @@ How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Raspberry Pi 4: boots in a QEMU machine shaped like it; no drivers for its USB,
   Ethernet or SD card.
 - No Wi-Fi or Bluetooth. IPv6: one SLAAC prefix, no DHCPv6.
-- The ext4 repair handles common damage but not everything `e2fsck` does; inline-data,
-  quota, bigalloc and encrypted volumes are mounted read-only.
+- ext4: quota limits are not enforced (the usage is kept right), and encrypted files cannot
+  be opened. Volumes with case-insensitive folders, attributes in inodes of their own,
+  verity, multi-mount protection, an external journal or unreplayed fast commits are
+  mounted read-only.
+- The ext4 repair does not rebuild a destroyed root folder, separate files that share
+  clusters (`bigalloc`) or compare the order of a folder's index with the names' hashes.
 - HTTPS: no revocation checks, session resumption or client certificates.
 - Processes are isolated from each other's memory, but a program may end the user's other
   programs, and any program may change settings, take a picture of the screen or shut down.

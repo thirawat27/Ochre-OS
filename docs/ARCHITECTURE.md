@@ -42,7 +42,7 @@ listed in `Cargo.lock`.
 | `libs/graphics/text` | Glyph rasterizer (TrueType and CFF outlines read on demand), font fallback (Latin/Greek/Cyrillic, Thai, CJK loaded on first use), Thai shaping; for the kernel's own screens |
 | `libs/graphics/image` | PNG (8/16-bit, interlaced), JPEG, GIF and BMP decoders, PNG encoders, scaling |
 | `libs/storage/fat` | FAT12/16/32 with long names, formatter, checker/repairer |
-| `libs/storage/ext4` | ext4 with extents, `metadata_csum`, jbd2 journal, checker/repairer, formatter (`format`) |
+| `libs/storage/ext4` | ext4 with extents, `metadata_csum`, inline data, quota, clusters, jbd2 journal, checker/repairer, formatter (`format`) |
 | `libs/storage/gpt` | GUID partition tables (UEFI specification) and the installer's disk layout |
 | `libs/system/libc` | The C library (`libc.a` and the headers in `include/`), written from C11 and POSIX on top of `rt`; see [C.md](C.md) |
 | `libs/system/cmath` | The C library's mathematics: plain `no_std` functions, tested on the host against its C library |
@@ -321,8 +321,17 @@ sector.
   64bit, flex_bg, sparse_super, `metadata_csum`; htree folders are read linearly and
   turned into linear folders on first change. Writes are jbd2 transactions in ordered
   mode: the flusher syncs every 3 s, the journal is replayed at mount, and a volume with
-  recorded errors is checked and repaired before it is mounted. Volumes with features
-  the crate does not support are mounted read-only.
+  recorded errors is checked and repaired before it is mounted. Small files and folders
+  stay in their inodes (`inline_data`) until they grow. Every written inode record charges
+  its difference to the quota files in the same transaction (`quota.rs`; limits are not
+  enforced). With `bigalloc` blocks are allocated and freed in clusters, which extents of a
+  file may share. Encrypted files and folders are refused and left as they are; the others
+  on the volume work. Volumes with features the crate does not support, and those whose
+  journal holds fast commits, are mounted read-only.
+- The ext4 check (`check.rs`) works on a copy in memory and writes nothing if damage remains
+  that a repair could make worse. It restores the superblock, the group descriptors and the
+  journal's inode from their copies, makes the copies, the journal's superblock and the quota
+  files anew, and fills missing folder blocks.
 - **FAT** (`libs/storage/fat`, `kernel/src/fs/fat.rs`): FAT12/16/32 with long names, a
   write-back cache and the "in use" mark; a volume that was not unmounted cleanly is
   checked and repaired at mount.
@@ -441,7 +450,7 @@ Recorded, not yet acted on (each needs its own change):
 
 | Item | Evidence | Impact | Direction |
 |---|---|---|---|
-| Large modules | `kernel/src/wm/mod.rs` (~2 550 lines: windows, input, timers, compositor, syscalls), `libs/storage/ext4/src/check.rs` (~2 700), `kernel/src/drivers/usb/xhci.rs` (~1 650) | every change touches a large file; review is harder | split along the existing responsibilities (e.g. `wm/syscall.rs`, `wm/input.rs`), one move at a time, with the suite as the safety net |
+| Large modules | `kernel/src/wm/mod.rs` (~2 550 lines: windows, input, timers, compositor, syscalls), `libs/storage/ext4/src/check.rs` (~3 200), `kernel/src/drivers/usb/xhci.rs` (~1 650) | every change touches a large file; review is harder | split along the existing responsibilities (e.g. `wm/syscall.rs`, `wm/input.rs`), one move at a time, with the suite as the safety net |
 | Window-server lock held across user copies | `kernel/src/wm/mod.rs` `syscall`: `WM.lock()` is held while reading `WinCreate` / titles from user memory | latency for every app while one app's page is faulted in | copy arguments in before taking the lock |
 | Bootloader memory not reclaimed | the kernel never returns Limine's reclaimable regions to the frame allocator | a few MiB unused | reclaim once nothing references Limine's responses |
 | Exit codes kept for the last 128 processes | `kernel/src/proc.rs` `EXITED` | a parent that waits after more than 128 other processes have ended gets `ECHILD` instead of the code | keep the code with the parent until it waits (zombie entry) |

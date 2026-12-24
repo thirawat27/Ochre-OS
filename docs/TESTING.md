@@ -362,7 +362,11 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
 - `libs/storage/ext4`: images made by `mkfs.ext4`, changed through the crate, then `e2fsck -fn`
   must be clean and `debugfs` must read the same data; journal replay against logs
   written by `debugfs` and by a simulated crash; random damage must never panic and the
-  checker must repair what `e2fsck` complains about.
+  checker must repair what `e2fsck` complains about. `tests/features.rs` compares random
+  operations with a model on volumes with inline data, quota, projects and clusters, also
+  full ones. `EXT4_TEST_ROUNDS=1000` tries more random damage (80 rounds otherwise),
+  `EXT4_TEST_VERBOSE=1` shows it, and `EXT4_TEST_MOUNT=1`, for tests built for WSL and run
+  there as root, also lets the host's ext4 driver read and write the volumes.
 - `libs/storage/fat`: interoperability with mtools and `fsck.fat`, an in-memory file system
   model, and corruption/repair of the checker.
 - `libs/graphics/image`: round trips, every truncation of valid files, and mutated inputs must

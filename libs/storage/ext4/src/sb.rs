@@ -171,6 +171,19 @@ impl Superblock {
         }
     }
 
+    /// Blocks kept for the system administrator.
+    pub fn r_blocks_count(&self) -> u64 {
+        let hi = if self.is_64bit() { le32(&self.raw, 0x154) as u64 } else { 0 };
+        self.r_blocks_count_lo() as u64 | hi << 32
+    }
+
+    pub fn set_r_blocks_count(&mut self, v: u64) {
+        self.set_r_blocks_count_lo(v as u32);
+        if self.is_64bit() {
+            set_le32(&mut self.raw, 0x154, (v >> 32) as u32);
+        }
+    }
+
     pub fn mnt_count(&self) -> u16 {
         le16(&self.raw, 0x34)
     }

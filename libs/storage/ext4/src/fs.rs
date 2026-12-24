@@ -64,7 +64,7 @@ pub(crate) fn geometry_ok(sb: &Superblock, sectors: u64) -> Result<(), Error> {
         || (sb.log_cluster_size() != sb.log_block_size()) && !sb.has_ro_compat(RO_COMPAT_BIGALLOC)
         || bpg as u64 > bs as u64 * 8 * sb.cluster_ratio() as u64
         || !bpg.is_multiple_of(sb.cluster_ratio())
-        || sb.cluster_ratio() > 1 && bpg / sb.cluster_ratio() != sb.clusters_per_group()
+        || bpg / sb.cluster_ratio() != sb.clusters_per_group()
         || ipg == 0
         || ipg as usize > bs * 8
         || sb.blocks_count() <= sb.first_data_block() as u64
