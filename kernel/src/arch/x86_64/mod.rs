@@ -127,6 +127,9 @@ impl Timer for Arch {
     fn start_tick(hz: u32) {
         apic::start_timer(hz)
     }
+    fn interrupt_in(ns: u64) {
+        apic::timer_once(ns)
+    }
 }
 
 impl IrqController for Arch {

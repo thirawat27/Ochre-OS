@@ -152,7 +152,9 @@ User layout (`libs/system/abi`, `layout`): programs from `0x40_0000`, `mmap` are
   futex state are released there.
 - `kernel/src/sched.rs`: preemptive, a run queue per CPU (high / normal), a boost for
   the focused app and input wake-ups, wake-up IPIs and work stealing. Wait queues, a
-  sleeping mutex, timed sleeps (deadlines saturate instead of overflowing).
+  sleeping mutex, timed sleeps (deadlines saturate instead of overflowing). The tick (1000 Hz) runs
+  only on a CPU that has a thread to run. One without sleeps until an interrupt, at most a second;
+  the first CPU until the next timed sleep ends. A busy CPU with more threads waiting wakes one.
 - `kernel/src/futex.rs`: futexes keyed by (pid, address), dropped when the process ends.
 - `kernel/src/pipe.rs`: 64 KiB pipes with end-of-file and broken-pipe semantics.
 - `kernel/src/poll.rs`: `POLL` over pipes, sockets, files and audio streams (POSIX event
