@@ -63,7 +63,8 @@ pub fn prepare() {
         for e in folder.readdir().unwrap_or_default() {
             let path = format!("{dir}/{}", e.name());
             if let Ok(st) = lookup_nofollow(&path).map(|i| i.stat())
-                && !is_ours(&st)
+                // One of root's that others may write stays, and is not believed.
+                && (st.uid != user::ROOT || st.is_link != 0)
                 && !path.contains(".aside-")
             {
                 let _ = move_aside(&path, &st);
