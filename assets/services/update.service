@@ -1,0 +1,8 @@
+# After the first complete start of a new version of the system: marks it as good and removes what
+# is left of its installation. Any other time it ends at once.
+about = The first start of a new version
+program = /sys/apps/update
+arguments = started
+user = root
+boot = yes
+restart = never

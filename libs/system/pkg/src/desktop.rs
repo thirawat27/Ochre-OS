@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! ochre-desktop 1
-//! version: Ochre 0.1 (x86_64)
+//! version: Ochre 0.1.0 (x86_64)
 //! kernel: <SHA-256 of the kernel that it was built with>
 //! size: 98765432
 //! sha256: <SHA-256 of the image>
@@ -64,7 +64,7 @@ mod tests {
     use crate::{public_key, sign_index};
 
     fn sample() -> Desktop {
-        Desktop { version: "Ochre 0.1 (x86_64)".into(), kernel: [1; 32], size: 77, sha256: [2; 32] }
+        Desktop { version: "Ochre 0.1.0 (x86_64)".into(), kernel: [1; 32], size: 77, sha256: [2; 32] }
     }
 
     #[test]

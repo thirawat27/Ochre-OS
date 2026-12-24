@@ -27,6 +27,7 @@ const PAGES: [(&str, Icon); 24] = [
     ("basic", icons::CODE),
     ("store", icons::APPS),
     ("settings", icons::GEAR),
+    ("updates", icons::REFRESH),
     ("language", icons::CLOCK),
     ("accounts", icons::USER),
     ("network", icons::ETHERNET),

@@ -173,7 +173,7 @@ pub fn system_files(system: System) -> Result<Vec<(String, Vec<u8>)>, String> {
         ("boot/limine/limine.conf".into(), system.menu(&menu).into_bytes()),
         ("boot/limine/menu.png".into(), sys("menu.png")?),
         ("boot/kernel".into(), read_boot_file(boot_file::KERNEL)?),
-        (system.image().into(), image),
+        (system.image(), image),
     ])
 }
 

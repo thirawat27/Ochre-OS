@@ -58,7 +58,11 @@ pub const GROUPS: [Group; 7] = {
             color: Color::hex(0xb5473d),
             places: &[place("Program permissions", icons::SHIELD, &[Permissions]), place("Save and restore", icons::SAVE, &[Backup])],
         },
-        Group { title: "System", color: Color::hex(0x6f675f), places: &[place("Storage", icons::DRIVE, &[Storage]), place("About", icons::INFO, &[About])] },
+        Group {
+            title: "System",
+            color: Color::hex(0x6f675f),
+            places: &[place("Storage", icons::DRIVE, &[Storage]), place("Updates", icons::REFRESH, &[Updates]), place("About", icons::INFO, &[About])],
+        },
     ]
 };
 

@@ -21,6 +21,7 @@ mod space;
 mod startup;
 mod system;
 mod undo;
+mod updates;
 
 use abi::config;
 use alovira::prelude::*;
@@ -50,12 +51,13 @@ enum Section {
     Machines,
     Permissions,
     Backup,
+    Updates,
     About,
 }
 
 impl Section {
     /// What it is called on the command line, its title, its icon, and words to find it by.
-    const ALL: [(Self, &str, &str, Icon, &str); 19] = [
+    const ALL: [(Self, &str, &str, Icon, &str); 20] = [
         (Self::Home, "home", "Home", icons::HOME_LINE, "start overview settings หน้าแรก ภาพรวม"),
         (
             Self::Look,
@@ -92,6 +94,7 @@ impl Section {
             "security privacy allow ask programs screen picture power close notifications สิทธิ์ ความเป็นส่วนตัว",
         ),
         (Self::Backup, "backup", "Save and restore", icons::SAVE, "export import file backup move reset usb documents สำรอง กู้คืน"),
+        (Self::Updates, "updates", "Updates", icons::REFRESH, "update upgrade new version release install download previous back อัปเดต อัพเดท เวอร์ชันใหม่ รุ่นใหม่"),
         (Self::About, "about", "About", icons::INFO, "version processor memory uptime restart shut down recovery power สเปก เกี่ยวกับ ปิดเครื่อง"),
     ];
 
@@ -127,6 +130,7 @@ struct Settings {
     machines: machines::Page,
     permissions: permissions::Page,
     backup: backup::Page,
+    updates: updates::Page,
 }
 
 /// Changes a setting and keeps it.
@@ -300,6 +304,7 @@ impl Settings {
         self.startup.leave();
         self.machines.leave();
         self.permissions.leave();
+        self.updates.leave();
         self.system.look_again();
         self.undo.look_again();
     }
@@ -381,7 +386,7 @@ impl Settings {
             }
         }
         match (section, deep) {
-            (Section::Home, _) => goal = goal.or(home::page(ui, &mut self.system, &mut self.undo)),
+            (Section::Home, _) => goal = goal.or(home::page(ui, &mut self.system, &mut self.undo, self.updates.new_version())),
             (Section::Look, None) => self.look.page(ui),
             (Section::Look, Some(which)) => look::deeper(ui, which),
             (Section::Desktop, None) => self.desktop.page(ui),
@@ -392,6 +397,7 @@ impl Settings {
             (Section::Machines, _) => self.machines.ui(ui),
             (Section::Permissions, _) => self.permissions.ui(ui),
             (Section::Backup, _) => self.backup.ui(ui),
+            (Section::Updates, _) => self.updates.ui(ui),
             (Section::Input, Some(_)) => system::shortcuts(ui),
             _ => self.system.page(ui, section),
         }
@@ -501,6 +507,7 @@ impl Program for Settings {
         if e.kind == abi::ev::FOCUS {
             self.system.look_again();
             self.permissions.leave();
+            self.updates.look_again();
         }
         // Only these pages show something that changes by itself.
         e.kind == abi::ev::TIMER && !matches!(self.way.now.section, Section::Network | Section::Time | Section::About)
@@ -585,6 +592,7 @@ impl Program for Settings {
             &mut self.machines.wrong,
             &mut self.backup.wrong,
             &mut self.permissions.wrong,
+            &mut self.updates.wrong,
         ]
         .into_iter()
         .find_map(Option::take)
@@ -660,5 +668,6 @@ pub fn main() {
         machines: machines::Page::default(),
         permissions: permissions::Page::default(),
         backup: backup::Page::default(),
+        updates: updates::Page::default(),
     });
 }

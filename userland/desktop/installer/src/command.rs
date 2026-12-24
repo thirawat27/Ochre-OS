@@ -78,7 +78,7 @@ fn disk(e: std::io::Error) -> String {
 }
 
 fn install(source: impl FnOnce() -> Result<Source, String>) -> Result<String, String> {
-    let esp = Esp::of_this_system()?;
+    let esp = Esp::of_this_system()?.lock()?;
     esp.tidy().map_err(disk)?;
     if esp.next()? == System::Desktop {
         return Ok(match here() {
@@ -116,7 +116,7 @@ fn install(source: impl FnOnce() -> Result<Source, String>) -> Result<String, St
             take(part)
         })
     })?;
-    esp.switch(System::Desktop).map_err(disk)?;
+    esp.switch(System::Desktop)?;
     // Else the system would go on starting with a terminal.
     if std::fs::read_to_string(MODE).is_ok_and(|m| m.trim() == "text") {
         let _ = std::fs::remove_file(MODE);
@@ -125,7 +125,7 @@ fn install(source: impl FnOnce() -> Result<Source, String>) -> Result<String, St
 }
 
 fn remove() -> Result<String, String> {
-    let esp = Esp::of_this_system()?;
+    let esp = Esp::of_this_system()?.lock()?;
     esp.tidy().map_err(disk)?;
     if esp.next()? == System::Text {
         return Ok("The desktop is not installed.".into());
@@ -140,7 +140,7 @@ fn remove() -> Result<String, String> {
         esp.check_room(text.len() as u64)?;
         esp.put(System::Text, text.len() as u64, &sha256::digest(&text), &mut |take| text.chunks(256 << 10).try_for_each(&mut *take))?;
     }
-    esp.switch(System::Text).map_err(disk)?;
+    esp.switch(System::Text)?;
     esp.delete(System::Desktop).map_err(|e| format!("the desktop is gone after the next start, but its file is still on /boot: {e}"))?;
     Ok("The desktop was removed. The next start is in the text mode: reboot".into())
 }

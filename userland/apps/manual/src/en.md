@@ -193,6 +193,7 @@ The name of a folder alone goes there, and the name of a document alone opens it
 | Get a file from the internet | `wget https://example.com/file` |
 | Print a text or a PDF file | `print -p 192.168.1.20 notes.txt` |
 | See the computer at a glance | `info` |
+| Look for a new version of Ochre OS | `update check` |
 
 Commands can be joined: `ls /home | sort`, `ls > list.txt`, `cd work && ls`.
 
@@ -259,6 +260,20 @@ Did something change that you did not want? Press **Undo** at the bottom of the 
 - *Choose a backup…* reads such a file and brings back everything, or one folder. What is newer on this computer stays, unless you switch on *Also replace what is newer here*. For a new computer switch it on, so that your settings come along.
 - Accounts, the trash, caches and logs are not in it. The file has no password, so keep the stick in a safe place.
 - In the Terminal: `backup save`, `backup look` and `backup restore`. With `admin` in front the files of other users are in it as well.
+
+# Updates {updates}
+
+Settings, **Updates** shows the version of Ochre OS and looks for a new one. While *Look for updates every day* is on, a message tells you once when there is one. Nothing is installed by itself.
+
+- **Download** gets the new version. It is used only if the makers of Ochre OS have signed it and it is whole.
+- **Install…** asks for your password and writes it beside the version that runs. If the power fails meanwhile, the computer starts as before.
+- **Restart now**, or later. The new version begins with the next start. Your files, settings and apps stay.
+
+**Going back.** The version before stays on the computer. *Go back to the previous version* on the same page chooses it for the next start. Files and settings stay as they are: the older version leaves out settings that it does not know.
+
+If a new version does not start at all, the computer does not go back by itself. Press a key within two seconds of its start and choose **Previous version**.
+
+In the Terminal: `update`, `update check`, `admin update install` and `admin update back`. A system that runs from the install medium cannot be updated: install it on a disk first.
 
 # Language and time {language}
 
@@ -356,6 +371,7 @@ Apps for Ochre are written in Rust or C, on another computer, with the tools in 
 | The disk is full | `du -sh /home/*` shows what takes the space. Empty the Trash in Files |
 | The keyboard types other letters | Press **~** or Windows key + Space until the bar shows the right layout |
 | The screen is too small or too large | Settings, Display |
+| It does not start after an update | Press a key at the start and choose *Previous version*. See the page *Updates* |
 | The system does not start | Choose *recovery* or *safe mode* at the start |
 
 What the system does is in its log: `dmesg` in the Terminal prints it.

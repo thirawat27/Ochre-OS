@@ -198,7 +198,8 @@ the desktop), *text mode* (a terminal instead of the desktop) or *Install Ochre 
 The *Install* entry starts the installer instead of the desktop. It lists the disks
 (the one the system started from, disks in use and disks under 386 MiB cannot be
 chosen), asks before erasing the chosen one, and then writes a GUID partition table
-with a 256 MiB EFI system partition (Limine, the kernel and the system image) and
+with a 1 GiB EFI system partition, 256 MiB on disks under 4 GiB (Limine, and room for two
+versions of the kernel and the system image) and
 an ext4 `/home` on the rest. The installed disk starts with **UEFI** firmware (not
 legacy BIOS). Cancel or <kbd>Esc</kbd> goes on to the live desktop without touching any
 disk. From a terminal as root: `installer --list`, `installer --install <disk> --yes`.
@@ -207,6 +208,11 @@ disk. From a terminal as root: `installer --list`, `installer --install <disk> -
 line; `ochre run --text` tries it). `admin desktop install` (set a password with `passwd` first) adds the desktop later, from the install medium, a
 folder, an `.iso` file or a web address; `admin desktop remove` takes it out again and `desktop status`
 tells what is there.
+
+**Updates.** Settings › Updates, or `update check` and `admin update install` in Terminal, installs the
+newest [release](https://github.com/thirawat27/Ochre-OS/releases) beside the version that runs, if it is
+signed with the key of the project. The version before stays in the boot menu, and `admin update back`
+returns to it. [docs/RELEASING.md](docs/RELEASING.md) is about making one.
 
 Try it in QEMU: `ochre suite --only install` installs on a blank disk and then
 starts that disk on its own.

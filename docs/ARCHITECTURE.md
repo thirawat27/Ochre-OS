@@ -117,7 +117,7 @@ that is neither (`DISK_OPEN`, one writer at a time, whole sectors). The installe
 the kernel and the initrd exactly as Limine loaded them (`BOOT_FILE`) and the boot
 loader, its menu (without the install entry) and artwork from `/sys/boot`, checks
 everything it can before the first write, then writes a GPT (`libs/storage/gpt`), formats a
-256 MiB FAT32 EFI system partition (`OCHRE BOOT`), copies and reads back the files, and
+FAT32 EFI system partition (`OCHRE BOOT`; 1 GiB, or 256 MiB on disks under 4 GiB), copies and reads back the files, and
 formats the rest as ext4 (`OCHRE HOME`, `ext4::format`). At the next start the boot volume
 is recognised and mounted on `/boot`, and the ext4 volume becomes `/home`. Only UEFI starts an
 installed disk; there is no legacy BIOS boot code on it.
@@ -135,8 +135,40 @@ size, its SHA-256 and that of the kernel it was built with, which has to be the 
 is written to a new file, read back, renamed, and only then does the boot menu change, with a second
 complete menu in place while it does (`esp.rs`): a stop at any time leaves a system that starts.
 `admin desktop remove` is the way back: it makes the text-only image from the running one, changes the menu
-and deletes the whole image. Files in `/home` stay. A desktop of another build is refused: there is
-no update of the kernel through this command.
+and deletes the whole image. Files in `/home` stay. A desktop of another build is refused: a
+new kernel comes only with an update.
+
+**Updates** (`userland/desktop/installer/src/{update,esp}.rs`, `libs/system/pkg/src/update.rs`). A release has
+for each processor the kernel, the whole and the text-only image, each packed with gzip, and a description
+`update-<arch>.txt`: version, processor, the oldest version it can be installed over, sizes and SHA-256 of
+every part packed and unpacked, and notes in both languages. Its last line is an Ed25519 signature of all
+the others. `update` reads it from a fixed address, that of the latest release on GitHub, and sends nothing
+but the request. It counts only with a signature of a key in `/sys/update` (from `assets/update`; an image
+that was not built for a release has also `development.pub`, the key of the computer that built it), for the
+own processor and with a higher version, so an old release cannot be offered again. Versions compare as
+semantic versions, and those before a release (`1.0.0-rc.1`) are not offered. The parts are downloaded to
+`/home` and checked before anything changes. A place other than GitHub can be named (`update install PLACE`);
+that needs the same signature, so nothing has to keep a user from it.
+
+The boot partition has two places, `boot/` and `boot/second/`, each for a kernel and an image. `slot=` on the
+kernel command line tells which one runs, `previous=` and `newer=` the version of the other. An update goes
+into the place that does not run, is read back and compared with the signed sum, and then the boot menu
+changes, with a second complete menu in place while it does. The old version stays as the last entry,
+*Previous version*. `update back` turns this around without the network. On a small boot partition the
+version before the running one goes first; if that is not enough, the update is refused and nothing changes.
+After the first start that keeps the desktop or the terminal running for 30 seconds the service `update` takes
+the mark `boot/trial.txt` away and removes left-overs; until then no other update is installed.
+
+The boot loader has no way to notice that a version did not start, so there is **no automatic way back**: the
+user presses a key within two seconds and chooses *Previous version*. The boot loader itself and its picture
+are not updated. The menu comes with the version: changes made to it by hand are gone after an update.
+`/home` belongs to both versions. Settings that a version does not know are ignored, and those that are missing
+have their usual value; a release that changes files in `/home` so that the version before cannot read them
+has to say so in its notes.
+
+What the signature is good for: nobody without the key can make a system install something, not on the network,
+not on the server, and not as an ordinary user. What it does not help against: a stolen key, a signed version
+with a fault, a server that hides a new version, and somebody who has root's rights or the disk in hand.
 
 ## Hardware abstraction
 
@@ -610,6 +642,7 @@ only by likeness. There is no duplicate address detection and no test whether a 
 | `suite.rs` | the test suite runner |
 | `stdport.rs` | Rust's standard library for Ochre, the programs in `userland/`, and the links to `/sys/system` |
 | `repo.rs` | the signed package repository in the image |
+| `release.rs` | packs and signs what installed systems update from ([RELEASING.md](RELEASING.md)) |
 | `newapp.rs`, `preview.rs`, `appfile.rs`, `registry.rs` | for authors of apps: a new project, pictures without booting, `.oapp` files, the registry ([APPS.md](APPS.md)) |
 | `fixtures.rs` | test servers, prepared and damaged disks, checks after a run |
 | `cc.rs` | C programs: clang and ld.lld against `libc.a` (`userland/system/`, `ochre cc`) |

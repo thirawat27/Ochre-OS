@@ -48,6 +48,7 @@ pub fn names(section: Section) -> &'static [&'static str] {
         Section::Time => &["timezone", "clock_12h", "era_ce"],
         Section::Input => &["mouse_speed", "cursor_size", "left_handed", "scroll_speed", "scroll_natural", "key_delay", "key_rate", "keyboard"],
         Section::Account => &["lock_after", "lock_look"],
+        Section::Updates => &["updates"],
         _ => &[],
     }
 }

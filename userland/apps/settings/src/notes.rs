@@ -110,6 +110,9 @@ pub const NOTES: &[Note] = {
         n(Backup, "Save all settings", "", "", "สำรองการตั้งค่า แบ็กอัป ย้ายเครื่อง"),
         n(Backup, "Take settings from a file", "", "", "กู้คืนการตั้งค่า นำเข้า ย้ายเครื่อง"),
         n(Storage, "Space on the disks", "", "", "พื้นที่ดิสก์ ฮาร์ดดิสก์เต็ม ความจุ ที่เก็บข้อมูล"),
+        n(Updates, "Check now", "", "", "ตรวจหาอัปเดต อัพเดท เวอร์ชันใหม่"),
+        n(Updates, "Look for updates every day", "updates", "", "อัปเดตอัตโนมัติ อัพเดท ทุกวัน"),
+        n(Updates, "Go back to the previous version", "", "", "ย้อนกลับ เวอร์ชันเก่า รุ่นก่อน"),
         n(About, "Processor", "", "", "ซีพียู หน่วยประมวลผล สเปกเครื่อง"),
         n(About, "Memory", "", "", "แรม หน่วยความจำ สเปกเครื่อง"),
         n(About, "Graphics", "", "", "การ์ดจอ กราฟิก สเปกเครื่อง"),
@@ -125,7 +128,7 @@ pub const NOTES: &[Note] = {
 };
 
 /// Settings that are only on or off, so that a search can show the switch.
-const SWITCHES: [&str; 13] = [
+const SWITCHES: [&str; 14] = [
     "accent_follows",
     "contrast",
     "effects",
@@ -139,6 +142,7 @@ const SWITCHES: [&str; 13] = [
     "dnd",
     "clock_12h",
     "scroll_natural",
+    "updates",
 ];
 
 /// Rows that stand on a deeper page or in a part that is closed at first: their section, what

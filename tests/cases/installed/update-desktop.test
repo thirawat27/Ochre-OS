@@ -1,0 +1,93 @@
+about: The system with the desktop is updated from the Terminal and restarts into the new version, which Settings shows
+fixture: update-web
+machine: starts=setup
+markers: selftest: PASS | init: first start
+forbidden: selftest: FAIL | panic | (setup) killed | (desktop) killed | (update) killed | (settings) killed
+after: has started completely
+timeout: 600
+script:
+sleep 2500
+key ret
+wait setup: page 2
+sleep 1500
+key ret
+wait setup: page 3
+sleep 1500
+key ret
+wait setup: page 4
+sleep 1500
+key ret
+wait setup: done
+wait desktop: ready
+sleep 2500
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type update check http://${HOST_IP}:${HTTP_PORT}/good
+key ret
+wait update command: Ochre OS ${NEWER} is there
+type settings updates
+key ret
+wait apps/settings
+sleep 3000
+shot updates-there
+key alt+f4
+sleep 1500
+type passwd
+key ret
+sleep 900
+key ret
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+waitn 1 password of uid 1000 changed
+sleep 700
+type admin sh
+key ret
+sleep 1200
+type abc123
+key ret
+waitn 1 (admin) became root
+sleep 1500
+type update install http://${HOST_IP}:${HTTP_PORT}/good
+key ret
+waitn 1 update command: Ochre OS ${NEWER} is installed
+type exit
+key ret
+sleep 700
+type passwd
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 700
+key ret
+sleep 700
+key ret
+waitn 1 password of uid 1000 removed
+sleep 700
+type reboot
+key ret
+waitn 2 desktop: ready
+waitn 2 selftest: PASS
+waitn 1 update: version ${NEWER} has started completely
+sleep 2500
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+waitn 2 apps/terminal
+sleep 2500
+type settings updates
+key ret
+waitn 2 apps/settings
+sleep 3000
+shot updates-after

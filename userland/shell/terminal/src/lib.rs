@@ -119,7 +119,7 @@ impl Terminal {
         let i = rt::sysinfo();
         let arch = if i.arch == 1 { "x86_64" } else { "AArch64" };
         let s = &self.tabs[0].session;
-        s.print(&format!("Ochre OS 0.1 — {arch} · {} CPUs · {} MB RAM\n", i.ncpu, i.total_mem >> 20), shell::DIM);
+        s.print(&format!("Ochre OS {} — {arch} · {} CPUs · {} MB RAM\n", abi::VERSION.trim_start_matches("Ochre "), i.ncpu, i.total_mem >> 20), shell::DIM);
         s.print("Type 'help' to see what you can do, or press Tab.\n", shell::DIM);
     }
 

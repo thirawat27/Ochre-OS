@@ -146,7 +146,7 @@ pub fn strip(path: &Path) -> Option<Vec<u8>> {
 
 /// The kernel without what only a debugger reads, which is most of the file: the boot loader leaves
 /// all of it in memory for the installer. `ochre trace` and gdb use the one that was built.
-fn kernel_for_image(built: &Path) -> PathBuf {
+pub fn kernel_for_image(built: &Path) -> PathBuf {
     if strip(built).is_some() { built.with_extension("stripped") } else { built.into() }
 }
 
@@ -179,12 +179,23 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     add_tree(&mut tar, &repo_dir, "pkg/repo");
     tar.add_dir("pkg/keys");
     tar.add_file("pkg/keys/ochre-build.pub", pkg::key_text(&pkg::public_key(&seed)).as_bytes());
+    // Who may sign a new version of the system: those of `assets/update`, and here also this computer.
+    let key = crate::release::development_key(&seed).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1)
+    });
     // Static assets (fonts, icons, sounds, dictionaries, translations).
     add_tree(&mut tar, &root().join("assets"), "");
     tar.add_file(BASIC_COMPILER, &basic_compiler());
     for (from, to) in basic_folders() {
         tar.add_dir(to);
         add_tree(&mut tar, &from, to);
+    }
+    if let Some(key) = key {
+        if !root().join("assets/update").is_dir() {
+            tar.add_dir("update");
+        }
+        tar.add_file("update/development.pub", key.as_bytes());
     }
     // What the installer copies to an installed disk's boot partition (the
     // kernel and this image come from what the boot loader loaded; menu.png
@@ -195,13 +206,13 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     };
     tar.add_file(&format!("boot/{loader}"), &fs::read(limine_dir().join(loader)).unwrap());
     tar.add_file("boot/limine.conf", LIMINE_CONF.as_bytes());
-    tar.add_file("version.txt", format!("Ochre 0.1 ({})\n", arch.name()).as_bytes());
+    tar.add_file("version.txt", format!("{} ({})\n", abi::VERSION, arch.name()).as_bytes());
     let folders = DESKTOP_FOLDERS.map(|f| f.to_string());
     let list: Vec<String> =
         folders.into_iter().chain(tar.names().map(|n| n.trim_start_matches('/')).filter(|n| only_for_desktop(n)).map(String::from)).collect();
     tar.add_file(DESKTOP_LIST, format!("{}\n", list.join("\n")).as_bytes());
     // Integrity manifest of everything above (checked by the Repair & Recovery app).
-    let manifest = tar.manifest(&format!("Ochre 0.1 ({})", arch.name()));
+    let manifest = tar.manifest(&format!("{} ({})", abi::VERSION, arch.name()));
     tar.add_file("manifest.txt", manifest.as_bytes());
     let out = build_dir().join(format!("initrd-{}.tar", arch.name()));
     let whole = tar.finish();
@@ -213,7 +224,7 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     // the kernel that runs, which is the one of the medium.
     let kernel = fs::read(kernel_for_image(&build_dir().join(format!("kernel-{}", arch.name())))).unwrap();
     let desktop = pkg::desktop::Desktop {
-        version: format!("Ochre 0.1 ({})", arch.name()),
+        version: format!("{} ({})", abi::VERSION, arch.name()),
         kernel: sha256::digest(&kernel),
         size: whole.len() as u64,
         sha256: sha256::digest(&whole),
@@ -236,7 +247,7 @@ fn only_for_desktop(path: &str) -> bool {
     }
 }
 
-fn text_initrd(arch: Arch) -> PathBuf {
+pub fn text_initrd(arch: Arch) -> PathBuf {
     build_dir().join(format!("initrd-text-{}.tar", arch.name()))
 }
 
