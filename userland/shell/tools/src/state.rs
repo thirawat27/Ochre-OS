@@ -132,7 +132,7 @@ fn names() -> HashMap<String, String> {
 }
 
 const SS: &str = "ss [-ltu]
-Lists the network sockets of your programs, and those of everybody for root ('sudo ss').
+Lists the network sockets of your programs, and those of everybody for root ('admin ss').
   -l only those that wait for a connection   -t only TCP   -u only UDP
   -a, -n and -p change nothing: all are listed, with numbers and with their program";
 
@@ -159,7 +159,7 @@ fn ss_with(o: &Options, text: &str, names: &HashMap<String, String>, out: Out) -
 }
 
 const LSOF: &str = "lsof [-p number] [file…]
-Lists what your programs have open, and those of everybody for root ('sudo lsof').
+Lists what your programs have open, and those of everybody for root ('admin lsof').
   -p only of the process with this number   With files: only who has them open
   Beside the numbers of what is open there are cwd, the folder of a program, and exe, its file.";
 

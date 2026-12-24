@@ -15,6 +15,8 @@ use abi::{Stat, err, user};
 use super::{FsResult, lookup, lookup_nofollow, mkdir, read_file, rename, unlink, write_file};
 
 const DIR: &str = "/home/.ochre";
+/// The wish to empty `/home` ([`abi::sys::RESET`]), with the settings that stay.
+pub const RESET: &str = "reset";
 
 /// Root's, no link, and nobody else may write to it.
 fn is_ours(st: &Stat) -> bool {

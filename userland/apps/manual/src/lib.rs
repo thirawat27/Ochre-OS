@@ -262,7 +262,7 @@ mod tests {
     #[test]
     fn finds_pages_by_words_in_any_case() {
         let titles = |w: &str| pages(ENGLISH).iter().filter(|p| p.matches(w)).map(|p| p.title).collect::<Vec<_>>();
-        assert_eq!(titles("SUDO minutes"), ["Accounts and safety"]);
+        assert_eq!(titles("ADMIN minutes"), ["Accounts and safety"]);
         assert!(titles("nothing like this").is_empty());
         assert!(pages(THAI)[1].matches("ล็อก"));
     }

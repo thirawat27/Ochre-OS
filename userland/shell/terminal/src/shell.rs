@@ -11,6 +11,7 @@ use crate::builtins;
 use crate::lang::{self, Aliases, Command, How, Step, When, Word, World};
 use crate::prompt::Band;
 use crate::screen::{Ink, Screen, Style, bits};
+use crate::words;
 
 /// Read when a tab opens: aliases, variables, anything that can be typed.
 pub const START_FILE: &str = "/home/.terminalrc";
@@ -437,10 +438,15 @@ impl Drop for Fd {
 /// them. Returns 127 if there is no such command.
 pub fn alone(args: &[String]) -> i32 {
     let folder = std::env::current_dir().map_or_else(|_| "/".into(), |d| d.to_string_lossy().into_owned());
+    let mut said = args.to_vec();
+    words::plain(&mut said, &Shell::new(&folder, ""));
     let streams = [0, 1, 2].map(|fd| Stream::File(Arc::new(Fd(fd))));
-    if args.is_empty() || !builtins::is_own(args, &streams[0]) {
-        return 127;
+    if said.is_empty() || !builtins::is_own(&said, &streams[0]) {
+        // A plain word can stand for a program.
+        let program = said.split_first().filter(|_| said != args);
+        return program.and_then(|(name, rest)| std::process::Command::new(name).args(rest).status().ok()).map_or(127, |s| s.code().unwrap_or(128));
     }
+    let args = said.as_slice();
     let session = Session::new(&folder, Arc::new(Mutex::new(read_history())));
     let mut shell = lock(&session.shell).clone();
     let mut c = builtins::Context::new(session, &mut shell, streams);
@@ -471,11 +477,13 @@ pub struct Runner<'a> {
     depth: usize,
     /// The user has typed what runs.
     typed: bool,
+    /// What was typed ahead for a program that went on without the terminal.
+    left: Option<String>,
 }
 
 impl<'a> Runner<'a> {
     pub fn new(session: &'a Arc<Session>) -> Self {
-        Self { session, terminal: None, depth: 0, typed: false }
+        Self { session, terminal: None, depth: 0, typed: false, left: None }
     }
 
     /// For a line that the user has typed.
@@ -504,7 +512,7 @@ impl Drop for Runner<'_> {
     fn drop(&mut self) {
         let left = match &self.terminal {
             Some(t) if self.typed && !self.session.stopped() => unread(&t.theirs),
-            _ => String::new(),
+            _ => self.left.take().unwrap_or_default(),
         };
         let mut job = lock(&self.session.job);
         job.left = left;
@@ -721,6 +729,14 @@ impl Runner<'_> {
                 return 1;
             }
         };
+        // One that was typed alone by its name. A script or a program under test may still write.
+        let alone = match ready.as_slice() {
+            [Ready { args, streams: [Stream::Terminal, Stream::Terminal, Stream::Terminal], .. }] => {
+                let is_app = |n: &String| !n.contains('/') && !basic::is_script(n) && !["basic", "selftest"].contains(&n.as_str());
+                self.typed && self.depth == 0 && self.terminal.is_some() && args.first().is_some_and(is_app)
+            }
+            _ => false,
+        };
         let mut all: Vec<Part> = Vec::new();
         for Ready { args, streams, vars } in ready {
             if args.is_empty() {
@@ -744,8 +760,12 @@ impl Runner<'_> {
             }
             // Its files are closed here: a pipe only ends when nobody holds it any more.
         }
-        self.wait(&mut all);
+        let has_window = self.wait(&mut all, alone);
         lock(&self.session.job).pids.clear();
+        if has_window && let [Part::Program(name, pid)] = all.as_slice() {
+            self.let_go(name, *pid);
+            return 0;
+        }
         match all.last() {
             Some(Part::Ended(status, _)) => *status,
             _ => 1,
@@ -769,19 +789,48 @@ impl Runner<'_> {
         }
     }
 
-    /// Shows what the programs write until all have ended.
-    fn wait(&self, all: &mut [Part]) {
-        let mut quiet = 0u64;
+    /// A program with a window of its own goes on, and the next line can be typed.
+    fn let_go(&mut self, name: &str, pid: u32) {
+        let Some(terminal) = self.terminal.take() else { return };
+        self.left = Some(unread(&terminal.theirs));
+        lock(&self.session.job).keys = None;
+        // It does not end with this terminal.
+        let _ = rt::pty::set_foreground(terminal.ours.0, rt::proc::getpid());
+        self.session.print(&format!("{name} has its own window\n"), DIM);
+        let read = move || {
+            let mut buf = [0; 1024];
+            while rt::proc::wait_timeout(pid, 250).is_err_and(|e| e == -err::ETIMEDOUT || e == -err::EINTR) {
+                // Nobody looks at what it still writes, but it must not wait for somebody to.
+                while rt::fs::read_fd(terminal.ours.0, &mut buf).is_ok_and(|n| n > 0) {}
+            }
+        };
+        let _ = std::thread::Builder::new().name("window".into()).stack_size(64 << 10).spawn(read);
+    }
+
+    /// Shows what the programs write until all have ended. With `alone` true comes back as soon as
+    /// the program has a window and has written nothing.
+    fn wait(&self, all: &mut [Part], alone: bool) -> bool {
+        let (mut quiet, mut silent) = (0u64, true);
         loop {
             if self.session.closed.load(Relaxed) {
-                return;
+                return false;
             }
             // Look at who is left before reading: what they wrote before they ended is there.
             let busy = all.iter_mut().fold(false, |busy, p| p.is_busy() | busy);
             let some = self.show();
             if !busy {
                 while self.show() {}
-                return self.tell(all);
+                self.tell(all);
+                return false;
+            }
+            silent &= !some;
+            if alone
+                && silent
+                && quiet >= 20
+                && let [Part::Program(_, pid)] = all
+                && rt::win::windows().iter().any(|w| w.pid == *pid)
+            {
+                return true;
             }
             quiet = if some { 0 } else { (quiet + 1).min(60) };
             if let Some(t) = &self.terminal {
@@ -908,10 +957,19 @@ pub fn spawn(shell: &Shell, args: &[String], extra: &[(String, String)], stdio: 
         e if e == -err::ENOENT && basic::script(&format!("{name}.bas"), &shell.folder).is_some() => {
             (format!("{name}: not found. Did you mean {name}.bas?"), 127)
         }
-        e if e == -err::ENOENT && !name.contains('/') => (format!("{name}: command not found (try 'help')"), 127),
+        e if e == -err::ENOENT && !name.contains('/') => {
+            let meant = words::nearest(name, &programs(shell)).map(|n| format!(" Did you mean {n}?")).unwrap_or_default();
+            (format!("{name}: there is no such command.{meant} 'help' shows what you can do."), 127)
+        }
         e if e == -err::ENOENT => (format!("{name}: {}", why(e)), 127),
         e => (format!("{name}: {}", why(e)), 126),
     })
+}
+
+/// The names of all programs.
+pub fn programs(shell: &Shell) -> Vec<String> {
+    let all = ["/sys/apps", "/home/apps"].into_iter().flat_map(|f| shell.list(f));
+    all.filter(|(_, is_folder)| !is_folder).map(|(n, _)| n.strip_suffix(".oapp").unwrap_or(&n).to_owned()).collect()
 }
 
 /// Fills in the words of a command and opens its files.
@@ -945,6 +1003,7 @@ fn prepare(shell: &Shell, c: &Command, mut streams: [Stream; 3]) -> Result<Ready
         }
         args[0] = "test".into();
     }
+    words::plain(&mut args, shell);
     let vars = c.sets.iter().map(|(name, value)| (name.clone(), lang::expand_one(value, shell))).collect();
     Ok(Ready { args, streams, vars })
 }

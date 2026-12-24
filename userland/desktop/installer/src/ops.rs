@@ -287,6 +287,15 @@ pub fn install(name: &str, system: System, progress: &mut dyn FnMut(&str, u32)) 
     if !report.issues.is_empty() {
         return Err(format!("the new /home has {} problems", report.issues.len()));
     }
+    // The first start asks what the user wants, in the language chosen here.
+    let ask = u8::from(system == System::Desktop);
+    let settings = format!("language={}\nsetup={ask}\n", rt::config_get(abi::config::LANGUAGE));
+    let bad = |e: ext4::Error| format!("writing to the new /home: {e:?}");
+    let mut fs = ext4::Ext4Fs::mount(home).map_err(bad)?;
+    let n = fs.create(fs.root(), "settings.ini", false).map_err(bad)?;
+    fs.write(n, 0, settings.as_bytes()).map_err(bad)?;
+    fs.flush().map_err(bad)?;
+    drop(fs);
     file.sync().map_err(|e| format!("flushing the disk: {}", err::name(e)))?;
     progress("Done", 100);
     Ok(())

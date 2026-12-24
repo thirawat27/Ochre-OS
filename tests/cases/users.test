@@ -1,4 +1,4 @@
-about: Users in the Terminal: sudo is refused while no password is set, passwd sets one, a wrong password is refused, the right one runs a program as root, and passwd removes it again (the test disk ends as it started)
+about: Users in the Terminal: admin is refused while no password is set, passwd sets one, a wrong password is refused, the right one runs a program as root, and passwd removes it again (the test disk ends as it started)
 markers: selftest: PASS
 after: users: pid | was refused root | password of uid 1000 changed | was refused root | became root | password of uid 1000 removed
 forbidden: panic | (terminal) killed | (desktop) killed
@@ -10,8 +10,8 @@ sleep 500
 key ret
 wait apps/terminal
 sleep 2500
-# No password yet: sudo cannot work.
-type sudo whoami
+# No password yet: admin cannot work.
+type admin whoami
 key ret
 sleep 1500
 type anything
@@ -30,19 +30,19 @@ type ochretest1
 key ret
 sleep 4000
 # Wrong, then right.
-type sudo whoami
+type admin whoami
 key ret
 sleep 1500
 type wrongpass
 key ret
 sleep 3500
-type sudo id
+type admin id
 key ret
 sleep 1500
 type ochretest1
 key ret
 sleep 4000
-shot sudo
+shot admin
 type ls -l /home
 key ret
 sleep 1500

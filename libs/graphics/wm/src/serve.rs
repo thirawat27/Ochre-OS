@@ -62,7 +62,7 @@ impl<H: Host> Wm<H> {
                     height: self.h as u32,
                     cursor_x: self.cx,
                     cursor_y: self.cy,
-                    flags: self.hw_cursor as u32,
+                    flags: self.hw_cursor as u32 | (self.host.is_fixed() as u32) << 1,
                     refresh: 60,
                 }));
             }

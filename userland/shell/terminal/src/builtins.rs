@@ -9,6 +9,7 @@ use abi::{config, err, sig};
 use crate::lang::is_name_of_variable;
 use crate::screen::Style;
 use crate::shell::{DIM, ERROR, FOLDER, GOOD, PLAIN, Session, Shell, Stream, TITLE, lock, spawn, why};
+use crate::words;
 
 /// Every command of the terminal itself, for completing and for `type`.
 pub const NAMES: [&str; 50] = [
@@ -253,7 +254,7 @@ pub fn run(args: &[String], c: &mut Context) -> i32 {
         "res" => resolution(first, c),
         "shutdown" => c.fail(&format!("shutdown: {}", why(rt::shutdown()))),
         "reboot" => c.fail(&format!("reboot: {}", why(rt::reboot()))),
-        _ => c.fail(&format!("{name}: command not found (try 'help')")),
+        _ => c.fail(&format!("{name}: there is no such command. 'help' shows what you can do.")),
     }
 }
 
@@ -265,7 +266,7 @@ fn set(key: usize, name: &str, value: i64, c: &mut Context) -> i32 {
     0
 }
 
-/// What the terminal can do itself, and how it is written.
+/// What the terminal can do itself, and how it is written. `help all` shows it.
 const COMMANDS: [(&str, &str); 26] = [
     ("help [name], man [name]", "show this help, or explain one command"),
     ("ls [-l] [-a] [dir]", "list files (-l: permissions and owners, -a: hidden ones)"),
@@ -276,7 +277,7 @@ const COMMANDS: [(&str, &str); 26] = [
     ("ln -s <target> <link>, readlink", "symbolic links"),
     ("chmod <mode> <file>, chown <user> <file>", "permissions and owners"),
     ("whoami, id, passwd", "your account; set your password"),
-    ("sudo <program> [args]", "run a program as root (asks your password)"),
+    ("admin <program> [args]", "run a program as root (asks your password)"),
     ("ps", "list processes"),
     ("kill [-SIG] <pid>", "send a signal (default TERM; -9 ends at once)"),
     ("run <app> [args]", "start an app in the background (e.g. run notepad)"),
@@ -317,10 +318,32 @@ const KEYS: [(&str, &str); 6] = [
 
 fn help(topic: Option<&str>, c: &mut Context) -> i32 {
     if let Some(name) = topic {
+        if name == "all" {
+            return help_all(c);
+        }
         let status = explain(name, c);
         rt::log(&format!("terminal: help {name}: {}", if status == 0 { "ok" } else { "nothing" }));
         return status;
     }
+    let thai = rt::config_get(config::LANGUAGE) == 1;
+    for (title, title_thai, all) in words::GROUPS {
+        c.out.styled(if thai { title_thai } else { title }, TITLE);
+        for w in all {
+            let how = format!("{} {}", w.names[0], w.more);
+            c.out.line(&if thai { format!("  {how:<30} {} ({})", w.does_thai, w.thai[0]) } else { format!("  {how:<30} {}", w.does) });
+        }
+    }
+    let more = if thai {
+        "พิมพ์ชื่อโฟลเดอร์หรือไฟล์เพื่อไปที่นั่นหรือเปิดได้เลย\nกด Tab เพื่อเติมชื่อ และ F1 เปิดหน้าช่วยเหลือ"
+    } else {
+        "The name of a folder alone goes there, that of a file opens it.\nTab completes names, and F1 opens the pages of Help."
+    };
+    c.out.styled(more, DIM);
+    0
+}
+
+/// Every command of the terminal itself, and how to join them.
+fn help_all(c: &mut Context) -> i32 {
     for (title, all) in [("Commands:", &COMMANDS[..]), ("Joining commands:", &JOINING), ("Keys:", &KEYS)] {
         c.out.styled(title, TITLE);
         for (name, does) in all {
@@ -339,6 +362,14 @@ fn lines_about(name: &str) -> impl Iterator<Item = &'static (&'static str, &'sta
 /// `help NAME`: a command of the terminal, a page of Help, or what a program says itself.
 fn explain(name: &str, c: &mut Context) -> i32 {
     let mut found = false;
+    if let Some(w) = words::find(&name.to_lowercase()) {
+        found = true;
+        let thai = rt::config_get(config::LANGUAGE) == 1;
+        c.out.styled(&format!("{} {}", w.names[0], w.more), TITLE);
+        c.out.line(&format!("  {}", if thai { w.does_thai } else { w.does }));
+        let others: Vec<&str> = w.names[1..].iter().chain(w.thai).chain(&w.stands_for[..1]).copied().filter(|n| *n != w.names[0]).collect();
+        c.out.styled(&format!("  = {}", others.join(", ")), DIM);
+    }
     for (how, does) in lines_about(name) {
         found = true;
         c.out.styled(how, TITLE);
@@ -461,7 +492,7 @@ fn tell_type(name: &str, c: &mut Context) -> i32 {
 }
 
 /// Where the system finds a program that is called without its folder.
-fn program_path(name: &str) -> Option<String> {
+pub fn program_path(name: &str) -> Option<String> {
     [format!("/sys/apps/{name}"), format!("/home/apps/{name}"), format!("/home/apps/{name}.oapp")].into_iter().find(|p| rt::fs::exists(p))
 }
 
@@ -581,7 +612,9 @@ fn files(name: &str, rest: &[String], c: &mut Context) -> i32 {
                 }
                 let r = if has('r') || has('R') { rt::fs::remove_all(&p) } else { rt::fs::remove(&p) };
                 if let Err(e) = r.or_else(|e| if e == -err::ENOENT && has('f') { Ok(()) } else { Err(e) }) {
-                    status = c.fail(&format!("rm: {p}: {}", why(e)));
+                    let folder = !has('r') && rt::fs::lstat(&p).is_ok_and(|s| s.is_dir != 0);
+                    let how = if folder { " (delete -r takes a folder with all that is in it)" } else { "" };
+                    status = c.fail(&format!("delete: {p}: {}{how}", why(e)));
                 }
             }
         }
@@ -773,14 +806,21 @@ fn kill(rest: &[String], c: &mut Context) -> i32 {
         None => (sig::TERM, rest),
     };
     if pids.is_empty() {
-        return c.usage("kill [-SIGNAL] <pid>...");
+        return c.usage("stop <name or number>...");
     }
     let mut status = 0;
+    let mut wanted = Vec::new();
     for a in pids {
-        let Ok(pid) = a.parse::<u32>() else {
-            status = c.fail(&format!("kill: invalid pid '{a}'"));
-            continue;
+        let of_name: Vec<u32> = match a.parse() {
+            Ok(pid) => vec![pid],
+            Err(_) => rt::proc::ps().iter().filter(|p| p.name() == a).map(|p| p.pid).collect(),
         };
+        if of_name.is_empty() {
+            status = c.fail(&format!("stop: no program is called '{a}' ('programs' lists them)"));
+        }
+        wanted.extend(of_name);
+    }
+    for pid in wanted {
         match rt::signal::send(pid, s) {
             Ok(()) => {
                 rt::println!("terminal: kill {} {}: ok", sig::name(s), pid);

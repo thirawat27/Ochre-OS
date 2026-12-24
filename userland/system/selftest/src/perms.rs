@@ -5,7 +5,7 @@
 //! The boot self-test runs as root: it prepares files, then starts children
 //! that drop to an ordinary user and check what that user is refused. It never
 //! sets or removes a password (that would change the real account); the
-//! success path of `sudo`/`passwd` is the `users` boot case, on the test disk.
+//! success path of `admin`/`passwd` is the `users` boot case, on the test disk.
 
 use crate::check_all;
 use alloc::format;

@@ -5,6 +5,12 @@
 //! freed since the last commit are remembered in `pending_free` and never
 //! handed out again before that commit, so a crash cannot leave committed
 //! metadata pointing at blocks that new data has already overwritten.
+//!
+//! With `bigalloc` a bit of a block bitmap, and the free count of a group,
+//! stand for a cluster of blocks. Blocks are then allocated and freed in whole
+//! clusters; the free count of the superblock is in blocks all the same.
+
+use alloc::vec::Vec;
 
 use crate::cache::Kind;
 use crate::crc::crc32c_le;
@@ -52,6 +58,11 @@ impl<D: BlockDev> Ext4Fs<D> {
         (self.sb.blocks_count() - first).min(self.sb.blocks_per_group() as u64)
     }
 
+    /// Number of clusters in group `g`.
+    pub(crate) fn group_clusters(&self, g: u32) -> u64 {
+        self.group_blocks(g).div_ceil(self.ratio as u64)
+    }
+
     pub(crate) fn group_of_block(&self, blk: u64) -> u32 {
         ((blk.saturating_sub(self.sb.first_data_block() as u64)) / self.sb.blocks_per_group() as u64) as u32
     }
@@ -62,12 +73,31 @@ impl<D: BlockDev> Ext4Fs<D> {
         if !group_has_super(&self.sb, g) {
             return 0;
         }
-        1 + self.gdt_blocks + self.sb.reserved_gdt_blocks() as u64
+        // Block 0 of a 1 KiB volume with clusters is the boot block.
+        let boot = if g == 0 { self.gdt_start - 1 - self.sb.first_data_block() as u64 } else { 0 };
+        boot + 1 + self.gdt_blocks + self.sb.reserved_gdt_blocks() as u64
     }
 
     fn mark_group(&mut self, g: u32) {
         self.dirty_groups.insert(g);
         self.sb_dirty = true;
+    }
+
+    /// The block bitmap of a group that holds only its own metadata.
+    pub(crate) fn fresh_block_bitmap(&self, g: u32, gd: &GroupDesc) -> Vec<u8> {
+        let first = self.group_first_block(g);
+        let n = self.group_blocks(g);
+        let itable_len = (self.sb.inodes_per_group() as u64 * self.inode_size as u64).div_ceil(self.bs as u64);
+        let mut b = alloc::vec![0; self.bs];
+        for (start, len) in [(first, self.group_super_overhead(g)), (gd.block_bitmap(), 1), (gd.inode_bitmap(), 1), (gd.inode_table(), itable_len)] {
+            for x in start.max(first)..(start + len).min(first + n) {
+                set_bit(&mut b, ((x - first) / self.ratio as u64) as usize);
+            }
+        }
+        for i in self.group_clusters(g) as usize..self.bs * 8 {
+            set_bit(&mut b, i);
+        }
+        b
     }
 
     /// Block number of group `g`'s block bitmap, initialising an
@@ -79,30 +109,8 @@ impl<D: BlockDev> Ext4Fs<D> {
             return Err(Error::Corrupt);
         }
         if gd.flags() & BG_BLOCK_UNINIT != 0 {
-            let first = self.group_first_block(g);
-            let n = self.group_blocks(g);
-            let overhead = self.group_super_overhead(g);
-            let isz = self.inode_size as u64;
-            let itable_len = (self.sb.inodes_per_group() as u64 * isz).div_ceil(self.bs as u64);
-            let bs = self.bs;
-            let b = self.cache.get_new(&self.dev, blk, Kind::Meta)?;
-            b.fill(0);
-            for i in 0..overhead.min(n) {
-                set_bit(b, i as usize);
-            }
-            let mut own = |start: u64, len: u64| {
-                for x in start..start + len {
-                    if x >= first && x < first + n {
-                        set_bit(b, (x - first) as usize);
-                    }
-                }
-            };
-            own(gd.block_bitmap(), 1);
-            own(gd.inode_bitmap(), 1);
-            own(gd.inode_table(), itable_len);
-            for i in n as usize..bs * 8 {
-                set_bit(b, i);
-            }
+            let fresh = self.fresh_block_bitmap(g, &gd);
+            self.cache.get_new(&self.dev, blk, Kind::Meta)?.copy_from_slice(&fresh);
             let f = gd.flags() & !BG_BLOCK_UNINIT;
             self.groups[g as usize].set_flags(f);
             self.mark_group(g);
@@ -139,13 +147,16 @@ impl<D: BlockDev> Ext4Fs<D> {
     }
 
     /// Allocate up to `want` contiguous blocks, preferably at `goal`.
-    /// Returns the first block and the number allocated (at least 1).
+    /// Returns the first block and the number allocated (at least 1; whole
+    /// clusters, so there may be more than `want`).
     pub(crate) fn alloc_blocks(&mut self, goal: u64, want: u32) -> Result<(u64, u32), Error> {
         self.check_writable()?;
         if self.sb.free_blocks() == 0 {
             return Err(Error::NoSpace);
         }
         let ngroups = self.group_count;
+        let r = self.ratio as u64;
+        let want = want.div_ceil(self.ratio);
         let goal = goal.clamp(self.sb.first_data_block() as u64, self.sb.blocks_count() - 1);
         let g0 = self.group_of_block(goal).min(ngroups - 1);
         for i in 0..=ngroups {
@@ -154,8 +165,8 @@ impl<D: BlockDev> Ext4Fs<D> {
                 continue;
             }
             let first = self.group_first_block(g);
-            let n = self.group_blocks(g) as usize;
-            let mut start = if i == 0 { (goal - first) as usize } else { 0 };
+            let n = self.group_clusters(g) as usize;
+            let mut start = if i == 0 { ((goal - first) / r) as usize } else { 0 };
             let bmp = self.block_bitmap(g)?;
             loop {
                 let found = {
@@ -163,9 +174,9 @@ impl<D: BlockDev> Ext4Fs<D> {
                     find_zero(b, start, n)
                 };
                 let Some(idx) = found else { break };
-                let blk = first + idx as u64;
+                let blk = first + idx as u64 * r;
                 if let Some(end) = self.pending_end(blk) {
-                    start = (end - first) as usize;
+                    start = (end - first).div_ceil(r) as usize;
                     continue;
                 }
                 // Extend the run.
@@ -177,8 +188,8 @@ impl<D: BlockDev> Ext4Fs<D> {
                     }
                 }
                 // Cut at the next pending-free range.
-                if let Some((&s, _)) = self.pending_free.range(blk + 1..blk + len as u64).next() {
-                    len = (s - blk) as usize;
+                if let Some((&s, _)) = self.pending_free.range(blk + 1..blk + len as u64 * r).next() {
+                    len = ((s - blk) / r) as usize;
                 }
                 let b = self.cache.get_mut(&self.dev, bmp, Kind::Meta)?;
                 for k in idx..idx + len {
@@ -187,21 +198,17 @@ impl<D: BlockDev> Ext4Fs<D> {
                 let gd = &mut self.groups[g as usize];
                 let fb = gd.free_blocks().saturating_sub(len as u32);
                 gd.set_free_blocks(fb);
-                let total = self.sb.free_blocks().saturating_sub(len as u64);
+                let total = self.sb.free_blocks().saturating_sub(len as u64 * r);
                 self.sb.set_free_blocks(total);
                 self.mark_group(g);
-                return Ok((blk, len as u32));
+                return Ok((blk, len as u32 * self.ratio));
             }
         }
         Err(Error::NoSpace)
     }
 
-    /// Allocate exactly one block near `goal`.
-    pub(crate) fn alloc_block(&mut self, goal: u64) -> Result<u64, Error> {
-        Ok(self.alloc_blocks(goal, 1)?.0)
-    }
-
-    /// Return `count` blocks starting at `start` to the free pool.
+    /// Return `count` blocks starting at `start` to the free pool, with the
+    /// whole clusters they are in.
     pub(crate) fn free_blocks(&mut self, start: u64, count: u64) -> Result<(), Error> {
         self.check_writable()?;
         if count == 0 {
@@ -210,9 +217,12 @@ impl<D: BlockDev> Ext4Fs<D> {
         if start < self.sb.first_data_block() as u64 || start.checked_add(count).is_none_or(|e| e > self.sb.blocks_count()) {
             return Err(Error::Corrupt);
         }
+        let r = self.ratio as u64;
+        let end = (start + count).next_multiple_of(r).min(self.sb.blocks_count());
+        let start = if r > 1 { start - start % r } else { start };
+        let count = end - start;
         self.cache.discard(start, count);
         let mut blk = start;
-        let end = start + count;
         while blk < end {
             let g = self.group_of_block(blk);
             let first = self.group_first_block(g);
@@ -220,8 +230,8 @@ impl<D: BlockDev> Ext4Fs<D> {
             let bmp = self.block_bitmap(g)?;
             let b = self.cache.get_mut(&self.dev, bmp, Kind::Meta)?;
             let mut freed = 0u32;
-            for x in blk..gend {
-                let i = (x - first) as usize;
+            for x in (blk..gend).step_by(r as usize) {
+                let i = ((x - first) / r) as usize;
                 if bit(b, i) {
                     clear_bit(b, i);
                     freed += 1;
@@ -230,7 +240,7 @@ impl<D: BlockDev> Ext4Fs<D> {
             let gd = &mut self.groups[g as usize];
             let fb = gd.free_blocks() + freed;
             gd.set_free_blocks(fb);
-            let total = self.sb.free_blocks() + freed as u64;
+            let total = self.sb.free_blocks() + freed as u64 * r;
             self.sb.set_free_blocks(total);
             self.mark_group(g);
             blk = gend;
@@ -287,6 +297,12 @@ impl<D: BlockDev> Ext4Fs<D> {
             let Some(idx) = found else { continue };
             let b = self.cache.get_mut(&self.dev, bmp, Kind::Meta)?;
             set_bit(b, idx);
+            if !self.quota.is_empty() {
+                // What the record held (perhaps never written) is not charged.
+                let (blk, off) = self.inode_location(g * ipg + idx as u32 + 1)?;
+                let isz = self.inode_size;
+                self.cache.get_mut(&self.dev, blk, Kind::Meta)?[off..off + isz].fill(0);
+            }
             let csum_groups = GroupDesc::has_checksum(&self.sb);
             let gd = &mut self.groups[g as usize];
             let fi = gd.free_inodes().saturating_sub(1);
@@ -307,6 +323,16 @@ impl<D: BlockDev> Ext4Fs<D> {
             return Ok(g * ipg + idx as u32 + 1);
         }
         Err(Error::NoSpace)
+    }
+
+    /// Whether the inode bitmap has `ino` in use.
+    pub(crate) fn inode_in_use(&mut self, ino: u32) -> Result<bool, Error> {
+        let ipg = self.sb.inodes_per_group();
+        if ino == 0 || ino > self.sb.inodes_count() {
+            return Ok(false);
+        }
+        let bmp = self.inode_bitmap((ino - 1) / ipg)?;
+        Ok(bit(self.cache.get(&self.dev, bmp)?, ((ino - 1) % ipg) as usize))
     }
 
     /// Release inode `ino` in the bitmap.
@@ -339,7 +365,7 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// Recompute the bitmap and descriptor checksums of modified groups and
     /// write the descriptors (and the superblock) into their cached blocks.
     pub(crate) fn write_group_descs(&mut self) -> Result<(), Error> {
-        let groups: alloc::vec::Vec<u32> = self.dirty_groups.iter().copied().collect();
+        let groups: Vec<u32> = self.dirty_groups.iter().copied().collect();
         let seed = self.csum_seed;
         let csum = self.sb.metadata_csum();
         let ds = self.sb.desc_size();

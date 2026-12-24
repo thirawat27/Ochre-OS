@@ -127,6 +127,9 @@ impl Host for Fake {
     fn look_again(&mut self) -> bool {
         true
     }
+    fn is_fixed(&self) -> bool {
+        true
+    }
     fn set_mode(&mut self, output: u32, w: u32, h: u32) -> bool {
         self.0.outputs.borrow_mut().iter_mut().filter(|o| o.0 == output).for_each(|o| o.1 = (w, h));
         true
@@ -952,7 +955,7 @@ fn windows_of_a_screen_that_is_gone_come_to_the_main_one() {
     // Sizes: too small, then a good one.
     assert_eq!(t.wm.set_screen_size(None, 100, 100), Err(-err::ENOSYS));
     assert_eq!(t.wm.set_screen_size(None, 1024, 768), Ok(()));
-    assert!(matches!(t.serve(ANN, sys::SCREEN_INFO, &[], b""), Ok(Answer::Screen(i)) if (i.width, i.height) == (1024, 768)));
+    assert!(matches!(t.serve(ANN, sys::SCREEN_INFO, &[], b""), Ok(Answer::Screen(i)) if (i.width, i.height, i.flags) == (1024, 768, 2)));
 }
 
 #[test]

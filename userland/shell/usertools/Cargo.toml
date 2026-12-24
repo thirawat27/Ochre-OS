@@ -3,11 +3,11 @@ name = "usertools"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Command-line tools for users and permissions: sudo, chmod, chown, id, whoami, passwd"
+description = "Command-line tools for users and permissions: admin, chmod, chown, id, whoami, passwd"
 
 [[bin]]
-name = "sudo"
-path = "src/sudo.rs"
+name = "admin"
+path = "src/admin.rs"
 test = false
 bench = false
 

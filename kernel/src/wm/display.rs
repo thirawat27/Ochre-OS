@@ -36,6 +36,10 @@ pub trait Display: Send {
     fn set_mode(&mut self, _output: u32, _w: u32, _h: u32) -> bool {
         false
     }
+    /// Whether it only knows the size that it has.
+    fn is_fixed(&self) -> bool {
+        false
+    }
     fn name(&self) -> &'static str;
     /// Raw 32-bit framebuffer for the panic console (if linear).
     fn linear_fb(&self) -> Option<(*mut u32, usize)> {
@@ -90,6 +94,9 @@ impl Display for LinearFb {
             let dst = unsafe { self.base.add(y * self.stride + r.x as usize) };
             convert_row(src, dst, r.x as usize, y, self.shifts);
         }
+    }
+    fn is_fixed(&self) -> bool {
+        true
     }
     fn name(&self) -> &'static str {
         "framebuffer"

@@ -13,6 +13,7 @@ const TITLES: &[(&str, &str, &str)] = &[
     ("wavplay", "Music", "เพลง"),
     ("shot", "Screenshot", "จับภาพหน้าจอ"),
     ("recovery", "Repair & Recovery", "ซ่อมแซมและกู้คืน"),
+    ("setup", "Set up Ochre-OS", "ตั้งค่า Ochre-OS"),
     ("archives", "Archives", "ไฟล์บีบอัด"),
     ("disks", "Disks", "ดิสก์"),
     ("manual", "Help", "ช่วยเหลือ"),

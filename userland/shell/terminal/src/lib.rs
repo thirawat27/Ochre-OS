@@ -19,6 +19,7 @@ mod shell;
 mod tab;
 pub mod tty;
 mod view;
+mod words;
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
@@ -119,7 +120,7 @@ impl Terminal {
         let arch = if i.arch == 1 { "x86_64" } else { "AArch64" };
         let s = &self.tabs[0].session;
         s.print(&format!("Ochre-OS 0.1 — {arch} · {} CPUs · {} MB RAM\n", i.ncpu, i.total_mem >> 20), shell::DIM);
-        s.print("Type 'help' for a list of commands.\n", shell::DIM);
+        s.print("Type 'help' to see what you can do, or press Tab.\n", shell::DIM);
     }
 
     fn close(&mut self, i: usize) {

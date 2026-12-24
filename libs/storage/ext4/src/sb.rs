@@ -44,9 +44,17 @@ pub const INCOMPAT_READ: u32 = INCOMPAT_FILETYPE
     | INCOMPAT_INLINE_DATA
     | INCOMPAT_ENCRYPT
     | INCOMPAT_CASEFOLD;
-/// Incompat features that can also be written.
-pub const INCOMPAT_WRITE: u32 =
-    INCOMPAT_FILETYPE | INCOMPAT_RECOVER | INCOMPAT_EXTENTS | INCOMPAT_64BIT | INCOMPAT_FLEX_BG | INCOMPAT_CSUM_SEED | INCOMPAT_LARGEDIR;
+/// Incompat features that can also be written (encrypted files and folders
+/// themselves are left alone).
+pub const INCOMPAT_WRITE: u32 = INCOMPAT_FILETYPE
+    | INCOMPAT_RECOVER
+    | INCOMPAT_EXTENTS
+    | INCOMPAT_64BIT
+    | INCOMPAT_FLEX_BG
+    | INCOMPAT_CSUM_SEED
+    | INCOMPAT_LARGEDIR
+    | INCOMPAT_INLINE_DATA
+    | INCOMPAT_ENCRYPT;
 
 // s_feature_ro_compat
 pub const RO_COMPAT_SPARSE_SUPER: u32 = 0x1;
@@ -56,7 +64,12 @@ pub const RO_COMPAT_HUGE_FILE: u32 = 0x8;
 pub const RO_COMPAT_GDT_CSUM: u32 = 0x10;
 pub const RO_COMPAT_DIR_NLINK: u32 = 0x20;
 pub const RO_COMPAT_EXTRA_ISIZE: u32 = 0x40;
+pub const RO_COMPAT_QUOTA: u32 = 0x100;
+pub const RO_COMPAT_BIGALLOC: u32 = 0x200;
 pub const RO_COMPAT_METADATA_CSUM: u32 = 0x400;
+pub const RO_COMPAT_PROJECT: u32 = 0x2000;
+/// The orphan file may hold entries.
+pub const RO_COMPAT_ORPHAN_PRESENT: u32 = 0x10000;
 /// Read-only compat features that can be written.
 pub const RO_COMPAT_WRITE: u32 = RO_COMPAT_SPARSE_SUPER
     | RO_COMPAT_LARGE_FILE
@@ -65,7 +78,11 @@ pub const RO_COMPAT_WRITE: u32 = RO_COMPAT_SPARSE_SUPER
     | RO_COMPAT_GDT_CSUM
     | RO_COMPAT_DIR_NLINK
     | RO_COMPAT_EXTRA_ISIZE
-    | RO_COMPAT_METADATA_CSUM;
+    | RO_COMPAT_QUOTA
+    | RO_COMPAT_BIGALLOC
+    | RO_COMPAT_METADATA_CSUM
+    | RO_COMPAT_PROJECT
+    | RO_COMPAT_ORPHAN_PRESENT;
 
 // bg_flags
 pub const BG_INODE_UNINIT: u16 = 0x1;
@@ -154,6 +171,19 @@ impl Superblock {
         }
     }
 
+    /// Blocks kept for the system administrator.
+    pub fn r_blocks_count(&self) -> u64 {
+        let hi = if self.is_64bit() { le32(&self.raw, 0x154) as u64 } else { 0 };
+        self.r_blocks_count_lo() as u64 | hi << 32
+    }
+
+    pub fn set_r_blocks_count(&mut self, v: u64) {
+        self.set_r_blocks_count_lo(v as u32);
+        if self.is_64bit() {
+            set_le32(&mut self.raw, 0x154, (v >> 32) as u32);
+        }
+    }
+
     pub fn mnt_count(&self) -> u16 {
         le16(&self.raw, 0x34)
     }
@@ -197,6 +227,17 @@ impl Superblock {
         let l = &self.raw[0x78..0x88];
         let end = l.iter().position(|&b| b == 0).unwrap_or(16);
         alloc::string::String::from_utf8_lossy(&l[..end]).into_owned()
+    }
+
+    /// Blocks per cluster, the unit of allocation (1 without `bigalloc`).
+    pub fn cluster_ratio(&self) -> u32 {
+        1 << self.log_cluster_size().saturating_sub(self.log_block_size()).min(31)
+    }
+
+    /// First block of the group descriptor table.
+    pub fn gdt_start(&self) -> u64 {
+        // The superblock is at byte 1024.
+        (1024u64 >> (10 + self.log_block_size())) + 1
     }
 
     pub fn is_64bit(&self) -> bool {

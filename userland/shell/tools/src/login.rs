@@ -1,4 +1,4 @@
-//! Coming into the system without the desktop: `login` and `mode`.
+//! Coming into the system without the desktop: `login` and `mode`; and `resetos`, back to the first start.
 
 use crate::tool::{Ended, misuse, run, say};
 use std::io::{BufRead, Write, stdin, stdout};
@@ -14,7 +14,7 @@ pub fn login() {
         "a",
         |o, _| {
             if rt::user::uid() != rt::user::ROOT {
-                return say("only programs of root may do this ('sudo' runs one)");
+                return say("only programs of root may do this ('admin' runs one)");
             }
             let i = rt::sysinfo();
             let end = i.version.iter().position(|b| *b == 0).unwrap_or(i.version.len());
@@ -81,13 +81,13 @@ pub fn mode() {
                 return misuse("the modes are text and desktop");
             }
             if wanted == "desktop" && !std::fs::exists("/sys/system").unwrap_or(false) {
-                return say("the desktop is not in this system. Install it first: sudo desktop install");
+                return say("the desktop is not in this system. Install it first: admin desktop install");
             }
             if o.has('n') && wanted == "text" {
                 return misuse("the text mode begins with the next start: 'reboot'");
             }
             if rt::user::uid() != rt::user::ROOT {
-                return say(format!("only root may do this: sudo mode {wanted}"));
+                return say(format!("only root may do this: admin mode {wanted}"));
             }
             std::fs::create_dir_all("/home/.ochre")?;
             std::fs::write(MODE_FILE, format!("{wanted}\n"))?;
@@ -99,6 +99,35 @@ pub fn mode() {
                 writeln!(out, "The next start is in the {wanted} mode.")?;
             }
             Ok(0)
+        },
+    );
+}
+
+pub fn resetos() {
+    run(
+        "resetos",
+        "resetos\nMakes the system as if it had just been installed: deletes all files, apps, accounts and settings in /home, and restarts. Only the language stays.",
+        "",
+        |o, out| {
+            if !o.rest.is_empty() {
+                return misuse("this takes no arguments");
+            }
+            writeln!(
+                out,
+                "Everything in /home will be deleted for good: files, apps, accounts and settings.\nThe computer restarts at once. This cannot be undone."
+            )?;
+            if ask("Type 'delete everything' to go on: ", true)?.as_deref() != Some("delete everything") {
+                return say("nothing was changed");
+            }
+            let password = if rt::user::uid() == rt::user::ROOT { None } else { ask("Your password (empty if you have none): ", false)? };
+            if let Err(e) = rt::user::reset_system(&password.unwrap_or_default()) {
+                return say(match -e {
+                    rt::abi::err::EACCES => "the password is wrong",
+                    rt::abi::err::EPERM => "only an administrator can do this, and /home has to be an ext4 disk",
+                    _ => rt::abi::err::name(e),
+                });
+            }
+            say(rt::abi::err::name(rt::reboot()))
         },
     );
 }

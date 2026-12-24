@@ -148,7 +148,7 @@ pub trait Host {
     fn focused(&self, pid: u32);
     /// Whether the system has a question about a permission for the user.
     fn is_asking(&self) -> bool;
-    /// Whether one program runs instead of the desktop: repair or installation.
+    /// Whether one program runs instead of the desktop: repair, installation or the first setup.
     fn is_alone(&self) -> bool;
     /// Looks whether an account has a password. The answer comes with [`Wm::lock_info`]: finding
     /// out takes time.
@@ -170,6 +170,8 @@ pub trait Host {
     fn screens_changed(&self) -> bool;
     /// Looks which screens are plugged in. Whether `outputs` are other ones now.
     fn look_again(&mut self) -> bool;
+    /// Whether the display only knows the size that it has.
+    fn is_fixed(&self) -> bool;
     fn set_mode(&mut self, output: u32, w: u32, h: u32) -> bool;
     /// The main screen has this size now.
     fn main_screen(&mut self, w: u32, h: u32);

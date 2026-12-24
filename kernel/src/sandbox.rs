@@ -67,7 +67,7 @@ pub fn check_call(num: usize) -> Result<(), isize> {
     let need = match num {
         sys::SOCKET..=sys::NET_INFO6 | sys::NET_BIND..=sys::NET_SHUTDOWN => sandbox::NETWORK,
         sys::ELEVATE | sys::SETUID | sys::SETGID | sys::PASSWD | sys::CHOWN => usize::MAX,
-        sys::SHUTDOWN | sys::REBOOT | sys::SET_TIME | sys::CONFIG_SET | sys::DMESG => usize::MAX,
+        sys::SHUTDOWN | sys::REBOOT | sys::RESET | sys::SET_TIME | sys::CONFIG_SET | sys::DMESG => usize::MAX,
         sys::DISK_CHECK | sys::DISK_LIST | sys::DISK_OPEN | sys::BOOT_FILE => usize::MAX,
         sys::LOCAL_LISTEN | sys::LOCAL_CONNECT => usize::MAX,
         sys::SCREEN_CAPTURE | sys::SCREEN_PART | sys::WIN_SNAPSHOT | sys::LOCK_SCREEN | sys::UNLOCK => usize::MAX,

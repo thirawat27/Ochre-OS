@@ -25,6 +25,7 @@ programs! {
     peerd = peer::peerd,
     recovery = recovery::main,
     settings = settings::main,
+    setup = settings::first::main,
     shot = shot::main,
     store = store::main,
     taskmgr = taskmgr::main,

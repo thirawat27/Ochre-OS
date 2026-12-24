@@ -81,6 +81,8 @@ the whole suite.
 | `app-file` | core | apps in one file: a damaged `.oapp` is refused, one from outside asks before its first start and then starts at once; among the apps, it opens its kind of file |
 | `recovery-boot` | core | the recovery boot entry starts Repair & Recovery |
 | `text-mode` | rest | the text mode: commands and a pipe, a second terminal, login with a password (a wrong one is refused), and the way to the desktop |
+| `reset` | rest | `resetos`: a wrong password changes nothing; the right one restarts and empties `/home`, the password of the account too; the usual folders are back and new files stay |
+| `plain-words` | rest | plain words in the Terminal (`copy`, `rename`, `search`, `delete`, `stop notepad`), the name of a folder alone, `admin` with one of them |
 | `safe-mode` | core | the safe-mode entry runs on one CPU |
 | `disk-nvme`, `disk-ahci` | compatibility | `/home` on NVMe and SATA; virtio-net; firmware framebuffer |
 | `disk-scsi` | compatibility | `/home` on a disk behind a virtio-scsi controller that is not its first unit; the CD drive beside it is no disk |
@@ -90,7 +92,7 @@ the whole suite.
 | `signals` | core | Ctrl+C sends SIGINT to the Terminal's foreground program; `kill` with a missing pid, pid 0, a stop signal or an unknown signal gives an error |
 | `display-mode` | core | the resolution changes on QEMU's standard VGA; 1366×768, 9000×9000, 0×0, −5×−5 and text are refused |
 | `power-button` | core | QEMU's power button (`system_powerdown`) shuts the system down cleanly: the ACPI fixed event on x86, the Generic Event Device on ARM |
-| `users` | core | `sudo` refused without a password; `passwd` sets one; a wrong password refused, the right one runs `id` as root; `passwd` removes it; passwords never shown |
+| `users` | core | `admin` refused without a password; `passwd` sets one; a wrong password refused, the right one runs `id` as root; `passwd` removes it; passwords never shown |
 | `info-live` | core | `info` keeps its numbers up to date until a key is pressed, and that key is the first one of the next command (screenshots before and after) |
 | `terminal-pty` | core | programs run by the Terminal see a terminal of the window's size and are its foreground process; raw keys (a, ↑ as `ESC [ A`, Ctrl+C as `03`), then line mode again |
 | `gpu-virtio` | core | x86_64 on the paravirtual GPU (the default display): hardware cursor, 1280×800, 1920×1080 and back to 1600×900; 9000×9000 and 0×0 are refused |
@@ -111,6 +113,7 @@ the whole suite.
 | `audio-capture` | core | the self-test's tone reaches the sound card (recorded to a WAV file) |
 | `disk-ide` | compatibility | `/home` on a parallel ATA disk (PIIX3, x86_64); reads past the end, with an overflowing LBA or of a partial sector are refused (every boot checks this on each disk: `range checks FAILED` fails a case) |
 | `install` | core | the installer (boot entry *install*) on a blank 512 MiB disk; that disk then starts by itself through UEFI and passes the self-test |
+| `first-start` | core | the medium starts with the installer where no disk has a `/home`; the installed disk asks for language, name, password and look before the first desktop, refuses passwords that differ, and does not ask again (`tests/cases/installed/first-setup.test`) |
 | `desktop-install` | core | the installer with *Text only*; the installed disk starts in the text mode and passes the self-test there; `desktop install` is refused for an ordinary user, a changed description, another kernel, a damaged image and a full boot partition; a reset in the middle of copying leaves the text mode; then it is installed from a stick and the next start has the desktop; `desktop remove` goes back; it is installed again from the install medium and from a web server (`tests/cases/installed`) |
 | `install-refusals` | core | a 64 MiB disk is too small and the /home disk is in use, so nothing can be chosen; Esc goes on to the desktop; the small disk is untouched |
 | `install-cancel` | core | answering No to "Erase everything" writes nothing |
@@ -134,7 +137,7 @@ the whole suite.
 | `spelling` | core | Notepad marks English words that are wrong; its right-click menu puts another word in the place of one and adds one to `/home/.notepad/words.txt` (both files are checked), and the switch in the menu takes the marks away and is remembered |
 | `context-menu` | core | Notepad's right-click menu: Select all, Copy and Paste double the text (checked in the saved file); a menu at the screen's bottom-right corner opens above-left; the Browser's address field menu pastes |
 | `terminal-tools` | core | `top` fills the window and ends with `q`; `sed`, `xargs`, `printf`, `bc`, `paste` and `nc` over the loopback write what they should |
-| `basic-tools` | core | in the text mode: `dd`, `tac`, `expr`, `strings`, `hostname`, `nproc`, `groups`, `timeout`, `mount`, `free` and `sync` write what they should; `ss` and `lsof` show the user's own programs, those of root only with `sudo` |
+| `basic-tools` | core | in the text mode: `dd`, `tac`, `expr`, `strings`, `hostname`, `nproc`, `groups`, `timeout`, `mount`, `free` and `sync` write what they should; `ss` and `lsof` show the user's own programs, those of root only with `admin` |
 | `accounts` | core | `useradd`, `usermod`, `groupadd` and their opposites; a new user logs in to a folder of their own; refused: bad and taken names, root, the desktop's user, who is logged in, an ordinary user; `userdel -r` follows no link; e2fsck |
 | `app-menus` | core | right-click menus of the desktop (Open Terminal), the Terminal (Clear) and a Files folder (New folder) |
 | `tooltip` | core | resting on the Browser's Forward button shows "Forward"; moving straight onto Back shows "Back"; a click hides it |
@@ -333,7 +336,7 @@ failed post check fails the case.
 | `home-errors` | `/home` with the error flag set and a data block freed in the bitmap | |
 | `pkg-repo` | a static HTTP server (`static_server.py`) with package repositories made from `userland/system/hello` under other names: `old/` and `good/` (Greeter 1.0.0 and 1.1.0), `badsig/` (index changed after signing), `otherkey/` (signed with an untrusted key), `badhash/` (Broken 2.0.0 whose file differs from the index) | `${HTTP_PORT}` |
 | `foreign-owners` | a fresh `/home` whose files belong to uid/gid 1001 (what `mkfs.ext4 -d` leaves when the build runs as an ordinary user, as on CI runners) | |
-| `system-folder` | a fresh `/home` with `/home/.ochre` of root: a valid `passwd` with one more account (`kept`, 1005), and `groups` and `mode` of uid 1000 | |
+| `system-folder` | a fresh `/home` with `/home/.ochre` of root: a valid `passwd` with one more account (`kept`, 1005), and `groups`, `mode` and `reset` of uid 1000 | |
 | `foreign-system-folder` | the same, but all of it belongs to uid 1000 and `passwd` gives that account another name | |
 | `app-files` | a fresh `/home` with `/hello.oapp`, made from `userland/system/hello`, and `/broken.oapp`, half of it; neither has the permission to run | |
 
@@ -392,7 +395,11 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
 - `libs/storage/ext4`: images made by `mkfs.ext4`, changed through the crate, then `e2fsck -fn`
   must be clean and `debugfs` must read the same data; journal replay against logs
   written by `debugfs` and by a simulated crash; random damage must never panic and the
-  checker must repair what `e2fsck` complains about.
+  checker must repair what `e2fsck` complains about. `tests/features.rs` compares random
+  operations with a model on volumes with inline data, quota, projects and clusters, also
+  full ones. `EXT4_TEST_ROUNDS=1000` tries more random damage (80 rounds otherwise),
+  `EXT4_TEST_VERBOSE=1` shows it, and `EXT4_TEST_MOUNT=1`, for tests built for WSL and run
+  there as root, also lets the host's ext4 driver read and write the volumes.
 - `libs/storage/fat`: interoperability with mtools and `fsck.fat`, an in-memory file system
   model, and corruption/repair of the checker.
 - `libs/graphics/image`: round trips, every truncation of valid files, and mutated inputs must

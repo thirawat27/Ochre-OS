@@ -249,11 +249,14 @@ fn tree_ops_keep_targets() -> bool {
         && fs::mkdir(tree).is_ok()
         && fs::symlink(outside, "/tmp/.selftest-tree/to-outside").is_ok()
         && fs::symlink("nowhere", "/tmp/.selftest-tree/dangling").is_ok()
-        && fs::symlink("..", "/tmp/.selftest-tree/up").is_ok();
+        && fs::symlink("..", "/tmp/.selftest-tree/up").is_ok()
+        && fs::write("/tmp/.selftest-tree/program", b"x").is_ok()
+        && rt::user::chmod("/tmp/.selftest-tree/program", 0o750).is_ok();
     let lstat_link = fs::lstat("/tmp/.selftest-tree/to-outside").is_ok_and(|s| s.is_link != 0);
     let copied = fs::copy(tree, copy).is_ok()
         && fs::read_link("/tmp/.selftest-tree-copy/to-outside").as_deref() == Ok(outside)
-        && fs::read_link("/tmp/.selftest-tree-copy/up").as_deref() == Ok("..");
+        && fs::read_link("/tmp/.selftest-tree-copy/up").as_deref() == Ok("..")
+        && fs::stat("/tmp/.selftest-tree-copy/program").is_ok_and(|s| s.mode == 0o750);
     let removed = fs::remove_all(tree).is_ok() && fs::remove_all(copy).is_ok() && fs::stat(tree).is_err();
     let kept = fs::read("/tmp/.selftest-outside/keep.txt").as_deref() == Ok(&b"keep"[..]);
     let _ = fs::remove_all(outside);

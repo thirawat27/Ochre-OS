@@ -63,7 +63,7 @@ impl Esp {
         let esp = Self { root: "/boot".into(), sync: Box::new(sync) };
         if !esp.at("boot/kernel").exists() {
             return Err("this system was not started from a fixed disk that it is installed on, so there is nothing to change. \
-                        Install it first ('sudo installer --list' shows the disks)"
+                        Install it first ('admin installer --list' shows the disks)"
                 .into());
         }
         if esp.at(OF_MEDIUM).exists() {

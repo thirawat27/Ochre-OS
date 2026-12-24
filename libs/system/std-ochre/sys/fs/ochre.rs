@@ -450,7 +450,8 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
     let mut r = OpenOptions::new();
     r.read(true);
     let src = File::open(from, &r)?;
-    if src.file_attr()?.0.is_dir != 0 {
+    let attr = src.file_attr()?;
+    if attr.0.is_dir != 0 {
         return Err(io::const_error!(io::ErrorKind::InvalidInput, "the source is a directory"));
     }
     let mut w = OpenOptions::new();
@@ -474,6 +475,10 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
             done += k;
         }
         total += n as u64;
+    }
+    // A copy of a program can still be started, where the file system knows permissions.
+    if attr.0.mode != 0 && dst.file_attr()?.0.mode != attr.0.mode {
+        let _ = call_path(sys::CHMOD, to, attr.0.mode as usize & 0o777);
     }
     Ok(total)
 }

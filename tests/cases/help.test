@@ -32,7 +32,7 @@ sleep 1000
 # Only a page of Help has this word.
 key meta_l
 sleep 1500
-type administrator
+type encrypted
 sleep 1000
 shot help-search
 key ret

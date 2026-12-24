@@ -39,3 +39,13 @@ pub fn set_be32(b: &mut [u8], off: usize, v: u32) {
 pub fn set_be64(b: &mut [u8], off: usize, v: u64) {
     b[off..off + 8].copy_from_slice(&v.to_be_bytes());
 }
+
+#[inline]
+pub fn le64(b: &[u8], off: usize) -> u64 {
+    le32(b, off) as u64 | (le32(b, off + 4) as u64) << 32
+}
+
+#[inline]
+pub fn set_le64(b: &mut [u8], off: usize, v: u64) {
+    b[off..off + 8].copy_from_slice(&v.to_le_bytes());
+}

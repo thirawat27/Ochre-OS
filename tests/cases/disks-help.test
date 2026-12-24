@@ -22,6 +22,6 @@ sleep 1200
 type manual --search
 key ret
 sleep 1200
-type manual --search sudo
+type manual --search admin
 key ret
 sleep 1200

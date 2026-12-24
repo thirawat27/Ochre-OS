@@ -168,7 +168,9 @@ impl System {
         let place = screens.iter().position(|s| s.output == self.output).or(screens.iter().position(|s| s.main == 1)).unwrap_or(0);
         let Some(screen) = screens.get(place) else { return };
         let (output, now) = (screen.output, (screen.rect.w as u32, screen.rect.h as u32));
-        let mut sizes = RESOLUTIONS.to_vec();
+        // The framebuffer of the firmware has one size.
+        let fixed = rt::win::screen_info().flags & 2 != 0;
+        let mut sizes = if fixed { Vec::new() } else { RESOLUTIONS.to_vec() };
         if !sizes.contains(&now) {
             sizes.insert(0, now);
         }
@@ -189,6 +191,9 @@ impl System {
                     self.output = screens[shown].output;
                 }
             }
+            if fixed {
+                ui.caption(tr("This screen has only one size: Ochre has no driver for the graphics card and uses what the firmware set up."));
+            }
             let mut chosen = sizes.iter().position(|s| *s == now).unwrap_or(0);
             for (i, size) in sizes.iter().enumerate() {
                 let mut name = format!("{} × {}", size.0, size.1);
@@ -202,7 +207,7 @@ impl System {
                         Ok(()) => rt::settings::store(&name, value),
                         Err(_) => {
                             let what = tr("This display cannot use {size}.").replace("{size}", &format!("{} × {}", size.0, size.1));
-                            self.wrong = Some(format!("{what} {}", tr("Choose another size. (A plain firmware framebuffer cannot change size at all.)")));
+                            self.wrong = Some(format!("{what} {}", tr("Choose another size.")));
                         }
                     }
                 }
@@ -259,7 +264,7 @@ impl System {
     fn account(&mut self, ui: &mut Ui) {
         let uid = rt::user::uid();
         let name = rt::user::name_of(uid).unwrap_or_else(|_| "ochre".into());
-        self.person.ui(ui, &name, if uid == 0 { tr("Administrator (root)") } else { tr("Administrator: sudo asks for your password") });
+        self.person.ui(ui, &name, if uid == 0 { tr("Administrator (root)") } else { tr("Administrator: admin asks for your password") });
         if let Some(e) = self.person.wrong.take() {
             self.wrong = Some(e);
         }
@@ -341,7 +346,7 @@ impl System {
                 self.volumes = None;
             }
             if ui.add(Button::new(tr("Open Disks")).icon(icons::DRIVE)).clicked {
-                start("disks", &mut self.wrong);
+                start("disks", &[], &mut self.wrong);
             }
         });
     }
@@ -376,13 +381,14 @@ impl System {
             ui.ctx.copy_text(about::text(&all));
             ui.toast_with(icons::CHECK, tr("Copied"));
         }
-        for title in ["Restart", "Shut down", "Repair & recovery"] {
+        for title in ["Restart", "Shut down", "Repair & recovery", "Reset Ochre-OS"] {
             group(ui, tr(title));
         }
-        ui.flow(3, |ui, i| match i {
+        ui.flow(4, |ui, i| match i {
             0 if ui.add(Button::new(tr("Restart")).icon(icons::REFRESH)).clicked => self.leaving = Some(false),
             1 if ui.add(Button::new(tr("Shut down")).icon(icons::POWER)).clicked => self.leaving = Some(true),
-            2 if ui.add(Button::new(tr("Repair & recovery")).icon(icons::WRENCH)).clicked => start("recovery", &mut self.wrong),
+            2 if ui.add(Button::new(tr("Repair & recovery")).icon(icons::WRENCH)).clicked => start("recovery", &[], &mut self.wrong),
+            3 if ui.add(Button::new(tr("Reset Ochre-OS")).icon(icons::ROTATE_LEFT)).clicked => start("recovery", &["reset"], &mut self.wrong),
             _ => {}
         });
         let Some(off) = self.leaving else { return };
@@ -400,8 +406,8 @@ impl System {
     }
 }
 
-fn start(program: &str, wrong: &mut Option<String>) {
-    if let Err(e) = rt::proc::spawn(program, &[]) {
+fn start(program: &str, args: &[&str], wrong: &mut Option<String>) {
+    if let Err(e) = rt::proc::spawn(program, args) {
         *wrong = Some(format!("{}: {}", tr("Cannot start the app"), abi::err::name(e)));
     }
 }
@@ -438,13 +444,7 @@ fn time(ui: &mut Ui) {
         }
     });
     ui.section(tr("Time"), |ui| {
-        let names = TIMEZONES.map(|(o, city)| format!("UTC{}{:02}:{:02}  {}", if o < 0 { '−' } else { '+' }, o.abs() / 60, o.abs() % 60, tr(city)));
-        let mut now = TIMEZONES.iter().position(|t| t.0 == get(config::TZ_OFFSET)).unwrap_or(15);
-        wide_row(ui, tr("Time zone"), 300.0, |ui| {
-            if ui.combo_sized(tr("Time zone"), &mut now, &names, 290.0) {
-                set("timezone", TIMEZONES[now].0);
-            }
-        });
+        time_zone(ui);
         switch(ui, tr("12-hour clock"), "clock_12h", config::CLOCK_12H);
         choose(ui, tr("Years in Thai"), "era_ce", config::ERA_CE, &[tr("Buddhist era"), tr("Common era")]);
     });
@@ -455,6 +455,16 @@ fn time(ui: &mut Ui) {
                 set("language", thai as i64);
             }
         });
+    });
+}
+
+pub fn time_zone(ui: &mut Ui) {
+    let names = TIMEZONES.map(|(o, city)| format!("UTC{}{:02}:{:02}  {}", if o < 0 { '−' } else { '+' }, o.abs() / 60, o.abs() % 60, tr(city)));
+    let mut now = TIMEZONES.iter().position(|t| t.0 == get(config::TZ_OFFSET)).unwrap_or(15);
+    wide_row(ui, tr("Time zone"), 300.0, |ui| {
+        if ui.combo_sized(tr("Time zone"), &mut now, &names, 290.0) {
+            set("timezone", TIMEZONES[now].0);
+        }
     });
 }
 

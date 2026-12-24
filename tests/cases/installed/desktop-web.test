@@ -19,12 +19,12 @@ type abc123
 key ret
 waitn 1 password of uid 1000 changed
 sleep 700
-type sudo sh
+type admin sh
 key ret
 sleep 1200
 type abc123
 key ret
-waitn 1 (sudo) became root
+waitn 1 (admin) became root
 sleep 1500
 type desktop install http://${HOST_IP}:${HTTP_PORT}/nothing
 key ret

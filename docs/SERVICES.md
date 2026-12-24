@@ -7,12 +7,12 @@ desktop and in text mode, writes down what they say, and starts one again that c
 ```sh
 service list                  # all services and what they do now
 service status httpd
-sudo service log httpd        # the last 32 KiB that it wrote
-sudo service start httpd      # until the computer starts again
-sudo service stop httpd
-sudo service restart httpd
-sudo service enable httpd     # now, and whenever the computer starts
-sudo service disable httpd    # stops it, and it stays off
+admin service log httpd        # the last 32 KiB that it wrote
+admin service start httpd      # until the computer starts again
+admin service stop httpd
+admin service restart httpd
+admin service enable httpd     # now, and whenever the computer starts
+admin service disable httpd    # stops it, and it stays off
 ```
 
 Everybody may use `list` and `status`. `log` is for root and the user that the service runs as,
@@ -53,8 +53,8 @@ root, be no links, and not be writable by others. The same goes for the program 
 `user = root`. To make one:
 
 ```sh
-sudo cp my.service /home/.ochre/services/my.service
-sudo service enable my
+admin cp my.service /home/.ochre/services/my.service
+admin service enable my
 ```
 
 ## What happens to a service
@@ -78,8 +78,8 @@ no way to make it run anything else.
 `httpd` gives the files of a folder to web browsers. It is there as a service that is off:
 
 ```sh
-sudo mkdir /home/www
-sudo service enable httpd
+admin mkdir /home/www
+admin service enable httpd
 ```
 
 `httpd [-p PORT] [-l] [-c MOST] FOLDER`: `-l` lists folders without an `index.html` (otherwise 403),

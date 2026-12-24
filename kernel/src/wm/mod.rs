@@ -98,6 +98,8 @@ pub fn screen_size() -> (u32, u32) {
 
 pub fn panic_takeover() {
     PANICKED.store(true, Ordering::SeqCst);
+    #[cfg(target_arch = "x86_64")]
+    crate::drivers::vmsvga::show_writes();
     if let Some((p, stride, w, h)) = unsafe { *PANIC_FB.get_unchecked() } {
         crate::console::set_fb(p as *mut u32, w, h, stride);
     }

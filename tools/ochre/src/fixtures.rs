@@ -267,14 +267,14 @@ fn foreign_owners(arch: Arch) -> Result<(), String> {
 
 /// A fresh /home with a system folder `.ochre` from elsewhere. `foreign`: all of it is the desktop
 /// user's. Else the folder and the account file in it are root's, as the system writes them, and
-/// the other two files are the user's. The foreign files say things that would be noticed: another
-/// name for the user, a name for group 1000, the text mode.
+/// the other files are the user's. The foreign files say things that would be noticed: another
+/// name for the user, a name for group 1000, the text mode, a reset.
 fn system_folder(arch: Arch, foreign: bool) -> Result<(), String> {
     make_data_disk(arch, true);
     let dir = build_dir().join(format!("system-folder-{}", arch.name()));
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let accounts = if foreign { "planted:1000:1000:1::\n" } else { "user:1000:1000:1::\nkept:1005:1005:0::\n" };
-    let files = [("passwd", accounts, foreign), ("groups", "planted:1000\n", true), ("mode", "text\n", true)];
+    let files = [("passwd", accounts, foreign), ("groups", "planted:1000\n", true), ("mode", "text\n", true), ("reset", "language=1\n", true)];
     for (name, text, _) in files {
         fs::write(dir.join(name), text).map_err(|e| e.to_string())?;
     }
@@ -444,6 +444,7 @@ pub fn post_check(arch: Arch, check: &str, wav: Option<&Path>) -> Result<(), Str
             let check = crate::qemu::Check {
                 markers: ["selftest: PASS", "holds the running system", "'OCHRE HOME' (ext4) on /home"].map(String::from).to_vec(),
                 forbidden: ["selftest: FAIL", "BUG: sleeping lock", "range checks FAILED"].map(String::from).to_vec(),
+                starts: Some("setup".into()),
                 ..crate::qemu::Check::default()
             };
             let out = crate::qemu::boot_test(arch, &o, &m, &check);

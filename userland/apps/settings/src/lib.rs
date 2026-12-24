@@ -6,6 +6,7 @@ mod account;
 mod backup;
 mod desktop;
 mod find;
+pub mod first;
 mod look;
 mod looks;
 mod machines;

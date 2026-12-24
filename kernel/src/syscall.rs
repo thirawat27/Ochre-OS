@@ -183,6 +183,7 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
             crate::wm::power_screen(true);
             crate::power::reboot()
         }
+        sys::RESET => crate::users::sys_reset(a[0], a[1]),
         sys::DMESG => sys_dmesg(a[0], a[1]),
         sys::LOG => sys_log(a[0], a[1]),
         sys::SET_TIME => permission::check(SETTINGS).map(|()| {

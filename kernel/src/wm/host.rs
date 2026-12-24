@@ -178,7 +178,7 @@ impl Host for Kernel {
     }
 
     fn is_alone(&self) -> bool {
-        crate::recovery::active() || crate::recovery::install_mode()
+        crate::recovery::is_alone()
     }
 
     /// On a thread of its own: reading the account file sleeps, which the window server must not do.
@@ -256,6 +256,10 @@ impl Host for Kernel {
 
     fn look_again(&mut self) -> bool {
         self.display.look_again()
+    }
+
+    fn is_fixed(&self) -> bool {
+        self.display.is_fixed()
     }
 
     fn set_mode(&mut self, output: u32, w: u32, h: u32) -> bool {

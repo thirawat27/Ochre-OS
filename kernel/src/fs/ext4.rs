@@ -436,6 +436,7 @@ pub fn partition_added(part: &Arc<dyn BlockDevice>, removable: bool) -> bool {
         dirty: AtomicBool::new(true),
     });
     if let Some(t) = target {
+        let mut stays = None;
         let src = alloc::format!("{} '{}'", name, label);
         {
             let mut v = VOLUMES.lock();
@@ -444,12 +445,16 @@ pub fn partition_added(part: &Arc<dyn BlockDevice>, removable: bool) -> bool {
         }
         if t == "/home" {
             // Before anything can use it.
+            stays = reset_home(&vol);
             prepare_home(&vol);
         }
         super::mount(t, Arc::new(Ext4Mount(vol)), &src);
         if t == "/home" {
             for dir in ["/home/Documents", "/home/Pictures", "/home/Music", "/home/apps"] {
                 let _ = super::mkdir(dir);
+            }
+            if let Some(settings) = stays {
+                let _ = super::write_file("/home/settings.ini", &settings);
             }
             let _ = super::sync_all_quiet();
         }
@@ -458,6 +463,43 @@ pub fn partition_added(part: &Arc<dyn BlockDevice>, removable: bool) -> bool {
         }
     }
     true
+}
+
+/// Empties `/home` if that was asked for (`sys::RESET`). The wish goes last, so that a power cut on
+/// the way is made up for with the next start. Returns the settings that stay.
+fn reset_home(vol: &Ext4Volume) -> Option<Vec<u8>> {
+    let r = vol.op(|fs| {
+        let root = fs.root();
+        let found = fs.lookup(root, ".ochre").and_then(|d| Ok((d, fs.lookup(d, super::private::RESET)?)));
+        let Ok((dir, wish)) = found else { return Ok(None) };
+        // Only root can have written it there.
+        for n in [dir, wish] {
+            let m = fs.meta(n)?;
+            if m.uid != 0 || m.mode & 0o022 != 0 {
+                return Ok(None);
+            }
+        }
+        let mut settings = alloc::vec![0; 64];
+        let n = fs.read(wish, 0, &mut settings)?;
+        settings.truncate(n);
+        klog!("ext4: /home: resetting the system");
+        let (a, b) = (fs.clear(root, Some(".ochre"))?, fs.clear(dir, Some(super::private::RESET))?);
+        fs.flush()?;
+        fs.remove(dir, super::private::RESET)?;
+        fs.flush()?;
+        Ok(Some((settings, a.0 + b.0, a.1 + b.1)))
+    });
+    match r {
+        Ok(Some((settings, gone, stayed))) => {
+            klog!("ext4: /home: reset: {} entries removed, {} could not be", gone, stayed);
+            Some(settings)
+        }
+        Ok(None) => None,
+        Err(e) => {
+            klog!("ext4: /home: the reset failed: {:?}", e);
+            None
+        }
+    }
 }
 
 /// Set up the owners of a `/home` made before Ochre had users: the folder

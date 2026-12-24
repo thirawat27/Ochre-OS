@@ -42,7 +42,14 @@ fn damaged_images_do_not_panic() {
         std::fs::write(st.join(format!("a/f{i}")), rng.bytes((i * 997) % 20000)).unwrap();
     }
     std::fs::write(st.join("a/b/c/big"), rng.bytes(300_000)).unwrap();
-    for args in [vec!["-b", "1024"], vec!["-b", "1024", "-O", "^metadata_csum"], vec!["-O", "^metadata_csum"]] {
+    for args in [
+        vec!["-b", "1024"],
+        vec!["-b", "1024", "-O", "^metadata_csum"],
+        vec!["-O", "^metadata_csum"],
+        vec!["-O", "inline_data,^metadata_csum"],
+        vec!["-b", "1024", "-O", "quota,^metadata_csum"],
+        vec!["-b", "1024", "-O", "bigalloc,^metadata_csum", "-C", "4096"],
+    ] {
         let img = t.path("img");
         mkfs(&img, 16, &args, Some(&st));
         let rw = fuzz(&std::fs::read(&img).unwrap(), &mut rng);

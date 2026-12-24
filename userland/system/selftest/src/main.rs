@@ -640,8 +640,9 @@ fn power_info_consistent() -> bool {
     let ranges = ranges && p.battery_state <= 2 && p.ac <= 2 && p.lid <= 2 && p.power_button <= 1 && p._pad == [0, 0];
     let no_acpi = p.objects != 0 || (p.power_button == 0 && p.batteries == 0 && p.ac == 0 && p.lid == 0);
     let no_battery = p.batteries != 0 || (p.percent == 255 && p.battery_state == 0);
-    // QEMU has no battery or lid.
-    let qemu = p.batteries == 0 && p.lid == 0;
+    // QEMU has no battery or lid. Other machines, VMware's too, can have them.
+    let other = || rt::dmesg().lines().any(|l| l.contains("acpi: rev ") && !l.contains("oem 'BOCHS'"));
+    let qemu = p.batteries == 0 && p.lid == 0 || other();
     if !(ranges && no_acpi && no_battery && qemu) {
         println!("selftest: power info {:?}", p);
     }

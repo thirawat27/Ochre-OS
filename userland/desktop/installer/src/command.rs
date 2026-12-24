@@ -43,7 +43,7 @@ pub fn main() {
 }
 
 fn root(what: &str) -> Result<(), String> {
-    if rt::user::uid() == rt::user::ROOT { Ok(()) } else { Err(format!("only root may do this: sudo desktop {what}")) }
+    if rt::user::uid() == rt::user::ROOT { Ok(()) } else { Err(format!("only root may do this: admin desktop {what}")) }
 }
 
 /// Whether the running system has the desktop.
@@ -54,7 +54,7 @@ fn here() -> System {
 fn status() -> Result<String, String> {
     let now = match here() {
         System::Desktop => "The desktop is installed.",
-        System::Text => "The desktop is not installed ('sudo desktop install' adds it).",
+        System::Text => "The desktop is not installed ('admin desktop install' adds it).",
     };
     // Only root sees the boot partition, and only an installed system has one.
     let next = Esp::of_this_system().ok().and_then(|e| e.next().ok()).filter(|n| *n != here());
@@ -62,7 +62,7 @@ fn status() -> Result<String, String> {
         Some(System::Desktop) => "The desktop is installed and begins with the next start.".into(),
         Some(System::Text) => "The desktop was removed and is gone after the next start.".into(),
         None if rt::user::uid() != rt::user::ROOT && rt::fs::exists("/boot") => {
-            format!("{now} Only root sees what the next start has: sudo desktop status")
+            format!("{now} Only root sees what the next start has: admin desktop status")
         }
         None => now.into(),
     })

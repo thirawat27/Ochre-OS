@@ -5,14 +5,17 @@
 //! be repaired safely. It works like `e2fsck` in passes:
 //!
 //! * **superblock and group descriptors**: geometry, checksums; a damaged
-//!   primary superblock or descriptor table is restored from a backup copy;
-//!   the error state and the journal (a dirty journal is replayed first);
-//! * **orphan list**: inodes left by an interrupted delete or truncate are
+//!   primary superblock or descriptor table is restored from a backup copy,
+//!   and damaged copies from the primary ones;
+//!   the error state and the journal (a dirty journal is replayed first; its
+//!   inode is restored from the superblock, its own superblock made anew);
+//! * **orphan list and orphan file**: inodes left by an interrupted delete or truncate are
 //!   released or truncated, as at a mount;
 //! * **inodes**: checksums, file types, deletion times, extent trees
 //!   (headers, checksums, ordering, bounds: a file pointing at invalid
 //!   blocks is truncated there), block maps of ext2/3 files, extended
-//!   attribute blocks and their reference counts, `i_blocks` and sizes;
+//!   attribute blocks and their reference counts, attributes and data stored
+//!   in inodes, `i_blocks` and sizes;
 //!   blocks claimed by two files (the second file gets its own copy);
 //! * **directories**: block structure (`rec_len` chain, checksum tail),
 //!   `htree` indexes (a damaged index is dropped: the folder stays valid as
@@ -24,7 +27,12 @@
 //! * **bitmaps and counters**: block and inode bitmaps are compared with
 //!   the use computed from all of the above (and rewritten from it), their
 //!   checksums, the free block / inode / folder counts of every group and
-//!   of the superblock, unused inode table areas.
+//!   of the superblock, unused inode table areas;
+//! * **quota files**: their tree, and the usage of every user, group and
+//!   project. A damaged file is made anew with the limits that can be read.
+//!
+//! With `bigalloc` blocks are claimed in clusters; clusters used by two files
+//! are only reported.
 //!
 //! All changes are first made in a private in-memory overlay of the device:
 //! a check (without repair) runs the very same passes and throws the
@@ -44,9 +52,10 @@ use core::cell::RefCell;
 use crate::bytes::*;
 use crate::cache::Kind;
 use crate::crc::crc32c_le;
-use crate::dir::{FT_DIR, FT_TAIL, ftype_of_mode};
+use crate::dir::{FT_DIR, FT_TAIL, ftype_of_mode, inline_pieces};
 use crate::fs::{Ext4Fs, MountOptions, geometry_ok};
-use crate::inode::{FL_INDEX, FL_INLINE_DATA, Inode, ROOT_INO, S_IFDIR, S_IFLNK, S_IFMT, S_IFREG};
+use crate::inline::{Attr, INLINE_MIN, parse_attrs};
+use crate::inode::{FL_CASEFOLD, FL_ENCRYPT, FL_EXTENTS, FL_INDEX, FL_INLINE_DATA, Inode, ROOT_INO, S_IFDIR, S_IFLNK, S_IFMT, S_IFREG};
 use crate::sb::*;
 use crate::{BlockDev, Error, ReplayStats, SECTOR_SIZE};
 
@@ -55,6 +64,8 @@ use crate::{BlockDev, Error, ReplayStats, SECTOR_SIZE};
 const MAX_CHECK_BLOCKS: u64 = 1 << 26;
 /// Largest number of inodes the checker accepts.
 const MAX_CHECK_INODES: u32 = 1 << 23;
+/// The inode listing bad blocks.
+const BAD_BLOCKS_INO: u32 = 1;
 /// The resize inode (reserved GDT blocks for online resizing).
 const RESIZE_INO: u32 = 7;
 /// `dir_index` compat feature.
@@ -69,10 +80,6 @@ const MAX_EXT_DEPTH: u16 = 5;
 const LINK_MAX: u32 = 65000;
 /// Extended attribute block magic.
 const XATTR_MAGIC: u32 = 0xEA02_0000;
-/// Magic at the end of every orphan file block.
-const ORPHAN_BLOCK_MAGIC: u32 = 0x0B10_CA04;
-/// Size of an orphan file block's tail (magic + checksum).
-const ORPHAN_TAIL: usize = 8;
 /// Cache size of the checker's private file system instance.
 const CHECK_CACHE_BLOCKS: usize = 1024;
 
@@ -154,6 +161,8 @@ pub enum IssueKind {
     BitmapChecksum,
     /// A free block / inode / folder count is wrong.
     FreeCount,
+    /// A quota file is damaged or has the wrong usage.
+    Quota,
 }
 
 impl IssueKind {
@@ -187,6 +196,7 @@ impl IssueKind {
             IssueKind::InodeBitmap => "inode-bitmap",
             IssueKind::BitmapChecksum => "bitmap-checksum",
             IssueKind::FreeCount => "free-count",
+            IssueKind::Quota => "quota",
         }
     }
 }
@@ -443,6 +453,8 @@ struct Walk {
     clear: bool,
     /// Problems found.
     problems: u32,
+    /// Drop an ext2/3 file's pointers from this logical block on.
+    trunc: Option<u64>,
 }
 
 /// Result of checking one extent tree node.
@@ -457,6 +469,9 @@ struct Ck {
     issues: Vec<Pending>,
     /// Stop: the damage cannot be repaired; nothing is written.
     abort: bool,
+    /// The group descriptors are (partly) from a backup: only the places in
+    /// them can be relied on.
+    gdt_restored: bool,
     nblocks: u64,
     ninodes: u32,
     first_ino: u32,
@@ -464,6 +479,8 @@ struct Ck {
     used: Bits,
     /// Blocks used by file system metadata.
     meta: Bits,
+    /// Blocks per cluster. All blocks of a cluster are in use together.
+    ratio: u64,
     /// Blocks claimed twice.
     dup: BTreeSet<u64>,
     /// Inodes in use.
@@ -480,7 +497,8 @@ struct Ck {
     dirs: Vec<u32>,
     /// The directory holding the first entry of each directory.
     parent: BTreeMap<u32, u32>,
-    /// Where that entry is: (directory, block, offset).
+    /// Where that entry is: (directory, block, offset); block 0 is the
+    /// inline data of the directory.
     parent_entry: BTreeMap<u32, (u32, u64, usize)>,
     /// Inode number in each directory's ".." entry.
     dotdot: BTreeMap<u32, u32>,
@@ -490,6 +508,8 @@ struct Ck {
     interesting: BTreeSet<u32>,
     /// Extended attribute blocks and the inodes referring to them.
     xattr: BTreeMap<u64, u32>,
+    /// Blocks missing in folders: (inode, logical block).
+    holes: Vec<(u32, u64)>,
     /// Orphans to truncate: inode -> first logical block to drop.
     truncate: BTreeMap<u32, u64>,
     lost_found: u32,
@@ -506,11 +526,13 @@ impl Ck {
         Ck {
             issues: Vec::new(),
             abort: false,
+            gdt_restored: false,
             nblocks: 0,
             ninodes: 0,
             first_ino: 11,
             used: Bits::new(0),
             meta: Bits::new(0),
+            ratio: 1,
             dup: BTreeSet::new(),
             iused: Bits::new(0),
             idir: Bits::new(0),
@@ -524,6 +546,7 @@ impl Ck {
             names: BTreeMap::new(),
             interesting: BTreeSet::new(),
             xattr: BTreeMap::new(),
+            holes: Vec::new(),
             truncate: BTreeMap::new(),
             lost_found: 0,
             moved: 0,
@@ -557,9 +580,13 @@ impl Ck {
         self.issues.push(Pending { kind, ino: 0, dir, name: name.to_vec(), detail, fixable: true });
     }
 
-    /// Mark blocks as used; returns how many were already in use.
+    /// Mark blocks, with their clusters, as used; returns how many were
+    /// already in use.
     fn claim(&mut self, start: u64, len: u64) -> u64 {
         let mut dups = 0;
+        let end = start.saturating_add(len).next_multiple_of(self.ratio);
+        let start = start - start % self.ratio;
+        let len = end - start;
         for b in start..start.saturating_add(len).min(self.nblocks) {
             if self.used.get(b) {
                 self.dup.insert(b);
@@ -701,6 +728,18 @@ pub fn check_device<D: BlockDev>(dev: D, opts: &CheckOptions) -> Result<(Report,
         return Ok((report, ov.inner));
     }
     let mut fs = Ext4Fs::open(ov, MountOptions { cache_blocks: CHECK_CACHE_BLOCKS, read_only: false }, true)?;
+    // The inode first, then the superblock of the journal may need a repair.
+    for _ in 0..2 {
+        if fs.journal_problem.is_none() {
+            break;
+        }
+        (fs.journal, fs.ro_reason) = (None, None);
+        fs.set_clock(opts.clock);
+        let Some(done) = fs.journal_repair()? else { break };
+        ck.fix(IssueKind::Journal, 0, done.into());
+        fs.commit()?;
+        fs = Ext4Fs::open(fs.dev, MountOptions { cache_blocks: CHECK_CACHE_BLOCKS, read_only: false }, true)?;
+    }
     fs.set_clock(opts.clock);
     report.had_errors = fs.sb.state() & STATE_ERROR != 0;
     report.replay = fs.replay;
@@ -746,30 +785,79 @@ fn finish_issues(ck: &Ck, applied: bool) -> Vec<Issue> {
 fn sb_usable(sb: &Superblock, sectors: u64) -> bool {
     sb.magic() == EXT4_MAGIC
         && geometry_ok(sb, sectors).is_ok()
-        && sb.log_cluster_size() == sb.log_block_size()
         && sb.first_ino() >= 11
         && sb.first_ino() < sb.inodes_count()
+        && sb.reserved_gdt_blocks() as u64 <= 256 << sb.log_block_size()
+}
+
+/// Whether two superblocks describe the same layout.
+fn same_layout(a: &Superblock, b: &Superblock) -> bool {
+    a.raw[0x68..0x78] == b.raw[0x68..0x78]
+        && (a.inodes_count(), a.blocks_count()) == (b.inodes_count(), b.blocks_count())
+        && a.raw[0x14..0x2C] == b.raw[0x14..0x2C]
+        && (a.inode_size(), a.desc_size(), a.first_ino(), a.reserved_gdt_blocks()) == (b.inode_size(), b.desc_size(), b.first_ino(), b.reserved_gdt_blocks())
+}
+
+/// Whether two superblocks also have the same features, but for those that
+/// other systems turn on in the primary one only.
+fn same_volume(a: &Superblock, b: &Superblock) -> bool {
+    let inc = INCOMPAT_EXTENTS | INCOMPAT_RECOVER;
+    let ro = RO_COMPAT_LARGE_FILE | RO_COMPAT_DIR_NLINK | RO_COMPAT_ORPHAN_PRESENT;
+    same_layout(a, b) && a.feature_incompat() | inc == b.feature_incompat() | inc && a.feature_ro_compat() | ro == b.feature_ro_compat() | ro
+}
+
+/// The usable backup superblocks in the first groups that have one, with
+/// their group numbers.
+fn find_backups<D: BlockDev>(dev: &Overlay<D>) -> Result<Vec<(Superblock, u64)>, Error> {
+    let sectors = dev.sectors();
+    let mut found = Vec::new();
+    // For every block size (blocks per group default to 8 x block size).
+    for log in 0..=6u32 {
+        let bs = 1024u64 << log;
+        // With clusters, of up to 256 blocks, groups are larger.
+        for (ratio, g) in (0..=8).flat_map(|r| [1u64, 3, 5, 7, 9, 25, 27].map(|g| (1u64 << r, g))) {
+            let blk = g * bs * 8 * ratio + if bs == 1024 && ratio == 1 { 1 } else { 0 };
+            let byte = blk * bs;
+            if byte + 1024 > sectors * SECTOR_SIZE as u64 {
+                continue;
+            }
+            let b = Superblock::from_bytes(&dev.read_raw(byte, 1024)?);
+            if sb_usable(&b, sectors)
+                && b.log_block_size() == log
+                && b.cluster_ratio() as u64 == ratio
+                && b.checksum_ok()
+                && b.first_data_block() as u64 + g * b.blocks_per_group() as u64 == blk
+            {
+                found.push((b, g));
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// The group descriptors of `raw` (the table) are usable: every bitmap and
-/// inode table lies inside the volume. Returns (usable, checksums ok).
+/// inode table lies inside the volume and has its own blocks. Returns (usable,
+/// checksums ok).
 fn gdt_usable(sb: &Superblock, raw: &[u8], groups: u32) -> (bool, bool) {
     let ds = sb.desc_size();
     let bs = 1024u64 << sb.log_block_size();
     let itb = (sb.inodes_per_group() as u64 * sb.inode_size() as u64).div_ceil(bs);
     let (lo, hi) = (sb.first_data_block() as u64, sb.blocks_count());
     let mut csums = true;
+    let mut areas: Vec<(u64, u64)> = Vec::with_capacity(groups as usize * 3);
     for g in 0..groups {
         let gd = GroupDesc::new(&raw[g as usize * ds..(g as usize + 1) * ds]);
         let ok = |b: u64, n: u64| b >= lo.max(1) && b.checked_add(n).is_some_and(|e| e <= hi);
         if !ok(gd.block_bitmap(), 1) || !ok(gd.inode_bitmap(), 1) || !ok(gd.inode_table(), itb) {
             return (false, false);
         }
+        areas.extend([(gd.block_bitmap(), 1), (gd.inode_bitmap(), 1), (gd.inode_table(), itb)]);
         if !gd.checksum_ok(sb, g) {
             csums = false;
         }
     }
-    (true, csums)
+    areas.sort_unstable();
+    (areas.windows(2).all(|w| w[0].0 + w[0].1 <= w[1].0), csums)
 }
 
 /// Check the superblock and the group descriptor table before the volume
@@ -782,46 +870,39 @@ fn prepare<D: BlockDev>(dev: &Overlay<D>, ck: &mut Ck) -> Result<bool, Error> {
     }
     let primary = Superblock::from_bytes(&dev.read_raw(1024, 1024)?);
     let mut sb = primary.clone();
-    if !sb_usable(&primary, sectors) {
-        // Look for a backup in the first groups that have one, for every
-        // block size (blocks per group default to 8 x block size).
-        let mut found = None;
-        'search: for log in 0..=6u32 {
-            let bs = 1024u64 << log;
-            let bpg = bs * 8;
-            for g in [1u64, 3, 5, 7, 9, 25, 27] {
-                let blk = g * bpg + if bs == 1024 { 1 } else { 0 };
-                let byte = blk * bs;
-                if byte + 1024 > sectors * SECTOR_SIZE as u64 {
-                    break;
-                }
-                let b = Superblock::from_bytes(&dev.read_raw(byte, 1024)?);
-                if sb_usable(&b, sectors)
-                    && b.log_block_size() == log
-                    && b.checksum_ok()
-                    && b.first_data_block() as u64 + g * b.blocks_per_group() as u64 == blk
-                {
-                    found = Some((b, g));
-                    break 'search;
-                }
-            }
-        }
-        let Some((mut b, g)) = found else {
-            if primary.magic() != EXT4_MAGIC {
-                return Err(Error::Unsupported);
-            }
-            ck.unfixable(IssueKind::Superblock, 0, "the superblock is damaged and no usable backup copy was found".into());
-            return Ok(false);
-        };
+    let usable = sb_usable(&primary, sectors);
+    // Values can be wrong and still look usable: a wrong checksum says so, or
+    // two backups that agree on another layout.
+    let backup = if usable && primary.metadata_csum() && primary.checksum_ok() {
+        None
+    } else {
+        let mut b = find_backups(dev)?;
+        let agree = |b: &[(Superblock, u64)]| b.len() >= 2 && same_layout(&b[0].0, &b[1].0) && !same_layout(&b[0].0, &primary);
+        let wrong = !usable || (!primary.checksum_ok() && b.first().is_some_and(|b| !same_volume(&b.0, &primary))) || (!primary.metadata_csum() && agree(&b));
+        if wrong && !b.is_empty() { Some(b.swap_remove(0)) } else { None }
+    };
+    if let Some((mut b, g)) = backup {
         b.set_block_group_nr(0);
         b.update_checksum();
         dev.write_raw(1024, &b.raw)?;
         ck.fix(IssueKind::Superblock, 0, format!("the superblock is damaged; restored from the backup copy in group {}", g));
         sb = b;
+    } else if !usable {
+        if primary.magic() != EXT4_MAGIC {
+            return Err(Error::Unsupported);
+        }
+        ck.unfixable(IssueKind::Superblock, 0, "the superblock is damaged and no usable backup copy was found".into());
+        return Ok(false);
     } else if !sb.checksum_ok() {
         sb.update_checksum();
         dev.write_raw(1024, &sb.raw)?;
         ck.fix(IssueKind::SuperblockChecksum, 0, "the superblock checksum is wrong".into());
+    }
+    if sb.r_blocks_count() > sb.blocks_count() / 2 {
+        ck.fix(IssueKind::Superblock, 0, format!("{} blocks are reserved, more than half of the volume; set to 5 %", sb.r_blocks_count()));
+        sb.set_r_blocks_count(sb.blocks_count() / 20);
+        sb.update_checksum();
+        dev.write_raw(1024, &sb.raw)?;
     }
     if sb.has_incompat(!(INCOMPAT_WRITE | INCOMPAT_RECOVER))
         || sb.has_ro_compat(!RO_COMPAT_WRITE)
@@ -836,20 +917,36 @@ fn prepare<D: BlockDev>(dev: &Overlay<D>, ck: &mut Ck) -> Result<bool, Error> {
     let bs = 1024u64 << sb.log_block_size();
     let groups = (sb.blocks_count() - sb.first_data_block() as u64).div_ceil(sb.blocks_per_group() as u64) as u32;
     let gdt_len = groups as usize * sb.desc_size();
-    let gdt_at = |g: u64| (sb.first_data_block() as u64 + g * sb.blocks_per_group() as u64 + 1) * bs;
+    let gdt_at = |g: u64| if g == 0 { sb.gdt_start() * bs } else { (sb.first_data_block() as u64 + g * sb.blocks_per_group() as u64 + 1) * bs };
     let raw = dev.read_raw(gdt_at(0), gdt_len)?;
-    if !gdt_usable(&sb, &raw, groups).0 {
+    let (usable, sums) = gdt_usable(&sb, &raw, groups);
+    if !usable || !sums {
         let mut restored = false;
         for g in (1..groups.min(50)).filter(|&g| group_has_super(&sb, g)) {
             let Ok(b) = dev.read_raw(gdt_at(g as u64), gdt_len) else { continue };
-            if gdt_usable(&sb, &b, groups).0 {
-                dev.write_raw(gdt_at(0), &b)?;
-                ck.fix(IssueKind::GroupDesc, 0, format!("the group descriptors are damaged; restored from the backup copy in group {}", g));
-                restored = true;
-                break;
+            if !gdt_usable(&sb, &b, groups).0 {
+                continue;
             }
+            // Of a usable table only the descriptors with a wrong checksum
+            // that also point elsewhere are damaged.
+            let ds = sb.desc_size();
+            let mut new = raw.clone();
+            for (i, (n, b)) in new.chunks_mut(ds).zip(b.chunks(ds)).enumerate() {
+                let (have, copy) = (GroupDesc::new(n), GroupDesc::new(b));
+                let place = |d: &GroupDesc| (d.block_bitmap(), d.inode_bitmap(), d.inode_table());
+                if place(&have) != place(&copy) && (!usable || !have.checksum_ok(&sb, i as u32) && copy.checksum_ok(&sb, i as u32)) {
+                    n.copy_from_slice(b);
+                }
+            }
+            if new != raw && gdt_usable(&sb, &new, groups).0 {
+                dev.write_raw(gdt_at(0), &new)?;
+                ck.fix(IssueKind::GroupDesc, 0, format!("the group descriptors are damaged; restored from the backup copy in group {}", g));
+                ck.gdt_restored = true;
+                restored = true;
+            }
+            break;
         }
-        if !restored {
+        if !usable && !restored {
             ck.unfixable(IssueKind::GroupDesc, 0, "the group descriptors are damaged and no usable backup copy was found".into());
             return Ok(false);
         }
@@ -874,9 +971,13 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         if self.replay.transactions > 0 {
             ck.fix(IssueKind::Journal, 0, format!("the journal held {} transactions that were not written yet (replayed)", self.replay.transactions));
         }
+        if self.journal_clear_error()? {
+            ck.fix(IssueKind::Journal, 0, "the journal records an error".into());
+        }
         self.journal = None;
         ck.nblocks = self.sb.blocks_count();
         ck.ninodes = self.sb.inodes_count();
+        ck.ratio = self.ratio as u64;
         ck.first_ino = self.sb.first_ino();
         ck.used = Bits::new(ck.nblocks);
         ck.meta = Bits::new(ck.nblocks);
@@ -909,12 +1010,32 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         }
         self.ck_xattr_refs(ck)?;
         self.ck_bitmaps(ck)?;
+        self.fill_holes(ck)?;
         self.ck_connect(ck)?;
         self.ck_links(ck)?;
         if ck.abort {
             return Ok(());
         }
+        for (q, why, fixed) in self.quota_check(&|ino| ck.iused.get(ino as u64))? {
+            let d = format!("{} ({})", why, ["users", "groups", "projects"][q.kind]);
+            ck.push(IssueKind::Quota, q.ino, d, fixed);
+        }
         self.ck_names(ck)?;
+        // With damage left here the copies may be the better ones.
+        let sound = ck.issues.iter().all(|i| i.fixable);
+        let copies = if sound { self.ck_backups()? } else { Vec::new() };
+        if !copies.is_empty() {
+            let groups: Vec<String> = copies.iter().take(8).map(|g| g.to_string()).collect();
+            ck.fix(
+                IssueKind::Superblock,
+                0,
+                format!(
+                    "the backup copies of the superblock or the group descriptors in {} groups ({}) are damaged; made anew",
+                    copies.len(),
+                    groups.join(", ")
+                ),
+            );
+        }
         let st = self.sb.state();
         if st & STATE_ERROR != 0 {
             ck.fix(IssueKind::ErrorState, 0, "the volume was marked as having errors".into());
@@ -930,7 +1051,53 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             self.sb.set_mnt_count(0);
             self.sb_dirty = true;
         }
-        self.commit()
+        self.commit()?;
+        for g in copies {
+            self.write_backup(g)?;
+        }
+        Ok(())
+    }
+
+    /// The groups whose copies of the superblock and the group descriptors
+    /// could not replace the primary ones. The copies do not follow every
+    /// change, so only what stays the same is compared.
+    fn ck_backups(&mut self) -> Result<Vec<u32>, Error> {
+        let mut bad = Vec::new();
+        let ds = self.sb.desc_size();
+        for g in (1..self.group_count).filter(|&g| group_has_super(&self.sb, g)) {
+            let first = self.group_first_block(g);
+            if first + self.gdt_blocks >= self.sb.blocks_count() {
+                continue;
+            }
+            let b = Superblock::from_bytes(self.cache.get(&self.dev, first)?);
+            let mut ok = b.magic() == EXT4_MAGIC && b.checksum_ok() && same_volume(&b, &self.sb);
+            for (i, gd) in self.groups.iter().enumerate() {
+                let at = i * ds;
+                let b = self.cache.get(&self.dev, first + 1 + (at / self.bs) as u64)?;
+                let copy = GroupDesc::new(&b[at % self.bs..at % self.bs + ds]);
+                ok &= copy.checksum_ok(&self.sb, i as u32)
+                    && (copy.block_bitmap(), copy.inode_bitmap(), copy.inode_table()) == (gd.block_bitmap(), gd.inode_bitmap(), gd.inode_table());
+            }
+            if !ok {
+                bad.push(g);
+            }
+        }
+        Ok(bad)
+    }
+
+    /// Copy the superblock and the group descriptors to group `g`.
+    fn write_backup(&mut self, g: u32) -> Result<(), Error> {
+        let first = self.group_first_block(g);
+        for i in 0..self.gdt_blocks {
+            let b = self.cache.get(&self.dev, self.gdt_start + i)?.to_vec();
+            self.cache.dev_write(&self.dev, first + 1 + i, &b)?;
+        }
+        let mut sb = self.sb.clone();
+        sb.set_block_group_nr(g as u16);
+        sb.update_checksum();
+        let mut b = vec![0; self.bs];
+        b[..1024].copy_from_slice(&sb.raw);
+        self.cache.dev_write(&self.dev, first, &b)
     }
 
     /// Write an inode record (with its checksum) into the cache.
@@ -959,44 +1126,65 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
     // ---- orphans ----
 
     fn ck_orphans(&mut self, ck: &mut Ck) -> Result<(), Error> {
-        let mut ino = self.sb.last_orphan();
-        if ino == 0 {
-            return Ok(());
-        }
         let mut seen = BTreeSet::new();
-        let mut count = 0;
         let mut damaged = false;
-        while ino != 0 {
-            if ino < ck.first_ino || ino > ck.ninodes || !seen.insert(ino) {
-                damaged = true;
-                break;
+        let mut ino = self.sb.last_orphan();
+        if ino != 0 {
+            while ino != 0 {
+                let Some(next) = self.ck_orphan(ck, ino, &mut seen)? else {
+                    damaged = true;
+                    break;
+                };
+                ino = next;
             }
-            let mut ind = self.raw_inode(ino)?;
-            if ind.mode() == 0 || (self.sb.metadata_csum() && !ind.checksum_ok(self.csum_seed)) {
-                damaged = true;
-                break;
-            }
-            let next = ind.dtime();
-            if ind.links() == 0 {
-                ind.set_dtime(ck.dtime);
-            } else {
-                ind.set_dtime(0);
-                if ind.has_extents() && ind.kind() == crate::FileKind::File {
-                    ck.truncate.insert(ino, ind.size().div_ceil(self.bs as u64));
+            self.sb.set_last_orphan(0);
+            self.sb_dirty = true;
+        }
+        if self.sb.has_ro_compat(RO_COMPAT_ORPHAN_PRESENT) {
+            // A damaged block, or file, is reported with its inode.
+            for (of, blk) in self.orphan_file_blocks().unwrap_or_default() {
+                let Some(list) = self.orphan_block(&of, blk)? else { continue };
+                for ino in list {
+                    damaged |= self.ck_orphan(ck, ino, &mut seen)?.is_none();
                 }
+                self.clear_orphan_block(&of, blk)?;
             }
-            self.ck_put_inode(&mut ind)?;
-            count += 1;
-            ino = next;
+            // Set as long as another system has the volume in use: no damage.
+            self.sb.set_feature_ro_compat(self.sb.feature_ro_compat() & !RO_COMPAT_ORPHAN_PRESENT);
+            self.sb_dirty = true;
         }
-        self.sb.set_last_orphan(0);
-        self.sb_dirty = true;
-        let mut d = format!("{} files on the orphan list (an interrupted delete or truncate) were finished", count);
-        if damaged {
-            d.push_str("; the rest of the list was damaged");
+        if !seen.is_empty() || damaged {
+            let mut d = format!("{} files on the orphan list (an interrupted delete or truncate) were finished", seen.len());
+            if damaged {
+                d.push_str("; the rest of the list was damaged");
+            }
+            ck.fix(IssueKind::Orphans, 0, d);
         }
-        ck.fix(IssueKind::Orphans, 0, d);
         Ok(())
+    }
+
+    /// Finish one orphan; returns its deletion time (the next one on the
+    /// list), or `None` if it cannot be an orphan.
+    fn ck_orphan(&mut self, ck: &mut Ck, ino: u32, seen: &mut BTreeSet<u32>) -> Result<Option<u32>, Error> {
+        if ino < ck.first_ino || ino > ck.ninodes || seen.contains(&ino) {
+            return Ok(None);
+        }
+        let mut ind = self.raw_inode(ino)?;
+        if ind.mode() == 0 || (self.sb.metadata_csum() && !ind.checksum_ok(self.csum_seed)) {
+            return Ok(None);
+        }
+        seen.insert(ino);
+        let next = ind.dtime();
+        if ind.links() == 0 {
+            ind.set_dtime(ck.dtime);
+        } else {
+            ind.set_dtime(0);
+            if ind.kind() == crate::FileKind::File && !ind.is_inline() {
+                ck.truncate.insert(ino, ind.size().div_ceil(self.bs as u64));
+            }
+        }
+        self.ck_put_inode(&mut ind)?;
+        Ok(Some(next))
     }
 
     // ---- pass 1: metadata blocks and inodes ----
@@ -1005,9 +1193,13 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         let itb = (self.sb.inodes_per_group() as u64 * self.inode_size as u64).div_ceil(self.bs as u64);
         let mut overlap = 0;
         let mut claim = |ck: &mut Ck, b: u64, n: u64| {
-            overlap += ck.claim(b, n);
             for x in b..(b + n).min(ck.nblocks) {
+                overlap += ck.meta.get(x) as u32;
                 ck.meta.set(x);
+            }
+            // Metadata may share clusters with other metadata.
+            for x in b - b % ck.ratio..(b + n).next_multiple_of(ck.ratio).min(ck.nblocks) {
+                ck.used.set(x);
             }
         };
         // Block 0 of a 1 KiB volume (the boot block) belongs to no group.
@@ -1027,6 +1219,8 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         }
         if overlap > 0 {
             ck.unfixable(IssueKind::GroupDesc, 0, format!("{} blocks of file system metadata (bitmaps, inode tables) overlap", overlap));
+            // Whatever is in them, a repair could destroy the other.
+            ck.abort = true;
         }
     }
 
@@ -1035,7 +1229,10 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         let csum_groups = GroupDesc::has_checksum(&self.sb);
         for g in 0..self.group_count {
             let gd = &self.groups[g as usize];
-            let used_limit = if !csum_groups {
+            // A descriptor that cannot be relied on may hide inodes in use;
+            // `ck_inode` knows them by their checksums, if they have any.
+            let unsure = !self.sb.metadata_csum() && (ck.gdt_restored || !gd.checksum_ok(&self.sb, g));
+            let used_limit = if !csum_groups || unsure {
                 ipg
             } else if gd.flags() & BG_INODE_UNINIT != 0 {
                 0
@@ -1104,6 +1301,12 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             }
             return Ok(());
         }
+        if ino == BAD_BLOCKS_INO && (ind.mode() != 0 || ind.links() != 0 || ind.uid() != 0 || ind.gid() != 0 || ind.file_acl() != 0) {
+            ck.fix(IssueKind::BadInode, 0, "the inode for bad blocks is damaged; cleared".into());
+            ck.iused.set(ino as u64);
+            ind.raw.fill(0);
+            return self.ck_put_inode(&mut ind);
+        }
         ck.iused.set(ino as u64);
         if !special && !valid_mode(ind.mode()) {
             ck.fix(IssueKind::BadInode, ino, format!("inode {} has an invalid file type ({:o}); removed", ino, ind.mode()));
@@ -1114,14 +1317,21 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             ind.set_dtime(0);
             dirty = true;
         }
+        dirty |= self.ck_attrs(ck, &mut ind);
+        if !special {
+            dirty |= self.ck_fields(ck, &mut ind);
+        }
+        if ind.is_inline() {
+            dirty |= self.ck_inline(ck, &mut ind);
+        }
         let mode = ind.mode() & S_IFMT;
         let size = ind.size();
         let huge = self.sb.has_ro_compat(RO_COMPAT_HUGE_FILE);
         let bs = self.bs as u64;
         let acl = ind.file_acl() != 0;
         let blocks512 = ind.blocks512(self.bs, huge);
-        let fast_symlink = mode == S_IFLNK && size < 60 && ind.flags() & FL_INLINE_DATA == 0 && blocks512 <= if acl { bs / 512 } else { 0 };
-        let no_blocks = ind.flags() & FL_INLINE_DATA != 0 || fast_symlink || !matches!(mode, S_IFREG | S_IFDIR | S_IFLNK) && !special;
+        let fast_symlink = mode == S_IFLNK && size < 60 && !ind.is_inline() && blocks512 <= if acl { bs / 512 } else { 0 };
+        let no_blocks = ind.is_inline() || fast_symlink || !matches!(mode, S_IFREG | S_IFDIR | S_IFLNK) && !special;
         let is_journal = ino == self.sb.journal_inum();
         let mut w = Walk::default();
         if ino == RESIZE_INO {
@@ -1144,7 +1354,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             if ind.has_extents() {
                 w = self.ck_extent_tree(ck, &mut ind, !is_journal, trunc)?;
             } else {
-                w = self.ck_indirect(ck, &mut ind, !is_journal)?;
+                w = self.ck_indirect(ck, &mut ind, !is_journal, trunc)?;
             }
         }
         if is_journal && (w.problems > 0 || w.clear) {
@@ -1166,7 +1376,9 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         // Size, from the blocks that remain.
         let last = w.leaves.iter().map(|l| l.lblk + l.len).max();
         let last_init = w.leaves.iter().filter(|l| !l.uninit).map(|l| l.lblk + l.len).max();
-        if is_dir {
+        if ind.is_inline() {
+            // Its size was checked with the data.
+        } else if is_dir {
             match last {
                 None => {
                     if ino == ROOT_INO {
@@ -1187,6 +1399,10 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             }
         } else if mode == S_IFREG && !special {
             let mut new_size = size;
+            if size > self.max_size(&ind) {
+                new_size = last.unwrap_or(0) * bs;
+                ck.fix(IssueKind::InodeSize, ino, format!("the file size is {}, more than a file can have; set to the end of its blocks", size));
+            }
             if let Some(c) = w.cut
                 && new_size > c * bs
             {
@@ -1204,11 +1420,21 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                 dirty = true;
             }
         }
+        if mode == S_IFLNK && !special {
+            match self.ck_symlink(ck, &mut ind, &w)? {
+                Some(changed) => dirty |= changed,
+                None => {
+                    ck.fix(IssueKind::BadInode, ino, "the link has no target; removed".into());
+                    return self.ck_clear_inode(ck, &mut ind);
+                }
+            }
+        }
         // Extended attribute block.
-        let mut nblocks = w.tree.len() as u64 + w.leaves.iter().map(|l| l.len).sum::<u64>();
+        let pieces = self.clusters(&w);
+        let mut nblocks = w.tree.len() as u64 * ck.ratio + pieces.iter().map(|p| p.1).sum::<u64>();
         if acl {
             if self.ck_xattr_block(ck, &ind)? {
-                nblocks += 1;
+                nblocks += ck.ratio;
             } else {
                 ck.fix(IssueKind::Xattr, ino, format!("extended attribute block {} is invalid; removed", ind.file_acl()));
                 ind.set_file_acl(0);
@@ -1235,8 +1461,11 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         for &t in &w.tree {
             dups += ck.claim(t, 1);
         }
-        for l in &w.leaves {
-            dups += ck.claim(l.pblk, l.len);
+        for (p, n) in pieces {
+            dups += ck.claim(p, n);
+        }
+        if ck.ratio > 1 && ino != RESIZE_INO && w.leaves.iter().any(|l| l.lblk % ck.ratio != l.pblk % ck.ratio) {
+            ck.unfixable(IssueKind::ExtentTree, ino, "blocks are not where they belong in their clusters".into());
         }
         if dups > 0 {
             ck.interesting.insert(ino);
@@ -1261,6 +1490,168 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             ck.other += 1;
         }
         Ok(())
+    }
+
+    /// Check the space after the inode's classic fields: how much of it the
+    /// extra fields take, and the attributes behind them. Attributes from the
+    /// first damaged one on are dropped. Returns whether the inode changed.
+    fn ck_attrs(&mut self, ck: &mut Ck, ind: &mut Inode) -> bool {
+        let room = self.inode_size - 128;
+        let extra = ind.extra_isize();
+        if extra != 0 && (extra < 4 || extra > room || !extra.is_multiple_of(4)) {
+            let want = (self.sb.want_extra_isize() as usize & !3).clamp(32, room);
+            ck.fix(IssueKind::BadInode, ind.ino, format!("the size of the extra inode fields is {}, should be {}", extra, want));
+            set_le16(&mut ind.raw, 0x80, want as u16);
+            return true;
+        }
+        let ok = ind.repair_attrs(false);
+        if !ok {
+            ck.fix(IssueKind::Xattr, ind.ino, "attributes stored in the inode are damaged; the ones after the damage were dropped".into());
+        }
+        !ok
+    }
+
+    /// Check inode fields that have to be zero, flags that do not fit the
+    /// file or the volume, and sizes nothing can have. Returns whether the
+    /// inode changed.
+    fn ck_fields(&mut self, ck: &mut Ck, ind: &mut Inode) -> bool {
+        let mut why: Vec<&str> = Vec::new();
+        if le32(&ind.raw, 0x70) != 0 {
+            set_le32(&mut ind.raw, 0x70, 0);
+            why.push("the fragment address is set");
+        }
+        if !self.sb.has_ro_compat(RO_COMPAT_HUGE_FILE) && le16(&ind.raw, 0x74) != 0 {
+            set_le16(&mut ind.raw, 0x74, 0);
+            why.push("the high part of the block count is set");
+        }
+        if !self.sb.is_64bit() && le16(&ind.raw, 0x76) != 0 {
+            set_le16(&mut ind.raw, 0x76, 0);
+            why.push("the high part of the attribute block is set");
+        }
+        let kind = ind.mode() & S_IFMT;
+        let dir = kind == S_IFDIR;
+        let mut drop = 0;
+        if !dir {
+            drop |= FL_INDEX | FL_CASEFOLD;
+        }
+        if !matches!(kind, S_IFREG | S_IFDIR | S_IFLNK) {
+            drop |= FL_ENCRYPT;
+        }
+        if !self.sb.has_incompat(INCOMPAT_CASEFOLD) {
+            drop |= FL_CASEFOLD;
+        }
+        if !self.sb.has_incompat(INCOMPAT_ENCRYPT) {
+            drop |= FL_ENCRYPT;
+        }
+        if ind.flags() & drop != 0 {
+            ind.set_flags(ind.flags() & !drop);
+            why.push("flags that do not fit are set");
+        }
+        // The flag that says how to read `i_block` is one bit: what is there
+        // says more.
+        let fast = kind == S_IFLNK && ind.size() < INLINE_MIN as u64;
+        let tree = ext_header(ind.i_block(), 4, None).is_ok();
+        if !ind.is_inline() && !fast && matches!(kind, S_IFREG | S_IFDIR | S_IFLNK) && tree && !ind.has_extents() && self.sb.has_incompat(INCOMPAT_EXTENTS) {
+            ind.set_flags(ind.flags() | FL_EXTENTS);
+            why.push("the flag for its extent tree is missing");
+        }
+        if !matches!(kind, S_IFREG | S_IFDIR | S_IFLNK) && ind.size() != 0 {
+            ind.set_size(0);
+            why.push("a device has a size");
+        }
+        if !why.is_empty() {
+            ck.fix(IssueKind::BadInode, ind.ino, why.join("; "));
+        }
+        !why.is_empty()
+    }
+
+    /// Largest size of a file mapped like `ind`.
+    fn max_size(&self, ind: &Inode) -> u64 {
+        let (bs, per) = (self.bs as u64, (self.bs / 4) as u64);
+        if ind.has_extents() { (1u64 << 32) * bs - 1 } else { ((12 + per + per * per + per * per * per).min(u32::MAX as u64)) * bs }
+    }
+
+    /// Check a symbolic link's target: as long as the size says. Returns
+    /// whether the inode changed, `None` if there is no target.
+    fn ck_symlink(&mut self, ck: &mut Ck, ind: &mut Inode, w: &Walk) -> Result<Option<bool>, Error> {
+        if ind.flags() & FL_ENCRYPT != 0 {
+            return Ok(Some(false));
+        }
+        let text = if ind.is_inline() {
+            ind.inline_data()?
+        } else {
+            match w.leaves.first() {
+                Some(l) if l.lblk == 0 && !l.uninit => self.cache.get(&self.dev, l.pblk)?.to_vec(),
+                Some(_) => return Ok(None),
+                None if ind.has_extents() => return Ok(None),
+                None => ind.i_block().to_vec(),
+            }
+        };
+        let n = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+        if n == 0 || (n == self.bs && !ind.is_inline()) {
+            return Ok(None);
+        }
+        if n as u64 == ind.size() {
+            return Ok(Some(false));
+        }
+        ck.fix(IssueKind::InodeSize, ind.ino, format!("the size of the link is {}, but its target has {} characters", ind.size(), n));
+        ind.set_size(n as u64);
+        Ok(Some(true))
+    }
+
+    /// Check an inode flagged as holding its data itself: the flag, the
+    /// attribute with the second part of the data, and the size. Returns
+    /// whether the inode changed.
+    fn ck_inline(&mut self, ck: &mut Ck, ind: &mut Inode) -> bool {
+        let huge = self.sb.has_ro_compat(RO_COMPAT_HUGE_FILE);
+        let own = ind.blocks512(self.bs, huge) > if ind.file_acl() != 0 { self.bs as u64 / 512 } else { 0 };
+        let tree = own && ext_header(ind.i_block(), 4, None).is_ok();
+        let data = ind.inline_data().ok();
+        if !matches!(ind.mode() & S_IFMT, S_IFREG | S_IFDIR | S_IFLNK) || tree || (data.is_none() && own) {
+            // The blocks it has say that the flag is the damaged part.
+            ck.fix(IssueKind::BadInode, ind.ino, "marked as stored in its inode, but it is not".into());
+            let f = ind.flags() & !FL_INLINE_DATA;
+            ind.set_flags(if tree { f | FL_EXTENTS } else { f });
+            return true;
+        }
+        let mut changed = false;
+        if !self.sb.has_incompat(INCOMPAT_INLINE_DATA) {
+            if data.is_none() {
+                ck.fix(IssueKind::BadInode, ind.ino, "marked as stored in its inode, which this volume does not use".into());
+                ind.set_flags(ind.flags() & !FL_INLINE_DATA);
+                return true;
+            }
+            ck.fix(IssueKind::Superblock, 0, "files are stored in their inodes, but the superblock does not say so".into());
+            self.sb.set_feature_incompat(self.sb.feature_incompat() | INCOMPAT_INLINE_DATA);
+            self.sb_dirty = true;
+        }
+        if ind.has_extents() {
+            ck.fix(IssueKind::BadInode, ind.ino, "marked as stored both in its inode and in blocks".into());
+            ind.set_flags(ind.flags() & !FL_EXTENTS);
+            changed = true;
+        }
+        let len = match data {
+            Some(d) => d.len(),
+            None => {
+                let head = ind.i_block().to_vec();
+                if !ind.set_inline_data(&head) {
+                    // No room for even an empty attribute: not an inline file.
+                    ck.fix(IssueKind::BadInode, ind.ino, "marked as stored in its inode, which has no room for it".into());
+                    ind.set_flags(ind.flags() & !FL_INLINE_DATA);
+                    return true;
+                }
+                ck.fix(IssueKind::Xattr, ind.ino, format!("the part of the data after the first {} bytes is lost", INLINE_MIN));
+                changed = true;
+                INLINE_MIN
+            }
+        } as u64;
+        let bad = if ind.is_dir() { ind.size() != len } else { ind.size() > len };
+        if bad {
+            ck.fix(IssueKind::InodeSize, ind.ino, format!("the size is {}, but the inode holds {} bytes", ind.size(), len));
+            ind.set_size(len);
+            changed = true;
+        }
+        changed
     }
 
     /// Compare the resize inode's block map with the one its geometry
@@ -1303,7 +1694,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             changed = true;
         }
         let huge = self.sb.has_ro_compat(RO_COMPAT_HUGE_FILE);
-        let want512 = (1 + rsv * (1 + backups.len() as u64)) * (bs as u64 / 512);
+        let want512 = (1 + rsv * (1 + backups.len() as u64)) * (bs as u64 / 512) * self.ratio as u64;
         if ind.blocks512(bs, huge) != want512 {
             ind.set_blocks512(want512, bs, huge);
             changed = true;
@@ -1312,33 +1703,40 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
     }
 
     /// Blocks of the orphan file (`orphan_file` feature). On a volume that is
-    /// not mounted every entry is zero and each block ends with the magic and,
-    /// with metadata_csum, a checksum over the inode number, its generation,
-    /// the block's physical number and the entries. Blocks that differ are
+    /// not mounted it has no entries. Blocks that are damaged or have some are
     /// rewritten clean; returns how many.
     fn ck_orphan_file(&mut self, ind: &Inode, leaves: &[Leaf]) -> Result<u64, Error> {
-        let bs = self.bs;
-        let tail = bs - ORPHAN_TAIL;
-        let csum = self.sb.metadata_csum();
-        let mut seed = crc32c_le(self.csum_seed, &ind.ino.to_le_bytes());
-        seed = crc32c_le(seed, &ind.generation().to_le_bytes());
-        let entries = vec![0u8; tail];
         let mut damaged = 0;
         for l in leaves.iter().filter(|l| !l.uninit) {
             for pblk in l.pblk..l.pblk + l.len {
-                let sum = if csum { crc32c_le(crc32c_le(seed, &pblk.to_le_bytes()), &entries) } else { 0 };
-                let b = self.cache.get(&self.dev, pblk)?;
-                let clean = b[..tail].iter().all(|&x| x == 0) && le32(b, tail) == ORPHAN_BLOCK_MAGIC && (!csum || le32(b, tail + 4) == sum);
-                if !clean {
-                    let b = self.cache.get_new(&self.dev, pblk, Kind::Meta)?;
-                    b.fill(0);
-                    set_le32(b, tail, ORPHAN_BLOCK_MAGIC);
-                    set_le32(b, tail + 4, sum);
+                if self.orphan_block(ind, pblk)?.is_none_or(|v| !v.is_empty()) {
+                    self.clear_orphan_block(ind, pblk)?;
                     damaged += 1;
                 }
             }
         }
         Ok(damaged)
+    }
+
+    /// The blocks to claim for the leaves of a file as `(start, count)`:
+    /// whole clusters, with those that several leaves share only once.
+    fn clusters(&self, w: &Walk) -> Vec<(u64, u64)> {
+        let r = self.ratio as u64;
+        let mut v = Vec::with_capacity(w.leaves.len());
+        // The last cluster so far: (logical, on disk).
+        let mut last = (u64::MAX, u64::MAX);
+        for l in &w.leaves {
+            let mut start = l.pblk - l.pblk % r;
+            let end = (l.pblk + l.len).next_multiple_of(r);
+            if r > 1 && (l.lblk / r, start) == last {
+                start += r;
+            }
+            if start < end {
+                v.push((start, end - start));
+            }
+            last = ((l.lblk + l.len - 1) / r, end - r);
+        }
+        v
     }
 
     /// e2fsck's rule: deletion times below the inode count are orphan list
@@ -1569,8 +1967,8 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
 
     /// Check the block map of an ext2/3 (indirect) file; pointers outside
     /// the volume are cleared.
-    fn ck_indirect(&mut self, ck: &mut Ck, ind: &mut Inode, fix: bool) -> Result<Walk, Error> {
-        let mut w = Walk::default();
+    fn ck_indirect(&mut self, ck: &mut Ck, ind: &mut Inode, fix: bool, trunc: Option<u64>) -> Result<Walk, Error> {
+        let mut w = Walk { trunc, ..Walk::default() };
         let per = (self.bs / 4) as u64;
         let mut ib = ind.i_block().to_vec();
         let mut changed = false;
@@ -1585,6 +1983,11 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                 13 => (2, 12 + per),
                 _ => (3, 12 + per + per * per),
             };
+            if trunc.is_some_and(|t| base >= t) {
+                set_le32(&mut ib, i * 4, 0);
+                changed = true;
+                continue;
+            }
             if !self.ptr_ok(ck, p) {
                 w.problems += 1;
                 if fix {
@@ -1641,6 +2044,11 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             if q == 0 {
                 continue;
             }
+            if w.trunc.is_some_and(|t| base + j as u64 * span >= t) {
+                set_le32(&mut b, j * 4, 0);
+                changed = true;
+                continue;
+            }
             if !self.ptr_ok(ck, q) {
                 w.problems += 1;
                 if fix {
@@ -1671,6 +2079,11 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         }
         let mut b = self.cache.get(&self.dev, blk)?.to_vec();
         if le32(&b, 0) != XATTR_MAGIC || le32(&b, 8) != 1 {
+            return Ok(false);
+        }
+        // Behind the 32 byte header.
+        let (attrs, ok) = parse_attrs(&b, 0, 32);
+        if !ok || !attrs.iter().all(Attr::hash_ok) {
             return Ok(false);
         }
         if ck.used.get(blk) {
@@ -1726,13 +2139,13 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         let mut scratch = Ck::new();
         scratch.nblocks = ck.nblocks;
         scratch.used = Bits::new(0);
-        if ind.has_extents() { self.ck_extent_tree(&mut scratch, ind, false, None) } else { self.ck_indirect(&mut scratch, ind, false) }
+        if ind.has_extents() { self.ck_extent_tree(&mut scratch, ind, false, None) } else { self.ck_indirect(&mut scratch, ind, false, None) }
     }
 
     /// Whether an inode's `i_block` holds a block map to walk.
     fn has_block_map(&self, ind: &Inode) -> bool {
         let mode = ind.mode() & S_IFMT;
-        if ind.flags() & FL_INLINE_DATA != 0 || ind.ino == RESIZE_INO {
+        if ind.is_inline() || ind.ino == RESIZE_INO {
             return false;
         }
         if mode == S_IFLNK {
@@ -1744,6 +2157,11 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
     }
 
     fn ck_dups(&mut self, ck: &mut Ck) -> Result<(), Error> {
+        if ck.ratio > 1 {
+            // A copy would have to be made of whole clusters.
+            ck.unfixable(IssueKind::CrossLinked, 0, format!("{} blocks are used by several files", ck.dup.len()));
+            return Ok(());
+        }
         let mut owners: BTreeMap<u64, Vec<u32>> = ck.dup.iter().map(|&b| (b, if ck.meta.get(b) { vec![0] } else { Vec::new() })).collect();
         let dup_lo = *ck.dup.iter().next().unwrap_or(&0);
         let dup_hi = *ck.dup.iter().next_back().unwrap_or(&0);
@@ -1814,9 +2232,15 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                     ok = false;
                     continue;
                 };
-                // The old blocks only this file used become free.
+                // This file is no longer an owner of the old blocks: the next
+                // one keeps them, and those without any become free.
                 for b in l.pblk..l.pblk + l.len {
-                    if owners.get(&b).is_none_or(|o| o.iter().all(|&x| x == ino)) {
+                    if let Some(o) = owners.get_mut(&b)
+                        && let Some(i) = o.iter().position(|&x| x == ino)
+                    {
+                        o.swap_remove(i);
+                    }
+                    if owners.get(&b).is_none_or(|o| o.is_empty()) {
                         ck.used.clear(b);
                     }
                 }
@@ -1896,6 +2320,9 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
 
     fn ck_dir(&mut self, ck: &mut Ck, d: u32) -> Result<(), Error> {
         let mut ind = self.raw_inode(d)?;
+        if ind.is_inline() {
+            return self.ck_inline_dir(ck, &mut ind);
+        }
         let w = self.list_blocks(ck, &mut ind)?;
         let nblk = ind.size() / self.bs as u64;
         let mut blocks: Vec<(u64, u64)> = Vec::new();
@@ -1907,9 +2334,28 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             }
         }
         blocks.sort_unstable();
+        for l in w.leaves.iter().filter(|l| l.uninit) {
+            ck.fix(IssueKind::ExtentTree, d, format!("block {} of the folder is marked as never written", l.lblk));
+            self.extent_mark_written(&mut ind, l.lblk as u32)?;
+            self.ck_put_inode(&mut ind)?;
+        }
+        // The blocks a folder of this size lacks. A file with this many of
+        // them (`nblk` is from the last block it has) is not worth filling.
+        let mut holes: Vec<u64> = Vec::new();
+        let mut next = 0;
+        for &(l, _) in &blocks {
+            if l - next + holes.len() as u64 > 1024 {
+                ck.unfixable(IssueKind::DirBlock, d, "most blocks of the folder are missing".into());
+                break;
+            }
+            holes.extend(next..l);
+            next = l + 1;
+        }
         let mut index: BTreeSet<u64> = BTreeSet::new();
         if ind.flags() & FL_INDEX != 0 {
-            let why = if !self.sb.has_compat(COMPAT_DIR_INDEX) {
+            let why = if !holes.is_empty() {
+                Some("it has holes")
+            } else if !self.sb.has_compat(COMPAT_DIR_INDEX) {
                 Some("the volume does not use folder indexes")
             } else {
                 match self.ck_htree(&ind, &blocks)? {
@@ -1927,12 +2373,12 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                 self.ck_put_inode(&mut ind)?;
             }
         }
-        if blocks.first().is_none_or(|b| b.0 != 0) {
-            ck.unfixable(IssueKind::DirBlock, d, "the first block of the folder is missing".into());
-            if d == ROOT_INO {
-                ck.abort = true;
+        if !holes.is_empty() {
+            ck.fix(IssueKind::DirBlock, d, format!("{} blocks of the folder are missing (the first: {}); replaced by empty ones", holes.len(), holes[0]));
+            if holes[0] == 0 {
+                ck.dotdot.insert(d, 0);
             }
-            return Ok(());
+            ck.holes.extend(holes.iter().map(|&l| (d, l)));
         }
         let mut seen: BTreeSet<Vec<u8>> = BTreeSet::new();
         for (lblk, pblk) in blocks {
@@ -1950,6 +2396,72 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                     self.cache.get_new(&self.dev, pblk, Kind::Meta)?.copy_from_slice(&b);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Put empty blocks into the holes of folders.
+    fn fill_holes(&mut self, ck: &mut Ck) -> Result<(), Error> {
+        let ts = self.tail_size();
+        for (d, l) in core::mem::take(&mut ck.holes) {
+            let mut ind = self.read_inode(d)?;
+            if !ind.has_extents() {
+                ck.unfixable(IssueKind::DirBlock, d, format!("block {} of the folder cannot be replaced", l));
+                continue;
+            }
+            let goal = self.inode_goal(d);
+            let (p, _) = match self.map_new(&mut ind, l as u32, 1, goal) {
+                Ok(x) => x,
+                Err(Error::NoSpace) => {
+                    ck.unfixable(IssueKind::DirBlock, d, format!("no room for block {} of the folder", l));
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let mut b = vec![0u8; self.bs];
+            if l == 0 {
+                // '..' is set with the other ones.
+                self.put_entry(&mut b, 0, 12, d, b".", FT_DIR);
+                self.put_entry(&mut b, 12, self.bs - ts - 12, ROOT_INO, b"..", FT_DIR);
+            } else {
+                let rl = self.rec_len_to_disk(self.bs - ts);
+                set_le16(&mut b, 4, rl);
+            }
+            self.write_dir_block(&ind, p, &mut b)?;
+            self.write_inode(&mut ind)?;
+        }
+        Ok(())
+    }
+
+    /// Check a directory stored in its inode.
+    fn ck_inline_dir(&mut self, ck: &mut Ck, ind: &mut Inode) -> Result<(), Error> {
+        let d = ind.ino;
+        let mut b = ind.inline_data()?;
+        ck.dotdot.insert(d, le32(&b, 0));
+        let mut modified = false;
+        if ind.flags() & FL_INDEX != 0 {
+            ck.fix(IssueKind::DirIndex, d, "a folder stored in its inode cannot have an index".into());
+            ind.set_flags(ind.flags() & !FL_INDEX);
+            modified = true;
+        }
+        if b.len() != INLINE_MIN && b.len() < INLINE_MIN + 12 {
+            // Too short for an entry.
+            ck.fix(IssueKind::DirBlock, d, "the second part of the folder is damaged; it was dropped".into());
+            b.truncate(INLINE_MIN);
+            ind.set_size(INLINE_MIN as u64);
+            modified = true;
+        }
+        let mut seen: BTreeSet<Vec<u8>> = BTreeSet::new();
+        for r in inline_pieces(b.len()) {
+            let end = r.len();
+            let at = r.start;
+            let (offs, cut) = self.ck_dir_chain(ck, d, "the inode", &mut b[r.clone()], end);
+            modified |= cut;
+            modified |= self.ck_dir_entries(ck, ind, &mut b[r], &offs, (0, at), &mut seen);
+        }
+        if modified {
+            ind.set_inline_data(&b);
+            self.ck_put_inode(ind)?;
         }
         Ok(())
     }
@@ -2024,15 +2536,10 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         Ok(Ok(set))
     }
 
-    /// Check one (linear) directory block; returns whether it changed.
-    fn ck_dir_block(&mut self, ck: &mut Ck, dir: &Inode, lblk: u64, pblk: u64, b: &mut [u8], seen: &mut BTreeSet<Vec<u8>>) -> Result<bool, Error> {
-        let bs = self.bs;
-        let d = dir.ino;
-        let csum = self.sb.metadata_csum();
-        let mut modified = false;
-        let has_tail = csum && is_tail(b, bs - 12);
-        let end = if has_tail { bs - 12 } else { bs };
-        // 1. The rec_len chain.
+    /// Check that the entries of `b[..end]` follow each other to the end;
+    /// from the first damaged one on they are dropped. Returns where the
+    /// entries are and whether some were dropped.
+    fn ck_dir_chain(&self, ck: &mut Ck, d: u32, place: &str, b: &mut [u8], end: usize) -> (Vec<usize>, bool) {
         let mut offs: Vec<usize> = Vec::new();
         let mut off = 0;
         while off < end {
@@ -2042,7 +2549,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                 rl >= 12 && rl.is_multiple_of(4) && off + rl <= end && entry_size(nl) <= rl
             };
             if !ok {
-                ck.fix(IssueKind::DirBlock, d, format!("block {} has a damaged entry at offset {}; the rest of the block was dropped", lblk, off));
+                ck.fix(IssueKind::DirBlock, d, format!("{} has a damaged entry at offset {}; the rest was dropped", place, off));
                 match offs.last() {
                     Some(&p) => {
                         let rl = self.rec_len_to_disk(end - p);
@@ -2055,12 +2562,25 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                         offs.push(0);
                     }
                 }
-                modified = true;
-                break;
+                return (offs, true);
             }
             offs.push(off);
             off += self.rec_len_from_disk(le16(b, off + 4));
         }
+        (offs, false)
+    }
+
+    /// Check one (linear) directory block; returns whether it changed.
+    fn ck_dir_block(&mut self, ck: &mut Ck, dir: &Inode, lblk: u64, pblk: u64, b: &mut [u8], seen: &mut BTreeSet<Vec<u8>>) -> Result<bool, Error> {
+        let bs = self.bs;
+        let d = dir.ino;
+        let csum = self.sb.metadata_csum();
+        let mut modified = false;
+        let has_tail = csum && is_tail(b, bs - 12);
+        let end = if has_tail { bs - 12 } else { bs };
+        // 1. The rec_len chain.
+        let (mut offs, cut) = self.ck_dir_chain(ck, d, &format!("block {}", lblk), b, end);
+        modified |= cut;
         // 2. Room for the checksum tail.
         if csum && !has_tail {
             ck.fix(IssueKind::DirChecksum, d, format!("block {} has no checksum", lblk));
@@ -2178,12 +2698,21 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             }
             v
         };
-        for (k, &o) in offs.iter().enumerate() {
+        // '.' and '..' were checked above.
+        let own = if lblk == 0 { offs.len().min(2) } else { 0 };
+        modified |= self.ck_dir_entries(ck, dir, b, &offs[own..], (pblk, 0), seen);
+        Ok(modified)
+    }
+
+    /// Check the entries at `offs` of a directory block or inline piece that
+    /// starts at `at` (block, offset); returns whether something changed.
+    fn ck_dir_entries(&mut self, ck: &mut Ck, dir: &Inode, b: &mut [u8], offs: &[usize], at: (u64, usize), seen: &mut BTreeSet<Vec<u8>>) -> bool {
+        let d = dir.ino;
+        let ft = self.sb.has_incompat(INCOMPAT_FILETYPE);
+        let mut modified = false;
+        for &o in offs {
             let ino = le32(b, o);
             if ino == 0 {
-                continue;
-            }
-            if lblk == 0 && k < 2 {
                 continue;
             }
             let nl = b[o + 6] as usize;
@@ -2212,7 +2741,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                 continue;
             }
             seen.insert(name.clone());
-            if name.iter().any(|&c| c == b'/' || c == 0) {
+            if name.iter().any(|&c| c == b'/' || c == 0) && dir.flags() & FL_ENCRYPT == 0 {
                 ck.entry(IssueKind::BadEntry, d, &name, "the name contains invalid characters; they were replaced".into());
                 for c in &mut b[o + 8..o + 8 + nl] {
                     if *c == b'/' || *c == 0 {
@@ -2231,7 +2760,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             ck.add_ref(ino);
             if ck.idir.get(ino as u64) {
                 ck.parent.insert(ino, d);
-                ck.parent_entry.insert(ino, (d, pblk, o));
+                ck.parent_entry.insert(ino, (d, at.0, at.1 + o));
                 ck.names.insert(ino, (d, name.clone()));
                 if d == ROOT_INO && name == b"lost+found" {
                     ck.lost_found = ino;
@@ -2240,7 +2769,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                 ck.names.insert(ino, (d, name));
             }
         }
-        Ok(modified)
+        modified
     }
 
     // ---- pass 5 (before 3 and 4, which allocate): bitmaps and counts ----
@@ -2251,19 +2780,19 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         let csum = self.sb.metadata_csum();
         let gdcsum = GroupDesc::has_checksum(&self.sb);
         let seed = self.csum_seed;
-        let itb = (ipg as u64 * self.inode_size as u64).div_ceil(bs as u64);
+        let r = ck.ratio;
         let (mut free_b, mut free_i) = (0u64, 0u64);
         for g in 0..self.group_count {
             let mut gd = self.groups[g as usize].clone();
             let csum_was_ok = gd.checksum_ok(&self.sb, g);
             let mut dirty = false;
             let first = self.group_first_block(g);
-            let n = self.group_blocks(g) as usize;
+            let n = self.group_clusters(g) as usize;
             // Block bitmap.
             let mut want = vec![0u8; bs];
             let mut used = 0usize;
             for i in 0..n {
-                if ck.used.get(first + i as u64) {
+                if ck.used.get(first + i as u64 * r) {
                     set_bit(&mut want, i);
                     used += 1;
                 }
@@ -2272,25 +2801,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                 set_bit(&mut want, i);
             }
             let uninit = gdcsum && gd.flags() & BG_BLOCK_UNINIT != 0;
-            let have = if uninit {
-                let mut h = vec![0u8; bs];
-                for i in 0..self.group_super_overhead(g).min(n as u64) as usize {
-                    set_bit(&mut h, i);
-                }
-                for (s, len) in [(gd.block_bitmap(), 1), (gd.inode_bitmap(), 1), (gd.inode_table(), itb)] {
-                    for x in s..s + len {
-                        if x >= first && x < first + n as u64 {
-                            set_bit(&mut h, (x - first) as usize);
-                        }
-                    }
-                }
-                for i in n..bs * 8 {
-                    set_bit(&mut h, i);
-                }
-                h
-            } else {
-                self.cache.get(&self.dev, gd.block_bitmap())?.to_vec()
-            };
+            let have = if uninit { self.fresh_block_bitmap(g, &gd) } else { self.cache.get(&self.dev, gd.block_bitmap())?.to_vec() };
             let mut missing = 0;
             let mut extra = 0;
             let mut example = None;
@@ -2298,11 +2809,11 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                 match (bit(&want, i), bit(&have, i)) {
                     (true, false) => {
                         missing += 1;
-                        example.get_or_insert(first + i as u64);
+                        example.get_or_insert(first + i as u64 * r);
                     }
                     (false, true) => {
                         extra += 1;
-                        example.get_or_insert(first + i as u64);
+                        example.get_or_insert(first + i as u64 * r);
                     }
                     _ => {}
                 }
@@ -2340,7 +2851,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                 gd.set_free_blocks(fb);
                 dirty = true;
             }
-            free_b += fb as u64;
+            free_b += fb as u64 * r;
             // Inode bitmap.
             let mut want = vec![0u8; bs];
             let mut iused = 0usize;
@@ -2493,6 +3004,9 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             return Ok(false);
         }
         let mut lf = self.read_inode(ck.lost_found)?;
+        if lf.flags() & FL_ENCRYPT != 0 {
+            return Ok(false);
+        }
         let name = format!("#{}", ino);
         if self.dir_lookup(&lf, name.as_bytes())?.is_some() {
             return Ok(false);
@@ -2544,11 +3058,14 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                 if cycle {
                     // Cut the loop: drop the entry linking `t`.
                     if let Some(&(pd, blk, off)) = ck.parent_entry.get(&t) {
-                        let mut b = self.cache.get(&self.dev, blk)?.to_vec();
+                        let mut pind = self.raw_inode(pd)?;
+                        let mut b = if blk == 0 { pind.inline_data()? } else { self.cache.get(&self.dev, blk)?.to_vec() };
                         if le32(&b, off) == t {
                             set_le32(&mut b, off, 0);
-                            let pind = self.raw_inode(pd)?;
-                            if self.sb.metadata_csum() {
+                            if blk == 0 {
+                                pind.set_inline_data(&b);
+                                self.ck_put_inode(&mut pind)?;
+                            } else if self.sb.metadata_csum() {
                                 self.write_dir_block(&pind, blk, &mut b)?;
                             } else {
                                 self.cache.get_new(&self.dev, blk, Kind::Meta)?.copy_from_slice(&b);
@@ -2589,6 +3106,10 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
     /// Point a directory's '..' entry at `parent`.
     fn set_dotdot(&mut self, d: u32, parent: u32) -> Result<(), Error> {
         let mut ind = self.read_inode(d)?;
+        if ind.is_inline() {
+            set_le32(ind.i_block_mut(), 0, parent);
+            return self.ck_put_inode(&mut ind);
+        }
         let crate::extent::Map::Mapped { pblk, .. } = self.map_block(&ind, 0)? else { return Ok(()) };
         let mut b = self.cache.get(&self.dev, pblk)?.to_vec();
         set_le32(&mut b, 12, parent);
@@ -2611,7 +3132,6 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         } else {
             self.cache.get_new(&self.dev, pblk, Kind::Meta)?.copy_from_slice(&b);
         }
-        let _ = &mut ind;
         Ok(())
     }
 
@@ -2625,6 +3145,14 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         let lim = self.bs - self.tail_size();
         for d in ck.dirs.clone() {
             let mut ind = self.raw_inode(d)?;
+            if ind.is_inline() {
+                for (name, ino, _) in self.dir_entries(&ind)?.into_iter().skip(2) {
+                    if want.remove(&ino) {
+                        ck.names.insert(ino, (d, name));
+                    }
+                }
+                continue;
+            }
             let w = self.list_blocks(ck, &mut ind)?;
             for l in &w.leaves {
                 for i in 0..l.len {

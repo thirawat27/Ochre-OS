@@ -21,6 +21,7 @@ use alloc::vec::Vec;
 use crate::bytes::*;
 use crate::crc::crc32c_le;
 use crate::fs::Ext4Fs;
+use crate::inode::{FL_EXTENTS, Inode, S_IFREG};
 use crate::sb::{INCOMPAT_RECOVER, Superblock};
 use crate::{BlockDev, Error};
 
@@ -52,12 +53,17 @@ const JS_MAXLEN: usize = 0x10;
 const JS_FIRST: usize = 0x14;
 const JS_SEQUENCE: usize = 0x18;
 const JS_START: usize = 0x1C;
+const JS_ERRNO: usize = 0x20;
 const JS_COMPAT: usize = 0x24;
 const JS_INCOMPAT: usize = 0x28;
 const JS_UUID: usize = 0x30;
+const JS_NR_USERS: usize = 0x40;
 const JS_CSUM_TYPE: usize = 0x50;
 const JS_NUM_FC: usize = 0x54;
 const JS_CHECKSUM: usize = 0xFC;
+
+/// First tag in the fast commit area if it holds something.
+const FC_TAG_HEAD: u16 = 9;
 
 /// State of the journal of a mounted volume.
 pub struct Journal {
@@ -194,22 +200,21 @@ impl<D: BlockDev> Ext4Fs<D> {
         self.jwrite(0, &b)
     }
 
-    /// Load the journal inode's block map and the journal superblock.
-    pub(crate) fn journal_open(&mut self) -> Result<(), Error> {
-        let ino = self.sb.journal_inum();
-        let ind = self.read_inode(ino)?;
+    /// The block map of a journal inode, and its length in blocks.
+    #[allow(clippy::type_complexity)]
+    fn journal_map(&mut self, ind: &Inode) -> Result<(Vec<(u32, u64, u32)>, u64), Error> {
         let nblocks = ind.size() / self.bs as u64;
         if nblocks < 4 || nblocks > u32::MAX as u64 {
             return Err(Error::Corrupt);
         }
         let mut map: Vec<(u32, u64, u32)> = Vec::new();
         if ind.has_extents() {
-            for (l, p, n, _) in self.extent_list(&ind)? {
+            for (l, p, n, _) in self.extent_list(ind)? {
                 map.push((l, p, n));
             }
         } else {
             for l in 0..nblocks as u32 {
-                if let crate::extent::Map::Mapped { pblk, .. } = self.map_block(&ind, l)? {
+                if let crate::extent::Map::Mapped { pblk, .. } = self.map_block(ind, l)? {
                     match map.last_mut() {
                         Some(e) if e.0 + e.2 == l && e.1 + e.2 as u64 == pblk => e.2 += 1,
                         _ => map.push((l, pblk, 1)),
@@ -222,6 +227,14 @@ impl<D: BlockDev> Ext4Fs<D> {
                 return Err(Error::Corrupt);
             }
         }
+        Ok((map, nblocks))
+    }
+
+    /// Load the journal inode's block map and the journal superblock.
+    pub(crate) fn journal_open(&mut self) -> Result<(), Error> {
+        let ino = self.sb.journal_inum();
+        let ind = self.read_inode(ino)?;
+        let (map, nblocks) = self.journal_map(&ind)?;
         let mut j = Journal { map, jsb: vec![0; 1024], first: 1, end: 2, mounted: false, features_set: false };
         let p0 = j.pblk(0).ok_or(Error::Corrupt)?;
         let mut b = vec![0u8; self.bs];
@@ -256,6 +269,87 @@ impl<D: BlockDev> Ext4Fs<D> {
         }
         self.journal = Some(j);
         Ok(())
+    }
+
+    /// Repair a journal that cannot be opened: its inode from the copy in the
+    /// superblock, and a damaged superblock of its own if it holds no changes.
+    /// Returns what was done; the volume has to be opened again then.
+    pub(crate) fn journal_repair(&mut self) -> Result<Option<&'static str>, Error> {
+        let whole = |fs: &mut Self, ind: &Inode| match fs.journal_map(ind) {
+            Ok((map, n)) => {
+                let fdb = fs.sb.first_data_block() as u64;
+                let mut next = 0;
+                let ok = map.iter().all(|&(l, p, k)| {
+                    let follows = l as u64 == next && p > fdb;
+                    next += k as u64;
+                    follows
+                });
+                ok && next >= n && ind.links() > 0
+            }
+            Err(_) => false,
+        };
+        let ino = self.sb.journal_inum();
+        if let Ok(ind) = self.read_inode(ino)
+            && whole(self, &ind)
+        {
+            // The inode is fine: the superblock in block 0 is not.
+            if self.sb.has_incompat(INCOMPAT_RECOVER) {
+                return Ok(None);
+            }
+            let (map, n) = self.journal_map(&ind)?;
+            let mut b = vec![0u8; self.bs];
+            self.cache.dev_read(&self.dev, map[0].1, &mut b)?;
+            let sane = matches!(be32(&b, 4), BT_SB_V1 | BT_SB_V2) && be32(&b, 0) == JBD2_MAGIC;
+            let j = Journal { map: Vec::new(), jsb: b[..1024].to_vec(), first: 1, end: 2, mounted: false, features_set: false };
+            if sane && j.checksum_ok() && (j.incompat() & !INCOMPAT_KNOWN != 0 || be32(&b, JS_BLOCKSIZE) as usize != self.bs) {
+                // Not damaged, but of a kind this library does not know.
+                return Ok(None);
+            }
+            b.fill(0);
+            set_be32(&mut b, 0, JBD2_MAGIC);
+            set_be32(&mut b, 4, BT_SB_V2);
+            set_be32(&mut b, JS_BLOCKSIZE, self.bs as u32);
+            set_be32(&mut b, JS_MAXLEN, n as u32);
+            set_be32(&mut b, JS_FIRST, 1);
+            // Not one that old transactions still in the log may have.
+            let seq = crc32c_le(self.sb.wtime(), &self.sb.uuid()) ^ self.now() as u32;
+            set_be32(&mut b, JS_SEQUENCE, seq.max(1));
+            set_be32(&mut b, JS_NR_USERS, 1);
+            self.cache.dev_write(&self.dev, map[0].1, &b)?;
+            return Ok(Some("the superblock of the journal is damaged; made anew"));
+        }
+        // s_jnl_blocks: i_block, the high and the low half of the size.
+        if self.sb.raw[0xFD] != 1 {
+            return Ok(None);
+        }
+        let (blk, off) = self.inode_location(ino)?;
+        let raw = self.cache.get(&self.dev, blk)?[off..off + self.inode_size].to_vec();
+        let mut ind = Inode { ino, raw };
+        let copy = self.sb.raw[0x10C..0x10C + 68].to_vec();
+        ind.raw[..128].fill(0);
+        ind.set_mode(S_IFREG | 0o600);
+        ind.set_links(1);
+        ind.i_block_mut().copy_from_slice(&copy[..60]);
+        ind.set_size((le32(&copy, 60) as u64) << 32 | le32(&copy, 64) as u64);
+        if le16(&copy, 0) == 0xF30A {
+            ind.set_flags(FL_EXTENTS);
+        }
+        if !whole(self, &ind) {
+            return Ok(None);
+        }
+        self.write_inode(&mut ind)?;
+        Ok(Some("the inode of the journal is damaged; restored from the copy in the superblock"))
+    }
+
+    /// Forget an error that another system recorded in the journal; returns
+    /// whether there was one.
+    pub(crate) fn journal_clear_error(&mut self) -> Result<bool, Error> {
+        match self.journal.as_mut() {
+            Some(j) if be32(&j.jsb, JS_ERRNO) != 0 => set_be32(&mut j.jsb, JS_ERRNO, 0),
+            _ => return Ok(false),
+        }
+        self.write_jsb()?;
+        Ok(true)
     }
 
     fn parse_tags(&self, j: &Journal, b: &[u8]) -> Vec<Tag> {
@@ -362,6 +456,14 @@ impl<D: BlockDev> Ext4Fs<D> {
                         steps += 1;
                     }
                     _ => break,
+                }
+            }
+            // Fast commits after the last transaction are changes of another
+            // kind, which cannot be replayed here.
+            if self.journal.as_ref().is_some_and(|j| j.incompat() & INCOMPAT_FAST_COMMIT != 0) {
+                let b = self.jread(end)?;
+                if le16(&b, 0) == FC_TAG_HEAD && le32(&b, 8) == seq {
+                    return Err(Error::Unsupported);
                 }
             }
             // Pass 2: write the blocks of committed transactions in order.

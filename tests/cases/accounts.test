@@ -21,7 +21,7 @@ sleep 500
 type abc123
 key ret
 sleep 1500
-type sudo sh
+type admin sh
 key ret
 sleep 1200
 type abc123
