@@ -284,6 +284,10 @@ impl AhciDisk {
         let failed = || (rd(pr + P_IS) | st.load(Ordering::Acquire)) & PIS_ERR != 0;
         let ok = self.irq.sig.wait(self.has_irq, timeout_ms, || rd(pr + P_CI) & 1 == 0 || failed());
         dma_barrier();
+        // The command can be done a moment before the port shows that the device is free: VMware does so.
+        if ok && !failed() {
+            spin_until(100, || rd(pr + P_TFD) & (TFD_BSY | TFD_DRQ) == 0);
+        }
         let tfd = rd(pr + P_TFD);
         if !ok || failed() || tfd & (TFD_ERR | TFD_BSY | TFD_DRQ) != 0 {
             let is = rd(pr + P_IS) | st.load(Ordering::Acquire);
