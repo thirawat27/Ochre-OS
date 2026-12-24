@@ -596,7 +596,32 @@ fn mcopy(spec: &str, src: &Path, dst: &str) {
     mtools("mcopy", &["-o", "-i", spec, &hostcmd::path(src), dst]);
 }
 
+/// Stop before the long build when the host lacks a tool that the images need, and say
+/// which package has it.
+fn need_image_tools(arch: Arch) {
+    let of_arch: &[(&str, &str)] = match arch {
+        Arch::X86_64 => &[("xorriso", "xorriso"), ("cc", "gcc")],
+        Arch::Aarch64 => &[("mformat", "mtools")],
+    };
+    let missing: Vec<&str> =
+        of_arch.iter().chain(&[("mkfs.ext4", "e2fsprogs")]).filter(|(tool, _)| !hostcmd::available(tool)).map(|(_, package)| *package).collect();
+    if let Some(message) = missing_packages(&missing, hostcmd::via_wsl()) {
+        eprintln!("{message}");
+        std::process::exit(1);
+    }
+}
+
+fn missing_packages(missing: &[&str], in_wsl: bool) -> Option<String> {
+    if missing.is_empty() {
+        return None;
+    }
+    let (place, start) = if in_wsl { (" in WSL", "wsl -u root -e ") } else { ("", "sudo ") };
+    let list = missing.join(" ");
+    Some(format!("the disk images need programs that are missing{place}. With Debian or Ubuntu, install them with:\n  {start}apt-get install -y {list}"))
+}
+
 pub fn build_all(arch: Arch, o: &Opts) {
+    need_image_tools(arch);
     let k = build_kernel(arch, o.release);
     let mut apps = build_apps(arch, o.release);
     apps.extend(crate::cc::build_programs(arch, o.release));
@@ -869,6 +894,13 @@ pub fn cat_file(arch: Arch, path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_program_is_named_with_the_command_that_installs_it() {
+        assert_eq!(missing_packages(&[], true), None);
+        assert!(missing_packages(&["xorriso", "gcc"], true).unwrap().ends_with("wsl -u root -e apt-get install -y xorriso gcc"));
+        assert!(missing_packages(&["mtools"], false).unwrap().ends_with("sudo apt-get install -y mtools"));
+    }
 
     #[test]
     fn bin_names_lists_bin_targets_or_the_crate() {
