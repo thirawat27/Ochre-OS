@@ -10,6 +10,7 @@ use peers::names::{MOST_NAME, is_machine};
 use peers::{Key, hex};
 
 use crate::find::{group, row};
+use crate::rows::{self, Row};
 
 /// The page is read again so often while it is shown.
 const AGAIN: Duration = Duration::from_secs(2);
@@ -52,23 +53,22 @@ impl Page {
             "Send files between computers with Ochre, read shared folders, and run commands with 'remote'. Only machines that you have paired can do anything.",
         ));
         let mut on = self.state.is_some();
-        ui.card(|ui| {
+        rows::card(ui, |ui| {
             row(ui, tr("Connect with other machines"), |ui| {
-                if ui.add(Toggle::new(tr("Connect with other machines"), &mut on).hide_label()).changed {
+                if rows::toggle(ui, tr("Connect with other machines"), &mut on).changed {
                     self.switch(on);
                 }
             });
-            ui.caption(tr("While this is on, everybody on this network can see the name of this computer and ask to be paired."));
         });
         let Some(state) = self.state.clone() else { return };
-        ui.card(|ui| {
+        rows::card(ui, |ui| {
             self.own_name(ui, &state);
             self.folder(ui, &state);
         });
         group(ui, tr("Paired machines"));
-        ui.section(tr("Paired machines"), |ui| self.paired(ui, &state));
+        rows::section(ui, tr("Paired machines"), |ui| self.paired(ui, &state));
         group(ui, tr("Others on this network"));
-        ui.section(tr("Others on this network"), |ui| self.others(ui, &state));
+        rows::section(ui, tr("Others on this network"), |ui| self.others(ui, &state));
         self.question(ui);
     }
 
@@ -133,7 +133,7 @@ impl Page {
         for p in &state.paired {
             let here = self.near.iter().any(|n| n.key == p.key);
             ui.keyed(hex(&p.key), |ui| {
-                ui.setting(p.name.as_str(), |ui| {
+                Row::new(p.name.as_str()).show(ui, |ui| {
                     ui.secondary(tr(if here { "Here now" } else { "Not here" }));
                     if ui.add(Button::icon_only(icons::TRASH).plain().small()).tooltip(ui, tr("End the pairing")).clicked {
                         self.leaves = Some((p.key, p.name.clone()));
@@ -151,7 +151,7 @@ impl Page {
         for n in others {
             let key = hex(&n.key);
             ui.keyed(key.clone(), |ui| {
-                ui.setting(n.name.as_str(), |ui| {
+                Row::new(n.name.as_str()).show(ui, |ui| {
                     ui.secondary(&key[..8]);
                     if ui.add(Button::new(tr("Pair")).small()).clicked
                         && let Err(e) = rt::proc::spawn("/sys/apps/peerd", &["pair", &key])

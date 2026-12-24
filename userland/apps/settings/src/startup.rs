@@ -4,6 +4,8 @@ use alovira::prelude::*;
 use alovira::startup::{Entry, MOST, installed, read, write};
 use alovira::{apps, icons, program_icon};
 
+use crate::rows::{self, Row};
+
 #[derive(Default)]
 pub struct Page {
     /// Read again whenever the page opens: the Task Manager changes it too.
@@ -24,19 +26,16 @@ impl Page {
         let mut new = old.clone();
         ui.secondary(tr("These programs open by themselves after the computer has started."));
         if new.is_empty() {
-            ui.card(|ui| _ = ui.secondary(tr("Nothing starts by itself")));
+            rows::card(ui, |ui| _ = ui.secondary(tr("Nothing starts by itself")));
         } else {
-            ui.card(|ui| {
+            rows::card(ui, |ui| {
                 let mut gone = None;
                 for (i, e) in new.iter_mut().enumerate() {
                     let title = apps::title_of(&e.name);
                     ui.keyed(e.name.clone(), |ui| {
-                        ui.setting(&*title, |ui| {
-                            if let Some(icon) = program_icon(ui.ctx, &e.name, 24.0) {
-                                let place = ui.allocate(Vec2::splat(24.0));
-                                ui.painter().image(place, 0.0, icon);
-                            }
-                            ui.add(Toggle::new(&*title, &mut e.on).hide_label());
+                        let icon = program_icon(ui.ctx, &e.name, 28.0);
+                        Row::new(&title).image(icon).show(ui, |ui| {
+                            rows::toggle(ui, &*title, &mut e.on);
                             if ui.add(Button::icon_only(icons::TRASH).plain().small()).tooltip(ui, tr("Remove from the list")).clicked {
                                 gone = Some(i);
                             }
