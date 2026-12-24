@@ -3,18 +3,15 @@
 
 use std::collections::HashSet;
 
-use alovira::context::Order;
+use alovira::drag;
 use alovira::input::Event;
 use alovira::prelude::*;
 use alovira::{Key, files, icons, program_icon};
 
 use crate::folder::{Choice, Entry, KIND, NAME, SIZE, TIME, by_letters};
 use crate::look::{Looks, SMALL, Seen, fit};
-use crate::names;
-
-/// Paths that are dragged.
-#[derive(Clone)]
-pub struct Carried(pub Vec<String>);
+use crate::work::Work;
+use crate::{drops, names};
 
 /// What the user did.
 pub enum Did {
@@ -23,8 +20,8 @@ pub enum Did {
     OpenTab(usize),
     /// Asks for the menu, of what is chosen or of the folder.
     Menu(Vec2, bool),
-    /// Lets files go over a folder, or over the one that is shown.
-    Drop(Vec<String>, Option<usize>),
+    /// Files were let go over a folder, or over the one that is shown.
+    Drop(Work),
     Renamed(String, String),
     Sort(Sort),
     /// Wants to look into the chosen one.
@@ -75,6 +72,8 @@ pub struct Shown<'a> {
     pub entries: &'a [Entry],
     /// The folder or the search, so that each keeps its place.
     pub key: (u64, &'a str),
+    /// Where files go that are let go beside a folder.
+    pub folder: Option<&'a str>,
     pub grid: bool,
     pub sort: Sort,
     pub cut: &'a HashSet<String>,
@@ -207,9 +206,12 @@ impl View {
         if std::mem::take(&mut self.reveal) || choice.at != before {
             reveal(ui, &scroll, &plan, choice.at, body.height());
         }
-        let drags = ui.ctx.dragged::<Carried>().is_some();
+        let drags = ui.ctx.dragged::<drag::Files>().is_some();
         if matches!(self.press, Press::Frame(..)) || drags {
             glide(ui, &scroll, body, plan.rows() as f32 * plan.cell.y + 84.0);
+        }
+        if drags {
+            ui.ctx.set_cursor(Cursor::Grab);
         }
 
         let start = vec2(body.min.x, body.min.y + 4.0 - scroll.offset(ui).y);
@@ -251,7 +253,7 @@ impl View {
 
     /// Whether what is dragged can go into this one.
     fn takes(&self, ui: &Ui, e: &Entry) -> bool {
-        e.is_dir && e.trashed.is_none() && ui.ctx.dragged::<Carried>().is_some_and(|c| !c.0.iter().any(|p| names::is_in(&e.path, p)))
+        e.is_dir && e.trashed.is_none() && ui.ctx.dragged::<drag::Files>().is_some_and(|c| !c.0.iter().any(|p| names::is_in(&e.path, p)))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -289,7 +291,7 @@ impl View {
             Press::Entry(i, had) => {
                 if r.held && far && ui.ctx.may_lift() && ui.ctx.drag_source().is_none() {
                     let carried = choice.of(s.entries).iter().map(|e| e.path.clone()).collect();
-                    ui.ctx.start_drag(r.id, Carried(carried));
+                    ui.ctx.start_drag(r.id, drag::Files(carried));
                 } else if r.released && !far && *had && !m.command && !m.shift {
                     // One of several was clicked and not dragged.
                     choice.only(s.entries, *i);
@@ -315,14 +317,16 @@ impl View {
             }
             did.push(Did::Menu(p + origin, on.is_some()));
         }
-        let onto = on.filter(|i| self.takes(ui, &s.entries[*i]));
-        if r.rect.contains(p + origin)
-            && let Some(c) = ui.ctx.take_drop::<Carried>(r.rect)
+        let onto = on.filter(|i| self.takes(ui, &s.entries[*i])).map(|i| s.entries[i].path.as_str());
+        // Let go over one of the files themselves, it was no more than a slip.
+        let slips = on.is_some_and(|i| ui.ctx.dragged::<drag::Files>().is_some_and(|c| c.0.contains(&s.entries[i].path)));
+        // A question may be open above, which files from another window do not get past.
+        if r.hovered
+            && !slips
+            && let Some(to) = onto.or(s.folder)
+            && let Some(work) = drops::take(ui.ctx, r.rect, to)
         {
-            // Let go over one of the files themselves, it was no more than a slip.
-            if !on.is_some_and(|i| c.0.contains(&s.entries[i].path)) {
-                did.push(Did::Drop(c.0, onto));
-            }
+            did.push(Did::Drop(work));
         }
         if r.released || (!r.held && !r.pressed) {
             self.press = Press::None;
@@ -338,7 +342,7 @@ impl View {
 
     fn keys(&mut self, ui: &mut Ui, s: &Shown, choice: &mut Choice, plan: &Plan, page: usize, did: &mut Vec<Did>) {
         let (m, now) = (ui.ctx.input.modifiers, ui.ctx.time());
-        if ui.ctx.dragged::<Carried>().is_some() {
+        if ui.ctx.dragged::<drag::Files>().is_some() {
             if ui.ctx.input.take_key(Key::Escape) {
                 ui.ctx.cancel_drag();
                 self.press = Press::None;
@@ -583,31 +587,6 @@ fn glide(ui: &mut Ui, scroll: &Scroll, body: Rect, content: f32) {
     if by != 0.0 && to != now {
         scroll.scroll_to(ui, vec2(0.0, to));
     }
-}
-
-/// What is dragged, next to the pointer. `copies` tells that the originals stay.
-pub fn ghost(ui: &mut Ui, copies: bool) {
-    let Some(Carried(paths)) = ui.ctx.dragged::<Carried>().cloned() else { return };
-    let Some(p) = ui.ctx.input.pointer else { return };
-    let words = match paths.as_slice() {
-        [one] => names::name_of(one).to_owned(),
-        all => names::count(all.len()),
-    };
-    let words = format!("{} {words}", tr(if copies { "Copy" } else { "Move" }));
-    let id = ui.id().with("ghost");
-    let (accent, screen) = (ui.ctx.theme.accent, ui.ctx.screen());
-    let surface = ui.surface;
-    ui.layer(Order::Tooltip, id, screen, surface, |ui| {
-        let style = ui.ctx.theme.body().weight(Weight::Semibold).max_lines(1);
-        let words = ui.layout_text(&words, &style, Some(220.0));
-        let size = words.size + vec2(24.0, 12.0);
-        let at = (p + vec2(14.0, 16.0)).min(screen.max - size - vec2(4.0, 4.0));
-        let place = Rect::from_min_size(at, size);
-        ui.painter().shadow(place, Corners::Capsule, 10.0, Color::BLACK.alpha(0.3));
-        ui.painter().fill(place, Corners::Capsule, accent);
-        ui.painter().text_centered(place, &words, accent.contrasting(), 1.0);
-    });
-    ui.ctx.set_cursor(Cursor::Grab);
 }
 
 #[cfg(test)]

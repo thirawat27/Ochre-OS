@@ -1,9 +1,10 @@
 //! Files: folders, and everything that is done with what is in them.
 //!
-//! [`trash`] is for all programs that delete something, and [`work`] copies and moves without ever
-//! writing over a file.
+//! [`trash`] is for all programs that delete something, [`drops`] tells what happens with
+//! files that are let go over a folder, and [`work`] copies and moves without ever writing over a file.
 
 mod details;
+pub mod drops;
 mod find;
 mod folder;
 mod jobs;
@@ -17,7 +18,7 @@ pub mod work;
 
 use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use abi::{button, ev, key, mods};
 use alovira::context::Command;
@@ -30,9 +31,8 @@ use find::Search;
 use folder::{Choice, Entry, NAME, TIME};
 use jobs::Job;
 use look::Looks;
-use names::{is_in, name_of, parent, why};
+use names::{name_of, parent, why};
 use side::Side;
-use trash::Trash;
 use view::{Did, Rename, View};
 use work::{Step, Work, exists};
 
@@ -195,6 +195,8 @@ struct Main {
     /// What was done, to be shown for a while.
     says: Vec<(Icon, String)>,
     later: Vec<Act>,
+    /// Another program got files and may still be moving them.
+    look_again: Option<Instant>,
 }
 
 struct Files {
@@ -241,6 +243,7 @@ impl Main {
             preview: setting("files.preview", 0) != 0,
             title: String::new(),
             says: Vec::new(),
+            look_again: None,
             later: Vec::new(),
         };
         match start.map(|p| names::tidy(p, "/home")) {
@@ -519,28 +522,6 @@ impl Main {
         } else {
             self.start(Work::Copy { from, to });
         }
-    }
-
-    /// Files were let go over a folder.
-    fn drop(&mut self, ctx: &mut Context, from: Vec<String>, to: String) {
-        let from: Vec<String> = from.into_iter().filter(|p| !is_in(&to, p)).collect();
-        if to == trash::FOLDER {
-            let from: Vec<String> = from.into_iter().filter(|p| !Trash::default().holds(p)).collect();
-            if !from.is_empty() {
-                self.start(Work::Trash(from));
-            }
-            return;
-        }
-        let copies = self.drops_copy(ctx, &from, &to);
-        if from.is_empty() || (!copies && from.iter().all(|p| parent(p) == to)) {
-            return;
-        }
-        self.start(if copies { Work::Copy { from, to } } else { Work::Move { from, to } });
-    }
-
-    /// To another disk files are copied, and moved within one, unless Ctrl is held.
-    fn drops_copy(&self, ctx: &Context, from: &[String], to: &str) -> bool {
-        ctx.input.modifiers.ctrl || from.iter().any(|p| !side::same_disk(p, to))
     }
 
     fn open(&mut self, all: &[Entry]) {
@@ -856,14 +837,7 @@ impl Main {
                 self.others = if on_files { show::others_for(&self.tab().chosen()) } else { Vec::new() };
                 ui.ctx.set_open(Self::menu_id(), true);
             }
-            Did::Drop(paths, onto) => {
-                let to = onto.and_then(|i| entry(self, i)).map(|e| e.path);
-                if to.is_none() && self.tab().find.is_some() {
-                    return;
-                }
-                let to = to.unwrap_or_else(|| self.tab().path.clone());
-                self.drop(ui.ctx, paths, to);
-            }
+            Did::Drop(work) => self.start(work),
             Did::Renamed(path, name) => self.rename(&path, &name),
             Did::Sort(sort) => self.act(ui, Act::Sort(sort)),
             Did::Look => self.act(ui, Act::Look),
@@ -878,6 +852,7 @@ impl Main {
                     self.refresh();
                 }
             }
+            ev::DRAG_END if e.code != abi::drag::NOTHING => self.look_again = Some(Instant::now() + Duration::from_secs(1)),
             ev::MOUSE_DOWN if e.code == button::MIDDLE => self.tab().view.middle = true,
             ev::KEY_DOWN if ctx.has_keyboard() && !self.is_busy(ctx) => {
                 let writes = self.tab().view.rename.is_some();
@@ -914,6 +889,15 @@ impl Program for Files {
         let m = &mut self.main;
         self.side.hear();
         m.looks.hear(ui.ctx);
+        if let Some(at) = m.look_again {
+            match at.checked_duration_since(Instant::now()) {
+                Some(wait) => ui.ctx.request_repaint_after(wait),
+                None => {
+                    m.look_again = None;
+                    m.refresh();
+                }
+            }
+        }
         m.hear_folders(Duration::ZERO);
         m.hear_jobs(Duration::ZERO);
         m.search(ui.ctx);
@@ -936,13 +920,11 @@ impl Program for Files {
         if let Some(path) = go {
             m.act(ui, Act::Go(path));
         }
-        if let Some((from, to)) = drop {
-            m.drop(ui.ctx, from, to);
+        if let Some(work) = drop {
+            m.start(work);
         }
         m.menu(ui);
         m.dialogs(ui);
-        let copies = ui.ctx.dragged::<view::Carried>().cloned().is_some_and(|c| m.drops_copy(ui.ctx, &c.0, &path));
-        view::ghost(ui, copies);
     }
 }
 

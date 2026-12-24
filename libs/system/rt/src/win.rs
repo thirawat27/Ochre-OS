@@ -2,7 +2,7 @@
 
 use abi::{Event, Rect, ScreenInfo, ScreenPlace, WinCreate, WinInfo};
 
-use crate::sys::{self, call0, call1, call2, call3, check};
+use crate::sys::{self, call0, call1, call2, call3, call4, check};
 
 pub struct RawWindow {
     pub id: u32,
@@ -66,6 +66,24 @@ pub fn clip_get() -> alloc::string::String {
     let n = call2(sys::CLIP_GET, buf.as_mut_ptr() as usize, buf.len());
     buf.truncate(n.max(0) as usize);
     alloc::string::String::from_utf8_lossy(&buf).into_owned()
+}
+
+/// What is dragged out of a window goes on to other programs ([`abi::drag`]).
+pub fn drag_start(window: u32, kind: u32, data: &str) -> Result<(), isize> {
+    check(call4(sys::DRAG_START, window as usize, kind as usize, data.as_ptr() as usize, data.len())).map(|_| ())
+}
+
+/// Says what a window would do with what is over it.
+pub fn drag_answer(window: u32, effect: u32) {
+    call2(sys::DRAG_ANSWER, window as usize, effect as usize);
+}
+
+/// What was dropped on a window, once.
+pub fn drag_take(window: u32) -> Option<alloc::string::String> {
+    let len = check(call3(sys::DRAG_TAKE, window as usize, 0, 0)).ok()?;
+    let mut buf = alloc::vec![0u8; len as usize];
+    check(call3(sys::DRAG_TAKE, window as usize, buf.as_mut_ptr() as usize, buf.len())).ok()?;
+    alloc::string::String::from_utf8(buf).ok()
 }
 
 /// What the compositor has done since boot (frames, time spent, pixels).

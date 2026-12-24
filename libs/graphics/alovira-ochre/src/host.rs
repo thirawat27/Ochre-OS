@@ -12,6 +12,7 @@ use alovira_core::{Color, Context, NewWindow, Surface, TextEngine, Theme, Ui, ve
 use rt::win::RawWindow;
 
 use crate::dialog::{self, Picker};
+use crate::drag::Drags;
 use crate::events::{Translator, frames, shape_of};
 use crate::field::FieldMenu;
 use crate::lang::{self, tr};
@@ -198,6 +199,7 @@ struct Shown {
     translator: Translator,
     events: Vec<Event>,
     field_menu: FieldMenu,
+    drags: Drags,
     /// Of what is below the title bar, in pixels.
     size: (i32, i32),
     title: String,
@@ -249,6 +251,7 @@ impl Shown {
             translator: Translator::default(),
             events: Vec::new(),
             field_menu: FieldMenu::default(),
+            drags: Drags::default(),
             title: tr(&o.title).to_owned(),
             english: Some(o.title.clone()),
             icon: own_icon(),
@@ -277,7 +280,7 @@ impl Shown {
             ev::FOCUS => self.focused = true,
             ev::BLUR => (self.focused, self.held) = (false, false),
             ev::MOUSE_DOWN => self.held = true,
-            ev::MOUSE_UP => self.held = false,
+            ev::MOUSE_UP | ev::DRAG_END => self.held = false,
             ev::WHEEL | ev::HWHEEL => self.translator.faster = rt::config_get(config::SCROLL_SPEED) - 100,
             _ => {}
         }
@@ -287,6 +290,13 @@ impl Shown {
             e.y += TITLE_H;
         }
         let events = &mut self.events;
+        let at = vec2(e.x as f32, e.y as f32) / scale;
+        let id = self.raw.id;
+        let is_drag = self.drags.event(&mut self.ctx, events, &e, at, || rt::win::drag_take(id));
+        // Which keys are held counts also then.
+        if is_drag && !matches!(e.kind, ev::DRAG_OVER | ev::DROP) {
+            return;
+        }
         if self.translator.translate(&e, scale, |e| events.push(e)) {
             events.push(Event::Paste(rt::win::clip_get()));
         }
@@ -318,9 +328,10 @@ impl Shown {
         let held = self.ctx.input.modifiers;
         let mut parts = frames(self.events.drain(..), held.command || held.alt);
         let last = parts.pop().unwrap_or_default();
-        let (menu, chosen) = (&mut self.field_menu, &mut self.events);
+        let (menu, drags, chosen) = (&mut self.field_menu, &mut self.drags, &mut self.events);
         let mut describe = |ctx: &mut Context| {
             menu.begin(ctx);
+            drags.begin(ctx);
             alovira_widgets::run(ctx, |ui| {
                 let mut all = |ui: &mut Ui| {
                     if bar == 0 {
@@ -341,6 +352,7 @@ impl Shown {
                 }
                 chosen.extend(menu.show(ui));
             });
+            drags.look(ctx);
         };
         // Only the last of them is drawn.
         let mut commands = Vec::new();
@@ -349,8 +361,14 @@ impl Shown {
         }
         let out = self.ctx.run(view, self.clock, last, describe);
         commands.extend(out.commands.iter().cloned());
-        self.needed |= !self.events.is_empty();
-        self.field_menu.end(&mut self.ctx, out.access.clone());
+        self.field_menu.end(&mut self.ctx, out.access.as_deref().unwrap_or_default());
+        if let Some((kind, data)) = self.drags.end(&mut self.ctx, out.access.as_deref(), &mut self.events) {
+            self.drags.started(rt::win::drag_start(self.raw.id, kind, &data).is_ok());
+        }
+        if let Some(effect) = self.drags.answer() {
+            rt::win::drag_answer(self.raw.id, effect);
+        }
+        self.needed |= !self.events.is_empty() || self.drags.is_busy();
         if bar > 0 {
             let taken = shell.taken(&self.ctx, width, scale);
             if taken != self.taken {

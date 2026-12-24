@@ -196,7 +196,7 @@ pub enum Step {
 }
 
 /// What there is to do.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Work {
     Copy {
         from: Vec<String>,

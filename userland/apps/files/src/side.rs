@@ -3,13 +3,15 @@
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use alovira::drag;
 use alovira::prelude::*;
 use alovira::{Icon, files, icons, kit};
 use rt::fs;
 
+use crate::drops;
 use crate::names::is_in;
 use crate::trash;
-use crate::view::Carried;
+use crate::work::Work;
 
 /// Folders of the user that are shown when they are there.
 const FOLDERS: [(&str, &str, Icon); 6] = [
@@ -160,7 +162,7 @@ impl Side {
     }
 
     /// The column. Returns where to go, and what was dropped where.
-    pub fn show(&mut self, ui: &mut Ui, path: &str) -> (Option<String>, Option<(Vec<String>, String)>) {
+    pub fn show(&mut self, ui: &mut Ui, path: &str) -> (Option<String>, Option<Work>) {
         let (mut go, mut drop) = (None, None);
         let now = self.at(path);
         ui.spacing = 2.0;
@@ -177,10 +179,8 @@ impl Side {
             if r.clicked {
                 go = Some(p.path.clone());
             }
-            let takes = ui.ctx.is_dragged_over::<Carried>(line) && ui.ctx.dragged::<Carried>().is_some_and(|c| !c.0.iter().any(|f| is_in(&p.path, f)));
-            if takes && let Some(c) = ui.ctx.take_drop::<Carried>(line) {
-                drop = Some((c.0, p.path.clone()));
-            }
+            let takes = ui.ctx.is_dragged_over::<drag::Files>(line) && drops::effect(ui.ctx, &p.path).is_some();
+            drop = drop.take().or_else(|| drops::take(ui.ctx, line, &p.path));
             let accent = ui.ctx.theme.accent;
             let on = now == Some(i);
             let fill = if takes {

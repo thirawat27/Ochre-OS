@@ -895,6 +895,7 @@ dependencies = [
  "abi",
  "alovira-ochre",
  "archive",
+ "files",
  "installer",
  "manual",
  "pkg",

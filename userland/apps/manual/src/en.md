@@ -52,6 +52,14 @@ In nearly every program:
 - Double-click a word to select it, Thai words too. Click three times for the whole line.
 - Rest the pointer on a button that only has an icon to see its name.
 - Ctrl and the wheel make text larger or smaller in Notepad.
+- **Drag** files and marked text into other windows. The label next to the pointer says what will happen, and Esc stops it.
+
+| Drag | What happens |
+|---|---|
+| Files onto a folder, another Files window or the desktop | They move there, or are copied to another disk. Ctrl always copies |
+| Files onto Notepad or Browser | They open |
+| Files onto Terminal | Their paths are written |
+| Marked text of Notepad, Browser or Terminal onto a text field | It is copied there |
 
 The speed of the pointer, its size, and the side of the main button are in Settings, Mouse and keys.
 

@@ -4,11 +4,13 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
 use abi::{key, mods};
+use alovira::drag::{self, Effect};
 use alovira::prelude::*;
 use alovira::{icons, kit};
 
 use crate::complete::{self, Choices};
 use crate::edit::{Far, Line};
+use crate::lang::quote;
 use crate::prompt::{self, Band, Size};
 use crate::screen::{Cell, Kind, Place, Row, Screen, width};
 use crate::shell::{Keys, Session, lock};
@@ -56,6 +58,10 @@ enum Drag {
     Output,
     Line,
     Bar,
+    /// The selected text was pressed, at this place if it is in the line.
+    Text(Option<usize>),
+    /// It is dragged.
+    Carried,
 }
 
 /// What Ctrl+F found.
@@ -475,6 +481,12 @@ impl Tab {
         }
         drop(screen);
         self.bar(ui, id, area, inner.height(), high, most);
+        // The names of files stay whole words, and nothing runs before the user saw it.
+        if let Some(drag::Files(paths)) = drag::take(ui.ctx, area, Effect::Take) {
+            self.paste(&(paths.iter().map(|p| quote(p)).collect::<Vec<_>>().join(" ") + " "));
+        } else if let Some(drag::Text(text)) = drag::take(ui.ctx, area, Effect::Copy) {
+            self.paste(&text);
+        }
         self.menu(ui, &r)
     }
 
@@ -564,15 +576,37 @@ impl Tab {
             ui.ctx.set_cursor(Cursor::Text);
         }
         if r.released || !ui.ctx.input.down {
+            // It was only a click.
+            match self.drag {
+                Some(Drag::Text(Some(at))) if r.released => self.line.go_to(at, false),
+                Some(Drag::Text(None)) if r.released => self.selection = None,
+                _ => {}
+            }
             self.drag = None;
         }
         let Some(p) = r.pointer.filter(|_| r.pressed || self.drag.is_some() && r.held) else { return };
+        if let Some(Drag::Text(_) | Drag::Carried) = self.drag.filter(|_| !r.pressed) {
+            if self.drag != Some(Drag::Carried) && p.distance(ui.ctx.input.press_origin) > 6.0 {
+                self.drag = Some(Drag::Carried);
+                let text = match (self.selection, self.line.selection()) {
+                    (Some((a, b)), _) => screen.text(a, b),
+                    (_, Some((a, b))) => self.line.text[a..b].to_owned(),
+                    _ => return,
+                };
+                ui.ctx.start_drag(r.id, drag::Text(text));
+            }
+            return;
+        }
         let y = ((p.y - place.top) / place.cell.y).floor().max(0.0) as usize;
         let x = ((p.x - place.left) / place.cell.x).max(0.0);
         let shift = ui.ctx.input.modifiers.shift;
         let here = |t: &&Typing| if r.pressed { (t.first..t.first + t.typed.rows.len()).contains(&y) } else { self.drag == Some(Drag::Line) };
         if let Some(t) = typing.filter(|t| t.is_prompt).filter(here) {
             let at = t.typed.at(y.saturating_sub(t.first), x.round() as usize);
+            if r.pressed && !r.double_clicked && !shift && self.line.selection().is_some_and(|(a, b)| (a..b).contains(&at)) {
+                self.drag = Some(Drag::Text(Some(at)));
+                return;
+            }
             if r.pressed {
                 (self.drag, self.selection) = (Some(Drag::Line), None);
                 self.line.go_to(at, shift);
@@ -595,6 +629,11 @@ impl Tab {
             let now = ui.ctx.time();
             let again = now - self.clicks.0 < 0.4 && self.clicks.1.0 == near.0;
             self.clicks = (now, near, if again { self.clicks.2 % 3 + 1 } else { 1 });
+            let chosen = self.selection.map(|(a, b)| (a.min(b), a.max(b)));
+            if self.clicks.2 == 1 && !shift && !below && chosen.is_some_and(|(a, b)| a <= near && near < b) {
+                self.drag = Some(Drag::Text(None));
+                return;
+            }
             self.drag = Some(Drag::Output);
             self.selection = match self.clicks.2 {
                 2 => Some(screen.around((near.0, (x as usize).min(len)), false)),

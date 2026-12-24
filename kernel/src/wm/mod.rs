@@ -15,6 +15,7 @@
 
 mod anim;
 mod bootscreen;
+mod carry;
 pub mod display;
 mod draw;
 mod lock;
@@ -345,6 +346,10 @@ pub struct Wm {
     /// The button in a title bar that was pressed and not let go yet.
     pressed: Option<Caption>,
     drag: Option<Drag>,
+    /// What is dragged from one program to another.
+    carried: Option<carry::Carried>,
+    /// What was dropped on a window that did not fetch it yet.
+    dropped: Option<(u32, String)>,
     glide: Option<Glide>,
     /// The bar on its way out of the screen or back.
     bar_glide: Option<Glide>,
@@ -637,6 +642,8 @@ fn wm_main(display: Box<dyn Display>) {
         hover_win: None,
         pressed: None,
         drag: None,
+        carried: None,
+        dropped: None,
         glide: None,
         bar_glide: None,
         corner: None,
@@ -705,6 +712,7 @@ fn wm_main(display: Box<dyn Display>) {
             wm.lock_when_idle(now);
             wm.look_for_shade();
             wm.look_for_bar();
+            wm.look_under_carried();
             wm.tell_news();
             let animating = wm.is_animating();
             if (wm.is_damaged() || animating) && now >= wm.last_frame + FRAME_NS {
@@ -850,6 +858,33 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             user::write_slice(a[0], &all[..all.len().min(a[1])])?;
             return Ok(all.len() as isize);
         }
+        sys::DRAG_START => {
+            let kind = u32::try_from(a[1]).map_err(|_| -err::EINVAL)?;
+            // What is too long is refused, not cut: half a text or fewer files are no help.
+            if a[3] > abi::drag::MAX {
+                return Err(-err::E2BIG);
+            }
+            let data = String::from_utf8(user::read_bytes(a[2], a[3])?).map_err(|_| -err::EINVAL)?;
+            carry::check(kind, &data)?;
+            let mut g = WM.lock();
+            let wm = g.as_mut().ok_or(-err::ENODEV)?;
+            wm.carry(p.pid, a[0] as u32, kind, data)?;
+            drop(g);
+            kick();
+            return Ok(0);
+        }
+        sys::DRAG_TAKE => {
+            let mut g = WM.lock();
+            let wm = g.as_mut().ok_or(-err::ENODEV)?;
+            wm.get_owned(a[0] as u32, p.pid)?;
+            let len = wm.dropped.as_ref().filter(|d| d.0 == a[0] as u32).ok_or(-err::ENOENT)?.1.len();
+            let data = if len <= a[2] { wm.dropped.take() } else { None };
+            drop(g);
+            if let Some((_, data)) = data {
+                user::copy_to_user(a[1], data.as_bytes())?;
+            }
+            return Ok(len as isize);
+        }
         sys::SCREEN_PART => {
             let r: Rect = user::read_val(a[0])?;
             permission::check(SCREEN)?;
@@ -970,6 +1005,11 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             }
             wm.get_owned_mut(a[0] as u32, p.pid)?.cursor = shape;
             wm.update_shape();
+            Ok(0)
+        }
+        sys::DRAG_ANSWER => {
+            wm.get_owned(a[0] as u32, p.pid)?;
+            wm.carry_answer(a[0] as u32, u32::try_from(a[1]).map_err(|_| -err::EINVAL)?)?;
             Ok(0)
         }
         sys::CLIP_SET => {
@@ -1354,6 +1394,7 @@ impl Wm {
         SCREEN_H.store(main.h as u32, Ordering::Relaxed);
         self.load_wallpapers();
         // Nothing goes on at a place that is another one now.
+        self.end_carry();
         (self.drag, self.glide, self.snap, self.corner) = (None, None, None, None);
         self.anims.clear();
 
@@ -1561,6 +1602,7 @@ impl Wm {
                 return Err(-err::EPERM);
             }
             // What the user was doing with the mouse ends here.
+            self.end_carry();
             (self.drag, self.pressed, self.capture) = (None, None, None);
         }
         let (cw, ch) =
@@ -1691,6 +1733,7 @@ impl Wm {
         if self.capture == Some(id) {
             self.capture = None;
         }
+        self.carry_lost(id);
         if self.drag.is_some_and(|d| d.id == id) {
             self.drag = None;
         }
@@ -1804,7 +1847,7 @@ impl Wm {
 
     /// Move a window by a part of it that is no title bar, while the button is held.
     fn drag_by_program(&mut self, id: u32) {
-        if self.buttons & abi::button::LEFT == 0 || self.only().is_some() {
+        if self.buttons & abi::button::LEFT == 0 || self.only().is_some() || self.carried.is_some() {
             return;
         }
         let Some(w) = self.get(id) else { return };
@@ -2097,6 +2140,9 @@ impl Wm {
             };
         }
         let (x, y) = (self.cx, self.cy);
+        if let Some(shape) = self.carried_shape() {
+            return shape;
+        }
         if self.capture.is_none()
             && self.only().is_none()
             && let Some((_, e)) = self.band_at(x, y)
@@ -2233,6 +2279,9 @@ impl Wm {
             }
             return;
         }
+        if self.carry_to(x, y) {
+            return;
+        }
         let target = self.capture.or_else(|| self.window_at(x, y));
         if self.hover_win != target {
             if let Some(hw) = self.hover_win {
@@ -2304,6 +2353,10 @@ impl Wm {
 
     fn mouse_down(&mut self, bit: u32) {
         let (x, y) = (self.cx, self.cy);
+        // Another button does nothing until it is let go.
+        if self.carried.is_some() {
+            return;
+        }
         if let Some((id, k)) = self.caption_at(x, y) {
             self.close_popups_except(Some(id));
             self.raise(id);
@@ -2384,6 +2437,9 @@ impl Wm {
             self.client_mouse_up(bit);
             return;
         }
+        if self.let_go() {
+            return;
+        }
         let pressed = self.pressed.take();
         if let Some(d) = self.drag.take() {
             if let Some(target) = self.snap.take() {
@@ -2451,6 +2507,16 @@ impl Wm {
                 self.send(f, Event { kind: if pressed { ev::KEY_DOWN } else { ev::KEY_UP }, code, ch, mods: m, ..Default::default() });
             }
             return;
+        }
+        if self.carried.is_some() {
+            if code == key::ESCAPE {
+                if pressed {
+                    self.end_carry();
+                }
+                return;
+            }
+            // Ctrl changes what happens to the files.
+            self.carry_again();
         }
         let gui = code == key::LGUI || code == key::RGUI;
         if pressed && !gui {
@@ -2596,6 +2662,7 @@ impl Wm {
             self.switch(0);
         }
         (self.drag, self.pressed) = (None, None);
+        self.end_carry();
         self.capture = None;
         self.gui_alone = false;
         let uid = self.desktop().and_then(|d| proc::get(d.pid)).map_or(abi::user::DEFAULT_UID, |p| p.cred().uid);
@@ -2939,6 +3006,7 @@ impl Wm {
                     for card in cards.iter().filter(|k| k.high) {
                         Self::draw_card(&mut c, card, self.dark, (sx, sy));
                     }
+                    self.draw_carried(&mut c, (sx, sy));
                     for &id in &questions {
                         self.draw_window(&mut c, id, r, false, true, si);
                     }

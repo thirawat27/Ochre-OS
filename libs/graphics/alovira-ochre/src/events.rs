@@ -21,7 +21,7 @@ impl Translator {
     pub fn translate(&mut self, e: &abi::Event, scale: f32, mut push: impl FnMut(Event)) -> bool {
         let at = vec2(e.x as f32, e.y as f32) / scale;
         let wheel = -(e.code as i32 as f32) * WHEEL_STEP * (100 + self.faster) as f32 / 100.0;
-        if matches!(e.kind, ev::KEY_DOWN | ev::KEY_UP | ev::MOUSE_MOVE | ev::MOUSE_DOWN | ev::MOUSE_UP | ev::WHEEL | ev::HWHEEL) {
+        if matches!(e.kind, ev::KEY_DOWN | ev::KEY_UP | ev::MOUSE_MOVE | ev::MOUSE_DOWN | ev::MOUSE_UP | ev::WHEEL | ev::HWHEEL | ev::DRAG_OVER | ev::DROP) {
             let held = |m: u16| e.mods & m != 0;
             let m = Modifiers { shift: held(mods::SHIFT), ctrl: held(mods::CTRL), alt: held(mods::ALT), command: held(mods::CTRL) };
             if m != self.modifiers {

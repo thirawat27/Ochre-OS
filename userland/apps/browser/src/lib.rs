@@ -21,7 +21,7 @@ use std::time::Duration;
 use abi::{button, ev, key, mods};
 use alovira::input::Event;
 use alovira::prelude::*;
-use alovira::{ImageId, Key, MenuItem, Modifiers, Surface, files, icons, popup, program_icon, waker};
+use alovira::{ImageId, Key, MenuItem, Modifiers, Surface, drag, files, icons, popup, program_icon, waker};
 use browserdata::Suggestion;
 use notepad::parts::Row;
 
@@ -35,6 +35,8 @@ use tab::{Nav, Tab};
 
 /// Most addresses that are suggested.
 const SUGGESTIONS: usize = 6;
+/// Most files that are opened when they are dropped at once.
+const AT_ONCE: usize = 12;
 /// The setting for the bar with the bookmarks.
 const MARKS: &str = "browser.bookmarks_bar";
 
@@ -715,6 +717,11 @@ impl Program for Browser {
             Some(Chosen::Address) => self.address.focus = true,
             Some(Chosen::AskToClear) => self.asks_to_clear = true,
             None => {}
+        }
+        if let Some(drag::Files(paths)) = drag::take(ui.ctx, view, drag::Effect::Take) {
+            for (i, path) in paths.iter().take(AT_ONCE).enumerate() {
+                if i == 0 { self.go(path, Nav::Push) } else { self.open_tab(path, false, Ask::default()) }
+            }
         }
         if out.find {
             self.act(Action::Find);

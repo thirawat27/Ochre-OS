@@ -1,8 +1,13 @@
 //! What lies behind the windows: the time, and the files on the desktop.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use ::files::trash::Trash;
+use ::files::work::{self, Answer, Control, Work};
+use ::files::{drops, names};
 use abi::config;
 use alovira::prelude::*;
-use alovira::{Key, files, icons, program_icon};
+use alovira::{Key, drag, files, icons, program_icon, waker};
 
 use crate::Want;
 use crate::menu::Line;
@@ -12,6 +17,9 @@ use crate::state::State;
 pub const FOLDER: &str = "/home/Desktop";
 /// How far the time is from the side and from the bar.
 pub const MARGIN: f32 = 40.0;
+
+/// Files were put on the desktop or moved from it.
+static HAS_NEWS: AtomicBool = AtomicBool::new(false);
 
 pub struct Ground {
     /// Name, and whether it is a folder.
@@ -54,6 +62,9 @@ impl Ground {
     }
 
     pub fn ui(&mut self, ui: &mut Ui, state: &State) -> Vec<Want> {
+        if HAS_NEWS.swap(false, Ordering::AcqRel) {
+            self.look();
+        }
         let mut wants = Vec::new();
         let all = ui.ctx.screen();
         let id = ui.id();
@@ -75,12 +86,17 @@ impl Ground {
         for (i, (name, is_folder)) in self.files.iter().enumerate().filter(|_| size > 0.0) {
             let at = vec2(16.0 + (i / rows) as f32 * cell.x, first + (i % rows) as f32 * cell.y);
             let place = Rect::from_min_size(at, cell);
-            let r = ui.interact(id.with(name), place.shrink(2.0), Sense::Click);
+            let r = ui.interact(id.with(name), place.shrink(2.0), ui.ctx.drag_sense());
             let on = self.selected == Some(i);
+            let path = format!("{FOLDER}/{name}");
+            let takes = *is_folder && ui.ctx.is_dragged_over::<drag::Files>(r.rect) && drops::effect(ui.ctx, &path).is_some();
+            if takes {
+                wants.extend(drops::take(ui.ctx, r.rect, &path).map(Want::Put));
+            }
+            let on = on || takes;
             if on || r.hovered {
                 ui.painter().fill(r.rect, Corners::Round(10.0), Color::WHITE.alpha(if on { 0.26 } else { 0.12 }));
             }
-            let path = format!("{FOLDER}/{name}");
             let icon = if *is_folder { "folder" } else { files::icon_of(&path) };
             if let Some(icon) = program_icon(ui.ctx, icon, size) {
                 ui.painter().image(rect(place.center().x - 0.5 * size, place.min.y + 10.0, size, size), 0.0, icon);
@@ -91,6 +107,10 @@ impl Ground {
             text_on_picture(ui, vec2(left, place.min.y + size + 14.0), &title, self.bright[0]);
             if r.pressed || r.secondary_clicked {
                 self.selected = Some(i);
+            }
+            let far = r.pointer.is_some_and(|p| p.distance(ui.ctx.input.press_origin) > 6.0);
+            if r.held && far && ui.ctx.may_lift() && ui.ctx.drag_source().is_none() {
+                ui.ctx.start_drag(r.id, drag::Files(vec![path.clone()]));
             }
             if r.double_clicked {
                 wants.push(open(&path, *is_folder));
@@ -105,6 +125,7 @@ impl Ground {
                 wants.push(Want::Menu((p.x as i32, p.y as i32), lines));
             }
         }
+        wants.extend(drops::take(ui.ctx, all, FOLDER).map(Want::Put));
         if empty.secondary_clicked
             && let Some(p) = empty.pointer
         {
@@ -136,6 +157,20 @@ impl Ground {
             wants.push(open(&format!("{FOLDER}/{name}"), *is_folder));
         }
     }
+}
+
+/// Copies or moves files that were dropped, while the desktop goes on. A name that is taken gets a
+/// number: here is no place for a question.
+pub fn put(work: Work) {
+    std::thread::spawn(move || {
+        let out = work::run(&work, &Trash::default(), &mut Control::default(), &mut |_| (Answer::KeepBoth, true));
+        if let Some((path, e)) = out.errors.first() {
+            let more = if out.errors.len() > 1 { format!(" … {} {}", out.errors.len() - 1, tr("more")) } else { String::new() };
+            _ = rt::win::notify(tr("Not everything was copied or moved"), &format!("{}: {}{more}", names::name_of(path), names::why(*e)), "");
+        }
+        HAS_NEWS.store(true, Ordering::Release);
+        waker().wake();
+    });
 }
 
 fn open(path: &str, is_folder: bool) -> Want {

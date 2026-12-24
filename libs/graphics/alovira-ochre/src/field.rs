@@ -22,6 +22,14 @@ fn id() -> Id {
     Id::new("menu of a text field")
 }
 
+/// The text field at a point, unless something else lies on it.
+pub fn field_at(nodes: &[AccessNode], at: Vec2) -> Option<&AccessNode> {
+    let is_text = |r: Role| matches!(r, Role::TextInput | Role::MultilineTextInput | Role::SearchInput | Role::PasswordInput | Role::SpinButton);
+    // The highest layer comes last.
+    let hit = nodes.iter().filter(|n| n.rect.contains(at)).max_by_key(|n| n.layer.0)?;
+    nodes.iter().rfind(|n| n.layer == hit.layer && is_text(n.role) && !n.disabled && n.rect.contains(at))
+}
+
 impl FieldMenu {
     /// Before the program describes a window.
     pub fn begin(&mut self, ctx: &mut Context) {
@@ -68,16 +76,10 @@ impl FieldMenu {
 
     /// After a frame, with what the widgets told about themselves: opens the menu if a field was
     /// clicked that has none of its own.
-    pub fn end(&mut self, ctx: &mut Context, nodes: Option<Vec<AccessNode>>) {
+    pub fn end(&mut self, ctx: &mut Context, nodes: &[AccessNode]) {
         let Some(at) = self.clicked.take() else { return };
         ctx.set_accessibility(false);
-        let is_text = |r: Role| matches!(r, Role::TextInput | Role::MultilineTextInput | Role::SearchInput | Role::PasswordInput | Role::SpinButton);
-        // The highest layer comes last.
-        let nodes = nodes.unwrap_or_default();
-        let hit = nodes.iter().filter(|n| n.rect.contains(at)).max_by_key(|n| n.layer.0);
-        let Some(field) = hit.and_then(|h| nodes.iter().rfind(|n| n.layer == h.layer && is_text(n.role) && !n.disabled && n.rect.contains(at))) else {
-            return;
-        };
+        let Some(field) = field_at(nodes, at) else { return };
         if ctx.is_open(field.id.with("context menu")) {
             return;
         }
@@ -131,7 +133,7 @@ mod tests {
                         next.extend(menu.show(ui));
                     });
                 });
-                self.menu.end(&mut self.ctx, out.access);
+                self.menu.end(&mut self.ctx, out.access.as_deref().unwrap_or_default());
                 commands.extend(out.commands);
             }
             commands
