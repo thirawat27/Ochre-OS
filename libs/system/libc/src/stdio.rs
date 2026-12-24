@@ -837,7 +837,7 @@ fn take_shell(f: *mut FILE) -> Option<c_int> {
 /// `sh -c cmd` with a pipe as its output (`r`) or its input (`w`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn popen(cmd: *const c_char, mode: *const c_char) -> *mut FILE {
-    use crate::unistd::{pipe, posix_spawn_file_actions_adddup2, posix_spawn_file_actions_init, posix_spawn_file_actions_t};
+    use crate::unistd::{pipe, posix_spawn_file_actions_addclose, posix_spawn_file_actions_adddup2, posix_spawn_file_actions_init, posix_spawn_file_actions_t};
     let reads = match unsafe { cstr(mode) } {
         b"r" | b"re" | b"er" => true,
         b"w" | b"we" | b"ew" => false,
@@ -850,11 +850,15 @@ pub unsafe extern "C" fn popen(cmd: *const c_char, mode: *const c_char) -> *mut 
     if unsafe { pipe(fds.as_mut_ptr()) } < 0 {
         return null_mut();
     }
-    // Only descriptors 0 to 2 reach the shell, so it does not hold the other end as well.
     let (own, other, at) = if reads { (fds[0], fds[1], 1) } else { (fds[1], fds[0], 0) };
     let mut fa = core::mem::MaybeUninit::<posix_spawn_file_actions_t>::uninit();
     let started = unsafe {
         posix_spawn_file_actions_init(fa.as_mut_ptr());
+        // Descriptors 0 to 2 reach the shell. In a program without them the pipe has these
+        // numbers, and a shell that holds the end for writing never sees the end of its input.
+        for fd in fds.into_iter().filter(|fd| *fd <= 2) {
+            posix_spawn_file_actions_addclose(fa.as_mut_ptr(), fd);
+        }
         posix_spawn_file_actions_adddup2(fa.as_mut_ptr(), other, at);
         crate::stdlib::start_shell(cmd, fa.as_ptr())
     };
