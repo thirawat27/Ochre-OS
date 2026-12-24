@@ -149,7 +149,8 @@ fn unmap(ms: u64) -> i32 {
         let Some(a) = rt::heap::mmap(PAGES * PAGE, mmap::READ | mmap::WRITE) else { return 3 };
         let write = move |i: usize| unsafe { ((a + i * PAGE + SPOT) as *mut u64).write_volatile(WRITTEN) };
         (0..PAGES).for_each(write);
-        (STARTED.store(0, Ordering::SeqCst), ENDED.store(0, Ordering::SeqCst));
+        STARTED.store(0, Ordering::SeqCst);
+        ENDED.store(0, Ordering::SeqCst);
         for _ in 0..WRITERS {
             let writer = move || {
                 STARTED.fetch_add(1, Ordering::SeqCst);

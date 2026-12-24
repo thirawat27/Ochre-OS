@@ -38,7 +38,7 @@ pub(crate) fn check_all(name: &str, checks: &[bool]) -> bool {
         None => true,
         Some(i) => {
             // On the log, also when it was started in a terminal.
-            rt::log(&format!("selftest: {}: check {} failed", name, i));
+            rt::log(&alloc::format!("selftest: {}: check {} failed", name, i));
             false
         }
     }
