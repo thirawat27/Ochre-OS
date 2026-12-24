@@ -46,6 +46,9 @@ impl Ground {
         if self == Self::Solid {
             for m in [&mut t.regular, &mut t.clear] {
                 (m.shadow, m.shadow_radius, m.shadow_offset) = (0.10, 3.0, 1.0);
+            }
+            // Menus and dialogs are flat as well, and only keep the shadow that lifts them.
+            for m in [&mut t.regular, &mut t.clear, &mut t.thick] {
                 (m.inner_glow, m.inner_shadow, m.light_spill, m.tint_follow) = (0.0, 0.0, 0.0, 0.0);
                 // The line around them is what tells where they are: a dark one on light, a light one on dark.
                 if t.dark {
