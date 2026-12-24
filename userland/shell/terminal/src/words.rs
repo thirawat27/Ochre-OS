@@ -71,6 +71,14 @@ pub const GROUPS: [(&str, &str, &[Word]); 4] = [
             word(&["language"], &["ภาษา"], &["lang"], "th|en", "the language of the system", "ภาษาของระบบ"),
             word(&["theme"], &["ธีม"], &["theme"], "light|dark", "light or dark", "สว่างหรือมืด"),
             word(&["screen"], &["จอ"], &["res"], "[1024x768]", "show or set the size of the picture", "ดูหรือตั้งขนาดภาพหน้าจอ"),
+            word(
+                &["backup"],
+                &["สำรอง"],
+                &["backup"],
+                "save",
+                "save all your files on a USB stick ('backup restore' brings them back)",
+                "สำรองไฟล์ทั้งหมดลงแฟลชไดรฟ์ ('backup restore' นำกลับมา)",
+            ),
             word(&["restart"], &["เริ่มใหม่"], &["reboot"], "", "start the computer again", "เริ่มเครื่องใหม่"),
             word(&["off"], &["ปิดเครื่อง"], &["shutdown"], "", "turn the computer off", "ปิดเครื่อง"),
         ],
@@ -194,7 +202,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), n);
-        let programs = ["less", "grep", "admin", "pkg", "wget", "info", "passwd"];
+        let programs = ["less", "grep", "admin", "pkg", "wget", "info", "passwd", "backup"];
         for w in all() {
             let to = w.stands_for[0];
             assert!(NAMES.contains(&to) || programs.contains(&to), "{to}");

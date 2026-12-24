@@ -315,7 +315,7 @@ impl Recovery {
             if v.kind == "ext4" {
                 about = format!("{about}  ·  {}", tr("lost files are moved to lost+found"));
             } else if !v.checkable() {
-                about = format!("{about}  ·  {}", tr("checking is available for FAT and ext4 disks only"));
+                about = format!("{about}  ·  {}", tr("checking is available for FAT, exFAT and ext4 disks only"));
             }
             ui.secondary(about);
             let (can, mount) = (free && v.checkable(), v.mount.clone());
@@ -452,7 +452,7 @@ impl Recovery {
             });
         }
         let mut everything = false;
-        ui.section(tr("Reset Ochre-OS"), |ui| {
+        ui.section(tr("Reset Ochre OS"), |ui| {
             ui.secondary(tr(
                 "Makes the system as if it had just been installed: all files, apps, accounts and settings in /home are deleted. Only the language stays. Copy what you want to keep to another disk before.",
             ));

@@ -1,4 +1,5 @@
-//! All settings by page: back to how they were at first, and as one file.
+//! All settings by page: back to how they were at first, and as one file. The files of the user are
+//! in `copies.rs`.
 //!
 //! The file is text: a first line that tells what it is, then `name=value` as in `settings.ini`,
 //! and lines for what is kept elsewhere (`shown-name`, `lock-message`, `start`). Passwords,
@@ -241,14 +242,16 @@ pub struct Page {
     /// A file that was read, until the user agrees.
     read: Option<Backup>,
     pub wrong: Option<String>,
+    files: crate::copies::Copies,
     /// Something changed that other pages have in memory.
     pub changed: bool,
 }
 
 impl Page {
     pub fn ui(&mut self, ui: &mut Ui) {
-        ui.secondary(tr("Everything from these pages in one file: for a new computer, or to come back to it."));
-        rows::card(ui, |ui| {
+        self.files.ui(ui, &mut self.wrong);
+        rows::section(ui, tr("Settings"), |ui| {
+            ui.secondary(tr("Everything from these pages in one file: for a new computer, or to come back to it."));
             let (mut saves, mut opens) = (false, false);
             let from = ui.cursor().y;
             Row::new(tr("Save all settings")).help(tr("Passwords, pictures, fonts and the resolution are not in it.")).show(ui, |ui| {

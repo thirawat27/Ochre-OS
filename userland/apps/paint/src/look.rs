@@ -344,7 +344,7 @@ impl Paint {
             let at = |x: i32, y: i32| vec2((from.x + x as f32 * k).round(), (from.y + y as f32 * k).round());
             Rect::from_min_max(at(p.x0, p.y0), at(p.x1, p.y1))
         };
-        let ground = if ui.ctx.theme.dark { Color::hex(0x141416) } else { Color::hex(0xdfe1e6) };
+        let ground = if ui.ctx.theme.dark { Color::hex(0x141413) } else { Color::hex(0xe4e2de) };
         ui.painter().fill(all, 0.0, ground);
         ui.painter().shadow(place(self.now.image.all()), 0.0, 14.0, Color::BLACK.alpha(0.3));
         for (t, p) in self.view.tiles.iter().zip(tiles(&self.now.image)) {

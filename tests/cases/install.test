@@ -1,4 +1,4 @@
-about: The installer (boot menu entry "Install Ochre-OS") puts the system on a blank 512 MiB disk: GPT, EFI system partition, ext4 /home; that disk then starts on its own through UEFI and passes the self-test
+about: The installer (boot menu entry "Install Ochre OS") puts the system on a blank 512 MiB disk: GPT, EFI system partition, ext4 /home; that disk then starts on its own through UEFI and passes the self-test
 machine: boot=install, disk2=512
 markers: init: install mode | ): ready
 forbidden: installer: failed

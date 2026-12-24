@@ -44,14 +44,15 @@ impl Ground {
     /// only makes them look swollen.
     fn theme(self, mut t: Theme) -> Theme {
         if self == Self::Solid {
-            let m = &mut t.regular;
-            (m.shadow, m.shadow_radius, m.shadow_offset) = (0.10, 3.0, 1.0);
-            (m.inner_glow, m.inner_shadow, m.light_spill, m.tint_follow) = (0.0, 0.0, 0.0, 0.0);
-            // The line around them is what tells where they are: a dark one on light, a light one on dark.
-            if t.dark {
-                (m.rim, m.rim_base, m.dark_range) = (0.45, 1.0, (0.17, 0.52));
-            } else {
-                (m.rim, m.dark_edge) = (0.0, 0.7);
+            for m in [&mut t.regular, &mut t.clear] {
+                (m.shadow, m.shadow_radius, m.shadow_offset) = (0.10, 3.0, 1.0);
+                (m.inner_glow, m.inner_shadow, m.light_spill, m.tint_follow) = (0.0, 0.0, 0.0, 0.0);
+                // The line around them is what tells where they are: a dark one on light, a light one on dark.
+                if t.dark {
+                    (m.rim, m.rim_base, m.dark_range) = (0.45, 1.0, (0.17, 0.52));
+                } else {
+                    (m.rim, m.dark_edge) = (0.0, 0.7);
+                }
             }
         }
         t

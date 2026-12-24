@@ -5,7 +5,7 @@ const FAT_EPOCH: u64 = 315_532_800;
 
 /// A timestamp in FAT on-disk encoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FatTime {
+pub struct FatTime {
     /// `(year-1980) << 9 | month << 5 | day`.
     pub date: u16,
     /// `hour << 11 | minute << 5 | second/2`.
@@ -40,7 +40,7 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 }
 
 /// Encode unix seconds, clamped to the FAT range 1980..=2107.
-pub(crate) fn to_fat(unix: u64) -> FatTime {
+pub fn to_fat(unix: u64) -> FatTime {
     let t = unix.max(FAT_EPOCH);
     let days = (t / 86_400) as i64;
     let secs = t % 86_400;
@@ -58,7 +58,7 @@ pub(crate) fn to_fat(unix: u64) -> FatTime {
 
 /// Decode FAT date/time to unix seconds (0 if the date field is unset).
 /// Out-of-range fields are clamped rather than rejected.
-pub(crate) fn from_fat(date: u16, time: u16) -> u64 {
+pub fn from_fat(date: u16, time: u16) -> u64 {
     if date == 0 {
         return 0;
     }

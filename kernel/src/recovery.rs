@@ -56,7 +56,7 @@ pub fn is_alone() -> bool {
 }
 
 /// Whether the system was started to install itself (boot menu entry
-/// "Install Ochre-OS", or a medium without an installed system).
+/// "Install Ochre OS", or a medium without an installed system).
 pub fn install_mode() -> bool {
     INSTALL.load(Ordering::Relaxed)
 }

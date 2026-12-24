@@ -27,14 +27,17 @@
 
 extern crate alloc;
 
-mod cache;
+/// Shared with `libs/storage/exfat`.
+#[allow(missing_docs)]
+pub mod cache;
 pub mod check;
 mod dir;
 mod dirent;
 mod format;
 mod fs;
 mod name;
-mod time;
+/// Shared with `libs/storage/exfat`.
+pub mod time;
 
 pub use check::{CheckOptions, Issue, IssueKind, LostAction, Report, check_device, restore_boot_sector};
 pub use format::{FormatOptions, format, format_with};

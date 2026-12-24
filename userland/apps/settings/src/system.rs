@@ -478,7 +478,7 @@ impl System {
                 ui.column(room, |ui| {
                     ui.spacing = 4.0;
                     ui.space(8.0);
-                    ui.heading("Ochre-OS");
+                    ui.heading("Ochre OS");
                     ui.secondary(format!("{}  ·  {}", word(&i.version), if i.arch == 1 { "x86_64" } else { "AArch64" }));
                 });
             });
@@ -522,7 +522,7 @@ impl System {
             if act(ui, "Repair & recovery", icons::WRENCH, tr("Checks the system and brings back what is damaged.")) {
                 start("recovery", &[], &mut self.wrong);
             }
-            if act(ui, "Reset Ochre-OS", icons::ROTATE_LEFT, tr("Removes your files and settings. You are asked first.")) {
+            if act(ui, "Reset Ochre OS", icons::ROTATE_LEFT, tr("Removes your files and settings. You are asked first.")) {
                 start("recovery", &["reset"], &mut self.wrong);
             }
         });
@@ -718,7 +718,7 @@ fn programs_for_files(ui: &mut Ui, openers: &mut Openers) {
                 "json" => tr("Data (.json)"),
                 "contact" => tr("Contacts (.vcf)"),
                 "pdf" => tr("Documents (.pdf)"),
-                _ => tr("Archives (.zip, .tar, .gz)"),
+                _ => tr("Archives (.zip, .tar, .7z, …)"),
             };
             let chosen = files::choose(kind, choice.as_deref(), |p| installed.contains(&p));
             let all: Vec<&str> = all.iter().copied().filter(|p| Some(*p) == chosen || installed.contains(p)).collect();

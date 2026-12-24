@@ -81,7 +81,7 @@ fn person(ui: &mut Ui, system: &mut System) -> Option<Goal> {
         let big = TextStyle::new(ui.ctx.theme.title_size).weight(Weight::Bold).max_lines(1);
         let title = ui.layout_text(&name, &big, room);
         let about = format!(
-            "Ochre-OS {}  ·  {} {}  ·  {}",
+            "Ochre OS {}  ·  {} {}  ·  {}",
             crate::system::word(&i.version).trim_start_matches("Ochre "),
             i.ncpu,
             tr("cores"),

@@ -1,4 +1,4 @@
-//! Archives: looks into zip, tar and gzip files, takes files out of them and makes new ones.
+//! Archives: looks into archives (zip, tar with gzip, xz or zstd, 7z), takes files out of them and makes new ones.
 //!
 //! From a terminal: `archives --list FILE`, `--extract FILE [DIR]`, `--create OUT FOLDER`. Files
 //! starts it with `--new PATHS…` to pack what is chosen there.
@@ -17,7 +17,9 @@ use alovira::{FileDialog, files, icons, kit, program_icon, waker};
 
 use ops::{Extracted, Item, Watch, parent};
 
-const ENDINGS: [&str; 4] = ["zip", "tar", "gz", "tgz"];
+/// What can be opened. The first ones can be made as well.
+const ENDINGS: [&str; 9] = ["zip", "tar", "gz", "tgz", "xz", "txz", "zst", "tzst", "7z"];
+const MADE: usize = 4;
 
 fn log(s: &str) {
     rt::log(&format!("archives: {s}"));
@@ -124,7 +126,7 @@ impl Archives {
         let folder = parent(first);
         let free = ops::fresh(&folder, if paths.len() == 1 { name } else { tr("Archive") }, ".zip");
         let file = free.rsplit('/').next().unwrap_or("archive.zip");
-        ctx.choose_files(FileDialog::save("name").title(tr("New archive")).kind(tr("Archives"), &ENDINGS).starts_in(folder).file_name(file));
+        ctx.choose_files(FileDialog::save("name").title(tr("New archive")).kind(tr("Archives"), &ENDINGS[..MADE]).starts_in(folder).file_name(file));
         self.packs = paths;
     }
 
@@ -418,7 +420,7 @@ impl Program for Archives {
             ui,
             icons::ARCHIVE,
             tr("No archive is open"),
-            tr("Open a zip, tar or gzip file to look inside, or pack files into a new one with the plus."),
+            tr("Open an archive (zip, tar, 7z and others) to look inside, or pack files into a new one with the plus."),
             Some(tr("Open archive")),
         ) {
             Self::ask_open(ui.ctx);

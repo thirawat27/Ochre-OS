@@ -103,6 +103,8 @@ pub const NOTES: &[Note] = {
         n(Machines, "Shared folder", "", "", "แชร์โฟลเดอร์ แบ่งปันไฟล์"),
         n(Machines, "Paired machines", "", "", "เครื่องที่จับคู่ ยกเลิกจับคู่"),
         n(Machines, "Others on this network", "", "", "ค้นหาเครื่องใกล้เคียง จับคู่"),
+        n(Backup, "Back up your files", "", "", "สำรองไฟล์ สำรองข้อมูล แบ็กอัป แฟลชไดรฟ์"),
+        n(Backup, "Bring files back", "", "", "กู้คืนไฟล์ นำไฟล์กลับมา กู้ข้อมูล"),
         n(Backup, "Save all settings", "", "", "สำรองการตั้งค่า แบ็กอัป ย้ายเครื่อง"),
         n(Backup, "Take settings from a file", "", "", "กู้คืนการตั้งค่า นำเข้า ย้ายเครื่อง"),
         n(Storage, "Space on the disks", "", "", "พื้นที่ดิสก์ ฮาร์ดดิสก์เต็ม ความจุ ที่เก็บข้อมูล"),
@@ -116,7 +118,7 @@ pub const NOTES: &[Note] = {
         n(About, "Restart", "", "", "เริ่มเครื่องใหม่ รีบูต"),
         n(About, "Shut down", "", "", "ปิดเครื่อง ดับเครื่อง"),
         n(About, "Repair & recovery", "", "Checks the system and brings back what is damaged.", "ซ่อมระบบ กู้คืน เครื่องมีปัญหา"),
-        n(About, "Reset Ochre-OS", "", "Removes your files and settings. You are asked first.", "ล้างเครื่อง ลบทั้งหมด คืนค่าโรงงาน"),
+        n(About, "Reset Ochre OS", "", "Removes your files and settings. You are asked first.", "ล้างเครื่อง ลบทั้งหมด คืนค่าโรงงาน"),
     ]
 };
 

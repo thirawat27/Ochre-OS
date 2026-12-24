@@ -1,9 +1,9 @@
-//! Install Ochre-OS: choose a disk, agree that it is erased, and the installer partitions it
+//! Install Ochre OS: choose a disk, agree that it is erased, and the installer partitions it
 //! (GPT: EFI system partition + ext4 `/home`), copies the boot loader and the system to it and
 //! formats `/home` (see `ops`). The installed disk starts through UEFI.
 //!
 //! Started by init instead of the desktop when the medium boots and no disk has a `/home`, and with
-//! the "Install Ochre-OS" menu entry (`installer --boot`, as root). Closing the window continues to
+//! the "Install Ochre OS" menu entry (`installer --boot`, as root). Closing the window continues to
 //! the live desktop without touching any disk.
 //!
 //! From a terminal (as root, e.g. with `admin`): `installer --list` shows the disks and why one
@@ -214,9 +214,9 @@ impl Installer {
                 _ = rt::settings::set("language", thai as i64);
             }
         }
-        wizard::question(ui, tr("Where should Ochre-OS go?"), tr("The whole disk is used. Everything that is on it now will be erased."));
+        wizard::question(ui, tr("Where should Ochre OS go?"), tr("The whole disk is used. Everything that is on it now will be erased."));
         if let Some(f) = &self.failure {
-            let what = tr("Ochre-OS was not installed on {disk}").replace("{disk}", &f.disk);
+            let what = tr("Ochre OS was not installed on {disk}").replace("{disk}", &f.disk);
             let then = if f.changed {
                 tr("The disk has been changed and does not start. Install again, or choose another disk.")
             } else {
@@ -280,7 +280,7 @@ impl Installer {
                 disk_row(ui, d, None);
                 Banner::error(tr("All files on this disk will be lost"))
                     .icon(icons::WARNING)
-                    .text(tr("Ochre-OS is then installed on it. This cannot be undone."))
+                    .text(tr("Ochre OS is then installed on it. This cannot be undone."))
                     .show(ui);
                 ui.secondary(about_system(self.system));
             }
@@ -295,7 +295,7 @@ impl Installer {
                 ui.label(format!("{percent} %  ·  {step}"));
             }
             Stage::Done(d) => {
-                wizard::question(ui, &tr("Ochre-OS is installed on {disk}").replace("{disk}", &d.name), "");
+                wizard::question(ui, &tr("Ochre OS is installed on {disk}").replace("{disk}", &d.name), "");
                 Banner::success(tr("The files were copied and checked")).text(tr("Remove the installation medium, then restart.")).show(ui);
             }
         }
@@ -558,7 +558,7 @@ pub fn main() {
     let (width, height) = wizard::size();
     let program = Installer::new(boot);
     log("ready");
-    App::new("Install Ochre-OS").size(width, height).run_program(program);
+    App::new("Install Ochre OS").size(width, height).run_program(program);
 }
 
 #[cfg(test)]
