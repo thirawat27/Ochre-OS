@@ -417,6 +417,7 @@ impl System {
             let title = match v.place.as_str() {
                 "/" => tr("System").to_owned(),
                 "/home" => tr("Your files").to_owned(),
+                p if p.starts_with("/usb") => tr("USB drive").to_owned(),
                 p => p.trim_start_matches('/').to_owned(),
             };
             rows::card(ui, |ui| {
@@ -488,7 +489,7 @@ impl System {
             }
         };
         if let Some((title, facts)) = all.first() {
-            rows::section(ui, title, |ui| {
+            rows::section(ui, tr(title), |ui| {
                 lines(ui, facts);
                 Row::new(tr("Everything as text")).help(tr("To send it to somebody who helps you.")).show(ui, |ui| {
                     copies = ui.add(Button::new(tr("Copy as text")).icon(icons::COPY).small()).clicked;

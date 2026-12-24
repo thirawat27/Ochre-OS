@@ -277,12 +277,17 @@ fn fact(ui: &mut Ui, title: &str, value: &str) {
 
 /// Width of the side column, with text of the usual size.
 const COLUMN: f32 = 216.0;
+
+/// Whether there is no room for the side column. Large letters need more.
+fn is_narrow(ui: &Ui) -> bool {
+    kit::is_narrow(ui) || ui.ctx.screen().width() < 50.0 * ui.ctx.theme.body_size
+}
 /// A page is not wider than this.
 const PAGE: f32 = 680.0;
 
 /// Wide enough for the longest title, also with large letters.
 fn column_width(ui: &Ui) -> f32 {
-    if kit::is_narrow(ui) { 0.0 } else { (COLUMN * (ui.ctx.theme.body_size / 13.0).max(0.95)).min(0.4 * ui.ctx.screen().width()).round() }
+    if is_narrow(ui) { 0.0 } else { (COLUMN * (ui.ctx.theme.body_size / 13.0).max(0.95)).min(0.4 * ui.ctx.screen().width()).round() }
 }
 
 impl Settings {
@@ -300,7 +305,10 @@ impl Settings {
             self.way.go(spot);
             self.turned();
         }
-        self.search.clear();
+        if !self.search.is_empty() {
+            self.search.clear();
+            ui.ctx.set_focus(None);
+        }
         self.hit = 0;
         if let Some(t) = title {
             find::open_for(ui, spot.section, t);
@@ -414,6 +422,10 @@ impl Settings {
 
     /// The field in the title bar takes the keys for the results.
     fn seek(&mut self, ui: &mut Ui, width: f32) {
+        // Before the field, which only gives the keyboard away then.
+        if !self.search.is_empty() && !self.finding && self.wrong.is_none() && ui.ctx.input.take_key(Key::Escape) {
+            self.search.clear();
+        }
         let r = ui.add(TextField::new(tr("Find a setting"), &mut self.search).search().max_length(60).width(width));
         if std::mem::take(&mut self.seeks) {
             ui.ctx.set_focus(Some(r.id));
@@ -431,9 +443,6 @@ impl Settings {
         if ui.ctx.input.take_key(Key::Up) {
             self.hit = self.hit.saturating_sub(1);
         }
-        if !self.search.is_empty() && ui.ctx.input.take_key(Key::Escape) {
-            self.search.clear();
-        }
     }
 }
 
@@ -444,14 +453,21 @@ impl Program for Settings {
     }
 
     fn header(&mut self, ui: &mut Ui) {
+        // Before the field takes the arrows.
+        for (key, back) in [(Key::Left, true), (Key::Right, false)] {
+            if rows::alt(ui, key) && self.way.can(back) {
+                self.step(ui, back);
+            }
+        }
+        let narrow = is_narrow(ui);
         // The title bar does not grow with the letters.
         let theme = (ui.ctx.theme.body_size, ui.ctx.theme.control_height);
         (ui.ctx.theme.body_size, ui.ctx.theme.control_height) = (theme.0.min(15.0), theme.1.min(34.0));
-        if kit::is_narrow(ui) {
+        if narrow {
             let all: Vec<_> = place::all().map(|p| p.0).collect();
             let before = all.iter().position(|p| p.sections.contains(&self.way.now.section)).unwrap_or(0);
             let mut now = before;
-            kit::sections_menu(ui, &mut now, &all.iter().map(|p| (p.icon, tr(p.title))).collect::<Vec<_>>());
+            kit::pick_section(ui, &mut now, &all.iter().map(|p| (p.icon, tr(p.title))).collect::<Vec<_>>());
             if now != before {
                 self.go(ui, (Spot { section: all[now].sections[0], deep: None }, None));
             }
@@ -493,18 +509,13 @@ impl Program for Settings {
         if !glass {
             ui.ctx.clear = ground.window;
         }
-        let narrow = kit::is_narrow(ui);
+        let narrow = is_narrow(ui);
         if ui.ctx.input.take_shortcut('f') {
             (self.seeks, self.finding) = (!narrow, narrow);
             ui.ctx.request_repaint();
         }
         if ui.ctx.input.take_shortcut('k') {
             self.finding = true;
-        }
-        for (key, back) in [(Key::Left, true), (Key::Right, false)] {
-            if rows::alt(ui, key) && self.way.can(back) {
-                self.step(ui, back);
-            }
         }
         let (all, id, width) = (ui.area(), ui.id(), column_width(ui));
         let mut goal = None;

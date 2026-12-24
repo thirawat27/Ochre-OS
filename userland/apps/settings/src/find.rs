@@ -133,12 +133,14 @@ pub fn search(text: &str) -> Vec<(usize, Option<&'static str>)> {
             () => 2,
         })
     };
-    let pages = Section::ALL.iter().enumerate().filter_map(|(i, s)| Some((rank(s.2, s.4)?, i, None)));
+    // A setting says more than a page that only has a word in common with the search.
+    let pages = Section::ALL.iter().enumerate().filter_map(|(i, s)| Some((rank(s.2, s.4)? * 2, i, None)));
     let single = ENTRIES.iter().filter_map(|e| {
         let i = place(e.0);
         let page = Section::ALL[i].2;
         let thai = notes::note(e.0, e.1).map_or("", |n| n.thai);
-        Some((rank(e.1, &format!("{} {page} {} {thai}", e.2, tr(page)))?, i, Some(e.1)))
+        let holder = notes::holder(e.0, e.1).map_or("", |h| h.0);
+        Some((rank(e.1, &format!("{} {page} {} {thai} {holder} {}", e.2, tr(page), tr(holder)))?, i, Some(e.1)))
     });
     let mut all: Vec<_> = pages.chain(single).collect();
     all.sort_by_key(|a| a.0);
@@ -148,7 +150,8 @@ pub fn search(text: &str) -> Vec<(usize, Option<&'static str>)> {
 /// The page where a setting is, which may be a deeper one, and its title there.
 pub fn way_to(section: Section, title: Option<&'static str>) -> Goal {
     let deep = title.and_then(|t| notes::holder(section, t)).filter(|h| h.1).map(|h| h.0);
-    (Spot { section, deep }, title)
+    // A whole page is not marked.
+    (Spot { section, deep }, title.filter(|t| deep != Some(t)))
 }
 
 /// Opens the part of a page that a setting is in, if that is closed.
@@ -272,6 +275,9 @@ mod tests {
         assert_eq!(first("network"), Some(("network", None)));
         assert_eq!(first("wallpaper slideshow"), Some(("desktop", Some("Another picture after"))));
         assert_eq!(first("autostart"), Some(("startup", None)));
+        // By the name of the deeper page that it is on.
+        assert_eq!(first("surfaces"), Some(("look", Some("Made of"))));
+        assert_eq!(first("motion"), Some(("look", Some("Animations and transparency"))));
     }
 
     #[test]

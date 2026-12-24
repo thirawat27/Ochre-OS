@@ -139,7 +139,7 @@ const SWITCHES: [&str; 13] = [
 
 /// Rows that stand on a deeper page or in a part that is closed at first: their section, what
 /// opens it, and whether that is a page of its own.
-const INSIDE: [(Section, &str, bool, &[&str]); 9] = [
+const INSIDE: [(Section, &str, bool, &[&str]); 10] = [
     (Section::Look, "Surfaces", true, &["Made of", "Tint of glass", "Round corners"]),
     (Section::Look, "Motion", true, &["Animations and transparency", "Speed", "Bounce"]),
     (Section::Desktop, "Corners of the screen", true, &["Corners of the screen"]),
@@ -149,6 +149,7 @@ const INSIDE: [(Section, &str, bool, &[&str]); 9] = [
     (Section::Network, "Details", false, &["Default gateway", "DNS server", "Physical address (MAC)"]),
     (Section::Account, "Password", false, &["Password"]),
     (Section::About, "Disks", false, &["Disks"]),
+    (Section::About, "Versions", false, &["Versions"]),
 ];
 
 pub fn note(section: Section, title: &str) -> Option<&'static Note> {

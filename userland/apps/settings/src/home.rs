@@ -64,7 +64,8 @@ fn person(ui: &mut Ui, system: &mut System) -> Option<Goal> {
         ui.space(4.0);
         let full = ui.available_width();
         let wide = if full < 420.0 { 0.0 } else { 176.0 };
-        let height = if wide > 0.0 { wide / mini::SHAPE } else { 72.0 };
+        let lines = ui.ctx.theme.title_size * 1.5 + ui.ctx.theme.body_size * 3.2;
+        let height = lines.max(if wide > 0.0 { wide / mini::SHAPE } else { 72.0 }).round();
         let r = ui.allocate(vec2(full, height));
         let id = ui.name("person");
         let who = ui.interact(id, rect(r.min.x, r.min.y, full - wide - 16.0, height), Sense::Click);
@@ -100,7 +101,7 @@ fn person(ui: &mut Ui, system: &mut System) -> Option<Goal> {
             goal = to(Section::Account);
         }
         if wide > 0.0 {
-            let place = rect(r.max.x - wide, r.min.y, wide, height);
+            let place = rect(r.max.x - wide, r.center().y - 0.5 * wide / mini::SHAPE, wide, wide / mini::SHAPE);
             let p = ui.interact(id.with("desk"), place, Sense::Click);
             ui.focusable(&p);
             mini::desk(ui, place, &get);

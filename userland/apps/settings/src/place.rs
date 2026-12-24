@@ -129,6 +129,8 @@ pub fn column(ui: &mut Ui, now: Section) -> Option<Section> {
     ui.space(2.0);
     let size = ui.ctx.theme.body_size;
     let height = (size * 2.16).round();
+    let mark = (height * 0.74).round();
+    let start = 8.0 + mark + (0.6 * size).round();
     let mut here = None;
     for g in &GROUPS {
         if !g.title.is_empty() {
@@ -160,10 +162,10 @@ pub fn column(ui: &mut Ui, now: Section) -> Option<Section> {
                 ui.painter().stroke(r.rect.shrink(0.5), round, 1.0, ground.line.fade(t.min(1.0)));
             }
             let y = r.rect.center().y;
-            badge(ui, vec2(r.rect.min.x + 18.0, y), (height * 0.74).round(), p.icon, g.color);
+            badge(ui, vec2(r.rect.min.x + 8.0 + 0.5 * mark, y), mark, p.icon, g.color);
             let weight = if chosen { Weight::Semibold } else { Weight::Regular };
-            let l = ui.layout_text(tr(p.title), &TextStyle::new(size).weight(weight).max_lines(1), Some(r.rect.width() - 42.0));
-            ui.painter().text(vec2(r.rect.min.x + 36.0, y - 0.5 * l.size.y), &l, ink);
+            let l = ui.layout_text(tr(p.title), &TextStyle::new(size).weight(weight).max_lines(1), Some(r.rect.width() - start - 6.0));
+            ui.painter().text(vec2(r.rect.min.x + start, y - 0.5 * l.size.y), &l, ink);
             ui.focus_ring(id, r.rect.shrink(3.0), 6.0);
             ui.describe(|| AccessNode::new(id, Role::Tab, r.rect, tr(p.title)).selected(chosen));
             if r.clicked {

@@ -226,6 +226,12 @@ impl Undo {
                         rt::println!("settings: cannot set {name} back: {}", abi::err::name(e));
                     }
                 }
+                // It is as if nothing was changed.
+                let (last, done) = self.kept();
+                if !last.is_empty() {
+                    last.remove(0);
+                    write(last, done);
+                }
                 rt::println!("settings: undone");
                 false
             }
