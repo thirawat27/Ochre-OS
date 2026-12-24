@@ -56,8 +56,9 @@ fn headers_entries_and_mbr() {
         assert_eq!(u64::from_le_bytes(e[128 + 40..128 + 48].try_into().unwrap()), l.home.1);
         assert_eq!(e[56], b'E');
         assert!(e[256..].iter().all(|&x| x == 0));
-        // Layout: aligned, inside the usable area, ESP of 256 MiB.
-        assert_eq!(l.esp, (2048, 2048 + 256 * 2048 - 1));
+        // Layout: aligned, inside the usable area, ESP of 256 MiB, or 1 GiB on a large disk.
+        let esp = if bytes >= 4096 * MIB { 1024 } else { 256 };
+        assert_eq!(l.esp, (2048, 2048 + esp * 2048 - 1));
         assert_eq!(l.home.0 % 2048, 0);
         assert_eq!((l.home.1 + 1) % 2048, 0);
         assert!(l.home.1 <= sectors - 34);

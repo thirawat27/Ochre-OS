@@ -30,8 +30,12 @@ pub const DATA_TYPE: [u8; 16] = [0xAF, 0x3D, 0xC6, 0x0F, 0x83, 0x84, 0x72, 0x47,
 
 /// Partitions start on 1 MiB boundaries.
 pub const ALIGN: u64 = 2048;
-/// Size of the EFI system partition the installer makes.
+/// Size of the EFI system partition the installer makes on a small disk: one system fits.
 pub const ESP_BYTES: u64 = 256 << 20;
+/// On a disk of at least [`LARGE_DISK`]: a new version fits next to the one that runs, also when both
+/// have grown.
+pub const LARGE_ESP_BYTES: u64 = 1 << 30;
+pub const LARGE_DISK: u64 = 4 << 30;
 /// Smallest `/home` partition the installer accepts.
 pub const MIN_HOME_BYTES: u64 = 128 << 20;
 
@@ -172,13 +176,14 @@ pub fn min_disk_bytes() -> u64 {
     (ALIGN + (ESP_BYTES + MIN_HOME_BYTES) / SECTOR + ALIGN) * SECTOR
 }
 
-/// The installer's layout for a disk of `sectors` sectors: a 256 MiB EFI
-/// system partition at 1 MiB, then `/home` up to the last whole MiB before
-/// the backup table.
+/// The installer's layout for a disk of `sectors` sectors: an EFI system
+/// partition at 1 MiB (256 MiB, or 1 GiB on a disk of [`LARGE_DISK`]), then `/home` up to the last
+/// whole MiB before the backup table.
 pub fn layout(sectors: u64) -> Result<Layout, Error> {
     let too_small = Error::TooSmall { need: min_disk_bytes() };
     let esp_first = ALIGN;
-    let esp_last = esp_first + ESP_BYTES / SECTOR - 1;
+    let esp_bytes = if sectors >= LARGE_DISK / SECTOR { LARGE_ESP_BYTES } else { ESP_BYTES };
+    let esp_last = esp_first + esp_bytes / SECTOR - 1;
     let home_first = esp_last + 1;
     let end = (last_usable(sectors) + 1) / ALIGN * ALIGN; // exclusive, aligned
     if end < home_first + MIN_HOME_BYTES / SECTOR {
