@@ -116,7 +116,16 @@ fn pid_of(name: &str) -> Option<u32> {
 
 /// What a raw client gets for `request`.
 fn raw(request: &[u8]) -> String {
-    let Ok(fd) = rt::local::connect(local::SERVICES, 0) else { return "refused".to_string() };
+    let mut fd = rt::local::connect(local::SERVICES, 0);
+    // Full, because the manager has not looked at the clients before this one yet.
+    for _ in 0..50 {
+        if fd != Err(-err::EAGAIN) {
+            break;
+        }
+        time::sleep_ms(100);
+        fd = rt::local::connect(local::SERVICES, 0);
+    }
+    let Ok(fd) = fd else { return "refused".to_string() };
     let f = fs::File::from_fd(fd);
     let _ = f.write_all(request);
     String::from_utf8_lossy(&f.read_to_end().unwrap_or_default()).into_owned()
