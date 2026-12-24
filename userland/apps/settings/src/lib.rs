@@ -4,6 +4,7 @@
 mod about;
 mod account;
 mod backup;
+mod copies;
 mod desktop;
 mod find;
 pub mod first;
@@ -74,7 +75,7 @@ impl Section {
             icons::SHIELD,
             "security privacy allow ask programs screen picture power close notifications",
         ),
-        (Self::Backup, "backup", "Save and restore", icons::SAVE, "export import file backup move reset"),
+        (Self::Backup, "backup", "Save and restore", icons::SAVE, "export import file backup move reset usb documents"),
         (Self::About, "about", "About", icons::INFO, "version processor memory uptime restart shut down recovery power"),
     ];
 

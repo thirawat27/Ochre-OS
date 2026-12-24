@@ -1,0 +1,52 @@
+about: An exFAT USB stick mounts on /usb: its file reads back, and files, a folder and a rename made in Ochre are on it after a clean shutdown
+arch: all
+fixture: usb-stick-exfat
+machine: usb-hid
+markers: selftest: PASS | on /usb
+after: expect: ok /usb/hello.txt | expect: ok /usb/new/Other.txt | expect: ok /usb/large | power: shutting down
+forbidden: panic | expect: FAIL
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type run selftest expect /usb/hello.txt hello-from-usb
+key ret
+wait expect: ok /usb/hello.txt
+type mkdir /usb/new
+key ret
+sleep 1000
+type write /usb/new/a-name-of-more-than-fifteen-letters.txt written-on-exfat
+key ret
+sleep 1000
+type mv /usb/new/a-name-of-more-than-fifteen-letters.txt /usb/new/Other.txt
+key ret
+sleep 1000
+type mv /usb/new/Other.txt /usb/new/OTHER.txt
+key ret
+sleep 1000
+type run selftest expect /usb/new/Other.txt written-on-exfat
+key ret
+wait expect: ok /usb/new/Other.txt
+type seq 1 200000 > /usb/large
+key ret
+sleep 4000
+type cp /usb/large /usb/copy
+key ret
+sleep 3000
+type cmp /usb/large /usb/copy && rm /usb/copy
+key ret
+sleep 2000
+type run selftest expect /usb/large 1
+key ret
+wait expect: ok /usb/large
+qmp {"execute":"system_powerdown"}
+sleep 8000
+post:
+usb-exfat-clean
+usb-exfat-file /hello.txt hello-from-usb
+usb-exfat-file /new/other.txt written-on-exfat
+usb-exfat-file /large 1

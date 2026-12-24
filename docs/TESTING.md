@@ -7,7 +7,7 @@ ochre suite --arch all
 ```
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `basiclang`, `gfx`,
-   `windowing`, `text`, `image`, `fat`, `filelock`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
+   `windowing`, `text`, `image`, `fat`, `exfat`, `filelock`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `backup`, `pkg`,
    `web`, `js`, `tls`, `peers`, `usbnet`, `ip6conf`, `usbhid`, `permit`, `sdcard`, `browserdata`,
    `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
@@ -66,6 +66,9 @@ the whole suite.
 | `home-repair` | incident | `/home` with errors and a wrong block bitmap is repaired before mounting |
 | `usb-stick` | core | a FAT32 stick on xHCI mounts on `/usb` and reads back |
 | `usb-repair` | incident | a stick left dirty with a lost cluster is repaired at mount |
+| `usb-exfat` | core | an exFAT stick mounts on `/usb`; files, a folder and renames made in Ochre are on it afterwards, and nothing is left to repair |
+| `usb-exfat-repair` | incident | an exFAT stick with the mark of use, clusters of nobody and a wrong checksum is repaired at mount |
+| `backup` | core | `backup` saves `/home` on a stick, refuses the disk of `/home`, brings one folder back with its link, and leaves a newer file alone unless `-f` is given |
 | `usb-hub` | core | keyboard, tablet and stick behind two nested hubs |
 | `ipv6` | core | a network with IPv6 only (`ipv6_router.py`): addresses from three prefixes and DHCPv6, one that ends after 25 s, a renewal, a name server from DHCPv6, the source address of connections, a router that goes away |
 | `http` | core | plain, chunked, gzip and redirected HTTP; IPv6 SLAAC |
@@ -337,6 +340,8 @@ failed post check fails the case.
 | `tls` | `tests/fixtures/tls_server.py` (makes a test CA, certificates and revocation lists); the CA and its list are copied to `/home/certs`, a client certificate with its key to `/home/client.pem` | `TLS13_PORT`, `TLS12_PORT`, `EXPIRED_PORT`, `WRONGNAME_PORT`, `SELFSIGNED_PORT`, `REVOKED_PORT`, `LISTED_PORT`, `UNLISTED_PORT`, `NOLIST_PORT`, `CLIENT_PORT` |
 | `usb-stick` | a FAT32 stick with `/hello.txt` (`hello-from-usb`) | |
 | `usb-stick-dirty` | the same, damaged by `tests/fixtures/damage_fat.py` | |
+| `usb-stick-exfat` | an exFAT stick with `/hello.txt`, made with `libs/storage/exfat` | |
+| `usb-stick-exfat-dirty` | the same, as it is when it was pulled out while in use | |
 | `sd-card` | a 64 MiB FAT32 SD card image with `/hello.txt` (`hello-from-sd`), used by the `sdcard` machine option | `SD_IMG_JSON` (its path, escaped for QMP JSON) |
 | `sd-card-hc` | the same as a 4 GiB (sparse) high-capacity card | `SD_IMG_JSON` |
 | `home-errors` | `/home` with the error flag set and a data block freed in the bitmap | |
@@ -376,7 +381,7 @@ clicks needs `machine: usb-hid` (the USB tablet; x86_64's PS/2 mouse is relative
 with wrong arguments (`move 10`, `sleep soon`, `click 5`) fails the case instead of being
 skipped.
 
-**Post checks**: `e2fsck-clean`, `home-file PATH TEXT` (one `*` in the name stands for anything), `usb-fsck-clean`, `sd-fsck-clean`,
+**Post checks**: `e2fsck-clean`, `home-file PATH TEXT` (one `*` in the name stands for anything), `usb-fsck-clean`, `usb-exfat-clean` (with `fsck.exfat` too if it is there), `usb-exfat-file PATH TEXT`, `sd-fsck-clean`,
 `sd-file PATH TEXT` (the file on the SD card image contains TEXT), `wav-sound`,
 `disk2-blank` (the extra disk is still all zeros), `installed-boots` (QEMU starts again from
 the extra disk alone, without the boot medium and the /home disk, and must reach the
@@ -406,6 +411,12 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   full ones. `EXT4_TEST_ROUNDS=1000` tries more random damage (80 rounds otherwise),
   `EXT4_TEST_VERBOSE=1` shows it, and `EXT4_TEST_MOUNT=1`, for tests built for WSL and run
   there as root, also lets the host's ext4 driver read and write the volumes.
+- `libs/storage/exfat`: a long series of changes against a model, remounted and checked; the
+  boot region, entry sets and hashes against the specification's figures; sectors of 4096 bytes; a
+  full volume; writes that stop at every moment, then a repair after which nothing is wrong and
+  nothing older is lost; extreme values in every field with right checksums and thousands of
+  changed bytes: never a panic or a loop without end. Both ways with exfatprogs (`mkfs.exfat`,
+  `fsck.exfat`) if it is installed, as in CI
 - `libs/storage/fat`: interoperability with mtools and `fsck.fat`, an in-memory file system
   model, and corruption/repair of the checker.
 - `libs/graphics/image`: round trips, every truncation of valid files, and mutated inputs must
@@ -453,12 +464,19 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   everything that is not supported give an error, never a panic. What a real card draws is not
   covered by any automatic test: that needs QEMU with `virtio-gpu-gl-pci` and a display with
   OpenGL.
+- `libs/storage/backup`: a home folder in memory goes into an archive and comes back with owners,
+  permissions, times and links; the archive opens with `libs/storage/archive`; newer files, one
+  folder, a disk that is full at every point, files that cannot be read, leftovers of a power cut,
+  links and names that lead out of the folder, and archives that are cut or changed at every
+  seventh byte: those change nothing
 - `libs/storage/archive`: zip, tar, tar.gz and gzip written by `zip`, `tar` and `gzip` read
   back; ours accepted by `unzip -t`, `tar` and `gzip -t`; names with `..`, absolute
   paths and drive letters refused (also from archives made by Python's zipfile and
   tarfile); a 50 MB zip bomb and too many entries stop at the limits; every
   truncation and 3000 single-byte changes of each kind give errors, never a panic;
-  bad CRCs and header sums; encrypted entries refused.
+  bad CRCs and header sums; encrypted entries refused. The same for `.xz`, `.zst` and `.7z`
+  (`tests/more.rs`), with files made by 7-Zip, libzstd and `xz`; also a window or dictionary
+  of gigabytes refused, and no changed byte that gives other contents without an error.
 - `libs/system/cmath`: every function of `math.h` against the host's C library over 200 000
   arguments each (spread over all binades, huge arguments for the trigonometric
   functions), worst error at most 1–3 ulps; the special values of C11 Annex F (signed

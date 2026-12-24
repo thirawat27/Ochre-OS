@@ -1,7 +1,7 @@
 //! Virtual file system: mount table, path resolution and open files.
 //!
 //! Mounts: `/sys` (initrd tar, read only), `/tmp` (ramfs), `/home` (ext4 on
-//! the first disk), `/usb` (FAT32 or ext4 on a USB flash drive), `/proc` and `/dev`.
+//! the first disk), `/usb` (FAT32, exFAT or ext4 on a USB flash drive), `/proc` and `/dev`.
 
 pub mod devfs;
 pub mod ext4;
@@ -216,7 +216,7 @@ pub fn shutdown_all() {
 }
 
 /// Background thread that writes dirty filesystem data every few seconds
-/// (and marks FAT volumes clean once they are idle, see [`fat`]).
+/// (and marks FAT and exFAT volumes clean once they are idle, see [`fat`]).
 pub fn flusher_main() {
     loop {
         crate::sched::sleep_ms(3000);

@@ -1,0 +1,14 @@
+[package]
+name = "exfat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Self-contained no_std exFAT filesystem library"
+
+# The block device, the sector cache, the errors and the report of a check are
+# those of `fat`, so the kernel treats both alike.
+[dependencies]
+fat = { path = "../fat" }
+
+[dev-dependencies]
+hostcmd = { workspace = true }

@@ -93,9 +93,9 @@ Your files are in `/home`: Documents, Pictures, Music and folders of your own. `
 
 What you delete goes to the **Trash**, from where it can be put back until you empty it.
 
-**Sticks and cards** show up at the side when they are plugged in. Wait until copying has ended before you pull one out.
+**Sticks and cards** (FAT32, exFAT or ext4) show up at the side when they are plugged in. Wait until copying has ended before you pull one out.
 
-**Archives** such as `.zip` and `.tar.gz` open in **Archives**. In the Terminal `unzip` and `tar` do it.
+**Archives** such as `.zip`, `.tar.gz` and `.7z` open in **Archives**. In the Terminal `unzip` and `tar` do it, and also read `.tar.xz`, `.tar.zst` and `.7z`.
 
 # Writing {notepad}
 
@@ -224,6 +224,13 @@ Settings opens with **Windows key + I**. The search at its side finds a single s
 - **Program permissions**: what programs may do, as you have answered.
 - **Startup**: programs that start with the computer.
 - **Save and restore**: takes your settings to another computer. *Reset this page* at the end of a page brings back its first settings.
+
+**A backup** of all your files is there too, in *Save and restore*:
+
+- Plug in a USB stick and choose *Save a backup…*. Documents, settings and installed apps go into one `.tar.gz` file, which is read again at once to be sure.
+- *Choose a backup…* reads such a file and brings back everything, or one folder. What is newer on this computer stays, unless you switch on *Also replace what is newer here*. For a new computer switch it on, so that your settings come along.
+- Accounts, the trash, caches and logs are not in it. The file has no password, so keep the stick in a safe place.
+- In the Terminal: `backup save`, `backup look` and `backup restore`. With `admin` in front the files of other users are in it as well.
 
 # Language and time {language}
 

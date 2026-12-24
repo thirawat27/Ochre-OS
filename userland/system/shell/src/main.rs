@@ -15,6 +15,7 @@ macro_rules! programs {
 // `ochre` reads this list too: it makes the links. Those that `system` has as well lead there, if
 // the desktop is installed.
 programs! {
+    backup = tools::backup::backup,
     base64 = tools::digest::base64,
     basename = tools::files::basename,
     basic = basic::main,
