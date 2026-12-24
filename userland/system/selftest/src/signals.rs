@@ -38,7 +38,7 @@ extern "C" fn segv_exit(_s: u32) {
 }
 
 /// Every check: (name, passed).
-pub fn checks() -> [(&'static str, bool); 12] {
+pub fn checks() -> [(&'static str, bool); 13] {
     [
         ("signal handler runs", crate::run(&["sig-handler"]) == 0),
         ("registers survive a handler", crate::run(&["sig-regs"]) == 0),
