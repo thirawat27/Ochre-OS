@@ -8,3 +8,4 @@ license.workspace = true
 abi = { workspace = true }
 alovira = { workspace = true }
 rt = { workspace = true }
+spellbook = "0.4.2"
