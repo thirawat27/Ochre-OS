@@ -190,7 +190,7 @@ impl NetDevice for Igb {
             let frame = ok.then(|| self.rx_bufs.as_slice()[i * BUF..i * BUF + len].to_vec());
             self.offer(i);
             self.rx_next = (i + 1) % NRX;
-            if self.rx_next % (NRX / 2) == 0 {
+            if self.rx_next.is_multiple_of(NRX / 2) {
                 self.give_back();
             }
             if frame.is_some() {

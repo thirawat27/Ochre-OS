@@ -7,7 +7,7 @@ ochre suite --arch all
 ```
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `basiclang`, `gfx`,
-   `text`, `image`, `fat`, `filelock`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
+   `windowing`, `text`, `image`, `fat`, `filelock`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
    `web`, `js`, `tls`, `peers`, `usbnet`, `ip6conf`, `usbhid`, `permit`, `sdcard`, `browserdata`,
    `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).

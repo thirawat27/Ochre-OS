@@ -22,24 +22,7 @@ pub struct Carried {
     plate: Rect,
 }
 
-/// Whether the calling process may send this to another program.
-pub fn check(kind: u32, data: &str) -> Result<(), isize> {
-    if !gfx::carry::is_good(kind, data) {
-        return Err(-err::EINVAL);
-    }
-    if kind == abi::drag::FILES {
-        for path in data.split('\n') {
-            // So that what the sandbox allows is what the other program opens.
-            if crate::fs::normalize("/", path) != path {
-                return Err(-err::EINVAL);
-            }
-            crate::sandbox::check_path(path, false)?;
-        }
-    }
-    Ok(())
-}
-
-impl Wm {
+impl<H: Host> Wm<H> {
     /// Begins it, for the window that holds the pressed button.
     pub fn carry(&mut self, pid: u32, window: u32, kind: u32, data: String) -> Result<(), isize> {
         self.get_owned(window, pid)?;
@@ -51,11 +34,22 @@ impl Wm {
         }
         self.dropped = None;
         self.carried = Some(Carried { carry: Carry::new(window, kind, data), label: String::new(), width: 0, plate: Rect::default() });
-        klog!("wm: drag from {}", window);
+        log!(self.host, "wm: drag from {}", window);
         self.write_label();
         // The pointer may have left the window already.
         self.look_under_carried();
         Ok(())
+    }
+
+    /// `DRAG_TAKE`: what was dropped on a window, for somebody with room for `room` bytes. Without
+    /// enough room it stays, and the answer is how much there is.
+    pub fn take_dropped(&mut self, window: u32, pid: u32, room: usize) -> Result<Answer, isize> {
+        self.get_owned(window, pid)?;
+        let len = self.dropped.as_ref().filter(|d| d.0 == window).ok_or(-err::ENOENT)?.1.len();
+        Ok(match self.dropped.take_if(|_| len <= room) {
+            Some((_, data)) => Answer::Bytes(data.into_bytes()),
+            None => Answer::Value(len as isize),
+        })
     }
 
     /// A window says what it would do with it. Too late is no mistake: the pointer may have moved on.
@@ -103,7 +97,7 @@ impl Wm {
     }
 
     /// Tells the windows that it leaves. Returns whether it is over another one now.
-    fn carry_over(&mut self, under: Option<u32>) -> bool {
+    pub(crate) fn carry_over(&mut self, under: Option<u32>) -> bool {
         let Some(c) = self.carried.as_mut() else { return false };
         let (from, was_inside) = (c.carry.from, c.carry.is_inside());
         let had = c.carry.effect();
@@ -124,16 +118,16 @@ impl Wm {
     }
 
     /// An event for the window under the pointer, if that is another one.
-    fn tell_carried(&self, kind: u16) {
+    pub(crate) fn tell_carried(&self, kind: u16) {
         let Some(c) = &self.carried else { return };
         if let Some(id) = c.carry.over() {
             self.send(id, self.carry_event(id, kind, c.carry.kind));
         }
     }
 
-    fn carry_event(&self, id: u32, kind: u16, code: u32) -> Event {
+    pub(crate) fn carry_event(&self, id: u32, kind: u16, code: u32) -> Event {
         let c = self.get(id).map(|w| w.client()).unwrap_or_default();
-        Event { kind, code, x: self.cx - c.x, y: self.cy - c.y, mods: input::modifiers(), ..Default::default() }
+        Event { kind, code, x: self.cx - c.x, y: self.cy - c.y, mods: self.host.modifiers(), ..Default::default() }
     }
 
     /// The button came up. Returns whether that is all: over the window that it comes from it is
@@ -155,7 +149,7 @@ impl Wm {
                 self.send(from, end(abi::drag::NOTHING));
             }
             End::Drop { window, effect, data } => {
-                klog!("wm: dropped {} bytes on {}", data.len(), window);
+                log!(self.host, "wm: dropped {} bytes on {}", data.len(), window);
                 self.dropped = Some((window, data));
                 self.send(from, end(effect.unwrap_or(abi::drag::TAKE)));
                 // Who took it is worked with next.
@@ -175,7 +169,7 @@ impl Wm {
     }
 
     /// Nothing is carried to the lock screen or to a question of the system, whenever that came up.
-    fn ends_for_question(&mut self) -> bool {
+    pub(crate) fn ends_for_question(&mut self) -> bool {
         let ends = self.carried.is_some() && self.only().is_some();
         if ends {
             self.end_carry();
@@ -192,7 +186,7 @@ impl Wm {
         }
         self.send(c.carry.from, Event { kind: ev::DRAG_END, code: abi::drag::NOTHING, ..Default::default() });
         self.capture = None;
-        klog!("wm: drag ended");
+        log!(self.host, "wm: drag ended");
     }
 
     /// A window is gone.
@@ -213,7 +207,7 @@ impl Wm {
         Some(if c.carry.effect() == abi::drag::NOTHING { abi::cursor::NOT_ALLOWED } else { abi::cursor::ARROW })
     }
 
-    fn write_label(&mut self) {
+    pub(crate) fn write_label(&mut self) {
         let thai = self.lang == 1;
         let Some(c) = self.carried.as_mut() else { return };
         c.label = c.carry.label(thai);
@@ -222,9 +216,9 @@ impl Wm {
     }
 
     /// Below the pointer, or on its other side where the screen ends.
-    fn place_label(&mut self) {
+    pub(crate) fn place_label(&mut self) {
         let (cx, cy) = (self.cx, self.cy);
-        let times = draw::cursor_scale();
+        let times = self.pointer_scale();
         let screen = self.places[screens::at(&self.places, cx, cy)];
         let height = self.fonts.line_metrics(TEXT).2 + PAD;
         let Some(c) = self.carried.as_mut() else { return };

@@ -1,0 +1,12 @@
+[package]
+name = "windowing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The window server without the system around it"
+
+[dependencies]
+abi = { workspace = true }
+gfx = { path = "../gfx" }
+text = { path = "../text" }
+image = { path = "../image" }
