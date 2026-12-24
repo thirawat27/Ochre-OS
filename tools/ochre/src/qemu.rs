@@ -391,6 +391,13 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
             push("-device");
             push("nvme,drive=hd0,serial=ochre0");
         }
+        // The disk is not the first unit, and there is an empty CD drive that is no disk.
+        "scsi" => {
+            for d in ["virtio-scsi-pci,id=scsi0", "scsi-cd,bus=scsi0.0,scsi-id=0", "scsi-hd,drive=hd0,bus=scsi0.0,scsi-id=3,lun=1"] {
+                push("-device");
+                push(d);
+            }
+        }
         // Parallel ATA on a PIIX3 IDE controller (x86_64; the driver uses I/O ports).
         "ide" => {
             push("-device");

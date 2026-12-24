@@ -15,7 +15,7 @@
 //! arch: all                       (all | x86_64 | aarch64)
 //! fixture: fresh-home, http       (see fixtures::setup)
 //! apps: chess                     (app files of build/apps that are installed before)
-//! machine: usb-hid, wav           (usb-hid usb-hub wav gic2 acpi-off disk=nvme|ide audio=ac97 net=virtio gpu=std smp=1 screens=2 boot=recovery)
+//! machine: usb-hid, wav           (usb-hid usb-hub wav gic2 acpi-off disk=nvme|ide|scsi audio=ac97 net=virtio gpu=std smp=1 screens=2 boot=recovery)
 //! markers: selftest: PASS | net: IPv6 link-local
 //! after: edge: PASS               (must appear after the script)
 //! forbidden: killed               (must never appear)

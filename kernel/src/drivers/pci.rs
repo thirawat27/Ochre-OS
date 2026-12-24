@@ -329,6 +329,7 @@ pub fn describe(d: &PciDevice) -> &'static str {
     match (d.vendor, d.device, d.class, d.subclass) {
         (0x1af4, 0x1041, ..) | (0x1af4, 0x1000, ..) => "virtio-net",
         (0x1af4, 0x1042, ..) | (0x1af4, 0x1001, ..) => "virtio-blk",
+        (0x1af4, 0x1048, ..) | (0x1af4, 0x1004, ..) => "virtio-scsi",
         (0x1af4, 0x1050, ..) => "virtio-gpu",
         (0x1af4, 0x1052, ..) => "virtio-input",
         (0x1af4, 0x1059, ..) => "virtio-sound",

@@ -38,7 +38,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   Damaged volumes are checked and repaired at mount.
 - **Network**: DHCP, DNS, TCP, UDP, ping, NTP, IPv6 (SLAAC), and **HTTPS** (TLS 1.3 / 1.2
   with certificate verification). Programs reach each other over 127.0.0.1.
-- **Drivers**: virtio (block, GPU, net, input, sound, entropy), AHCI, NVMe, parallel ATA (IDE),
+- **Drivers**: virtio (block, SCSI, GPU, net, input, sound, entropy), AHCI, NVMe, parallel ATA (IDE),
   SD card readers (SDHCI),
   xHCI USB (keyboard, mouse, tablet, storage, network adapters and phone tethering
   through CDC-ECM / RNDIS, nested hubs, hot-plug), e1000, Realtek
@@ -153,7 +153,7 @@ ochre new-app ../hello               # a new app; then preview, app (docs/APPS.m
 ochre cc     --arch x86_64 hello.c   # compile a C program (docs/C.md)
 ```
 
-Options for `run` / `test`: `--gpu std|virtio`, `--disk virtio|ahci|nvme|ide`,
+Options for `run` / `test`: `--gpu std|virtio`, `--disk virtio|ahci|nvme|ide|scsi`,
 `--net none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`, `usb`; e.g. `--net usb`), `--audio hda|ac97|sb16|virtio|none`, `--headless`, `--timeout <s>`. Environment variables such as
 `OCHRE_USB_HID=1`, `OCHRE_ACCEL=auto|kvm|whpx|hvf|tcg` and the boot-test variables are listed in
 `tools/ochre/src/main.rs`.
