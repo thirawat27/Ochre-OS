@@ -58,7 +58,10 @@ fn grow(d: &mut Vec<u8>, len: u64) -> FsResult<()> {
     if more > crate::mm::frame::free_for_programs() / 2 {
         return Err(-err::ENOSPC);
     }
-    d.try_reserve_exact(more).map_err(|_| -err::ENOSPC)?;
+    // Room for half as much again: a file that is written piece by piece is not copied each time.
+    if len > d.capacity() && d.try_reserve_exact(more.max(d.len() / 2)).is_err() {
+        d.try_reserve_exact(more).map_err(|_| -err::ENOSPC)?;
+    }
     d.resize(len, 0);
     Ok(())
 }
