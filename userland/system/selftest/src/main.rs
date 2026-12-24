@@ -12,6 +12,7 @@ mod env;
 mod files;
 mod fonts;
 mod locals;
+mod memory;
 mod netcalls;
 mod notes;
 mod perms;
@@ -70,6 +71,8 @@ fn main() -> i32 {
             core::hint::spin_loop();
         },
         Some("cat") => return cat(),
+        Some("eat") => return memory::eat(args.get(1).map_or("", |a| a.as_str())),
+        Some("memory") => return memory::fill(),
         Some("stress") => return stress(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(20)),
         Some("badutf8") => return edge::bad_utf8_path(),
         Some("munmaphole") => return edge::touch_unmapped_hole(),

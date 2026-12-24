@@ -42,6 +42,9 @@ pub fn dma_barrier() {
     };
 }
 
+/// How long a device may take to reset.
+const RESET_MS: u64 = 1000;
+
 impl Transport {
     pub fn new(pci: PciDevice) -> Option<Transport> {
         let mut common = 0;
@@ -103,7 +106,12 @@ impl Transport {
     /// Reset and negotiate features. Returns the accepted feature set.
     pub fn begin_init(&self, wanted: u64) -> Option<u64> {
         self.set_status(0);
+        let deadline = crate::hal::now_ns() + RESET_MS * 1_000_000;
         while self.status() != 0 {
+            if crate::hal::now_ns() > deadline {
+                klog!("virtio: the device does not reset");
+                return None;
+            }
             core::hint::spin_loop();
         }
         self.set_status(STATUS_ACK);
@@ -218,6 +226,8 @@ pub struct Virtqueue {
     avail_pa: usize,
     used_pa: usize,
     free: Vec<u16>,
+    /// By head: the length of each chain that the device has, 0 for none.
+    waiting: Vec<u16>,
     avail_idx: u16,
     last_used: u16,
     notify: usize,
@@ -248,6 +258,7 @@ impl Virtqueue {
             avail_pa: pa + desc_sz,
             used_pa: pa + used_off,
             free: (0..size).rev().collect(),
+            waiting: alloc::vec![0; n],
             avail_idx: 0,
             last_used: 0,
             notify: 0,
@@ -276,6 +287,7 @@ impl Virtqueue {
             };
             unsafe { self.desc.add(ids[i] as usize).write_volatile(Desc { addr: pa as u64, len: len as u32, flags, next }) };
         }
+        self.waiting[ids[0] as usize] = bufs.len() as u16;
         let slot = self.avail_idx % self.size;
         unsafe {
             self.avail.add(2 + slot as usize).write_volatile(ids[0]);
@@ -292,8 +304,29 @@ impl Virtqueue {
         unsafe { (self.notify as *mut u16).write_volatile(self.index) };
     }
 
-    /// Take one completed chain: (head id, bytes written by device).
+    /// Take one completed chain: (head id, bytes written by device). A number that the device was
+    /// not given is passed over.
     pub fn pop_used(&mut self) -> Option<(u16, u32)> {
+        loop {
+            let (id, len) = self.next_used()?;
+            let chain = self.waiting.get_mut(id as usize).map_or(0, core::mem::take);
+            if chain == 0 {
+                klog!("virtio: the device finished {}, which it was not given", id);
+                continue;
+            }
+            // Free the chain.
+            let mut d = id as u16;
+            for i in 0..chain {
+                self.free.push(d);
+                if i + 1 < chain {
+                    d = unsafe { self.desc.add(d as usize).read_volatile() }.next;
+                }
+            }
+            return Some((id as u16, len));
+        }
+    }
+
+    fn next_used(&mut self) -> Option<(u32, u32)> {
         dma_barrier();
         let used_idx = unsafe { (self.used.add(2) as *const u16).read_volatile() };
         if used_idx == self.last_used {
@@ -305,17 +338,7 @@ impl Virtqueue {
             ((e as *const u32).read_volatile(), (e.add(4) as *const u32).read_volatile())
         };
         self.last_used = self.last_used.wrapping_add(1);
-        // Free the chain.
-        let mut d = id as u16;
-        loop {
-            let desc = unsafe { self.desc.add(d as usize).read_volatile() };
-            self.free.push(d);
-            if desc.flags & DESC_NEXT == 0 {
-                break;
-            }
-            d = desc.next;
-        }
-        Some((id as u16, len))
+        Some((id, len))
     }
 
     pub fn has_used(&self) -> bool {

@@ -54,7 +54,7 @@ jobs:
         timeout-minutes: 90
         env:
           OCHRE_ACCEL: tcg
-          CORE: boot,edge-runtime,stress,power-cut,home-repair,home-owners,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc,disks-help,help,settings-pages,store,std,std-net,idle,window-drag,switcher,browser-css,browser-hostile,std-server,no-network,browser-js,net-usb,net-usb-rndis,net-usb-unplug,net-usb-spare,rng-virtio,rng-slow,sd-card,sd-card-hc,sd-empty,sd-eject
+          CORE: boot,edge-runtime,stress,memory-full,power-cut,home-repair,home-owners,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc,disks-help,help,settings-pages,store,std,std-net,idle,window-drag,switcher,browser-css,browser-hostile,std-server,no-network,browser-js,net-usb,net-usb-rndis,net-usb-unplug,net-usb-spare,rng-virtio,rng-slow,sd-card,sd-card-hc,sd-empty,sd-eject
         run: >
           cargo run -q -p ochre -- suite --arch ${{ matrix.arch }} --timeout 240
           --no-build

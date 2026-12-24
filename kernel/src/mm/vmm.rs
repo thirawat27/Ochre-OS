@@ -285,7 +285,7 @@ impl AddressSpace {
             return true;
         }
         let fl = v.flags;
-        let Some(pa) = frame::alloc_zeroed() else { return false };
+        let Some(pa) = frame::alloc_for_program() else { return false };
         if self.pt.map(page, pa, fl).is_err() {
             frame::free(pa);
             return false;
@@ -319,7 +319,7 @@ impl AddressSpace {
                 Some((pa, _)) => pa,
                 None => {
                     let v = self.find(va).ok_or(VmError::Invalid)?.clone();
-                    let pa = frame::alloc_zeroed().ok_or(VmError::NoMemory)?;
+                    let pa = frame::alloc_for_program().ok_or(VmError::NoMemory)?;
                     self.pt.map(va, pa, v.flags).map_err(|_| VmError::NoMemory)?;
                     self.resident += 1;
                     pa

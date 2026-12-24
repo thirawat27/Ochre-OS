@@ -58,6 +58,7 @@ the whole suite.
 |---|---|---|
 | `boot` | core | boots to the desktop; the self-test passes (with the C library test); `/home` mounts; IPv6 link-local; no crash report is written (the self-test's deliberate crashes are marked as expected) |
 | `edge-runtime` | edge | the system-call edge cases again while the desktop is running |
+| `memory-full` | core | programs that take all the memory are ended or refused; the kernel keeps a reserve and the desktop goes on |
 | `stress` | core | 25 s of 8 threads (heap, mmap, futexes, FP, files) plus children spawned and killed |
 | `persist-reboot` | core | a file written in `/home` survives a clean reboot; `e2fsck` is clean |
 | `power-cut` | incident | hard reset right after a write: synced data survives, ext4 stays consistent |
