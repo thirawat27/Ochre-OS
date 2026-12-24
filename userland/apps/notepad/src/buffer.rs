@@ -12,6 +12,14 @@ pub struct Pos {
     pub at: usize,
 }
 
+/// Where a text ends that begins at a place.
+fn after(from: Pos, text: &str) -> Pos {
+    match text.rsplit_once('\n') {
+        Some((lines, last)) => pos(from.line + 1 + lines.matches('\n').count(), last.len()),
+        None => pos(from.line, from.at + text.len()),
+    }
+}
+
 pub fn pos(line: usize, at: usize) -> Pos {
     Pos { line, at }
 }
@@ -302,6 +310,29 @@ impl Buffer {
     }
 
     /// Deletes the selection, or what lies before or after the caret.
+    /// Puts a text at a place and selects it.
+    pub fn insert_at(&mut self, at: Pos, new: &str) {
+        let at = self.fit(at);
+        self.replace(at, at, new);
+        self.select(at, after(at, new));
+    }
+
+    /// Moves what is selected to another place, as one step.
+    pub fn move_selected(&mut self, to: Pos) {
+        let ((from, end), to) = (self.selection(), self.fit(to));
+        let text = self.between(from, end);
+        if to < from {
+            let passed = self.between(to, from);
+            self.replace(to, end, &(text.clone() + &passed));
+            self.select(to, after(to, &text));
+        } else if to > end {
+            let passed = self.between(end, to);
+            self.replace(from, to, &(passed.clone() + &text));
+            let start = after(from, &passed);
+            self.select(start, after(start, &text));
+        }
+    }
+
     pub fn delete(&mut self, forward: bool, step: Step, words: &Dictionary, now: u64) {
         let (mut from, mut to) = self.selection();
         let alone = from == to;
@@ -623,6 +654,31 @@ mod tests {
         b.indent(true);
         b.indent(true);
         assert_eq!(b.text("\n"), "a\n\nb\nc");
+    }
+
+    #[test]
+    fn selected_text_moves_in_one_step() {
+        let moved = |from, to, at| {
+            let mut b = Buffer::new("one two\nthree");
+            b.select(from, to);
+            b.move_selected(at);
+            let (text, selected) = (b.text("\n"), b.selected());
+            b.undo();
+            assert_eq!(b.text("\n"), "one two\nthree");
+            (text, selected)
+        };
+        let is = |text: &str, selected: &str| (text.to_owned(), selected.to_owned());
+        assert_eq!(moved(pos(0, 0), pos(0, 4), pos(1, 5)), is("two\nthreeone ", "one "));
+        assert_eq!(moved(pos(1, 0), pos(1, 5), pos(0, 4)), is("one threetwo\n", "three"));
+        assert_eq!(moved(pos(0, 4), pos(1, 2), pos(0, 0)), is("two\nthone ree", "two\nth"));
+        assert_eq!(moved(pos(0, 4), pos(1, 2), pos(9, 9)), is("one reetwo\nth", "two\nth"));
+        // Onto itself.
+        for at in [pos(0, 0), pos(0, 2), pos(0, 4)] {
+            assert_eq!(moved(pos(0, 0), pos(0, 4), at), is("one two\nthree", "one "));
+        }
+        let mut b = Buffer::new("ab");
+        b.insert_at(pos(0, 1), "x\nyz");
+        assert_eq!((b.text("\n"), b.selected(), b.caret), ("ax\nyzb".into(), "x\nyz".into(), pos(1, 2)));
     }
 
     #[test]

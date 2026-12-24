@@ -14,7 +14,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use abi::{ev, key, mods};
 use alovira::context::Command;
 use alovira::prelude::*;
-use alovira::{FileDialog, files, icons, is_thai, kit, waker};
+use alovira::{FileDialog, drag, files, icons, is_thai, kit, waker};
 
 use buffer::{Buffer, Pos, Wanted, pos};
 use file::{File, Stamp};
@@ -27,6 +27,8 @@ const FOLDER: &str = "/home/Documents";
 const QUICK: u64 = 1 << 20;
 /// Most places that are marked while searching.
 const MOST_FOUND: usize = 10_000;
+/// Most files that are opened when they are dropped at once.
+const AT_ONCE: usize = 12;
 
 /// A text that is open.
 struct Tab {
@@ -963,6 +965,12 @@ impl Program for Notepad {
         self.chosen(ui.ctx);
         if let Some(a) = Self::shortcut(ui.ctx).or(self.later.take()) {
             self.act(ui, a);
+        }
+        let all = ui.ctx.screen();
+        if self.asks.is_none()
+            && let Some(drag::Files(paths)) = drag::take(ui.ctx, all, drag::Effect::Take)
+        {
+            paths.iter().take(AT_ONCE).for_each(|p| self.open(p));
         }
         let title = self.title(kit::is_narrow(ui));
         ui.ctx.command(Command::SetTitle(title));

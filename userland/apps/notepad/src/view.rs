@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use alovira::access::{AccessNode, Role};
+use alovira::drag::{self, Effect};
 use alovira::prelude::*;
 use alovira::text::TextLayout;
 use alovira::{Key, Response};
@@ -116,6 +117,8 @@ enum Holds {
     Words(Pos, Pos),
     Lines(usize),
     Bar(f32),
+    /// The selected text, which was pressed, and whether it is dragged already.
+    Text(bool),
 }
 
 /// How a text is shown, and what is seen of it.
@@ -140,6 +143,8 @@ pub struct View {
     pub wants_paste: bool,
     active: f64,
     holds: Holds,
+    /// Where the text that is dragged would go.
+    drop: Option<Pos>,
     /// When and where a double click was.
     double: Option<(f64, Vec2)>,
     gaps: HashMap<Id, Rc<[usize]>>,
@@ -169,6 +174,7 @@ impl Default for View {
             wants_paste: false,
             active: 0.0,
             holds: Holds::Letters,
+            drop: None,
             double: None,
             gaps: HashMap::new(),
             widest: (0.0, 0),
@@ -478,9 +484,16 @@ impl View {
                     let (from, to) = b.selection();
                     Holds::Words(from, to)
                 }
+                () if !ui.ctx.input.modifiers.shift && b.selection().0 <= at && at < b.selection().1 => Holds::Text(false),
                 () => Holds::Letters,
             };
             (self.active, self.column) = (now, None);
+        } else if let Holds::Text(is_dragged) = &mut self.holds {
+            if !*is_dragged && point.distance(ui.ctx.input.press_origin) > 6.0 {
+                *is_dragged = true;
+                ui.ctx.start_drag(r.id, drag::Text(b.selected()));
+            }
+            return;
         } else if point.y < area.min.y || point.y > area.max.y {
             // Going on past the edge keeps scrolling.
             let far = if point.y < area.min.y { point.y - area.min.y } else { point.y - area.max.y };
@@ -503,6 +516,36 @@ impl View {
             }
             _ => {}
         }
+    }
+
+    /// Takes text that is dragged here. What is from this text moves, unless Ctrl is held.
+    fn receive(&mut self, ui: &mut Ui, b: &mut Buffer, r: &Response, area: Rect, inner: Rect) {
+        self.drop = None;
+        let Some(p) = ui.ctx.input.pointer.filter(|_| r.hovered && !self.read_only && ui.ctx.is_dragged_over::<drag::Text>(area)) else { return };
+        let at = self.at(ui, b, p, inner);
+        let moves = ui.ctx.drag_source() == Some(r.id) && !ui.ctx.input.modifiers.ctrl;
+        match drag::take(ui.ctx, area, if moves { Effect::Move } else { Effect::Copy }) {
+            Some(drag::Text(_)) if moves => b.move_selected(at),
+            Some(drag::Text(text)) => b.insert_at(at, &text.replace("\r\n", "\n").replace('\r', "\n")),
+            None => {
+                self.drop = Some(at);
+                // Text that is not seen comes nearer at the edges.
+                let edge = 0.5 * self.size + 8.0;
+                let by = if p.y < area.min.y + edge {
+                    -4.0
+                } else if p.y > area.max.y - edge {
+                    4.0
+                } else {
+                    return;
+                };
+                self.scroll(ui, b, by, inner);
+                ui.ctx.request_repaint();
+                return;
+            }
+        }
+        ui.ctx.set_focus(Some(r.id));
+        self.active = ui.ctx.time();
+        ui.ctx.request_repaint();
     }
 
     /// Shows the text in all the room that is left. `found` are places to mark, in order. The
@@ -553,6 +596,17 @@ impl View {
         if r.held && !on_bar {
             self.point(ui, b, &r, area, inner);
         }
+        if let Holds::Text(is_dragged) = self.holds
+            && !r.held
+        {
+            if r.released && !is_dragged {
+                // It was only a click.
+                let at = self.at(ui, b, r.pointer.unwrap_or(inner.min), inner);
+                b.go(at, false);
+            }
+            self.holds = Holds::Letters;
+        }
+        self.receive(ui, b, &r, area, inner);
         if r.focused && self.keys(ui, b, inner) {
             self.active = ui.ctx.time();
         }
@@ -719,6 +773,10 @@ impl View {
                 ui.painter().text(vec2(inner.min.x - 16.0 - number.size.x, y + 0.5 * (base - number.size.y)), &number, ink);
             }
             ui.painter().clipped(text).text(at, &laid.layout, ink);
+            if let Some(d) = self.drop.filter(|d| part_of(b.line(d.line), *d) == this) {
+                let place = laid.layout.caret(laid.shown(d.at)).translate(at);
+                ui.painter().clipped(text).fill(rect(place.min.x - 1.0, place.min.y, 2.0, place.height()), Corners::Round(1.0), accent);
+            }
             if part_of(b.line(b.caret.line), b.caret) == this {
                 caret = Some(laid.layout.caret(laid.shown(b.caret.at)).translate(at));
             }
