@@ -380,7 +380,7 @@ fn launch(args: &[String]) -> ! {
     let is_project = |d: &&std::path::Path| d.join("tools/ochre/Cargo.toml").exists() && d.join("kernel/Cargo.toml").exists();
     let project = here.ancestors().find(is_project).map_or_else(root, PathBuf::from);
     if !is_project(&project.as_path()) {
-        eprintln!("ochre: start it in the folder of Ochre-OS ({} is gone)", project.display());
+        eprintln!("ochre: start it in the folder of Ochre OS ({} is gone)", project.display());
         exit(1);
     }
     let run = Command::new("cargo").args(["run", "--quiet", "--package", "ochre", "--"]).args(args).current_dir(project).env(STARTED_IN, here).status();

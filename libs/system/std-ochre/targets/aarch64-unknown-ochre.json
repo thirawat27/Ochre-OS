@@ -17,5 +17,5 @@
   "max-atomic-width": 128,
   "stack-probes": { "kind": "inline" },
   "target-pointer-width": 64,
-  "metadata": { "description": "Ochre-OS applications with the standard library", "std": true, "host_tools": false, "tier": 3 }
+  "metadata": { "description": "Ochre OS applications with the standard library", "std": true, "host_tools": false, "tier": 3 }
 }

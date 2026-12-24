@@ -48,7 +48,7 @@ pub fn tidy(typed: &str, folder: &str) -> String {
 /// Where the ending of a name begins: `a.txt` 1, `a.tar.gz` 1, `.hidden` at its end.
 pub fn stem_len(name: &str) -> usize {
     let lower = name.to_ascii_lowercase();
-    if let Some(stem) = lower.strip_suffix(".tar.gz").filter(|s| !s.is_empty()) {
+    if let Some(stem) = [".tar.gz", ".tar.xz", ".tar.zst"].iter().find_map(|e| lower.strip_suffix(e)).filter(|s| !s.is_empty()) {
         return stem.len();
     }
     name.rfind('.').filter(|i| *i > 0).unwrap_or(name.len())

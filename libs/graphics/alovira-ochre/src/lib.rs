@@ -34,6 +34,7 @@ pub mod files;
 pub mod kit;
 pub mod programs;
 pub mod startup;
+pub mod wizard;
 
 /// Events of the system, for [`Program::system_event`].
 pub use abi;

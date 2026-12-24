@@ -1,8 +1,11 @@
-//! FAT volumes in the VFS. When a disk appears, each partition is probed:
-//! the volume labelled "OCHRE HOME" (or the first FAT volume on a fixed disk
+//! FAT and exFAT volumes in the VFS. When a disk appears, each partition is probed:
+//! the volume labelled "OCHRE HOME" (or the first such volume on a fixed disk
 //! that is not the boot volume) becomes `/home`; removable disks (USB flash
 //! drives) are mounted on `/usb`. The boot partition of an installed system is
 //! root's, on `/boot`: the command `desktop` changes what the next start loads.
+//!
+//! Both file systems are used alike ([`Volume`]): neither has owners, and both
+//! have such a mark. exFAT is what sticks and cards of 64 GB and more come with.
 //!
 //! Consistency: while a volume has changes that may not be on the disk yet,
 //! its "not cleanly unmounted" mark (FAT entry 1 / boot sector state bit,
@@ -26,7 +29,8 @@ use crate::drivers::block::{self, BlockDevice};
 use crate::sched::Mutex;
 use crate::sync::SpinLock;
 use abi::{DirEntry, Stat, err};
-use fat::{CheckOptions, FatFs, LostAction, Node, Report};
+use exfat::ExFat;
+use fat::{CheckOptions, DirEntryInfo, FatFs, LostAction, Meta, Node, Report};
 
 /// Report of the checks done when volumes were mounted (read by the
 /// Repair & Recovery app): one block per checked volume, a
@@ -48,8 +52,65 @@ impl fat::BlockDev for Dev {
     }
 }
 
+/// The file system on a volume.
+enum Volume {
+    Fat(FatFs<Dev>),
+    ExFat(ExFat<Dev>),
+}
+
+/// Methods that both libraries have with the same meaning.
+macro_rules! both {
+    ($(fn $name:ident(&mut self $(, $arg:ident: $ty:ty)*) $(-> $ret:ty)?;)*) => {
+        impl Volume {
+            $(fn $name(&mut self $(, $arg: $ty)*) $(-> $ret)? {
+                match self {
+                    Volume::Fat(fs) => fs.$name($($arg),*),
+                    Volume::ExFat(fs) => fs.$name($($arg),*),
+                }
+            })*
+        }
+    };
+}
+
+both! {
+    fn set_clock(&mut self, clock: fn() -> u64);
+    fn label(&mut self) -> String;
+    fn root(&mut self) -> Node;
+    fn total_bytes(&mut self) -> u64;
+    fn free_bytes(&mut self) -> Result<u64, fat::Error>;
+    fn flush(&mut self) -> Result<(), fat::Error>;
+    fn is_marked_dirty(&mut self) -> Result<bool, fat::Error>;
+    fn set_dirty_mark(&mut self, dirty: bool) -> Result<(), fat::Error>;
+    fn meta(&mut self, n: Node) -> Result<Meta, fat::Error>;
+    fn set_modified(&mut self, n: Node, t: u64) -> Result<(), fat::Error>;
+    fn read(&mut self, file: Node, offset: u64, buf: &mut [u8]) -> Result<usize, fat::Error>;
+    fn write(&mut self, file: Node, offset: u64, data: &[u8]) -> Result<usize, fat::Error>;
+    fn truncate(&mut self, file: Node, size: u64) -> Result<(), fat::Error>;
+    fn lookup(&mut self, dir: Node, name: &str) -> Result<Node, fat::Error>;
+    fn readdir(&mut self, dir: Node) -> Result<Vec<DirEntryInfo>, fat::Error>;
+    fn create(&mut self, dir: Node, name: &str, is_dir: bool) -> Result<Node, fat::Error>;
+    fn remove(&mut self, dir: Node, name: &str) -> Result<(), fat::Error>;
+}
+
+impl Volume {
+    fn check(&mut self, opts: &CheckOptions) -> Result<Report, fat::Error> {
+        match self {
+            Volume::Fat(fs) => fs.check(opts),
+            Volume::ExFat(fs) => fs.check(opts.repair),
+        }
+    }
+    fn rename(&mut self, from: Node, old: &str, to: Node, new: &str) -> Result<(), fat::Error> {
+        match self {
+            Volume::Fat(fs) => fs.rename(from, old, to, new),
+            Volume::ExFat(fs) => fs.rename(from, old, to, new).map(|_| ()),
+        }
+    }
+}
+
 pub struct FatVolume {
-    fs: Mutex<FatFs<Dev>>,
+    fs: Mutex<Volume>,
+    /// Name of the file system in the list of mounts.
+    kind: &'static str,
     pub label: String,
     pub dev_name: String,
     dev: u64,
@@ -64,7 +125,7 @@ pub struct FatVolume {
     idle_rounds: AtomicU32,
 }
 
-/// Mounted FAT volumes by mount path (for the flusher, shutdown and
+/// Mounted volumes by mount path (for the flusher, shutdown and
 /// DISK_CHECK).
 static VOLUMES: SpinLock<Vec<(String, Arc<FatVolume>)>> = SpinLock::named("fat-volumes", Vec::new());
 
@@ -124,11 +185,11 @@ impl Inode for FatInode {
             Err(_) => Stat::default(),
         }
     }
-    /// Where its entry is: FAT gives files no number.
+    /// Where its entry is: these file systems give files no number.
     fn id(&self) -> Option<(u64, u64)> {
         Some((self.vol.dev, self.node().id()))
     }
-    /// Only the time of the last change: FAT has no other one worth the name.
+    /// Only the time of the last change: there is no other one worth the name.
     fn set_times(&self, _atime: Option<i64>, mtime: Option<i64>) -> FsResult<()> {
         let (node, Some(t)) = (self.node(), mtime) else { return Ok(()) };
         // The root has no entry that could keep one.
@@ -175,7 +236,7 @@ impl Inode for FatInode {
             // Replace an existing target file, like POSIX rename.
             if let Ok(existing) = fs.lookup(to, new)
                 && fs.meta(existing).map(|m| !m.is_dir).unwrap_or(false)
-                && !new.eq_ignore_ascii_case(old)
+                && fs.lookup(from, old) != Ok(existing)
             {
                 fs.remove(to, new)?;
             }
@@ -199,7 +260,7 @@ impl FatVolume {
     /// Run a modifying operation: sets the on-disk "in use" mark first if
     /// it is not set yet, so an interrupted change is noticed at the next
     /// mount.
-    fn modify<T>(&self, f: impl FnOnce(&mut FatFs<Dev>) -> Result<T, fat::Error>) -> FsResult<T> {
+    fn modify<T>(&self, f: impl FnOnce(&mut Volume) -> Result<T, fat::Error>) -> FsResult<T> {
         let mut fs = self.fs.lock();
         if !self.marked.load(Ordering::Relaxed) {
             match fs.set_dirty_mark(true) {
@@ -344,7 +405,7 @@ pub fn check_options(flags: usize) -> CheckOptions {
     }
 }
 
-/// DISK_CHECK: check the FAT volume mounted at `path` (a mount point or a
+/// DISK_CHECK: check the FAT or exFAT volume mounted at `path` (a mount point or a
 /// path inside one); returns the report text: a `volume` line, then
 /// [`Report::to_text`].
 pub fn check_mounted(path: &str, opts: &CheckOptions) -> FsResult<String> {
@@ -380,7 +441,7 @@ impl FileSystem for FatMount {
         Arc::new(FatInode { vol: self.0.clone(), node: Mutex::new(root) })
     }
     fn name(&self) -> &'static str {
-        "fat32"
+        self.0.kind
     }
     fn sync(&self) -> FsResult<()> {
         self.0.sync()
@@ -391,23 +452,32 @@ fn clock() -> u64 {
     crate::time::unix_time()
 }
 
+fn mount_fat(d: Arc<dyn BlockDevice>, name: &str) -> Option<FatFs<Dev>> {
+    FatFs::mount(Dev(d.clone())).ok().or_else(|| {
+        // A damaged FAT32 boot sector is restored from its backup copy;
+        // anything else is not a (usable) FAT volume.
+        let issue = fat::restore_boot_sector(&Dev(d.clone()), true).ok()??;
+        klog!("fat: {}: {}; restored from the backup copy", name, issue.detail);
+        FatFs::mount(Dev(d)).ok()
+    })
+}
+
 fn try_mount(d: Arc<dyn BlockDevice>, loaded_from: bool) -> Option<Arc<FatVolume>> {
     let name = d.name();
-    let mut fs = match FatFs::mount(Dev(d.clone())) {
-        Ok(fs) => fs,
-        Err(_) => {
-            // A damaged FAT32 boot sector is restored from its backup copy;
-            // anything else is not a (usable) FAT volume.
-            let issue = fat::restore_boot_sector(&Dev(d.clone()), true).ok()??;
-            klog!("fat: {}: {}; restored from the backup copy", name, issue.detail);
-            FatFs::mount(Dev(d)).ok()?
+    let (mut fs, kind) = match ExFat::mount(Dev(d.clone())) {
+        Ok(fs) => (Volume::ExFat(fs), "exfat"),
+        Err(fat::Error::Corrupt) => {
+            klog!("fat: {}: the exFAT volume is damaged", name);
+            return None;
         }
+        Err(_) => (Volume::Fat(mount_fat(d, &name)?), "fat32"),
     };
     fs.set_clock(clock);
     let label = fs.label();
     let private = loaded_from && label.eq_ignore_ascii_case("OCHRE BOOT");
     Some(Arc::new(FatVolume {
         fs: Mutex::new(fs),
+        kind,
         label,
         dev_name: name,
         dev: super::new_dev(),
@@ -437,7 +507,7 @@ pub fn disk_added(d: Arc<dyn BlockDevice>) {
         if is_boot {
             block::mark_boot_disk(&d.name());
         }
-        let have_home = super::mounts().iter().any(|m| m.0 == "/home" && (m.2 == "fat32" || m.2 == "ext4"));
+        let have_home = super::mounts().iter().any(|m| m.0 == "/home" && matches!(m.2, "fat32" | "exfat" | "ext4"));
         let target = if removable {
             Some("/usb")
         } else if vol.private {

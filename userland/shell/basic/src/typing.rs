@@ -2,7 +2,7 @@
 
 use basiclang::{Basic, Ended, MAX_SCRIPT, MAX_TEXT, System, words};
 
-const HELLO: &str = "BASIC of Ochre-OS. Type a line to run it, HELP for help, BYE to leave.\n";
+const HELLO: &str = "BASIC of Ochre OS. Type a line to run it, HELP for help, BYE to leave.\n";
 const HELP: &str = "PRINT 2 + 3 runs at once, and variables stay. A block, such as FOR … NEXT, runs when it is closed.
   HELP name     what a word does: HELP PRINT, HELP LEFT$
   LIST          shows the lines you typed     RUN           runs all of them again

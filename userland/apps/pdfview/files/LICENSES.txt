@@ -1,5 +1,5 @@
 PDF Viewer draws pages with hayro 0.10.0 (https://github.com/LaurenzV/hayro), used unchanged.
-The program itself is a part of Ochre-OS and under the GNU General Public License 3.0
+The program itself is a part of Ochre OS and under the GNU General Public License 3.0
 (https://github.com/thirawat27/Ochre-OS/blob/main/LICENSE).
 These are the licences of everything in the program. Where there is a choice, it is used under MIT.
 

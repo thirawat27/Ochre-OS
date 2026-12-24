@@ -3,7 +3,7 @@ Player decodes with Symphonia 0.6.1 (https://github.com/pdeljanov/Symphonia), op
 (https://codeberg.org/sbechet/xmrsplayer), all used unchanged. The sources of Symphonia and
 opuscule, which are under the Mozilla Public License 2.0, are at the addresses above and at
 https://crates.io/crates/symphonia/0.6.1 and https://crates.io/crates/opuscule/0.2.2.
-The program itself is a part of Ochre-OS and under the GNU General Public License 3.0
+The program itself is a part of Ochre OS and under the GNU General Public License 3.0
 (https://github.com/thirawat27/Ochre-OS/blob/main/LICENSE).
 These are the licences of everything in the program. Where there is a choice, it is used under MIT.
 
@@ -400,7 +400,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 
 ==============================================================================
-the parts of Ochre-OS
+the parts of Ochre OS
 ------------------------------------------------------------------------------
 MIT License
 

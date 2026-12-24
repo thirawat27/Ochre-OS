@@ -452,7 +452,7 @@ impl Recovery {
             });
         }
         let mut everything = false;
-        ui.section(tr("Reset Ochre-OS"), |ui| {
+        ui.section(tr("Reset Ochre OS"), |ui| {
             ui.secondary(tr(
                 "Makes the system as if it had just been installed: all files, apps, accounts and settings in /home are deleted. Only the language stays. Copy what you want to keep to another disk before.",
             ));

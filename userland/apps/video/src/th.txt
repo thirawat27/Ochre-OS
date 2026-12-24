@@ -1,5 +1,3 @@
-Video = วิดีโอ
-Videos = วิดีโอ
 No video is open = ยังไม่ได้เปิดวิดีโอ
 MP4, WebM, MKV, AVI, MPEG and GIF files can be played. = เล่นไฟล์ MP4, WebM, MKV, AVI, MPEG และ GIF ได้
 The video cannot be played = เล่นวิดีโอนี้ไม่ได้
