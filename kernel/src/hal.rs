@@ -125,6 +125,8 @@ pub fn wait_for_interrupt() {
 }
 
 pub fn halt_forever() -> ! {
+    // Nobody shall miss this CPU: the system is about to be off.
+    crate::sched::stop_watch();
     loop {
         irq_disable();
         <Arch as Cpu>::wait_for_interrupt();

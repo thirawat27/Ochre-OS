@@ -6,12 +6,15 @@ the windows, the fonts and the file access around it are written for Ochre.
 
 | App | What it does | Made with |
 |---|---|---|
-| `player` | plays MP3, MP2, FLAC, Ogg Vorbis, WAV, AIFF and tracker music (MOD, XM, S3M, IT) | Symphonia (MPL-2.0), xmrs and xmrsplayer (MIT) |
+| `player` | plays MP3, MP2, AAC, ALAC, FLAC, Opus, Vorbis, WAV, AIFF and tracker music (MOD, XM, S3M, IT), and the sound of MP4, WebM and Matroska files | Symphonia and opuscule (MPL-2.0), xmrs and xmrsplayer (MIT) |
 | `svgview` | shows SVG drawings at any size and saves them as PNG | resvg and usvg (Apache-2.0 or MIT) |
 | `life` | Conway's Game of Life; the example of a small program in C with a window | written for Ochre |
 | `sqlite` | databases in a single file, with SQL from the Terminal | SQLite (public domain) |
 
 The licences of everything in an app are in its `files/LICENSES.txt`.
+
+Two limits of `player`: AAC with more than two channels is refused, and HE-AAC plays without its
+high notes, which are described in a part of the file that Symphonia does not know.
 
 ## Build
 

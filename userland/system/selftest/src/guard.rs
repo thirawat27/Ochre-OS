@@ -125,7 +125,6 @@ fn unmap_race(ms: u64) -> bool {
 
 /// Bytes that the long test leaves: the reserve of the kernel and a little for programs.
 const REST: u64 = 128 << 20;
-const PAGES: usize = 512;
 /// Where in each page the writers write.
 const SPOT: usize = 0x800;
 const WRITTEN: u64 = 0x5752_4954_5445_4e21;
@@ -140,22 +139,24 @@ extern "C" fn gone(_: u32) {
 
 fn unmap(ms: u64) -> i32 {
     const WRITERS: u32 = 2;
+    // The more there is to give back, the longer it takes.
+    let pages = if ms > 1000 { 4096 } else { 512 };
     if rt::signal::handle(sig::SEGV, gone).is_err() {
         return 2;
     }
     let end = rt::time::uptime_ms() + ms;
     let mut rounds = 0;
     while rt::time::uptime_ms() < end {
-        let Some(a) = rt::heap::mmap(PAGES * PAGE, mmap::READ | mmap::WRITE) else { return 3 };
+        let Some(a) = rt::heap::mmap(pages * PAGE, mmap::READ | mmap::WRITE) else { return 3 };
         let write = move |i: usize| unsafe { ((a + i * PAGE + SPOT) as *mut u64).write_volatile(WRITTEN) };
-        (0..PAGES).for_each(write);
+        (0..pages).for_each(write);
         STARTED.store(0, Ordering::SeqCst);
         ENDED.store(0, Ordering::SeqCst);
         for _ in 0..WRITERS {
             let writer = move || {
                 STARTED.fetch_add(1, Ordering::SeqCst);
                 loop {
-                    (0..PAGES).for_each(write);
+                    (0..pages).for_each(write);
                 }
             };
             if thread::spawn_with_stack(64 << 10, writer).is_err() {
@@ -165,14 +166,14 @@ fn unmap(ms: u64) -> i32 {
         while STARTED.load(Ordering::SeqCst) < WRITERS {
             rt::time::sleep_ms(1);
         }
-        rt::heap::munmap(a, PAGES * PAGE);
+        rt::heap::munmap(a, pages * PAGE);
         while ENDED.load(Ordering::SeqCst) < WRITERS {
             rt::time::sleep_ms(1);
         }
         rounds += 1;
     }
     if ms > 1000 {
-        rt::println!("guard: {rounds} rounds of unmapping");
+        rt::log(&format!("guard: {rounds} rounds of unmapping"));
     }
     0
 }
@@ -187,7 +188,7 @@ fn watch(ms: u64) -> i32 {
         for i in 0..LEN {
             let fresh = unsafe { spot(i).read_volatile() };
             if fresh != 0 {
-                rt::println!("selftest: guard: a new page holds {fresh:#x}");
+                rt::log(&format!("selftest: guard: a new page holds {fresh:#x}"));
                 return 1;
             }
             unsafe { spot(i).write_volatile(own) };
@@ -195,7 +196,7 @@ fn watch(ms: u64) -> i32 {
         for i in (0..LEN).cycle().take(8 * LEN) {
             let now = unsafe { spot(i).read_volatile() };
             if now != own {
-                rt::println!("selftest: guard: a page of this program changed to {now:#x}");
+                rt::log(&format!("selftest: guard: a page of this program changed to {now:#x}"));
                 return 1;
             }
         }

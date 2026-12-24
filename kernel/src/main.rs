@@ -23,6 +23,7 @@ mod futex;
 mod hal;
 mod input;
 mod irq;
+mod kept;
 mod local;
 mod mm;
 mod net;
@@ -68,6 +69,7 @@ extern "C" fn kmain() -> ! {
     CMDLINE.lock().push_str(boot.cmdline);
     splash::configure(boot.cmdline);
     recovery::configure(boot.cmdline);
+    panic::configure(boot.cmdline);
     drivers::usb::net::configure(boot.cmdline);
     wm::configure(boot.cmdline);
     drivers::block::set_boot_files(boot.kernel_file, boot.initrd);
@@ -140,6 +142,10 @@ fn find_display(fb: Option<&boot::Framebuffer>) -> Option<Box<dyn wm::display::D
 fn init_main() {
     klog!("init: scheduler running on {} CPUs", percpu::online_count());
     acpi_ns::init();
+    if let Some(p) = kept::take() {
+        recovery::panic_report(&p);
+    }
+    panic::test();
     if fs::stat("/sys/apps/selftest").is_ok()
         // The boot self-test runs as root, so it can also check what a normal user is refused.
         && let Ok(pid) = proc::spawn_ex("/sys/apps/selftest", &[], 0, proc::SpawnOpts { cred: Some(users::Cred::ROOT), ..Default::default() })

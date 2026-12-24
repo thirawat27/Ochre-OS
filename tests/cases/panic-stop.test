@@ -1,0 +1,6 @@
+about: Incident: the kernel fails at every start; after three panics in a row the system stays halted
+fixture: fresh-home
+machine: gpu=std, cmdline=fail=always
+markers: The system restarts in 10 seconds (2 in a row) | The system has been halted (3 in a row)
+panics: 3
+timeout: 300

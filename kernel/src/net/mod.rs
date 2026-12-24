@@ -200,6 +200,8 @@ struct Phy<'a> {
     around: &'a mut VecDeque<Vec<u8>>,
     own: &'a [IpAddress],
     conf6: &'a mut Conf,
+    /// Ports of listeners, and how many clients each of them has room for.
+    room: &'a mut [(u16, usize)],
 }
 
 struct RxTok(Vec<u8>);
@@ -223,7 +225,36 @@ fn v6_asked(frame: &[u8]) -> Option<Ipv6Address> {
     if asks { Some(Ipv6Address::from(<[u8; 16]>::try_from(frame.get(62..78)?).ok()?)) } else { None }
 }
 
+/// The port that a client asks for a new connection to, if a frame does that.
+fn tcp_asked(frame: &[u8]) -> Option<u16> {
+    const TCP: u8 = 6;
+    let tcp = match frame.get(12..14)? {
+        [0x08, 0x00] if *frame.get(23)? == TCP => 14 + usize::from(*frame.get(14)? & 0x0f) * 4,
+        [0x86, 0xdd] if *frame.get(20)? == TCP => 54,
+        _ => return None,
+    };
+    // SYN, but not ACK.
+    if *frame.get(tcp + 13)? & 0x12 != 0x02 {
+        return None;
+    }
+    Some(u16::from_be_bytes(frame.get(tcp + 2..tcp + 4)?.try_into().ok()?))
+}
+
 impl Phy<'_> {
+    /// Whether a frame asks a listener that has no room left. smoltcp would refuse the client; when
+    /// nobody answers it asks again a little later.
+    fn has_no_room(&mut self, frame: &[u8]) -> bool {
+        let Some(port) = tcp_asked(frame) else { return false };
+        match self.room.iter_mut().find(|r| r.0 == port) {
+            Some((_, 0)) => true,
+            Some((_, n)) => {
+                *n -= 1;
+                false
+            }
+            None => false,
+        }
+    }
+
     /// Whether a frame is for this machine itself: sent to its own card, or asking which card has
     /// one of its own addresses.
     fn is_own(&self, frame: &[u8]) -> bool {
@@ -233,7 +264,15 @@ impl Phy<'_> {
     }
 
     fn reborrow(&mut self) -> Phy<'_> {
-        Phy { dev: &mut *self.dev, rx: &mut *self.rx, tx: &mut *self.tx, around: &mut *self.around, own: self.own, conf6: &mut *self.conf6 }
+        Phy {
+            dev: &mut *self.dev,
+            rx: &mut *self.rx,
+            tx: &mut *self.tx,
+            around: &mut *self.around,
+            own: self.own,
+            conf6: &mut *self.conf6,
+            room: &mut *self.room,
+        }
     }
 }
 
@@ -270,8 +309,10 @@ impl phy::Device for Phy<'_> {
         Self: 'b;
 
     fn receive(&mut self, _t: Instant) -> Option<(RxTok, TxTok<'_>)> {
-        if let Some(frame) = self.around.pop_front() {
-            return Some((RxTok(frame), TxTok(self.reborrow())));
+        while let Some(frame) = self.around.pop_front() {
+            if !self.has_no_room(&frame) {
+                return Some((RxTok(frame), TxTok(self.reborrow())));
+            }
         }
         loop {
             let frame = self.dev.receive()?;
@@ -280,7 +321,7 @@ impl phy::Device for Phy<'_> {
                 continue;
             }
             // Nobody else can have these addresses.
-            if !v4_ends(&frame).is_some_and(|(from, to)| LOCAL.contains_addr(&from) || LOCAL.contains_addr(&to)) {
+            if !v4_ends(&frame).is_some_and(|(from, to)| LOCAL.contains_addr(&from) || LOCAL.contains_addr(&to)) && !self.has_no_room(&frame) {
                 return Some((RxTok(frame), TxTok(self.reborrow())));
             }
         }
@@ -319,7 +360,11 @@ impl Stack {
         };
         let mut conf6 = Conf::new(mac, rand, now_ms());
         let (mut rx, mut tx, mut around) = (0, 0, VecDeque::new());
-        let mut iface = Interface::new(config, &mut Phy { dev: &mut *dev, rx: &mut rx, tx: &mut tx, around: &mut around, own: &[], conf6: &mut conf6 }, now());
+        let mut iface = Interface::new(
+            config,
+            &mut Phy { dev: &mut *dev, rx: &mut rx, tx: &mut tx, around: &mut around, own: &[], conf6: &mut conf6, room: &mut [] },
+            now(),
+        );
         iface.update_ip_addrs(|a| _ = a.push(IpCidr::Ipv4(LOCAL)));
         let ll = Ipv6Cidr::new(conf6.link_local(), 64);
         iface.update_ip_addrs(|a| _ = a.push(IpCidr::Ipv6(ll)));
@@ -433,6 +478,9 @@ impl Stack {
         if !self.iface.ip_addrs().iter().map(IpCidr::address).eq(self.own.iter().copied()) {
             self.own = self.iface.ip_addrs().iter().map(IpCidr::address).collect();
         }
+        let free = |s: &Sock| s.backlog.iter().filter(|h| self.sockets.get::<tcp::Socket>(**h).state() == tcp::State::Listen).count();
+        let listeners = self.socks.values().filter(|s| !s.backlog.is_empty());
+        let mut room: Vec<(u16, usize)> = listeners.filter_map(|s| Some((s.local?, free(s)))).collect();
         let r = {
             let mut phy = Phy {
                 dev: &mut *self.dev,
@@ -441,6 +489,7 @@ impl Stack {
                 around: &mut self.around,
                 own: &self.own,
                 conf6: &mut self.conf6,
+                room: &mut room,
             };
             self.iface.poll(t, &mut phy, &mut self.sockets)
         };

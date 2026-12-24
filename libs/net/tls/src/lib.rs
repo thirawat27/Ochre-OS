@@ -122,8 +122,8 @@ impl Trust {
     }
 }
 
-/// Sessions kept for the next connection: eight tickets each for a quarter as many hosts, of which
-/// the oldest goes first.
+/// Sessions kept for the next connection: eight tickets for each of 32 hosts, of which the oldest
+/// goes first.
 pub const SESSIONS: usize = 256;
 
 /// How to connect. Make it once and share it: it holds the crypto provider, the parsed roots and

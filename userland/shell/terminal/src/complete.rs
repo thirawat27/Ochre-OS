@@ -83,6 +83,9 @@ fn commands(word: &str, shell: &Shell) -> Vec<Candidate> {
             }
         }
     }
+    for folder in ["", basic::FOLDER] {
+        names.extend(shell.list(folder).into_iter().filter(|(n, is_folder)| !is_folder && basic::is_script(n)).map(|(n, _)| n));
+    }
     names.retain(|n| n.starts_with(word));
     names.sort();
     names.dedup();
