@@ -1,4 +1,4 @@
 about: /home on a disk behind a virtio-scsi controller, which is not its first unit; a CD drive beside it is no disk
 machine: disk=scsi
 markers: selftest: PASS | virtio-scsi: 1 disks | at target 3 unit 1 | on /home | sca
-forbidden: panic | range checks FAILED | timed out | sca: read | sca: write | sca: flush
+forbidden: panic | range checks FAILED | virtio-scsi: target | sca: read | sca: write | sca: flush
