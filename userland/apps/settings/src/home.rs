@@ -200,7 +200,7 @@ fn tiles(ui: &mut Ui) -> Option<Goal> {
                 }
                 5 => {
                     let state = format!("{}: {}", tr("Keyboard"), keymap::LAYOUTS[(get(config::KBD_LAYOUT) as usize).min(keymap::LAYOUTS.len() - 1)].name);
-                    tile(ui, Section::Time, "Language", state, |ui, r| {
+                    tile(ui, Section::Time, "Language", &state, |ui, r| {
                         let mut thai = usize::from(is_thai());
                         if ui.add(Segmented::new(&mut thai, &["English", "ไทย"]).width(r.width())).changed {
                             set("language", thai as i64);
