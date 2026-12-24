@@ -40,7 +40,7 @@ sleep 1000
 type abc123
 key ret
 sleep 2000
-type update > /home/before.txt; run selftest expect /home/before.txt "installs it"
+type update > /home/before.txt; run selftest expect /home/before.txt "looks for a new version"
 key ret
 wait expect: ok /home/before.txt
 type admin sh

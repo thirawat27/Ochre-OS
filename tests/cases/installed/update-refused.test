@@ -36,22 +36,22 @@ waitn 1 (admin) became root
 sleep 1500
 type update install http://${HOST_IP}:${HTTP_PORT}/nothing
 key ret
-wait the server answers 404
+waitn 1 the server answers 404
 type update install http://${HOST_IP}:${HTTP_PORT}/unsigned
 key ret
-wait is not signed by the makers
+waitn 1 is not signed by the makers
 type update install http://${HOST_IP}:${HTTP_PORT}/forged
 key ret
 waitn 2 is not signed by the makers
 type update install http://${HOST_IP}:${HTTP_PORT}/older
 key ret
-wait is the newest version
+waitn 1 is the newest version
 type update install http://${HOST_IP}:${HTTP_PORT}/other
 key ret
-wait and this computer has
+waitn 1 and this computer has
 type update install http://${HOST_IP}:${HTTP_PORT}/damaged
 key ret
-wait is damaged or incomplete
+waitn 1 is damaged or incomplete
 type update install http://${HOST_IP}:${HTTP_PORT}/cut
 key ret
 waitn 2 is damaged or incomplete

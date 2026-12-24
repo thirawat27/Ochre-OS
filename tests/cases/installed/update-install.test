@@ -36,7 +36,7 @@ sleep 700
 shot update-installed
 type update install http://${HOST_IP}:${HTTP_PORT}/good
 key ret
-wait Restart first
+waitn 1 Restart first
 type reboot
 key ret
 waitn 2 console: ready
