@@ -21,7 +21,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   futexes, pipes, W^X everywhere, SMEP/SMAP (x86) and PAN/PXN/UXN (ARM), guard-paged
   kernel stacks, a crash in one app never takes the system down.
 - **Window server** in the kernel: blurred glass, shadows, 3D window animations, edge
-  snapping, notifications, a lock screen. Colour is 16 bits per channel end to end,
+  snapping, notifications, a lock screen, several screens (virtio-gpu). Colour is 16 bits per channel end to end,
   dithered for 8-bit displays.
 - **Desktop**: a bar along the lower edge, and three sheets that stand on it: the programs
   with a search, what is going on now (notifications, month, volume, switches), and the open

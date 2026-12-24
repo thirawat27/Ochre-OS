@@ -88,6 +88,8 @@ the whole suite.
 | `users` | core | `sudo` refused without a password; `passwd` sets one; a wrong password refused, the right one runs `id` as root; `passwd` removes it; passwords never shown |
 | `terminal-pty` | core | programs run by the Terminal see a terminal of the window's size and are its foreground process; raw keys (a, ↑ as `ESC [ A`, Ctrl+C as `03`), then line mode again |
 | `gpu-virtio` | core | x86_64 on the paravirtual GPU (the default display): hardware cursor, 1280×800, 1920×1080 and back to 1600×900; 9000×9000 and 0×0 are refused |
+| `screens` | core | a second monitor (1280×720) is plugged into a virtio-gpu while the system runs; the Terminal is dragged over to it and maximised there, and comes back when it is pulled out; `selftest screens` logs the screens and windows, and pictures of parts that no screen has are refused |
+| `screens-layout` | core | the main screen, the order and the size of the second screen are chosen in Settings and are the same after a restart |
 | `net-rtl8139` | compatibility | DHCP, IPv6, HTTP and ping through a Realtek RTL8139; a 404 and a closed port give errors |
 | `net-usb` | compatibility | QEMU's USB network adapter (CDC-ECM) as the only card: DHCP, IPv6 SLAAC, HTTP (a 404 too) and ping; the USB keyboard and tablet beside it are not taken for network cards, no frame is dropped |
 | `net-usb-rndis` | compatibility | the same adapter through RNDIS (Android tethering's protocol, chosen with the kernel word `usbnet=rndis`): initialise, MAC query, packet filter, DHCP, SLAAC, HTTP; a closed port gives an error |
@@ -311,7 +313,8 @@ runs can forward ports with `OCHRE_HOSTFWD=tcp:127.0.0.1:8080-:80` (several sepa
 click), `rclick` / `mclick` (right / middle button, optionally `x y`), `wheel n` /
 `hwheel n` (n steps; positive down or right), `down`, `up`, `device id`,
 `press key` / `release key` (hold a key, e.g. Alt for the switcher), `sleep ms`, `wait text` (30 s, fails the case if it never appears), `waitn n text`
-(until it appears n times, e.g. after a reboot), `shot name`, `changed a b x y w h`
+(until it appears n times, e.g. after a reboot), `shot name` (`shot name 1` for the second output), `monitor 1 1280 720` and `monitor 1 off`
+(plug a monitor into an output, with `machine: screens=2`), `changed a b x y w h`
 (fails unless that area differs between screenshots `a` and `b`: catches windows that
 stop repainting), `qmp {json}`, `host command` (a shell command on the host with
 `$OCHRE_HOME_IMG` set; in WSL on Windows). Pointer moves are absolute: a case that

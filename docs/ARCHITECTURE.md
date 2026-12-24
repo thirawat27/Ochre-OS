@@ -321,9 +321,19 @@ are clamped to 4096 pixels per side; a process has at most 64 timers.
 | `mod.rs` | windows, focus, input routing, timers, compositor, system calls |
 | `draw.rs` | where the buttons of a title bar are, the pointer |
 | `anim.rs` | 3D open / close / minimise transitions |
-| `display.rs` | firmware framebuffer / virtio-gpu, dithering to the scan-out format |
+| `display.rs` | what a display offers (its outputs, showing a picture, the size, the pointer); the firmware framebuffer; dithering to the scan-out format |
+| `libs/graphics/gfx/src/screens.rs` | where several screens are, and which one a point or a window belongs to (host tests) |
 | `wallpaper.rs`, `bootscreen.rs` | wallpapers and the blurred backdrop; boot and power screens |
 | `notify.rs`, `lock.rs`, `shade.rs` | the list of notifications; the locked state and the password check; brightness and warm colours |
+
+With several outputs (virtio-gpu) the screens stand side by side as one desktop, their upper edges
+at y = 0. The main one, with the bar, begins at (0, 0), so a program that knows of one screen only
+finds it there; what is left of it has negative places. Each screen has its own size, picture,
+wallpaper and damaged areas. When a monitor is plugged in or pulled out, the display's interrupt
+handler calls `wm::screens_changed`, and the thread of the window server lays the screens out again:
+windows stay on their screens, and those whose screen is gone come to the main one. `SCREENS` tells
+programs the places, `SCREEN_PART` gives a picture over several screens; `SCREEN_INFO`,
+`SCREEN_CAPTURE` and the setting `RESOLUTION` mean the main screen, as before.
 
 The window server draws no controls. A window's title bar is the top of its own buffer, drawn by
 the program (`libs/graphics/alovira-ochre/src/frame.rs`); the server knows where its buttons are, so moving,
