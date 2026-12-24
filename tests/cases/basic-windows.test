@@ -51,9 +51,7 @@ sleep 800
 type echo 'CASE WINDOW_CLOSED: SYSTEM' >> files/app.bas; echo 'END SELECT: LOOP' >> files/app.bas; echo 'hi: Window_SetText a, "Hello " + Window_Text$(w)' >> files/app.bas
 key ret
 sleep 800
-type echo 'OPEN "/home/r3" FOR OUTPUT AS #1: PRINT #1, Window_Text$(a): CLOSE #1: RETURN' >> files/app.bas; basic --check files/app.bas > ../r4
-key ret
-type run selftest expect /home/r4 no mistakes found
+type echo 'OPEN "/home/r3" FOR OUTPUT AS #1: PRINT #1, Window_Text$(a): CLOSE #1: RETURN' >> files/app.bas; basic --check files/app.bas > ../r4; run selftest expect /home/r4 no mistakes found
 key ret
 wait expect: ok /home/r4
 type basic files/app.bas

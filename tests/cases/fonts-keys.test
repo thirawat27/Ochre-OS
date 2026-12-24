@@ -32,37 +32,37 @@ key ret
 wait keys: 890 x 294
 sleep 3000
 # The keys f o n t s and so on, where they are on a screen of 1280 x 800.
-click 509 597
+click 669 697
 sleep 250
-click 786 546
+click 946 646
 sleep 250
-click 655 648
+click 815 748
 sleep 250
-click 552 546
+click 712 646
 sleep 250
-click 392 597
+click 552 697
 sleep 250
-click 618 699
+click 778 799
 sleep 250
-click 873 495
+click 1033 595
 sleep 250
-click 873 495
+click 1033 595
 sleep 250
-click 728 546
+click 888 646
 sleep 250
-click 655 648
+click 815 748
 sleep 250
-click 509 597
+click 669 697
 sleep 250
-click 786 546
+click 946 646
 sleep 250
-click 618 699
+click 778 799
 sleep 250
-click 888 648
+click 1048 748
 sleep 250
-click 742 597
+click 902 697
 sleep 250
-click 1012 597
+click 1172 697
 sleep 250
 wait fonts: refused /k
 shot keys
