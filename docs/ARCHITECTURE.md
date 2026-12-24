@@ -59,7 +59,7 @@ listed in `Cargo.lock`.
 | `tools/hostcmd` | Runs the image tools natively, or through WSL on Windows |
 | `tools/boot`, `tools/icons`, `tools/wallpapers`, `tools/sounds` | Generators for the boot artwork, the icon PNGs, the wallpapers and the sounds (Python) |
 | `tests/` | Boot test cases and their fixtures |
-| `assets/` | Fonts, dictionary, translations, icons, wallpapers, sounds (packed into the initrd) |
+| `assets/` | Fonts, dictionaries, translations, icons, wallpapers, sounds (packed into the initrd) |
 | `assets/source` | The logo and the SVG sources of the icons |
 
 The crates in `libs` are `no_std` (+ `alloc`), except `alovira-ochre`, `alovira-soft`,
@@ -279,7 +279,7 @@ never calls into a file system while holding its mount-table spin lock.
 
 | Mount | Contents |
 |---|---|
-| `/sys` | read-only initrd (tar): `system` (the programs in one file), `apps/` (links to it, and programs of their own), fonts, dictionary, translations, icons, wallpapers, sounds, the built-in package repository, `manifest.txt` |
+| `/sys` | read-only initrd (tar): `system` (the programs in one file), `apps/` (links to it, and programs of their own), fonts, dictionaries, translations, icons, wallpapers, sounds, the built-in package repository, `manifest.txt` |
 | `/home` | ext4 volume labelled `OCHRE HOME` on a fixed disk (RAM-backed if there is none) |
 | `/usb` | FAT32 or ext4 on removable USB storage, mounted and unmounted on hot-plug |
 | `/tmp` | RAM file system |

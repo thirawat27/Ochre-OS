@@ -98,6 +98,7 @@ If no program on this computer opens a kind of file, the App Store shows the one
 - Ctrl+N opens a tab, Ctrl+W closes it, Ctrl+Tab goes to the next one.
 - Ctrl+H finds and replaces, Ctrl+G goes to a line, F5 writes the time.
 - Word wrap, line numbers and the size of letters are in the menu (⋯).
+- English words that are not in the dictionary get red dots below them. A right click on one offers others, adds it to your own list or ignores it. *Check spelling* in the menu turns this off; for source code it is off until you turn it on.
 
 **Markdown Reader** shows `.md` files laid out, with their headings at the side. It comes from the App Store.
 
