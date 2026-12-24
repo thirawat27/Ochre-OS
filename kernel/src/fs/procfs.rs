@@ -215,6 +215,8 @@ fn system(name: &str) -> String {
             for (i, c) in times.iter().enumerate() {
                 let _ = writeln!(s, "cpu{i} {}", line(c.busy_ms, c.idle_ms));
             }
+            let of_all = |count: fn(&crate::percpu::PerCpu) -> u64| (0..crate::percpu::count()).map(|i| count(crate::percpu::get(i))).sum::<u64>();
+            let _ = writeln!(s, "intr {}\nctxt {}", of_all(|c| c.interrupts.load(Relaxed)), of_all(|c| c.switches.load(Relaxed)));
             writeln!(s, "btime {}\nprocesses {}", crate::time::unix_time().saturating_sub(crate::hal::now_ms() / 1000), proc::all().len())
         }
         "cpuinfo" => {

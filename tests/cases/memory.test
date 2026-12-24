@@ -1,0 +1,34 @@
+about: What the system takes at rest: memory with the Terminal, then with Files and Settings too, and the interrupts, thread switches and frames of each second (selftest load)
+arch: all
+markers: selftest: PASS
+after: load: each second
+forbidden: panic
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 5000
+type selftest load 10
+key ret
+sleep 13000
+type sleep 20; selftest load 10
+key ret
+sleep 500
+key meta_l
+sleep 1500
+type files
+sleep 500
+key ret
+wait apps/files
+sleep 1500
+key meta_l
+sleep 1500
+type settings
+sleep 500
+key ret
+wait apps/settings
+sleep 30000
+shot memory

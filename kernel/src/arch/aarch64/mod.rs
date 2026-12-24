@@ -674,6 +674,7 @@ extern "C" fn aarch64_trap(f: &mut TrapFrame, kind: u64) {
 fn irq(f: &mut TrapFrame) {
     let cpu = percpu::this();
     cpu.irq_depth.fetch_add(1, Ordering::Relaxed);
+    cpu.interrupts.fetch_add(1, Ordering::Relaxed);
     loop {
         let id = gic::ack();
         if id >= 1020 {

@@ -11,6 +11,7 @@ mod edge;
 mod env;
 mod files;
 mod fonts;
+mod load;
 mod locals;
 mod netcalls;
 mod notes;
@@ -97,6 +98,7 @@ fn main() -> i32 {
         }
         Some("edge") => return edge::run_all(),
         Some("wmstats") => return wm_stats_report(),
+        Some("load") => return load::report(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(5)),
         Some("idle") => return idle_report(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10)),
         Some(n) if n.starts_with("sig-") => return signals::child(n),
         Some(n) if n.starts_with("poll-") => return polls::child(n),
@@ -732,14 +734,14 @@ fn wm_stats_report() -> i32 {
     let s = rt::win::wm_stats();
     let avg = if s.frames == 0 { 0.0 } else { s.compose_ns_total as f64 / s.frames as f64 / 1e6 };
     let line = alloc::format!(
-        "selftest: wm: {} frames, {:.2} ms average ({:.2} drawing, {:.2} present, {:.2} flush), {:.2} ms longest, {} megapixels, {} areas hidden by a window",
+        "selftest: wm: {} frames, {:.2} ms average ({:.2} drawing, {:.2} present, {:.2} flush), {:.2} ms longest, {:.1} megapixels, {} areas hidden by a window",
         s.frames,
         avg,
         avg - (s.present_ns_total + s.flush_ns_total) as f64 / s.frames.max(1) as f64 / 1e6,
         s.present_ns_total as f64 / s.frames.max(1) as f64 / 1e6,
         s.flush_ns_total as f64 / s.frames.max(1) as f64 / 1e6,
         s.compose_ns_max as f64 / 1e6,
-        s.pixels / 1_000_000,
+        s.pixels as f64 / 1e6,
         s.occluded
     );
     rt::log(&line);

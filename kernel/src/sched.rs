@@ -421,6 +421,7 @@ pub fn schedule() {
         p.cpu_ns.fetch_add(ran, Ordering::Relaxed);
     }
     let pc = percpu::get(cpu);
+    pc.switches.fetch_add(1, Ordering::Relaxed);
     if prev.is_idle {
         pc.idle_ns.fetch_add(ran, Ordering::Relaxed);
         cs.in_idle.store(false, Ordering::Relaxed);
@@ -504,8 +505,6 @@ pub fn preempt_point(_to_user: bool) {
 
 pub fn timer_tick() {
     let cpu = hal::cpu_id();
-    let pc = percpu::get(cpu);
-    pc.ticks.fetch_add(1, Ordering::Relaxed);
     if !SCHED_READY.load(Ordering::Relaxed) {
         if cpu == 0 {
             crate::time::tick();
