@@ -65,6 +65,11 @@ Status: ✅ done · 🔨 in progress · ⬜ not started
 | `mkdir` and `symlink` of something that exists said "permission denied" where the user may not write | Rust's `create_dir_all("/home")` asks for "exists": To-do, Notes, Calendar, Contacts, Money Book and Password Vault could not save their files in `/home` | what is there already is `EEXIST` before the permission is looked at (`fs::dir_for_new`) | self-test "perm: what another user is refused", `apps/tests/games-and-tools.test` of ochre-registry |
 | A program started without a terminal could not start others | Rust's `Command` handed on descriptors 0 to 2 that were not open, which is an error | those the parent does not have are left out (`libs/system/std-ochre/sys/process/ochre.rs`) | `app-file` |
 | The installer ran out of space on the boot partition | the system image had grown to 121 MiB, in a partition of 128 MiB | 256 MiB (`libs/storage/gpt`), so the smallest disk is 386 MiB | `install` |
+| `/home/.ochre` was believed whoever had made it | where the folder was missing, a program of the user could make it first: names of accounts and groups and the start mode came from there | made for root before the first program runs; only root's files count, foreign ones are moved aside (`fs/private.rs`) | `system-folder`, `system-folder-foreign` |
+| `munmap` gave pages back before the other processors had forgotten them | threads of the program could for a moment still write to memory that another program had got | invalid first, then the flush, then free; a processor that does not answer: the pages stay unused | self-test `guard.rs`, `selftest guard-long` |
+| Threads and programs could start at any address | on x86 some addresses fault while the processor is still in the kernel | checked at `THREAD_CREATE` and when a program is loaded; the last page of user space stays empty | self-test `guard.rs` |
+| `open(CREATE)` did not check the rights of a file made since its first look | in `/tmp` a user could open a file that root was just making | the same check on both ways | self-test `guard.rs` |
+| The entry size of a partition table and the fields of a USB report descriptor were taken as they came | a damaged disk or a strange device stopped the kernel | limits, checked before anything is read | `cargo test -p gpt -p usbhid` |
 
 ## After the core
 

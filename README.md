@@ -19,7 +19,8 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 
 - **Kernel**: SMP with per-CPU run queues and preemption, processes and threads,
   futexes, pipes, W^X everywhere, SMEP/SMAP (x86) and PAN/PXN/UXN (ARM), guard-paged
-  kernel stacks; a crash in one app does not take the system down, one in the kernel or a driver does.
+  kernel stacks; a crash in one app does not take the system down, one in the kernel or a driver does:
+  the system then restarts by itself and keeps a report.
 - **Window server** in the kernel: blurred glass, shadows, 3D window animations, edge
   snapping, notifications, a lock screen, several screens (virtio-gpu). Colour is 16 bits per channel end to end,
   dithered for 8-bit displays.
