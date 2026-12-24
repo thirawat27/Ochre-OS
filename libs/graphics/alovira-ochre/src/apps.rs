@@ -127,13 +127,21 @@ pub fn forget_titles() {
     TITLES.with_borrow_mut(HashMap::clear);
 }
 
-/// The app of the user that says it opens files like this one: the first by name.
-pub fn opener_of(path: &str) -> Option<String> {
-    let ending = path.rsplit('/').next()?.rsplit_once('.')?.1.to_ascii_lowercase();
-    let mut all: Vec<String> = std::fs::read_dir(FOLDER).ok()?.flatten().map(|e| format!("{FOLDER}/{}", e.file_name().to_string_lossy())).collect();
+/// The end of the name of a file in small letters, without the dot.
+pub fn ending_of(path: &str) -> Option<String> {
+    let (stem, ending) = path.rsplit('/').next()?.rsplit_once('.')?;
+    (!stem.is_empty() && !ending.is_empty()).then(|| ending.to_ascii_lowercase())
+}
+
+/// The apps of the user that say they open files like this one, by name. The first one opens it if
+/// the system has no program for it.
+pub fn openers_of(path: &str) -> Vec<String> {
+    let (Some(ending), Ok(folder)) = (ending_of(path), std::fs::read_dir(FOLDER)) else { return Vec::new() };
+    let mut all: Vec<String> = folder.flatten().map(|e| format!("{FOLDER}/{}", e.file_name().to_string_lossy())).collect();
     all.retain(|p| can_remove(p) && is_trusted(p));
     all.sort();
-    all.into_iter().find(|p| AppInfo::read(p).is_ok_and(|a| a.manifest.opens.contains(&ending)))
+    all.retain(|p| AppInfo::read(p).is_ok_and(|a| a.manifest.opens.contains(&ending)));
+    all
 }
 
 pub fn trust(path: &str) {
@@ -210,6 +218,13 @@ mod tests {
         for no in ["/sys/apps/paint", "/home/apps/paint", "/home/apps/../x.oapp", "/home/x.oapp", "/home/apps/.oapp", "/home/appsx/a.oapp"] {
             assert!(!can_remove(no), "{no}");
         }
+    }
+
+    #[test]
+    fn a_file_has_the_ending_of_its_name() {
+        let of = |p| ending_of(p);
+        assert_eq!((of("/home/a.b/Report.DOCX"), of("x.tar.gz")), (Some("docx".into()), Some("gz".into())));
+        assert_eq!([of("/home/a.b/report"), of("/home/.profile"), of("/home/a."), of("")], [const { None }; 4]);
     }
 
     #[test]

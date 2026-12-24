@@ -55,7 +55,7 @@ enum Act {
     TypePath,
     Find,
     Open,
-    OpenWith(&'static str),
+    OpenWith(String),
     OpenTab,
     ShowFolder,
     Look,
@@ -185,7 +185,7 @@ struct Main {
     /// Where the menu was opened, and whether it is for files.
     menu: (Vec2, bool),
     /// Other programs that open the chosen file, looked up when the menu opens.
-    others: Vec<&'static str>,
+    others: Vec<String>,
     cut: HashSet<String>,
     grid: bool,
     sort: Sort,
@@ -603,7 +603,7 @@ impl Main {
                 }
             }
             Act::Open => self.open(&chosen),
-            Act::OpenWith(program) => chosen.iter().filter(|e| !e.is_dir).take(AT_ONCE).for_each(|e| self.spawn(program, &[&e.path])),
+            Act::OpenWith(program) => chosen.iter().filter(|e| !e.is_dir).take(AT_ONCE).for_each(|e| self.spawn(&program, &[&e.path])),
             Act::OpenTab => {
                 for e in chosen.iter().filter(|e| e.is_dir && e.trashed.is_none()).take(AT_ONCE) {
                     self.add_tab(&e.path);

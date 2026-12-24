@@ -3,7 +3,7 @@
 
 use alovira::input::Event;
 use alovira::prelude::*;
-use alovira::{Icon, Key, files, icons, kit, popup, program_icon, programs};
+use alovira::{Icon, Key, apps, files, icons, kit, popup, program_icon};
 
 use crate::drops;
 use crate::folder::Entry;
@@ -667,18 +667,22 @@ fn item(icon: Icon, name: &str, keys: &'static str, act: Act) -> Item {
     (icon, tr(name).into(), keys, act)
 }
 
-/// The programs besides the usual one that open a single chosen file.
-pub fn others_for(chosen: &[Entry]) -> Vec<&'static str> {
+/// The programs besides the usual one that open a single chosen file: those of the system by name,
+/// and then the apps of the user by path.
+pub fn others_for(chosen: &[Entry]) -> Vec<String> {
     let [e] = chosen else { return Vec::new() };
     if e.is_dir {
         return Vec::new();
     }
     let own = files::program_for(&e.path);
     let all = files::kind(&e.name).and_then(|k| files::KINDS.iter().find(|x| x.0 == k)).map_or(&["notepad"][..], |k| k.1);
-    all.iter().copied().filter(|p| Some(*p) != own && alovira::apps::is_installed(p)).collect()
+    let here = all.iter().filter(|p| Some(**p) != own && apps::is_installed(p)).map(|p| (*p).to_owned());
+    // Without a program of the system, the first of the apps is the usual one.
+    let skip = usize::from(!own.is_some_and(apps::is_installed));
+    here.chain(apps::openers_of(&e.path).into_iter().skip(skip)).collect()
 }
 
-fn items_for(chosen: &[Entry], others: &[&'static str], in_trash: bool, searches: bool) -> Vec<Vec<Item>> {
+fn items_for(chosen: &[Entry], others: &[String], in_trash: bool, searches: bool) -> Vec<Vec<Item>> {
     if in_trash {
         return vec![
             vec![item(icons::UNDO, "Put back", "", Act::PutBack), item(icons::EYE, "Look inside", "Space", Act::Look)],
@@ -689,8 +693,8 @@ fn items_for(chosen: &[Entry], others: &[&'static str], in_trash: bool, searches
     let files = !chosen.iter().any(|e| e.is_dir);
     let mut first = vec![item(icons::FOLDER_OPEN, "Open", "Enter", Act::Open)];
     for p in others {
-        let title = programs::title(p, alovira::is_thai()).unwrap_or(p);
-        first.push((icons::APPS, format!("{} {title}", tr("Open with")), "", Act::OpenWith(p)));
+        let title = if p.starts_with('/') { apps::name_at(p) } else { apps::title_of(p).to_string() };
+        first.push((icons::APPS, format!("{} {title}", tr("Open with")), "", Act::OpenWith(p.clone())));
     }
     if chosen.iter().all(|e| e.is_dir) {
         first.push(item(icons::PLUS, "Open in new tab", "Ctrl+Enter", Act::OpenTab));

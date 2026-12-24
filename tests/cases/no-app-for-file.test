@@ -1,0 +1,39 @@
+about: A file that no program here can read is not shown as garbage: a window says that an app is needed, and its button searches the App Store for the ending; a text without a known ending still opens in Notepad
+machine: usb-hid
+markers: desktop: ready
+after: opener: no program for /tmp/a.docx | opener: opens the App Store | apps/store | apps/notepad
+forbidden: panic | recovery: crash report | (opener) killed | (store) killed
+timeout: 300
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type cp /sys/icons/logo-128.png /tmp/a.docx
+key ret
+sleep 1000
+type open /tmp/a.docx
+key ret
+wait opener: no program for /tmp/a.docx
+sleep 2500
+shot no-app-for-file
+# Cancel, Open with Notepad, Open the App Store.
+key tab
+key tab
+key tab
+key spc
+wait opener: opens the App Store
+wait apps/store
+sleep 5000
+shot no-app-store
+key alt+f4
+sleep 1500
+type write /tmp/plain.zzz Hello
+key ret
+sleep 1000
+type open /tmp/plain.zzz
+key ret
+wait apps/notepad

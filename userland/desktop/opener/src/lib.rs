@@ -1,6 +1,7 @@
 //! Asks before an app from outside starts for the first time, and puts apps in one file among the
 //! others: `opener FILE.oapp`, `opener --remove FILE.oapp`. It asks in the same way about scripts:
-//! `opener FILE.bas`.
+//! `opener FILE.bas`. For any other file it says that no program here opens it, and where to get
+//! one.
 
 use alovira::apps::{self, AppInfo};
 use alovira::prelude::*;
@@ -147,15 +148,62 @@ fn script(path: String) {
     });
 }
 
+/// Tells that no program here knows this kind of file. The App Store may have an app for it.
+fn unknown(path: String) {
+    let name = apps::in_one_line(path.rsplit('/').next().unwrap_or(&path), 48);
+    let ending = apps::ending_of(&path).map(|e| apps::in_one_line(&format!(".{e}"), 16));
+    rt::println!("opener: no program for {path}");
+    let mut failed = None;
+    App::new("Open a file").size(520.0, 250.0).fixed_size().run(move |ui: &mut Ui| {
+        ui.padded(24.0, |ui| {
+            ui.heading(name.as_str());
+            ui.space(10.0);
+            match (&failed, &ending) {
+                (Some(text), _) => _ = Banner::error(String::as_str(text)).show(ui),
+                (None, Some(e)) => _ = ui.label(format!("{} {e}", tr("This computer has no app yet for files that end in"))),
+                (None, None) => _ = ui.label(tr("No app on this computer knows this kind of file.")),
+            }
+            ui.secondary(tr("The App Store may have one. Install it there, and then open the file again."));
+        });
+        let all = ui.area();
+        let mut begun = None;
+        ui.at(ui.id().with("buttons"), rect(all.min.x + 24.0, all.max.y - 60.0, all.width() - 48.0, 40.0), |ui| {
+            ui.row_right(|ui| {
+                if ui.add(Button::new(tr("Cancel"))).clicked {
+                    close_window("");
+                }
+                if ui.add(Button::new(tr("Open with Notepad"))).clicked {
+                    begun = Some(files::start("notepad", &[&path]));
+                }
+                if ui.add(Button::new(tr("Open the App Store")).icon(icons::BAG).prominent()).clicked {
+                    rt::println!("opener: opens the App Store");
+                    begun = Some(match &ending {
+                        Some(e) => rt::proc::spawn("store", &["--search", e]),
+                        None => rt::proc::spawn("store", &[]),
+                    });
+                }
+            });
+        });
+        match begun {
+            Some(Ok(_)) => close_window(""),
+            Some(Err(e)) => failed = Some(rt::abi::err::name(e).to_owned()),
+            None => {}
+        }
+    });
+}
+
 pub fn main() {
     let args = rt::args();
     let removes = args.first().is_some_and(|a| a == "--remove");
     let Some(path) = args.get(usize::from(removes)).cloned() else {
-        rt::println!("usage: opener [--remove] FILE.oapp | FILE.bas");
+        rt::println!("usage: opener [--remove] FILE.oapp | FILE");
         return;
     };
     if files::is_script(&path) {
         return script(path);
+    }
+    if !removes && archive::app::stem(&path).is_none() {
+        return unknown(path);
     }
     let info = AppInfo::read(&path);
     if let Err(e) = &info {

@@ -45,6 +45,7 @@ pub use alovira_icons as icons;
 pub use alovira_widgets::*;
 pub use look::{ACCENTS, theme_of};
 
+pub use field::choose_all;
 pub use host::{App, close_window, handle, handle_of, open_help, redraw, waker};
 pub use lang::{add_words, is_thai, reload as reload_language, tr};
 pub use sound::Ringing;
