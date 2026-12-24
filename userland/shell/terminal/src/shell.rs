@@ -794,10 +794,13 @@ impl Runner<'_> {
         let Some(terminal) = self.terminal.take() else { return };
         self.left = Some(unread(&terminal.theirs));
         lock(&self.session.job).keys = None;
-        // It does not end with this terminal.
-        let _ = rt::pty::set_foreground(terminal.ours.0, rt::proc::getpid());
+        // It does not end with this terminal. Nobody is in front any more: closing the pair ends
+        // who is, and that must not be this program either.
+        let _ = rt::pty::set_foreground(terminal.ours.0, 0);
         self.session.print(&format!("{name} has its own window\n"), DIM);
         let read = move || {
+            // All of it, not only the number: the pair stays open as long as the program runs.
+            let terminal = terminal;
             let mut buf = [0; 1024];
             while rt::proc::wait_timeout(pid, 250).is_err_and(|e| e == -err::ETIMEDOUT || e == -err::EINTR) {
                 // Nobody looks at what it still writes, but it must not wait for somebody to.
