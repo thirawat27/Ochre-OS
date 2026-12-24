@@ -123,9 +123,9 @@ pub fn run() -> Result<(), String> {
     thread::spawn(move || n.accept(&listener));
     let n = net.clone();
     thread::spawn(move || n.serve(door));
-    let mut lines = Lines { from: &net.channel, rest };
+    let lines = Lines { from: &net.channel, rest };
     let mut coming = Vec::new();
-    while let Some(line) = lines.next() {
+    for line in lines {
         match line.split_once(' ').unwrap_or((&line, "")) {
             ("name", n) => {
                 net.lock().name = n.to_owned();
