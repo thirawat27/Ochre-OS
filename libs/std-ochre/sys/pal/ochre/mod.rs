@@ -1,6 +1,6 @@
 //! Ochre: the platform layer of the standard library (system calls,
 //! program entry, process exit). `abi.rs` is a copy of libs/abi made by the
-//! build (`cargo gom std`), so the numbers always match the kernel's.
+//! build (`ochre std`), so the numbers always match the kernel's.
 #![forbid(unsafe_op_in_unsafe_fn)]
 
 #[allow(dead_code, unused_imports, unsafe_op_in_unsafe_fn)]

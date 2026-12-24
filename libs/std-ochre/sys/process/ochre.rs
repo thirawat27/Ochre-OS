@@ -113,12 +113,18 @@ impl Command {
             Fd(i32),
             Pipe,
         }
+        // A program started without a terminal may have no streams: then its children have none either.
+        let inherit = |fd: i32| {
+            let mut st = abi::Stat::default();
+            let open = unsafe { syscall(abi::sys::FSTAT, fd as usize, &mut st as *mut abi::Stat as usize, 0, 0, 0) } >= 0;
+            Choice::Fd(if open { fd } else { -1 })
+        };
         let choose = |s: &Option<Stdio>, i: usize| -> Choice {
             let own = |x: &Stdio| match x {
-                Stdio::Inherit => Choice::Fd(i as i32),
+                Stdio::Inherit => inherit(i as i32),
                 Stdio::Null => Choice::Fd(-1),
-                Stdio::ParentStdout => Choice::Fd(1),
-                Stdio::ParentStderr => Choice::Fd(2),
+                Stdio::ParentStdout => inherit(1),
+                Stdio::ParentStderr => inherit(2),
                 Stdio::InheritFile(f) => Choice::Fd(f.fd() as i32),
                 Stdio::InheritPipe(p) => Choice::Fd(p.fd() as i32),
                 Stdio::MakePipe => Choice::Pipe,
@@ -129,7 +135,7 @@ impl Command {
                 None => match default {
                     Stdio::MakePipe => Choice::Pipe,
                     Stdio::Null => Choice::Fd(-1),
-                    _ => Choice::Fd(i as i32),
+                    _ => inherit(i as i32),
                 },
             }
         };
