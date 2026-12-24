@@ -1,8 +1,4 @@
-Not a WAV file = ไม่ใช่ไฟล์ WAV
-Damaged WAV file = ไฟล์ WAV เสียหาย
-Only PCM WAV files are supported = รองรับเฉพาะไฟล์ WAV แบบ PCM
-Only mono and stereo files are supported = รองรับเฉพาะเสียงโมโนและสเตอริโอ
-Unsupported sample format = รูปแบบตัวอย่างเสียงไม่รองรับ
-No WAV files in this folder. = ไม่มีไฟล์ WAV ในโฟลเดอร์นี้
-The file has no sound in it = ไฟล์นี้ไม่มีเสียง
-Put WAV files into the Music folder, or open one from another place. = ใส่ไฟล์ WAV ไว้ในโฟลเดอร์เพลง หรือเปิดไฟล์จากที่อื่น
+No songs in this folder. = ไม่มีเพลงในโฟลเดอร์นี้
+Songs = เพลง
+The file is damaged, or of a kind that cannot be played. = ไฟล์เสียหายหรือเป็นชนิดที่เล่นไม่ได้
+Put songs into the Music folder, or open one from another place. It plays MP3, FLAC, Ogg, M4A and WAV. = ใส่เพลงไว้ในโฟลเดอร์เพลง หรือเปิดไฟล์จากที่อื่น เล่นได้ทั้ง MP3, FLAC, Ogg, M4A และ WAV

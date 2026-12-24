@@ -1,12 +1,12 @@
-//! Music: plays the WAV files of a folder (`wavplay [file]`).
+//! Music: plays the songs of a folder (`wavplay [file]`).
 
 mod player;
-mod wav;
+mod song;
 
 use std::cell::RefCell;
-use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -14,11 +14,8 @@ use alovira::prelude::*;
 use alovira::{FileDialog, Key, icons, kit, waker};
 
 use player::{Player, Repeat, following, mixed};
-use wav::Wav;
 
 const FOLDER: &str = "/home/Music";
-/// Larger files are not read.
-const MOST_BYTES: u64 = 1 << 30;
 /// Seconds that an arrow key goes.
 const STEP: f64 = 5.0;
 
@@ -30,14 +27,27 @@ struct Song {
 
 struct Now {
     path: String,
-    wav: Option<Arc<Wav>>,
+    /// What the file says about its sound, as soon as it is open.
+    kind: Option<Kind>,
     picture: Vec<f32>,
+}
+
+#[derive(Clone, Copy)]
+struct Kind {
+    rate: u32,
+    channels: usize,
+    /// Not every file tells how long it is.
+    frames: Option<u64>,
 }
 
 enum News {
     /// The songs next to a file.
     Songs(Vec<Song>),
-    Loaded(String, Result<(Arc<Wav>, Vec<f32>), String>),
+    /// How long the songs of the last list are.
+    Times(Vec<Song>),
+    Loaded(String, Result<song::Song, &'static str>),
+    /// How loud the parts of a file are.
+    Picture(String, Vec<f32>),
 }
 
 struct Music {
@@ -54,6 +64,8 @@ struct Music {
     player: Player,
     has_sound: bool,
     news: (Sender<News>, Receiver<News>),
+    /// Counts the files, so that work for one before stops.
+    turn: Arc<AtomicU32>,
 }
 
 fn name_of(path: &str) -> &str {
@@ -62,7 +74,7 @@ fn name_of(path: &str) -> &str {
 }
 
 fn is_song(name: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("wav"))
+    name.rsplit_once('.').is_some_and(|(_, e)| song::ENDINGS.iter().any(|s| e.eq_ignore_ascii_case(s)))
 }
 
 fn time(seconds: u64) -> String {
@@ -72,26 +84,11 @@ fn time(seconds: u64) -> String {
 fn songs_in(folder: &Path) -> Vec<Song> {
     let one = |e: std::fs::DirEntry| {
         let name = e.file_name().into_string().ok().filter(|n| is_song(n))?;
-        let path = format!("{}/{name}", folder.display()).replace("//", "/");
-        let mut first = Vec::new();
-        // The head is in front, unless somebody put a lot before it.
-        let read = std::fs::File::open(&path).and_then(|f| f.take(4096).read_to_end(&mut first));
-        let size = e.metadata().map_or(0, |m| m.len());
-        Some(Song { seconds: read.ok().and_then(|_| wav::seconds(&first, size)), path })
+        Some(Song { seconds: None, path: format!("{}/{name}", folder.display()).replace("//", "/") })
     };
     let mut all: Vec<Song> = std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(one).collect();
     all.sort_by_key(|s| s.path.to_lowercase());
     all
-}
-
-fn load(path: &str) -> Result<(Arc<Wav>, Vec<f32>), String> {
-    let wrong = |e: &dyn std::fmt::Display| format!("{}: {e}", tr("Cannot open the file"));
-    if rt::fs::stat(path).map_err(|e| wrong(&abi::err::name(e)))?.size > MOST_BYTES {
-        return Err(tr("The file is too large.").into());
-    }
-    let wav = Wav::parse(std::fs::read(path).map_err(|e| wrong(&e))?).map_err(tr)?;
-    let picture = wav.picture();
-    Ok((Arc::new(wav), picture))
 }
 
 impl Music {
@@ -109,6 +106,7 @@ impl Music {
             player: Player::new(),
             has_sound: rt::audio::info().present != 0,
             news: channel(),
+            turn: Arc::default(),
         }
     }
 
@@ -122,21 +120,32 @@ impl Music {
 
     fn list(&self, folder: &Path) {
         let folder = folder.to_owned();
-        self.work(move || News::Songs(songs_in(&folder)));
+        let tell = self.news.0.clone();
+        self.work(move || {
+            let mut all = songs_in(&folder);
+            // Every file has to be opened for this.
+            _ = tell.send(News::Songs(all.clone()));
+            waker().wake();
+            for s in &mut all {
+                s.seconds = song::Song::open(&s.path).ok().and_then(|s| s.seconds()).map(|s| s as u64);
+            }
+            News::Times(all)
+        });
     }
 
     /// Plays a file as soon as it is read.
     fn start(&mut self, path: &str) {
         // It is being read already.
-        if self.wrong.is_none() && self.now.as_ref().is_some_and(|n| n.path == path && n.wav.is_none()) {
+        if self.wrong.is_none() && self.now.as_ref().is_some_and(|n| n.path == path && n.kind.is_none()) {
             return;
         }
         self.player.load(None);
         self.wrong = None;
-        self.now = Some(Now { path: path.to_owned(), wav: None, picture: Vec::new() });
+        self.now = Some(Now { path: path.to_owned(), kind: None, picture: Vec::new() });
+        self.turn.fetch_add(1, Relaxed);
         let path = path.to_owned();
         self.work(move || {
-            let got = load(&path);
+            let got = song::Song::open(&path);
             News::Loaded(path, got)
         });
     }
@@ -171,7 +180,7 @@ impl Music {
 
     fn toggle(&mut self) {
         match &self.now {
-            Some(Now { wav: Some(_), .. }) => self.player.play(!self.player.is_playing()),
+            Some(Now { kind: Some(_), .. }) => self.player.play(!self.player.is_playing()),
             Some(_) => {}
             None => self.go(0, false),
         }
@@ -184,18 +193,31 @@ impl Music {
 
     fn back(&mut self) {
         // First to the start of this one.
-        let late = self.wav().is_some_and(|w| self.player.at() as f64 / f64::from(w.rate) > 3.0);
+        let late = self.kind().is_some_and(|k| self.player.at() as f64 / f64::from(k.rate) > 3.0);
         if late { self.player.seek(0) } else { self.go(-1, false) }
     }
 
-    fn wav(&self) -> Option<&Arc<Wav>> {
-        self.now.as_ref()?.wav.as_ref()
+    fn kind(&self) -> Option<Kind> {
+        self.now.as_ref()?.kind
+    }
+
+    /// Looks at the whole file, next to playing it.
+    fn look_at(&self, path: &str) {
+        let (tell, path) = (self.news.0.clone(), path.to_owned());
+        let (turn, mine) = (self.turn.clone(), self.turn.load(Relaxed));
+        std::thread::spawn(move || {
+            song::picture(&path, |bars| {
+                let goes_on = turn.load(Relaxed) == mine && tell.send(News::Picture(path.clone(), bars.to_vec())).is_ok();
+                waker().wake();
+                goes_on
+            });
+        });
     }
 
     fn skip(&mut self, seconds: f64) {
-        if let Some(w) = self.wav() {
-            let at = self.player.at() as f64 + seconds * f64::from(w.rate);
-            self.player.seek((at.max(0.0) as usize).min(w.frames()));
+        if let Some(k) = self.kind() {
+            let at = self.player.at() as f64 + seconds * f64::from(k.rate);
+            self.player.seek((at.max(0.0) as u64).min(k.frames.unwrap_or(u64::MAX - 1)));
         }
     }
 
@@ -219,15 +241,30 @@ impl Music {
                     self.songs = s;
                     self.arrange();
                 }
+                News::Times(s) => {
+                    if s.len() == self.songs.len() && s.iter().zip(&self.songs).all(|(a, b)| a.path == b.path) {
+                        self.songs = s;
+                    }
+                }
+                News::Picture(path, bars) => {
+                    if let Some(now) = self.now.as_mut().filter(|n| n.path == path) {
+                        now.picture = bars;
+                    }
+                }
                 News::Loaded(path, got) => {
                     let Some(now) = self.now.as_mut().filter(|n| n.path == path) else { continue };
                     match got {
-                        Ok((wav, picture)) => {
-                            (now.wav, now.picture) = (Some(wav.clone()), picture);
-                            self.player.load(Some(wav));
+                        Ok(song) => {
+                            rt::log(&format!("wavplay: playing {path} ({} Hz)", song.rate));
+                            now.kind = Some(Kind { rate: song.rate, channels: song.channels, frames: song.frames });
+                            self.player.load(Some(song));
                             self.player.play(true);
+                            self.look_at(&path);
                         }
-                        Err(e) => self.wrong = Some(e),
+                        Err(e) => {
+                            rt::log(&format!("wavplay: not opened: {path}: {e}"));
+                            self.wrong = Some(tr(e).into());
+                        }
                     }
                 }
             }
@@ -273,7 +310,7 @@ impl Music {
         let shown: Vec<usize> = (0..self.songs.len()).filter(|i| words.is_empty() || name_of(&self.songs[*i].path).to_lowercase().contains(&words)).collect();
         let mut chosen = shown.first().copied().filter(|_| field.submitted(ui));
         if shown.is_empty() {
-            ui.secondary(if self.songs.is_empty() { tr("No WAV files in this folder.") } else { tr("Nothing found") });
+            ui.secondary(if self.songs.is_empty() { tr("No songs in this folder.") } else { tr("Nothing found") });
         }
         ui.spacing = 2.0;
         let seen = ui.clip();
@@ -317,10 +354,10 @@ impl Music {
         let id = ui.id().with("wave");
         let r = ui.allocate_response(id, vec2(ui.available_width(), height), Sense::Drag);
         let Some(now) = &self.now else { return };
-        let all = now.wav.as_ref().map_or(0, |w| w.frames());
+        let all = now.kind.and_then(|k| k.frames).unwrap_or(0);
         if let (true, Some(p)) = (r.held && all > 0, r.pointer) {
             let part = ((p.x - r.rect.min.x) / r.rect.width()).clamp(0.0, 1.0);
-            self.player.seek((part * all as f32) as usize);
+            self.player.seek((f64::from(part) * all as f64) as u64);
         }
         if r.hovered && all > 0 {
             ui.ctx.set_cursor(Cursor::Hand);
@@ -329,10 +366,10 @@ impl Music {
         let (accent, rest) = (ui.ctx.theme.accent, ui.surface.strong_fill());
         // A quiet file fills the height as well.
         let most = now.picture.iter().copied().fold(0.01, f32::max);
-        let count = ((r.rect.width() / 5.0) as usize).clamp(1, wav::BARS);
+        let count = ((r.rect.width() / 5.0) as usize).clamp(1, song::BARS);
         let step = r.rect.width() / count as f32;
         for i in 0..count {
-            let (a, b) = (i * wav::BARS / count, ((i + 1) * wav::BARS / count).max(i * wav::BARS / count + 1));
+            let (a, b) = (i * song::BARS / count, ((i + 1) * song::BARS / count).max(i * song::BARS / count + 1));
             let loud = now.picture.get(a..b).map_or(0.0, |p| p.iter().copied().fold(0.0, f32::max));
             let h = (loud / most * height).max(3.0);
             let bar = rect(r.rect.min.x + i as f32 * step + 1.0, r.rect.center().y - 0.5 * h, step - 2.0, h);
@@ -343,7 +380,7 @@ impl Music {
 
     fn nothing(&mut self, ui: &mut Ui) {
         let (text, button) = if self.songs.is_empty() {
-            (tr("Put WAV files into the Music folder, or open one from another place."), tr("Open"))
+            (tr("Put songs into the Music folder, or open one from another place. It plays MP3, FLAC, Ogg, M4A and WAV."), tr("Open"))
         } else {
             (tr("Choose a song from the list, or play them all."), tr("Play all"))
         };
@@ -400,7 +437,7 @@ impl Music {
     fn playing(&mut self, ui: &mut Ui, narrow: bool) {
         let Some(now) = &self.now else { return self.nothing(ui) };
         let title = name_of(&now.path).to_owned();
-        let detail = now.wav.as_ref().map(|w| format!("{} Hz · {}", w.rate, if w.channels == 2 { tr("Stereo") } else { tr("Mono") }));
+        let detail = now.kind.map(|k| format!("{} Hz · {}", k.rate, if k.channels == 2 { tr("Stereo") } else { tr("Mono") }));
         let room = ui.available_height();
         ui.padded(24.0, |ui| {
             if !narrow {
@@ -417,10 +454,10 @@ impl Music {
             ui.text(&title, &style, ink);
             ui.secondary(detail.unwrap_or_else(|| if self.wrong.is_none() { tr("Loading…").into() } else { String::new() }));
             self.wave(ui, if narrow { 56.0 } else { (room - 260.0).clamp(56.0, 160.0) });
-            let (at, all) = self.wav().map_or((0.0, 0.0), |w| (self.player.at() as f64 / f64::from(w.rate), w.seconds()));
+            let (at, all) = self.kind().map_or((0.0, None), |k| (self.player.at() as f64 / f64::from(k.rate), k.frames.map(|f| f as f64 / f64::from(k.rate))));
             ui.row(|ui| {
                 ui.caption(time(at as u64));
-                ui.row_right(|ui| ui.caption(time(all as u64)));
+                ui.row_right(|ui| ui.caption(all.map_or("–".into(), |a| time(a as u64))));
             });
             self.controls(ui);
         });
@@ -428,7 +465,7 @@ impl Music {
 }
 
 fn choose(ctx: &mut Context) {
-    ctx.choose_files(FileDialog::open("song").title(tr("Open")).kind("WAV", &["wav"]).starts_in(FOLDER));
+    ctx.choose_files(FileDialog::open("song").title(tr("Open")).kind(tr("Songs"), &song::ENDINGS).starts_in(FOLDER));
 }
 
 impl Program for Music {
@@ -480,7 +517,7 @@ mod tests {
     #[test]
     fn names_and_times_are_short() {
         assert_eq!((name_of("/home/Music/a.b.wav"), name_of("x")), ("a.b", "x"));
-        assert!(is_song("A.WAV") && !is_song("wav"));
+        assert!(is_song("A.WAV") && is_song("b.x.Mp3") && !is_song("wav") && !is_song("a.txt"));
         assert_eq!([0, 61, 3661].map(time), ["0:00", "1:01", "1:01:01"]);
     }
 }

@@ -21,7 +21,7 @@ pub fn kind(path: &str) -> Option<&'static str> {
     let name = path.to_ascii_lowercase();
     Some(match name.rsplit_once('.')?.1 {
         "png" | "bmp" | "jpg" | "jpeg" | "gif" => "image",
-        "wav" => "audio",
+        "wav" | "mp3" | "flac" | "ogg" | "oga" | "opus" | "m4a" => "audio",
         "mp4" | "m4v" | "mov" | "3gp" | "webm" | "mkv" | "avi" | "mpg" | "mpeg" | "m1v" => "video",
         "json" => "json",
         "vcf" => "contact",
