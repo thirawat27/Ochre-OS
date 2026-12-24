@@ -943,7 +943,8 @@ fn quota_files() {
     };
     let img = fx.copy("limits");
     let (at, b) = leaf(&img);
-    assert_eq!(b[8], 1, "{:?}", &b[..90]);
+    // Whoever runs the test may own files, too, and then has a record behind it.
+    assert!(b[8] >= 1 && b[16..20] == [0; 4], "{:?}", &b[..90]);
     // A hard limit of a million files for user 0.
     write_at(&img, at + 16 + 8, &1_000_000u64.to_le_bytes());
     fsck_clean(&img);
