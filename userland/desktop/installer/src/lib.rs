@@ -325,7 +325,7 @@ impl Installer {
                 if close {
                     self.leave(ui);
                 } else if restart || self.pressed_enter(ui) {
-                    rt::reboot();
+                    _ = rt::reboot();
                 }
             }
         }

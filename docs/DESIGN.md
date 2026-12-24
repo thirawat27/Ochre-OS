@@ -48,7 +48,8 @@ user likes, so it is always clear what is the system and what is a program.
   columns from the upper left. The **lock screen** is the same picture, out of focus and darker,
   with the time, the user and the password field at the lower left.
 
-Bar, sheets, notifications and the lock screen are windows of one program, `userland/desktop/desktop`.
+Bar, sheets, notifications, the lock screen and the question whether a program may do something
+are windows of one program, `userland/desktop/desktop`.
 
 ## Windows
 

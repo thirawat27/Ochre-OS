@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+mod asks;
 mod boxes;
 mod disks;
 mod edge;
@@ -127,6 +128,8 @@ fn main() -> i32 {
             println!("name: {} is {}", uid, rt::user::name_of(uid).as_deref().unwrap_or("nobody"));
             return 0;
         }
+        Some("asks-child") => return asks::child(),
+        Some("ask") => return asks::ask(args.get(1).map_or("", |a| a.as_str())),
         Some("perm-as") => return perms::as_child(),
         Some("server") => return server::main(),
         Some("service") => return services::main(&args[1..]),
@@ -592,6 +595,9 @@ fn orchestrate() -> i32 {
         check(name, ok);
     }
     for (name, ok) in perms::checks() {
+        check(name, ok);
+    }
+    for (name, ok) in asks::checks() {
         check(name, ok);
     }
     for (name, ok) in boxes::checks() {

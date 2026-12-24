@@ -71,7 +71,7 @@ pub fn check_call(num: usize) -> Result<(), isize> {
         sys::DISK_CHECK | sys::DISK_LIST | sys::DISK_OPEN | sys::BOOT_FILE => usize::MAX,
         sys::LOCAL_LISTEN | sys::LOCAL_CONNECT => usize::MAX,
         sys::SCREEN_CAPTURE | sys::SCREEN_PART | sys::WIN_SNAPSHOT | sys::LOCK_SCREEN | sys::UNLOCK => usize::MAX,
-        sys::NOTIFY_LIST | sys::NOTIFY_CLEAR | sys::NOTIFY_OPEN | sys::WM_CONFIG => usize::MAX,
+        sys::NOTIFY_LIST | sys::NOTIFY_CLEAR | sys::NOTIFY_OPEN | sys::WM_CONFIG | sys::PERMISSION => usize::MAX,
         // Needed also without windows: the size of the screen, waiting for events, timers.
         sys::EVENT_WAIT | sys::TIMER_SET | sys::SCREEN_INFO | sys::SCREENS => return Ok(()),
         sys::WIN_CREATE..=sys::NOTIFY | sys::WIN_GLASS..=sys::WIN_HEADER => sandbox::WINDOWS,

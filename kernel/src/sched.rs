@@ -12,6 +12,7 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize
 use crate::hal::{self, Arch, Context, Ipi, Mmu, TrapFrame};
 use crate::mm::kvm::{self, KStack};
 use crate::percpu::{self, MAX_CPUS};
+use crate::permission::{Standing, Who};
 use crate::proc::Process;
 use crate::sync::SpinLock;
 
@@ -51,6 +52,8 @@ pub struct Thread {
     pub is_idle: bool,
     /// Blocked signals (see `signal`).
     pub sigmask: AtomicU64,
+    /// Whom it acts for.
+    pub standing: SpinLock<Standing>,
 }
 
 unsafe impl Send for Thread {}
@@ -212,6 +215,7 @@ fn new_thread(name: &str, process: Option<Arc<Process>>, pinned: Option<usize>, 
         user_frame: UnsafeCell::new(None),
         is_idle: idle,
         sigmask: AtomicU64::new(0),
+        standing: SpinLock::named("standing", Standing::default()),
     });
     unsafe { Arch::fpu_init((*t.fpu.get()).0.as_mut_ptr()) };
     let mut all = ALL_THREADS.lock();
@@ -262,9 +266,10 @@ pub fn spawn_kernel_on(name: &str, cpu: Option<usize>, f: impl FnOnce() + Send +
     t
 }
 
-/// Create a user thread in `p` that starts with `frame`.
-pub fn spawn_user(p: Arc<Process>, name: &str, frame: TrapFrame) -> Option<Arc<Thread>> {
+/// Create a user thread in `p` that starts with `frame` and acts for `who`.
+pub fn spawn_user(p: Arc<Process>, who: Who, name: &str, frame: TrapFrame) -> Option<Arc<Thread>> {
     let t = new_thread(name, Some(p), None, false)?;
+    *t.standing.lock() = Standing::new(who);
     unsafe {
         *t.user_frame.get() = Some(frame);
         // Keep the area where the user trap frame will live out of the way of

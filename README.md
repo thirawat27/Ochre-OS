@@ -279,8 +279,10 @@ How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - The ext4 repair handles common damage but not everything `e2fsck` does; inline-data,
   quota, bigalloc and encrypted volumes are mounted read-only.
 - HTTPS: no revocation checks, session resumption or client certificates.
-- Processes are isolated from each other's memory, but a program may end the user's other
-  programs, and any program may change settings, take a picture of the screen or shut down.
+- Processes are isolated from each other's memory, and a program has to ask before it takes a
+  picture of the screen, changes settings, shuts down, closes other programs or reads their
+  notifications. All programs of a user may still read and change all files of that user, unless
+  they run in a sandbox.
 - Only programs built for Ochre run (Rust, or C with Ochre's C library); the C library has no
   threads, sockets or wide characters yet.
 
