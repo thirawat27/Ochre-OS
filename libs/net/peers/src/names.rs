@@ -87,7 +87,9 @@ mod tests {
 
     #[test]
     fn a_name_that_is_taken() {
-        for (name, second) in [("a.txt", "a (2).txt"), ("a", "a (2)"), ("a.tar.gz", "a.tar (2).gz"), (".x", ".x (2)"), ("1. a long title", "1. a long title (2)")] {
+        for (name, second) in
+            [("a.txt", "a (2).txt"), ("a", "a (2)"), ("a.tar.gz", "a.tar (2).gz"), (".x", ".x (2)"), ("1. a long title", "1. a long title (2)")]
+        {
             assert_eq!((numbered(name, 1).as_str(), numbered(name, 2).as_str()), (name, second));
         }
         for long in ["ก".repeat(85), "x".repeat(251) + ".txt"] {

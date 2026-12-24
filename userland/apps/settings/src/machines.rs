@@ -48,7 +48,9 @@ impl Page {
     pub fn ui(&mut self, ui: &mut Ui) {
         self.look();
         ui.ctx.request_repaint_after(AGAIN);
-        ui.secondary(tr("Send files between computers with Ochre, read shared folders, and run commands with 'remote'. Only machines that you have paired can do anything."));
+        ui.secondary(tr(
+            "Send files between computers with Ochre, read shared folders, and run commands with 'remote'. Only machines that you have paired can do anything.",
+        ));
         let mut on = self.state.is_some();
         ui.card(|ui| {
             row(ui, tr("Connect with other machines"), |ui| {

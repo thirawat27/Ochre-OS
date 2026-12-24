@@ -56,26 +56,64 @@ impl Why {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Message {
     // Pairing.
-    Pair { name: String },
-    Commit { name: String, commitment: [u8; 32] },
+    Pair {
+        name: String,
+    },
+    Commit {
+        name: String,
+        commitment: [u8; 32],
+    },
     Nonce([u8; 32]),
     /// The user has seen the same code.
     Same,
     // Files.
-    Send { name: String, folder: bool, files: u32, bytes: u64 },
-    Entry { path: String, folder: bool, size: u64 },
+    Send {
+        name: String,
+        folder: bool,
+        files: u32,
+        bytes: u64,
+    },
+    Entry {
+        path: String,
+        folder: bool,
+        size: u64,
+    },
     /// So much of it is there already, with this SHA-256.
-    Have { offset: u64, hash: [u8; 32] },
-    Start { offset: u64, size: u64 },
+    Have {
+        offset: u64,
+        hash: [u8; 32],
+    },
+    Start {
+        offset: u64,
+        size: u64,
+    },
     Data(Vec<u8>),
     /// The folder that is shared, or one in it (empty: the shared one itself).
-    List { path: String },
-    Item { name: String, folder: bool, size: u64 },
+    List {
+        path: String,
+    },
+    Item {
+        name: String,
+        folder: bool,
+        size: u64,
+    },
     /// Something in the shared folder. The answer is `Send`, as if it were offered.
-    Get { path: String },
+    Get {
+        path: String,
+    },
     // Commands.
-    Run { user: String, password: String, command: String, terminal: bool, rows: u16, columns: u16 },
-    Size { rows: u16, columns: u16 },
+    Run {
+        user: String,
+        password: String,
+        command: String,
+        terminal: bool,
+        rows: u16,
+        columns: u16,
+    },
+    Size {
+        rows: u16,
+        columns: u16,
+    },
     /// What a command writes about errors.
     Errors(Vec<u8>),
     /// Nothing more to read for the command.
@@ -83,7 +121,9 @@ pub enum Message {
     Exit(i32),
     // Answers.
     Go,
-    Done { name: String },
+    Done {
+        name: String,
+    },
     Refuse(Why),
     /// Only says that this side is still there.
     Alive,
@@ -228,14 +268,7 @@ impl Message {
             10 => Message::List { path: e.text()? },
             11 => Message::Item { name: e.text()?, folder: e.yes()?, size: e.long()? },
             12 => Message::Get { path: e.text()? },
-            13 => Message::Run {
-                user: e.text()?,
-                password: e.text()?,
-                command: e.text()?,
-                terminal: e.yes()?,
-                rows: e.short()?,
-                columns: e.short()?,
-            },
+            13 => Message::Run { user: e.text()?, password: e.text()?, command: e.text()?, terminal: e.yes()?, rows: e.short()?, columns: e.short()? },
             14 => Message::Size { rows: e.short()?, columns: e.short()? },
             15 => Message::Errors(e.bytes()),
             16 => Message::End,

@@ -239,11 +239,7 @@ fn guest() -> bool {
     }
     // The other machine ends the pairing; this one still believes in it.
     let _ = remote(&["peer unpair One"], b"");
-    let strange = [
-        says(&["ls", "Two"], false, "not paired"),
-        says(&["send", "Two", "/home/unwanted.txt"], false, "not paired"),
-        remote(&["id"], b"").0 != 0,
-    ];
+    let strange = [says(&["ls", "Two"], false, "not paired"), says(&["send", "Two", "/home/unwanted.txt"], false, "not paired"), remote(&["id"], b"").0 != 0];
     !ok.contains(&false) && check_all("peer strange", &strange)
 }
 

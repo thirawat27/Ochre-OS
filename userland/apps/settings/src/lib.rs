@@ -333,16 +333,10 @@ impl Program for Settings {
             self.system.read_again(ui.ctx);
             self.startup.leave();
         }
-        if let Some(what) = [
-            &mut self.look.wrong,
-            &mut self.desktop.wrong,
-            &mut self.system.wrong,
-            &mut self.startup.wrong,
-            &mut self.machines.wrong,
-            &mut self.backup.wrong,
-        ]
-        .into_iter()
-            .find_map(Option::take)
+        if let Some(what) =
+            [&mut self.look.wrong, &mut self.desktop.wrong, &mut self.system.wrong, &mut self.startup.wrong, &mut self.machines.wrong, &mut self.backup.wrong]
+                .into_iter()
+                .find_map(Option::take)
         {
             self.wrong = Some(what);
         }

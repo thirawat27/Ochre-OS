@@ -50,10 +50,7 @@ impl Choice {
     /// Lines of `name = …` and `share = …`. What does not fit counts as not chosen.
     pub fn read(text: &str) -> Choice {
         let value = |key: &str| text.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == key).map(|(_, v)| v.trim());
-        Choice {
-            name: value("name").filter(|n| names::is_machine(n)).map(Into::into),
-            share: value("share").filter(|s| is_folder(s)).map(Into::into),
-        }
+        Choice { name: value("name").filter(|n| names::is_machine(n)).map(Into::into), share: value("share").filter(|s| is_folder(s)).map(Into::into) }
     }
 
     pub fn write(&self) -> String {

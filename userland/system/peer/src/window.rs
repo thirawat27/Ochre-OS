@@ -151,7 +151,11 @@ pub fn question(id: &str) -> Result<(), String> {
         }
         What::File { from, files, bytes, folder, name } => {
             let who = s.name_of(from).unwrap_or("?");
-            let title = if is_thai() { format!("{who} ต้องการส่งไฟล์ให้คุณ") } else { format!("{who} wants to send you something") };
+            let title = if is_thai() {
+                format!("{who} ต้องการส่งไฟล์ให้คุณ")
+            } else {
+                format!("{who} wants to send you something")
+            };
             let much = match (*folder, is_thai()) {
                 (true, true) => format!("โฟลเดอร์ {files} ไฟล์ {}", files::size(*bytes)),
                 (true, false) => format!("folder, {files} files, {}", files::size(*bytes)),

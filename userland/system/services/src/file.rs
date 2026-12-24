@@ -159,8 +159,7 @@ pub fn who(user: &str, accounts: &str) -> Option<(u32, u32)> {
 mod tests {
     use super::*;
 
-    const WHOLE: &str =
-        "# a comment\n about = Says hello \r\nprogram=/sys/apps/hello\n\narguments = --serve \"a b\" \"\" c=d\nuser = 990\ncontrol = user\nboot = yes\nrestart = always\n";
+    const WHOLE: &str = "# a comment\n about = Says hello \r\nprogram=/sys/apps/hello\n\narguments = --serve \"a b\" \"\" c=d\nuser = 990\ncontrol = user\nboot = yes\nrestart = always\n";
 
     #[test]
     fn a_whole_file() {
