@@ -11,9 +11,12 @@ const PART: usize = 256 << 10;
 /// Where a medium has the files.
 const FOLDER: &str = "boot";
 
+/// Fills the buffer from an offset in bytes.
+type Read = Box<dyn Fn(u64, &mut [u8]) -> Result<(), String>>;
+
 pub enum Source {
     Folder(String),
-    Medium(Cd<Box<dyn Fn(u64, &mut [u8]) -> Result<(), String>>>),
+    Medium(Cd<Read>),
     Web(String),
 }
 
@@ -90,7 +93,7 @@ impl Source {
     }
 }
 
-fn cd(file: File) -> Result<Cd<Box<dyn Fn(u64, &mut [u8]) -> Result<(), String>>>, String> {
+fn cd(file: File) -> Result<Cd<Read>, String> {
     let read = move |at: u64, buf: &mut [u8]| {
         file.seek(at as i64, seek::SET).map_err(err::name)?;
         let mut done = 0;
