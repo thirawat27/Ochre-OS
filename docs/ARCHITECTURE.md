@@ -105,8 +105,24 @@ loader, its menu (without the install entry) and artwork from `/sys/boot`, check
 everything it can before the first write, then writes a GPT (`libs/storage/gpt`), formats a
 256 MiB FAT32 EFI system partition (`OCHRE BOOT`), copies and reads back the files, and
 formats the rest as ext4 (`OCHRE HOME`, `ext4::format`). At the next start the boot volume
-is recognised and not mounted, and the ext4 volume becomes `/home`. Only UEFI starts an
+is recognised and mounted on `/boot`, and the ext4 volume becomes `/home`. Only UEFI starts an
 installed disk; there is no legacy BIOS boot code on it.
+
+**A system without the desktop.** There are two system images. The whole one (`boot/initrd.tar`) has the
+programs of the desktop in `/sys/system` and the shell and the tools in `/sys/shell`. The text-only one
+(`boot/text.tar`) is made out of it by leaving out what `/sys/desktop.txt` lists (`pkg::image::text_only`):
+the programs, icons, sounds, wallpapers, the dictionaries, the handbook and the large font. The kernel is the
+same and starts in the text mode if there is no `/sys/system`. The installer writes one of the two, and
+the boot menu names it; `ochre build` makes both, and `--text` boots the smaller one.
+On an installed system the boot partition is mounted on `/boot`, only for root. `sudo desktop install`
+(`userland/desktop/installer/src/command.rs`) takes the whole image from the install medium, a folder, an
+`.iso` file or a web address. A signed description beside it (`desktop.txt`, `desktop.sig`) has its
+size, its SHA-256 and that of the kernel it was built with, which has to be the running one. The image
+is written to a new file, read back, renamed, and only then does the boot menu change, with a second
+complete menu in place while it does (`esp.rs`): a stop at any time leaves a system that starts.
+`sudo desktop remove` is the way back: it makes the text-only image from the running one, changes the menu
+and deletes the whole image. Files in `/home` stay. A desktop of another build is refused: there is
+no update of the kernel through this command.
 
 ## Hardware abstraction
 
