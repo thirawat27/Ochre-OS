@@ -134,9 +134,12 @@ def many():
     check("the slow one was let go after %.0f s" % took, status in (0, 408) and took < 20)
     for c in mute + greedy + [slow]:
         c.close()
-    at_once = [connect() for _ in range(150)]
-    for c in at_once:
-        c.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    # Each asks as soon as it is connected: QEMU on Windows serves about 64 connections at a time and
+    # lets the others wait, longer than the server waits for a request.
+    at_once = []
+    for _ in range(150):
+        at_once.append(connect())
+        at_once[-1].sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
     check("150 at once", all(answer(c)[2] == INDEX for c in at_once))
     for c in at_once:
         c.close()
