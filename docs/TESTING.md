@@ -131,6 +131,7 @@ the whole suite.
 | `small-tools` | rest | To-do, Focus Timer, Password Maker, Colour Picker, Hex Viewer and Markdown Reader by their command-line modes |
 | `weather` | rest | Weather with a host server in place of the real service: a city is looked up, its forecast is read, an unknown city and a missing server are told; the window keeps a city |
 | `mail` | rest | Mail against a host server: the messages of a mailbox with TLS and with STARTTLS, one in Thai and TIS-620, one with a file; a wrong password and a wrong certificate are refused, a message is sent and comes back; the window sets up an account and shows it |
+| `recorder` | rest | Screen Recorder films the screen for 3 seconds at half the size and every picture of the file can be read; a file that exists is not overwritten and one that is no film is refused; the window starts and ends with the keyboard and shows the film |
 | `fonts-keys` | rest | Fonts reads the fonts of the system and refuses a file that is none; the On-Screen Keyboard types a command into the Terminal, by its command-line mode and with clicks, and never takes the focus |
 | `units` | rest | conversions by the command-line mode of Unit Converter, and that impossible ones are refused |
 | `pdfview` | rest | a page of a document becomes a picture, damaged and missing files are named, a document opens in its window |

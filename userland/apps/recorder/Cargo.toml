@@ -1,0 +1,13 @@
+[package]
+name = "recorder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+alovira = { workspace = true }
+image = { path = "../../../libs/graphics/image" }
+notepad = { path = "../notepad" }
+rt = { workspace = true }
+shot = { path = "../../desktop/shot" }

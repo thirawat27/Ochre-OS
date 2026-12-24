@@ -48,6 +48,7 @@ const TITLES: &[(&str, &str, &str)] = &[
     ("weather", "Weather", "สภาพอากาศ"),
     ("fonts", "Fonts", "แบบอักษร"),
     ("mail", "Mail", "อีเมล"),
+    ("recorder", "Screen Recorder", "บันทึกหน้าจอ"),
     ("keys", "On-Screen Keyboard", "แป้นพิมพ์บนจอ"),
 ];
 

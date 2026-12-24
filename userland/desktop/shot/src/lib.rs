@@ -2,7 +2,7 @@
 //! it in the corner for a moment. The window server starts it when Print Screen is pressed.
 //! `shot [--delay seconds] [--window | --area]`, or `shot --choose` for a window with all of that.
 
-mod pick;
+pub mod pick;
 mod wish;
 
 use std::time::Duration;

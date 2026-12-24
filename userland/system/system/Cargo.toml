@@ -40,6 +40,7 @@ passgen = { path = "../../apps/passgen" }
 pdfview = { path = "../../apps/pdfview" }
 peer = { path = "../peer" }
 piano = { path = "../../apps/piano" }
+recorder = { path = "../../apps/recorder" }
 qr = { path = "../../apps/qr" }
 recovery = { path = "../../desktop/recovery" }
 regex = { path = "../../apps/regex" }

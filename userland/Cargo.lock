@@ -3239,6 +3239,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "recorder"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "alovira-ochre",
+ "image 0.1.0",
+ "notepad",
+ "rt",
+ "shot",
+]
+
+[[package]]
 name = "recovery"
 version = "0.1.0"
 dependencies = [
@@ -4124,6 +4136,7 @@ dependencies = [
  "peer",
  "piano",
  "qr",
+ "recorder",
  "recovery",
  "regex",
  "rt",
