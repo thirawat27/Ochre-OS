@@ -25,7 +25,7 @@ type notepad /home/Documents/clip.txt
 key ret
 wait apps/notepad
 sleep 3000
-# "one", then "two": from the start of the line, word by word.
+# "one", then "two": from the ends of the first line. An empty line follows it.
 click 700 400
 key ctrl+home
 sleep 200
@@ -33,13 +33,13 @@ key shift+ctrl+right
 sleep 200
 key ctrl+c
 sleep 500
-key ctrl+end
+key end
 sleep 200
 key shift+ctrl+left
 sleep 200
 key ctrl+c
 sleep 500
-key ctrl+end
+key end
 sleep 200
 # The one before is the second line.
 key meta_l+v
