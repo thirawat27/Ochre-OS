@@ -1,6 +1,7 @@
 about: Fonts tells what is in the fonts of the system and refuses a file that is none; the On-Screen Keyboard types a command into the Terminal, first by its command-line mode and then with clicks on its keys, while the Terminal keeps the focus
 arch: all
 fixture: fresh-home
+machine: usb-hid
 markers: selftest: PASS
 after: fonts: Noto Sans: 2963 characters, without Thai | characters, with Thai | fonts: refused /sys/help/en.txt | keys: typed 20 | keys: 890 x 294 | fonts: refused /k
 forbidden: panic | recovery: crash report | (fonts) killed | (keys) killed
