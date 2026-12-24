@@ -1094,6 +1094,7 @@ dependencies = [
  "text",
  "usbhid",
  "usbnet",
+ "windowing",
 ]
 
 [[package]]
@@ -2552,6 +2553,16 @@ dependencies = [
  "raw-window-handle",
  "static_assertions",
  "web-sys",
+]
+
+[[package]]
+name = "windowing"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "image",
+ "text",
 ]
 
 [[package]]

@@ -96,8 +96,9 @@ fn file_copy() -> bool {
 /// A large file of `/sys` that is only read takes no memory. One that may be
 /// written to is a copy, which the file does not notice.
 fn system_file() -> bool {
-    const FONT: &str = "/sys/fonts/NotoSansCJK-Regular.otf";
-    let Ok(f) = fs::File::open(FONT, open::READ) else { return false };
+    // The text-only system has no fonts of that size.
+    let large = ["/sys/fonts/NotoSansCJK-Regular.otf", "/sys/shell"];
+    let Some(f) = large.iter().find_map(|p| fs::File::open(p, open::READ).ok()) else { return false };
     let len = f.stat().map_or(0, |s| s.size as usize);
     let before = free_kb();
     let Ok(p) = shm::map(f.fd(), len, mmap::READ, 0) else { return false };
@@ -118,7 +119,7 @@ fn system_file() -> bool {
     // The tables for the pages take some.
     let small = taken < 1024;
     if !small {
-        rt::println!("selftest: mapping {} KiB of a font took {} KiB", len / 1024, taken);
+        rt::println!("selftest: mapping {} KiB of a file took {} KiB", len / 1024, taken);
     }
     check_all("system file", &[len > 10 << 20, same, tail, own, again, small])
 }

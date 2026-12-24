@@ -1,0 +1,8 @@
+Moved to Trash. Empty it to get the space back. = ย้ายไปถังขยะแล้ว ล้างถังขยะเพื่อให้ได้พื้นที่คืน
+Largest files = ไฟล์ใหญ่ที่สุด
+Stopped before the end, so some of it is missing. = หยุดก่อนนับครบ จึงยังขาดบางส่วน
+Folders that could not be read = โฟลเดอร์ที่อ่านไม่ได้
+Nothing takes space here. = ไม่มีอะไรใช้พื้นที่ในนี้
+Choose a folder to see what takes the space in it. = เลือกโฟลเดอร์เพื่อดูว่าอะไรใช้พื้นที่
+Count again (F5) = นับใหม่ (F5)
+Choose a folder (Ctrl+O) = เลือกโฟลเดอร์ (Ctrl+O)

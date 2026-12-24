@@ -1,0 +1,8 @@
+Move the pointer over the screen = เลื่อนตัวชี้ไปบนหน้าจอ
+Copy the color (C) = คัดลอกสี (C)
+Larger (+) = ใหญ่ขึ้น (+)
+Smaller (−) = เล็กลง (−)
+Go on (Space) = ทำต่อ (Space)
+Hold the picture (Space) = หยุดภาพไว้ (Space)
+The screen cannot be read = อ่านภาพหน้าจอไม่ได้
+The system does not allow it here. = ระบบไม่อนุญาตให้อ่านที่นี่

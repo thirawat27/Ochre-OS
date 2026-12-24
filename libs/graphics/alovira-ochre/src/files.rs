@@ -4,7 +4,7 @@ use std::io::Write;
 
 /// Kinds of files that have a default program, and the programs that can open each. The first is
 /// the default. The setting for it is `default.<kind>`.
-pub const KINDS: [(&str, &[&str]); 7] = [
+pub const KINDS: [(&str, &[&str]); 8] = [
     ("text", &["notepad", "browser"]),
     ("web", &["browser", "notepad"]),
     ("image", &["imageview", "paint", "browser"]),
@@ -12,6 +12,7 @@ pub const KINDS: [(&str, &[&str]); 7] = [
     ("archive", &["archives"]),
     ("json", &["json", "notepad", "browser"]),
     ("contact", &["contacts", "notepad"]),
+    ("pdf", &["pdfview"]),
 ];
 
 /// The kind of a file, by the end of its name.
@@ -22,6 +23,7 @@ pub fn kind(path: &str) -> Option<&'static str> {
         "wav" => "audio",
         "json" => "json",
         "vcf" => "contact",
+        "pdf" => "pdf",
         "htm" | "html" => "web",
         "zip" | "tar" | "gz" | "tgz" | "xz" | "txz" | "zst" | "tzst" | "7z" => "archive",
         "txt" | "md" | "ini" | "conf" | "cfg" | "log" | "csv" | "rs" | "c" | "h" | "toml" | "sh" | "xml" => "text",

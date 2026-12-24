@@ -1,0 +1,9 @@
+Black text = ตัวอักษรดำ
+Recent colours = สีที่ใช้ล่าสุด
+White text = ตัวอักษรขาว
+Shades = ความเข้ม
+Neighbours = สีข้างเคียง
+Opposites = สีตรงข้าม
+easy to read = อ่านง่าย
+only for large text = เฉพาะตัวอักษรใหญ่
+hard to read = อ่านยาก

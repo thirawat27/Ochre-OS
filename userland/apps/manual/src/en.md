@@ -12,7 +12,7 @@ Every window has one bar on top, with the name, the tools of the program, and th
 
 1. Choose colors and a picture in *Settings*, Appearance and Desktop.
 2. Set a password in *Settings*, Account and lock.
-3. Get the programs that you need from the *App Store*.
+3. Look at the programs that are here: press the **Windows key**.
 
 Press **F1** in a program of the system to open the page of this help about it.
 
@@ -95,9 +95,7 @@ What you delete goes to the **Trash**, from where it can be put back until you e
 
 **Sticks and cards** show up at the side when they are plugged in. Wait until copying has ended before you pull one out.
 
-**Archives** such as `.zip`, `.tar.gz` and `.7z` open in Archives, an app from the App Store. In the Terminal `unzip` and `tar` do it, and also read `.tar.xz`, `.tar.zst` and `.7z`.
-
-If the program for a picture, a sound or an archive is not on this computer, the App Store opens and shows it.
+**Archives** such as `.zip`, `.tar.gz` and `.7z` open in **Archives**. In the Terminal `unzip` and `tar` do it, and also read `.tar.xz`, `.tar.zst` and `.7z`.
 
 # Writing {notepad}
 
@@ -108,7 +106,7 @@ If the program for a picture, a sound or an archive is not on this computer, the
 - Word wrap, line numbers and the size of letters are in the menu (⋯).
 - English words that are not in the dictionary get red dots below them. A right click on one offers others, adds it to your own list or ignores it. *Check spelling* in the menu turns this off; for source code it is off until you turn it on.
 
-**Markdown Reader** shows `.md` files laid out, with their headings at the side. It comes from the App Store.
+**Markdown Reader** shows `.md` files laid out, with their headings at the side.
 
 # Browser {browser}
 
@@ -207,7 +205,7 @@ There are examples in `/sys/basic`: `/sys/basic/guess.bas` is a game, and `backu
 
 # App Store {store}
 
-Ochre comes with what a computer needs to work. The **App Store** has the rest: Photos, Paint, Music, Calculator, Clock, Calendar, Archives, games and more. It installs apps, updates them and removes them.
+The programs for every day come with Ochre. The **App Store** has games and what other people write. It installs apps, updates them and removes them.
 
 In the Terminal, `pkg list`, `pkg install NAME`, `pkg upgrade` and `pkg remove NAME` do the same.
 
