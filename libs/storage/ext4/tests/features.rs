@@ -1,0 +1,402 @@
+//! Volumes with features beyond the `mke2fs` defaults: random operations on
+//! images made by mkfs.ext4 are compared with a model, then `e2fsck -fn` and
+//! our own checker must find nothing and debugfs must read the same data.
+//! Skipped if the tools are missing.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use common::*;
+use ext4::{CheckOptions, Error, Ext4Fs, Owner, check_device};
+
+type Fs = Ext4Fs<MemDev>;
+
+fn mount(img: &Path) -> Fs {
+    let mut fs = Ext4Fs::mount(MemDev::load(img)).expect("mount");
+    fs.set_clock(clock);
+    assert_eq!(fs.read_only_reason(), None);
+    fs
+}
+
+fn unmount(fs: Fs, img: &Path) {
+    fs.into_inner().save(img);
+    fsck_clean(img);
+    let (r, _) = check_device(MemDev::load(img), &CheckOptions::CHECK).expect("check");
+    assert!(r.is_clean(), "{}", r.to_text());
+}
+
+fn read_path(fs: &mut Fs, path: &str) -> Vec<u8> {
+    let n = fs.lookup_path(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let size = fs.meta(n).unwrap().size;
+    let mut v = vec![0u8; size as usize + 5];
+    let mut off = 0;
+    while off < size as usize {
+        let k = fs.read(n, off as u64, &mut v[off..]).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(k > 0, "{path}: short read at {off}");
+        off += k;
+    }
+    assert_eq!(off, size as usize, "{path}: read past the end");
+    v.truncate(off);
+    v
+}
+
+fn split(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+/// What a volume should hold: folders and files by path.
+#[derive(Default)]
+struct Model {
+    dirs: Vec<String>,
+    files: BTreeMap<String, Vec<u8>>,
+}
+
+impl Model {
+    fn verify(&self, fs: &mut Fs) {
+        for (p, d) in &self.files {
+            assert!(read_path(fs, p) == *d, "{p} differs ({} bytes)", d.len());
+        }
+        for d in &self.dirs {
+            let n = fs.lookup_path(d).unwrap();
+            let mut got: Vec<String> = fs.readdir(n).unwrap().into_iter().map(|e| e.name).filter(|n| n != "lost+found").collect();
+            got.sort();
+            let mut want: Vec<String> =
+                self.files.keys().chain(&self.dirs).filter(|p| !p.is_empty() && split(p).0 == d).map(|p| split(p).1.to_string()).collect();
+            want.sort();
+            assert_eq!(got, want, "entries of '{d}'");
+        }
+    }
+
+    /// With `EXT4_TEST_MOUNT=1`, as root on a host whose kernel mounts ext4:
+    /// its driver must read the same data, and what it then writes must be
+    /// right for e2fsck and for us.
+    fn host_mount(&mut self, t: &TempDir, img: &Path) {
+        if std::env::var_os("EXT4_TEST_MOUNT").is_none() {
+            return;
+        }
+        let at = t.path("mnt");
+        std::fs::create_dir_all(&at).unwrap();
+        let run = |c: &str, args: &[&str]| {
+            let out = tool(c).args(args).output().unwrap();
+            assert!(out.status.success(), "{c} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        run("mount", &["-o", "loop", &hp(img), &hp(&at)]);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            for (i, (p, d)) in self.files.iter_mut().enumerate() {
+                let f = at.join(&*p);
+                assert!(std::fs::read(&f).unwrap() == *d, "the host reads {p} differently");
+                if i % 5 == 0 {
+                    let more = vec![i as u8; 1 + i * 37 % 6000];
+                    if std::fs::OpenOptions::new().append(true).open(&f).and_then(|mut f| std::io::Write::write_all(&mut f, &more)).is_ok() {
+                        d.extend_from_slice(&more);
+                    } else {
+                        *d = std::fs::read(&f).unwrap();
+                    }
+                }
+            }
+            for d in self.dirs.clone() {
+                let p = if d.is_empty() { "by-host".to_string() } else { format!("{d}/by-host") };
+                if std::fs::write(at.join(&p), b"made by the host").is_ok() {
+                    self.files.insert(p, b"made by the host".to_vec());
+                } else {
+                    let _ = std::fs::remove_file(at.join(&p));
+                }
+            }
+        }));
+        run("umount", &[&hp(&at)]);
+        if let Err(e) = r {
+            std::panic::resume_unwind(e);
+        }
+        fsck_clean(img);
+        let (r, _) = check_device(MemDev::load(img), &CheckOptions::CHECK).expect("check");
+        assert!(r.is_clean(), "after the host wrote: {}", r.to_text());
+    }
+
+    /// One random operation. `NoSpace` is accepted and must change nothing
+    /// but a file being written.
+    fn step(&mut self, fs: &mut Fs, rng: &mut Rng, i: u32) {
+        let dir = self.dirs[rng.below(self.dirs.len() as u64) as usize].clone();
+        let dn = fs.lookup_path(&dir).unwrap();
+        let join = |n: String| if dir.is_empty() { n } else { format!("{dir}/{n}") };
+        let file = self.files.keys().nth(rng.below(self.files.len().max(1) as u64) as usize).cloned();
+        // Sizes around the limits of inline data, blocks and clusters.
+        let size = |rng: &mut Rng| match rng.below(8) {
+            0..=2 => rng.below(200),
+            3 => 50 + rng.below(20),
+            4 => rng.below(2000),
+            5 => 4090 + rng.below(12),
+            6 => rng.below(20_000),
+            _ => rng.below(300_000),
+        } as usize;
+        match (rng.below(16), file) {
+            (0, _) => {
+                let p = join(format!("d{i}"));
+                match fs.create(dn, split(&p).1, true) {
+                    Ok(_) => self.dirs.push(p),
+                    Err(e) => assert_eq!(e, Error::NoSpace, "{p}"),
+                }
+            }
+            (1..=4, _) | (_, None) => {
+                let p = join(format!("f{i}{}", "x".repeat(rng.below(40) as usize)));
+                let owner = Owner { uid: rng.below(5) as u32 * 1000, gid: rng.below(3) as u32 * 70_000, perm: 0o640 };
+                match fs.create_as(dn, split(&p).1, false, Some(owner)) {
+                    Ok(_) => {
+                        self.files.insert(p.clone(), Vec::new());
+                        let n = size(rng);
+                        self.write(fs, &p, 0, &rng.bytes(n));
+                    }
+                    Err(e) => assert_eq!(e, Error::NoSpace, "{p}"),
+                }
+            }
+            (5..=8, Some(p)) => {
+                // Append, overwrite, or leave a hole.
+                let len = self.files[&p].len() as u64;
+                let at = match rng.below(3) {
+                    0 => len,
+                    1 => rng.below(len + 1),
+                    _ => len + rng.below(30_000),
+                };
+                let n = size(rng);
+                self.write(fs, &p, at, &rng.bytes(n));
+            }
+            (9..=10, Some(p)) => {
+                let n = fs.lookup_path(&p).unwrap();
+                let len = self.files[&p].len() as u64;
+                let to = if rng.below(4) == 0 { len + rng.below(9000) } else { rng.below(len + 1) };
+                match fs.truncate(n, to) {
+                    Ok(()) => self.files.get_mut(&p).unwrap().resize(to as usize, 0),
+                    Err(e) => assert_eq!(e, Error::NoSpace, "{p}"),
+                }
+            }
+            (11..=12, Some(p)) => {
+                let (d, name) = split(&p);
+                let d = fs.lookup_path(d).unwrap();
+                fs.remove(d, name).unwrap();
+                self.files.remove(&p);
+            }
+            (13, Some(p)) => {
+                let n = fs.lookup_path(&p).unwrap();
+                match fs.set_attr(n, None, Some((rng.below(400) as u32 * 977, rng.below(4) as u32))) {
+                    Ok(()) | Err(Error::NoSpace) => {}
+                    Err(e) => panic!("{p}: {e}"),
+                }
+            }
+            (14, Some(p)) => {
+                let to = join(format!("r{i}"));
+                let (d, name) = split(&p);
+                let d = fs.lookup_path(d).unwrap();
+                match fs.rename(d, name, dn, split(&to).1) {
+                    Ok(()) => {
+                        let v = self.files.remove(&p).unwrap();
+                        self.files.insert(to, v);
+                    }
+                    Err(e) => assert_eq!(e, Error::NoSpace, "{p}"),
+                }
+            }
+            (_, Some(_)) => {
+                // Move a folder (not into itself), or remove an empty one.
+                let from = self.dirs[rng.below(self.dirs.len() as u64) as usize].clone();
+                if from.is_empty() {
+                    return;
+                }
+                let (d, name) = split(&from);
+                let d = fs.lookup_path(d).unwrap();
+                let below = |p: &str| p == from || p.starts_with(&format!("{from}/"));
+                if !self.files.keys().any(|p| below(p)) && self.dirs.iter().filter(|p| below(p)).count() == 1 {
+                    fs.remove(d, name).unwrap();
+                    self.dirs.retain(|p| *p != from);
+                } else if !below(&dir) {
+                    let to = join(format!("m{i}"));
+                    match fs.rename(d, name, dn, split(&to).1) {
+                        Ok(()) => {
+                            let moved = |p: &String| if below(p) { format!("{to}{}", &p[from.len()..]) } else { p.clone() };
+                            self.dirs = self.dirs.iter().map(moved).collect();
+                            self.files = std::mem::take(&mut self.files).into_iter().map(|(p, v)| (moved(&p), v)).collect();
+                        }
+                        Err(e) => assert_eq!(e, Error::NoSpace, "{from}"),
+                    }
+                }
+            }
+        }
+    }
+
+    fn write(&mut self, fs: &mut Fs, p: &str, at: u64, data: &[u8]) {
+        let n = fs.lookup_path(p).unwrap();
+        match fs.write(n, at, data) {
+            Ok(k) => {
+                assert_eq!(k, data.len());
+                let v = self.files.get_mut(p).unwrap();
+                if !data.is_empty() {
+                    let end = at as usize + data.len();
+                    v.resize(end.max(v.len()), 0);
+                    v[at as usize..end].copy_from_slice(data);
+                }
+            }
+            Err(e) => {
+                assert_eq!(e, Error::NoSpace, "{p}");
+                // Part of the data may be there: take what the file holds.
+                let got = read_path(fs, p);
+                self.files.insert(p.to_string(), got);
+            }
+        }
+    }
+}
+
+/// Random operations on a volume made with `args`, checked and mounted
+/// again now and then; `mb` small enough makes it run full.
+fn churn(name: &str, mb: usize, args: &[&str], steps: u32) {
+    eprintln!("--- {name}: {args:?}, {mb} MiB");
+    let t = TempDir::new(name);
+    let img = t.path("img");
+    mkfs(&img, mb, args, None);
+    let mut rng = Rng(name.bytes().fold(77u64, |a, b| a.wrapping_mul(31) + b as u64));
+    let mut m = Model { dirs: vec![String::new()], ..Default::default() };
+    let mut fs = mount(&img);
+    for i in 0..steps {
+        m.step(&mut fs, &mut rng, i);
+        if i % 40 == 39 {
+            fs.flush().unwrap();
+        }
+        if i % 250 == 249 || i + 1 == steps {
+            m.verify(&mut fs);
+            unmount(fs, &img);
+            fs = mount(&img);
+            m.verify(&mut fs);
+        }
+    }
+    drop(fs);
+    for (p, d) in m.files.iter().step_by(1 + m.files.len() / 25) {
+        debugfs_same(&img, p, d);
+    }
+    m.host_mount(&t, &img);
+    let mut fs = mount(&img);
+    m.verify(&mut fs);
+    drop(fs);
+    // Remove everything: nothing may be left behind.
+    let mut fs = mount(&img);
+    for p in m.files.keys().chain(m.dirs.iter().rev()).filter(|p| !p.is_empty()) {
+        let (d, n) = split(p);
+        if let Ok(d) = fs.lookup_path(d) {
+            match fs.remove(d, n) {
+                Ok(()) => {}
+                Err(Error::NotEmpty) => {}
+                Err(e) => panic!("{p}: {e}"),
+            }
+        }
+    }
+    unmount(fs, &img);
+}
+
+#[test]
+fn inline_data_survives_random_changes() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    churn("inline-256", 32, &["-O", "inline_data"], 1000);
+    churn("inline-1k-512", 32, &["-b", "1024", "-I", "512", "-O", "inline_data"], 1000);
+    churn("inline-1k-1024-nocsum", 32, &["-b", "1024", "-I", "1024", "-O", "inline_data,^metadata_csum"], 1000);
+    churn("inline-full", 9, &["-b", "1024", "-O", "inline_data"], 1500);
+}
+
+/// Small files and folders that mkfs.ext4 stored in inodes read back, at
+/// every size around the limits; so does what the crate stores there.
+#[test]
+fn inline_files_interoperate() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    let sizes = [0usize, 1, 59, 60, 61, 100, 127, 128, 129, 159, 160, 161, 300, 400, 5000];
+    for isize in ["256", "512", "1024"] {
+        let t = TempDir::new(&format!("inline-files-{isize}"));
+        let st = t.path("st");
+        std::fs::create_dir_all(st.join("few/deeper")).unwrap();
+        std::fs::create_dir_all(st.join("none")).unwrap();
+        let mut rng = Rng(3);
+        let mut m = Model { dirs: ["", "few", "few/deeper", "none"].map(String::from).to_vec(), ..Default::default() };
+        for n in sizes {
+            m.files.insert(format!("made-{n}"), rng.bytes(n));
+        }
+        for i in 0..3 {
+            m.files.insert(format!("few/{i}"), format!("file {i}").into_bytes());
+        }
+        m.files.insert("few/deeper/x".into(), b"x".to_vec());
+        for (p, d) in &m.files {
+            std::fs::write(st.join(p), d).unwrap();
+        }
+        let long = format!("few/{}made-1", "deeper/../".repeat(9)); // 100 bytes: inline, but not a "fast" link
+        symlink(&long, &st.join("few/link"));
+        let img = t.path("img");
+        mkfs(&img, 16, &["-I", isize, "-O", "inline_data"], Some(&st));
+        fsck_clean(&img);
+        for p in ["few/deeper", "made-100", "few/link"] {
+            let stat = String::from_utf8_lossy(&debugfs(&img, &format!("stat /{p}"))).into_owned();
+            assert!(stat.contains("Flags: 0x10000000"), "{p} is not inline:\n{stat}");
+        }
+        let mut fs = mount(&img);
+        let few = fs.lookup_path("few").unwrap();
+        let link = fs.lookup(few, "link").unwrap();
+        assert_eq!(fs.read_link(link).unwrap(), long);
+        fs.remove(few, "link").unwrap();
+        m.verify(&mut fs);
+        // Read from the middle, across the two parts, and at the end.
+        let n = fs.lookup_path("made-100").unwrap();
+        let mut b = [0u8; 50];
+        assert_eq!(fs.read(n, 40, &mut b), Ok(50));
+        assert_eq!(b[..], m.files["made-100"][40..90]);
+        assert_eq!(fs.read(n, 90, &mut b), Ok(10));
+        assert_eq!(fs.read(n, 100, &mut b), Ok(0));
+        // The same sizes written by the crate, in one piece and byte by byte.
+        let root = fs.root();
+        for size in sizes {
+            let d = rng.bytes(size);
+            for (kind, step) in [("whole", size.max(1)), ("bytes", 1)] {
+                if step == 1 && size > 500 {
+                    continue;
+                }
+                let name = format!("{kind}-{size}");
+                let n = fs.create(root, &name, false).unwrap();
+                for (i, c) in d.chunks(step).enumerate() {
+                    fs.write(n, (i * step) as u64, c).unwrap();
+                }
+                m.files.insert(name, d.clone());
+            }
+        }
+        // Grow and shrink around the limits; what comes back must be zeros.
+        for (i, to) in [59u64, 200, 61, 60, 90, 10, 100_000].into_iter().enumerate() {
+            let p = format!("made-{}", sizes[4 + i % 6]);
+            let n = fs.lookup_path(&p).unwrap();
+            let v = m.files.get_mut(&p).unwrap();
+            for to in [to, v.len() as u64 / 2, 150] {
+                fs.truncate(n, to).unwrap();
+                v.resize(to as usize, 0);
+            }
+        }
+        m.verify(&mut fs);
+        unmount(fs, &img);
+        assert!(String::from_utf8_lossy(&debugfs(&img, "stat /bytes-100")).contains("Flags: 0x10000000"));
+        let mut fs = mount(&img);
+        m.verify(&mut fs);
+        for (p, d) in &m.files {
+            debugfs_same(&img, p, d);
+        }
+        // A folder grows through both parts of its inode into blocks.
+        let d = fs.create(root, "grows", true).unwrap();
+        m.dirs.push("grows".into());
+        for i in 0..60 {
+            let p = format!("grows/entry-{i}");
+            fs.create(d, split(&p).1, false).unwrap();
+            m.files.insert(p, Vec::new());
+            if i % 6 == 0 {
+                fs.flush().unwrap();
+                std::fs::write(&img, &*fs.device().data.borrow()).unwrap();
+                fsck_clean(&img);
+            }
+        }
+        m.verify(&mut fs);
+        unmount(fs, &img);
+        m.host_mount(&t, &img);
+        m.verify(&mut mount(&img));
+    }
+}

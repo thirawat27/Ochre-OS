@@ -6,6 +6,10 @@
 //! directories: the htree root block looks like a block holding `.` and a
 //! `..` entry that spans the index data, and interior index blocks look
 //! like a block holding one empty entry.
+//!
+//! A small directory may live in its inode instead (`inline_data`, see
+//! [`crate::inline`]): two pieces that hold entries like a block does, but
+//! without `.`, `..` and the checksum. It moves to a block when it is full.
 
 use alloc::vec::Vec;
 
@@ -14,6 +18,7 @@ use crate::cache::Kind;
 use crate::crc::crc32c_le;
 use crate::extent::Map;
 use crate::fs::Ext4Fs;
+use crate::inline::INLINE_MIN;
 use crate::inode::{FL_INDEX, Inode, S_IFDIR, S_IFLNK, S_IFMT, S_IFREG};
 use crate::{BlockDev, Error};
 
@@ -41,6 +46,12 @@ fn entry_size(n: usize) -> usize {
     (8 + n + 3) & !3
 }
 
+/// The two pieces of an inline directory of `len` bytes that hold entries:
+/// `i_block` after the parent's inode number, and the attribute value.
+pub fn inline_pieces(len: usize) -> [core::ops::Range<usize>; 2] {
+    [4..INLINE_MIN, INLINE_MIN..len.max(INLINE_MIN)]
+}
+
 /// A parsed directory entry inside a block.
 #[derive(Clone, Copy, Debug)]
 struct Raw {
@@ -64,12 +75,12 @@ impl<D: BlockDev> Ext4Fs<D> {
         if len >= 65536 { 65535 } else { len as u16 }
     }
 
-    /// Parse the entries of one directory block (the checksum tail is not
-    /// returned).
+    /// Parse the entries of one directory block or inline piece (the
+    /// checksum tail is not returned).
     fn parse_block(&self, b: &[u8]) -> Result<Vec<Raw>, Error> {
         let mut v = Vec::new();
         let mut off = 0;
-        let bs = self.bs;
+        let bs = b.len();
         while off < bs {
             if off + 8 > bs {
                 return Err(Error::Corrupt);
@@ -142,7 +153,7 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// tail (blocks written before `metadata_csum` was enabled may not).
     fn ensure_tail(&self, b: &mut [u8], ents: &[Raw]) -> Result<(), Error> {
         let ts = self.tail_size();
-        if ts == 0 {
+        if ts == 0 || b.len() != self.bs {
             return Ok(());
         }
         let Some(last) = ents.last() else { return Err(Error::Corrupt) };
@@ -160,6 +171,9 @@ impl<D: BlockDev> Ext4Fs<D> {
 
     /// Find `name` in a directory: `(inode, file type)`.
     pub(crate) fn dir_lookup(&mut self, dir: &Inode, name: &[u8]) -> Result<Option<(u32, u8)>, Error> {
+        if dir.is_inline() {
+            return Ok(self.dir_entries(dir)?.into_iter().find(|e| e.0 == name).map(|e| (e.1, e.2)));
+        }
         for (_, blk) in self.dir_block_list(dir)? {
             let b = self.read_block_vec(blk)?;
             for e in self.parse_block(&b)? {
@@ -174,6 +188,16 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// All entries (including `.` and `..`): `(name, inode, file type)`.
     pub(crate) fn dir_entries(&mut self, dir: &Inode) -> Result<Vec<(Vec<u8>, u32, u8)>, Error> {
         let mut out = Vec::new();
+        if dir.is_inline() {
+            let b = dir.inline_data()?;
+            out.push((b".".to_vec(), dir.ino, FT_DIR));
+            out.push((b"..".to_vec(), le32(&b, 0), FT_DIR));
+            for r in inline_pieces(b.len()) {
+                let b = &b[r];
+                out.extend(self.parse_block(b)?.iter().filter(|e| e.ino != 0).map(|e| (b[e.off + 8..e.off + 8 + e.name_len].to_vec(), e.ino, e.ftype)));
+            }
+            return Ok(out);
+        }
         for (_, blk) in self.dir_block_list(dir)? {
             let b = self.read_block_vec(blk)?;
             for e in self.parse_block(&b)? {
@@ -233,33 +257,152 @@ impl<D: BlockDev> Ext4Fs<D> {
         b[off + 8 + name.len()..pad_end].fill(0);
     }
 
+    /// Put an entry into the first gap of a block (or inline piece) that is
+    /// large enough; false if there is none.
+    fn insert_entry(&self, b: &mut [u8], name: &[u8], ino: u32, ftype: u8) -> Result<bool, Error> {
+        let need = entry_size(name.len());
+        // Never place an entry into the space reserved for the tail.
+        let end = if b.len() == self.bs { self.bs - self.tail_size() } else { b.len() };
+        let ents = self.parse_block(b)?;
+        for e in &ents {
+            let used = if e.ino == 0 { 0 } else { entry_size(e.name_len) };
+            if (e.off + e.rec_len).min(end) < e.off + used + need {
+                continue;
+            }
+            self.ensure_tail(b, &ents)?;
+            let ents = self.parse_block(b)?;
+            let e = *ents.iter().find(|x| x.off == e.off).ok_or(Error::Corrupt)?;
+            if e.ino == 0 {
+                self.put_entry(b, e.off, e.rec_len, ino, name, ftype);
+            } else {
+                let rl = self.rec_len_to_disk(used);
+                set_le16(b, e.off + 4, rl);
+                self.put_entry(b, e.off + used, e.rec_len - used, ino, name, ftype);
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Remove the entry `name` from a block (or inline piece); returns its
+    /// inode number.
+    fn remove_entry(&self, b: &mut [u8], name: &[u8]) -> Result<Option<u32>, Error> {
+        let ents = self.parse_block(b)?;
+        for (i, e) in ents.iter().enumerate() {
+            if e.ino == 0 || e.name_len != name.len() || &b[e.off + 8..e.off + 8 + e.name_len] != name {
+                continue;
+            }
+            if i > 0 && ents[i - 1].off + ents[i - 1].rec_len == e.off {
+                let p = ents[i - 1];
+                let rl = self.rec_len_to_disk(p.rec_len + e.rec_len);
+                set_le16(b, p.off + 4, rl);
+                b[e.off..e.off + 8].fill(0);
+            } else {
+                set_le32(b, e.off, 0);
+            }
+            let after = self.parse_block(b)?;
+            self.ensure_tail(b, &after)?;
+            return Ok(Some(e.ino));
+        }
+        Ok(None)
+    }
+
+    /// Point the entry `name` of a block (or inline piece) at another inode;
+    /// false if it is not there.
+    fn change_entry(&self, b: &mut [u8], name: &[u8], ino: u32, ftype: u8) -> Result<bool, Error> {
+        let ents = self.parse_block(b)?;
+        for e in &ents {
+            if e.ino != 0 && e.name_len == name.len() && &b[e.off + 8..e.off + 8 + e.name_len] == name {
+                set_le32(b, e.off, ino);
+                b[e.off + 7] = if self.sb.has_incompat(crate::sb::INCOMPAT_FILETYPE) { ftype } else { 0 };
+                self.ensure_tail(b, &ents)?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Change an inline directory: `f` is tried on each of its pieces until
+    /// it returns something.
+    fn inline_dir_edit<T>(&self, dir: &mut Inode, mut f: impl FnMut(&Self, &mut [u8]) -> Result<Option<T>, Error>) -> Result<Option<T>, Error> {
+        let mut b = dir.inline_data()?;
+        for r in inline_pieces(b.len()) {
+            if let Some(t) = f(self, &mut b[r])? {
+                return if dir.set_inline_data(&b) { Ok(Some(t)) } else { Err(Error::Corrupt) };
+            }
+        }
+        Ok(None)
+    }
+
+    /// Give an inline directory all the room its inode has; false if it has
+    /// it already.
+    fn inline_dir_grow(&self, dir: &mut Inode) -> Result<bool, Error> {
+        let mut b = dir.inline_data()?;
+        let (old, max) = (b.len(), dir.max_inline());
+        // The smallest entry (one character) takes 12 bytes.
+        if max < old + 12 {
+            return Ok(false);
+        }
+        b.resize(max, 0);
+        match self.parse_block(&b[INLINE_MIN..old])?.last() {
+            Some(e) => set_le16(&mut b, INLINE_MIN + e.off + 4, (e.rec_len + max - old) as u16),
+            None => set_le16(&mut b, INLINE_MIN + 4, (max - INLINE_MIN) as u16),
+        }
+        dir.set_size(max as u64);
+        Ok(dir.set_inline_data(&b))
+    }
+
+    /// Move an inline directory to a block. On an error the inode is as it
+    /// was.
+    fn inline_dir_to_block(&mut self, dir: &mut Inode) -> Result<(), Error> {
+        let ents = self.dir_entries(dir)?;
+        let mut out = dir.clone();
+        out.clear_inline();
+        let blk = self.dir_init_block(&mut out, ents[1].1)?;
+        let mut b = self.read_block_vec(blk)?;
+        for (name, ino, ftype) in &ents[2..] {
+            if !self.insert_entry(&mut b, name, *ino, *ftype)? {
+                let _ = self.extent_truncate(&mut out, 0);
+                return Err(Error::Corrupt);
+            }
+        }
+        self.write_dir_block(&out, blk, &mut b)?;
+        *dir = out;
+        Ok(())
+    }
+
     /// Add an entry (the name must not exist). May grow the directory;
     /// the caller writes the directory inode afterwards.
     pub(crate) fn dir_add(&mut self, dir: &mut Inode, name: &[u8], ino: u32, ftype: u8) -> Result<(), Error> {
+        if dir.is_inline() {
+            let add = |fs: &Self, b: &mut [u8]| Ok(fs.insert_entry(b, name, ino, ftype)?.then_some(()));
+            if self.inline_dir_edit(dir, add)?.is_some() {
+                return Ok(());
+            }
+            let mut grown = dir.clone();
+            if self.inline_dir_grow(&mut grown)? && self.inline_dir_edit(&mut grown, add)?.is_some() {
+                *dir = grown;
+                return Ok(());
+            }
+            let before = dir.clone();
+            self.inline_dir_to_block(dir)?;
+            let r = self.dir_add_block(dir, name, ino, ftype);
+            if r.is_err() {
+                let _ = self.extent_truncate(dir, 0);
+                *dir = before;
+            }
+            return r;
+        }
+        self.dir_add_block(dir, name, ino, ftype)
+    }
+
+    fn dir_add_block(&mut self, dir: &mut Inode, name: &[u8], ino: u32, ftype: u8) -> Result<(), Error> {
         self.dir_unindex(dir)?;
-        let need = entry_size(name.len());
         let ts = self.tail_size();
         let blocks = self.dir_block_list(dir)?;
         for &(_, blk) in &blocks {
             let mut b = self.read_block_vec(blk)?;
-            let ents = self.parse_block(&b)?;
-            for e in &ents {
-                let used = if e.ino == 0 { 0 } else { entry_size(e.name_len) };
-                // Never place an entry into the space reserved for the tail.
-                let avail_end = (e.off + e.rec_len).min(self.bs - ts);
-                if avail_end < e.off + used + need {
-                    continue;
-                }
-                self.ensure_tail(&mut b, &ents)?;
-                let ents = self.parse_block(&b)?;
-                let e = *ents.iter().find(|x| x.off == e.off).ok_or(Error::Corrupt)?;
-                if e.ino == 0 {
-                    self.put_entry(&mut b, e.off, e.rec_len, ino, name, ftype);
-                } else {
-                    let rl = self.rec_len_to_disk(used);
-                    set_le16(&mut b, e.off + 4, rl);
-                    self.put_entry(&mut b, e.off + used, e.rec_len - used, ino, name, ftype);
-                }
+            if self.insert_entry(&mut b, name, ino, ftype)? {
                 return self.write_dir_block(dir, blk, &mut b);
             }
         }
@@ -285,26 +428,15 @@ impl<D: BlockDev> Ext4Fs<D> {
 
     /// Remove the entry `name`; returns its inode number.
     pub(crate) fn dir_remove(&mut self, dir: &mut Inode, name: &[u8]) -> Result<u32, Error> {
+        if dir.is_inline() {
+            return self.inline_dir_edit(dir, |fs, b| fs.remove_entry(b, name))?.ok_or(Error::NotFound);
+        }
         self.dir_unindex(dir)?;
         for (_, blk) in self.dir_block_list(dir)? {
             let mut b = self.read_block_vec(blk)?;
-            let ents = self.parse_block(&b)?;
-            for (i, e) in ents.iter().enumerate() {
-                if e.ino == 0 || e.name_len != name.len() || &b[e.off + 8..e.off + 8 + e.name_len] != name {
-                    continue;
-                }
-                if i > 0 && ents[i - 1].off + ents[i - 1].rec_len == e.off {
-                    let p = ents[i - 1];
-                    let rl = self.rec_len_to_disk(p.rec_len + e.rec_len);
-                    set_le16(&mut b, p.off + 4, rl);
-                    b[e.off..e.off + 8].fill(0);
-                } else {
-                    set_le32(&mut b, e.off, 0);
-                }
-                let after = self.parse_block(&b)?;
-                self.ensure_tail(&mut b, &after)?;
+            if let Some(ino) = self.remove_entry(&mut b, name)? {
                 self.write_dir_block(dir, blk, &mut b)?;
-                return Ok(e.ino);
+                return Ok(ino);
             }
         }
         Err(Error::NotFound)
@@ -312,25 +444,45 @@ impl<D: BlockDev> Ext4Fs<D> {
 
     /// Point the existing entry `name` at another inode.
     pub(crate) fn dir_set_entry(&mut self, dir: &mut Inode, name: &[u8], ino: u32, ftype: u8) -> Result<(), Error> {
+        if dir.is_inline() {
+            if name == b".." {
+                set_le32(dir.i_block_mut(), 0, ino);
+                return Ok(());
+            }
+            let done = self.inline_dir_edit(dir, |fs, b| Ok(fs.change_entry(b, name, ino, ftype)?.then_some(())))?;
+            return done.ok_or(Error::NotFound);
+        }
         self.dir_unindex(dir)?;
-        let ft = self.sb.has_incompat(crate::sb::INCOMPAT_FILETYPE);
         for (_, blk) in self.dir_block_list(dir)? {
             let mut b = self.read_block_vec(blk)?;
-            let ents = self.parse_block(&b)?;
-            for e in &ents {
-                if e.ino != 0 && e.name_len == name.len() && &b[e.off + 8..e.off + 8 + e.name_len] == name {
-                    set_le32(&mut b, e.off, ino);
-                    b[e.off + 7] = if ft { ftype } else { 0 };
-                    self.ensure_tail(&mut b, &ents)?;
-                    return self.write_dir_block(dir, blk, &mut b);
-                }
+            if self.change_entry(&mut b, name, ino, ftype)? {
+                return self.write_dir_block(dir, blk, &mut b);
             }
         }
         Err(Error::NotFound)
     }
 
-    /// Initialise a new directory's first block with `.` and `..`.
+    /// Initialise a new directory: in its inode if the volume allows it,
+    /// else in a first block with `.` and `..`.
     pub(crate) fn dir_init(&mut self, dir: &mut Inode, parent: u32) -> Result<(), Error> {
+        if self.may_inline(dir) {
+            let mut b = [0u8; INLINE_MIN];
+            set_le32(&mut b, 0, parent);
+            set_le16(&mut b, 8, (INLINE_MIN - 4) as u16);
+            if dir.set_inline_data(&b) {
+                dir.set_size(INLINE_MIN as u64);
+                return Ok(());
+            }
+        }
+        if !dir.has_extents() {
+            return Err(Error::Unsupported);
+        }
+        self.dir_init_block(dir, parent).map(|_| ())
+    }
+
+    /// Give a directory without blocks its first one, holding `.` and `..`;
+    /// returns the block.
+    fn dir_init_block(&mut self, dir: &mut Inode, parent: u32) -> Result<u64, Error> {
         let goal = self.inode_goal(dir.ino);
         let nb = self.alloc_block(goal)?;
         if let Err(e) = self.extent_insert(dir, 0, nb, 1) {
@@ -344,7 +496,7 @@ impl<D: BlockDev> Ext4Fs<D> {
         self.put_entry(&mut b, 12, self.bs - ts - 12, parent, b"..", FT_DIR);
         self.write_dir_block(dir, nb, &mut b)?;
         dir.set_size(self.bs as u64);
-        Ok(())
+        Ok(nb)
     }
 
     /// Inode number stored in a directory's `..` entry.

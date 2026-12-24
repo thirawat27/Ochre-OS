@@ -188,6 +188,14 @@ pub fn debugfs_cat(img: &Path, path: &str) -> Vec<u8> {
     debugfs(img, &format!("cat \"{path}\""))
 }
 
+/// debugfs must read `want` (it pads a file stored in its inode to the 60
+/// bytes of `i_block`, whoever wrote it).
+pub fn debugfs_same(img: &Path, path: &str, want: &[u8]) {
+    let got = debugfs_cat(img, path);
+    let pad = if want.len() < 60 && got.len() == 60 { 60 } else { want.len() };
+    assert!(got.len() == pad && got[..want.len()] == *want && got[want.len()..].iter().all(|&b| b == 0), "debugfs reads {path} differently");
+}
+
 pub fn clock() -> u64 {
     1_750_000_000
 }

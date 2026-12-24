@@ -45,6 +45,7 @@ mod crc;
 mod dir;
 mod extent;
 mod fs;
+mod inline;
 mod inode;
 mod journal;
 mod mkfs;

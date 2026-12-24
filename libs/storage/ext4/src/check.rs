@@ -12,7 +12,8 @@
 //! * **inodes**: checksums, file types, deletion times, extent trees
 //!   (headers, checksums, ordering, bounds: a file pointing at invalid
 //!   blocks is truncated there), block maps of ext2/3 files, extended
-//!   attribute blocks and their reference counts, `i_blocks` and sizes;
+//!   attribute blocks and their reference counts, attributes and data stored
+//!   in inodes, `i_blocks` and sizes;
 //!   blocks claimed by two files (the second file gets its own copy);
 //! * **directories**: block structure (`rec_len` chain, checksum tail),
 //!   `htree` indexes (a damaged index is dropped: the folder stays valid as
@@ -44,9 +45,10 @@ use core::cell::RefCell;
 use crate::bytes::*;
 use crate::cache::Kind;
 use crate::crc::crc32c_le;
-use crate::dir::{FT_DIR, FT_TAIL, ftype_of_mode};
+use crate::dir::{FT_DIR, FT_TAIL, ftype_of_mode, inline_pieces};
 use crate::fs::{Ext4Fs, MountOptions, geometry_ok};
-use crate::inode::{FL_INDEX, FL_INLINE_DATA, Inode, ROOT_INO, S_IFDIR, S_IFLNK, S_IFMT, S_IFREG};
+use crate::inline::INLINE_MIN;
+use crate::inode::{FL_EXTENTS, FL_INDEX, FL_INLINE_DATA, Inode, ROOT_INO, S_IFDIR, S_IFLNK, S_IFMT, S_IFREG};
 use crate::sb::*;
 use crate::{BlockDev, Error, ReplayStats, SECTOR_SIZE};
 
@@ -480,7 +482,8 @@ struct Ck {
     dirs: Vec<u32>,
     /// The directory holding the first entry of each directory.
     parent: BTreeMap<u32, u32>,
-    /// Where that entry is: (directory, block, offset).
+    /// Where that entry is: (directory, block, offset); block 0 is the
+    /// inline data of the directory.
     parent_entry: BTreeMap<u32, (u32, u64, usize)>,
     /// Inode number in each directory's ".." entry.
     dotdot: BTreeMap<u32, u32>,
@@ -1114,14 +1117,18 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             ind.set_dtime(0);
             dirty = true;
         }
+        dirty |= self.ck_attrs(ck, &mut ind);
+        if ind.is_inline() {
+            dirty |= self.ck_inline(ck, &mut ind);
+        }
         let mode = ind.mode() & S_IFMT;
         let size = ind.size();
         let huge = self.sb.has_ro_compat(RO_COMPAT_HUGE_FILE);
         let bs = self.bs as u64;
         let acl = ind.file_acl() != 0;
         let blocks512 = ind.blocks512(self.bs, huge);
-        let fast_symlink = mode == S_IFLNK && size < 60 && ind.flags() & FL_INLINE_DATA == 0 && blocks512 <= if acl { bs / 512 } else { 0 };
-        let no_blocks = ind.flags() & FL_INLINE_DATA != 0 || fast_symlink || !matches!(mode, S_IFREG | S_IFDIR | S_IFLNK) && !special;
+        let fast_symlink = mode == S_IFLNK && size < 60 && !ind.is_inline() && blocks512 <= if acl { bs / 512 } else { 0 };
+        let no_blocks = ind.is_inline() || fast_symlink || !matches!(mode, S_IFREG | S_IFDIR | S_IFLNK) && !special;
         let is_journal = ino == self.sb.journal_inum();
         let mut w = Walk::default();
         if ino == RESIZE_INO {
@@ -1166,7 +1173,9 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         // Size, from the blocks that remain.
         let last = w.leaves.iter().map(|l| l.lblk + l.len).max();
         let last_init = w.leaves.iter().filter(|l| !l.uninit).map(|l| l.lblk + l.len).max();
-        if is_dir {
+        if ind.is_inline() {
+            // Its size was checked with the data.
+        } else if is_dir {
             match last {
                 None => {
                     if ino == ROOT_INO {
@@ -1261,6 +1270,81 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             ck.other += 1;
         }
         Ok(())
+    }
+
+    /// Check the space after the inode's classic fields: how much of it the
+    /// extra fields take, and the attributes behind them. Attributes from the
+    /// first damaged one on are dropped. Returns whether the inode changed.
+    fn ck_attrs(&mut self, ck: &mut Ck, ind: &mut Inode) -> bool {
+        let room = self.inode_size - 128;
+        let extra = ind.extra_isize();
+        if extra != 0 && (extra < 4 || extra > room || !extra.is_multiple_of(4)) {
+            let want = (self.sb.want_extra_isize() as usize & !3).clamp(32, room);
+            ck.fix(IssueKind::BadInode, ind.ino, format!("the size of the extra inode fields is {}, should be {}", extra, want));
+            set_le16(&mut ind.raw, 0x80, want as u16);
+            return true;
+        }
+        let (attrs, ok) = ind.attrs();
+        if !ok {
+            ck.fix(IssueKind::Xattr, ind.ino, format!("the attributes stored in the inode are damaged; the first {} were kept", attrs.len()));
+            ind.set_attrs(&attrs);
+        }
+        !ok
+    }
+
+    /// Check an inode flagged as holding its data itself: the flag, the
+    /// attribute with the second part of the data, and the size. Returns
+    /// whether the inode changed.
+    fn ck_inline(&mut self, ck: &mut Ck, ind: &mut Inode) -> bool {
+        let huge = self.sb.has_ro_compat(RO_COMPAT_HUGE_FILE);
+        let own = ind.blocks512(self.bs, huge) > if ind.file_acl() != 0 { self.bs as u64 / 512 } else { 0 };
+        let tree = own && ext_header(ind.i_block(), 4, None).is_ok();
+        let data = ind.inline_data().ok();
+        if !matches!(ind.mode() & S_IFMT, S_IFREG | S_IFDIR | S_IFLNK) || tree || (data.is_none() && own) {
+            // The blocks it has say that the flag is the damaged part.
+            ck.fix(IssueKind::BadInode, ind.ino, "marked as stored in its inode, but it is not".into());
+            let f = ind.flags() & !FL_INLINE_DATA;
+            ind.set_flags(if tree { f | FL_EXTENTS } else { f });
+            return true;
+        }
+        let mut changed = false;
+        if !self.sb.has_incompat(INCOMPAT_INLINE_DATA) {
+            if data.is_none() {
+                ck.fix(IssueKind::BadInode, ind.ino, "marked as stored in its inode, which this volume does not use".into());
+                ind.set_flags(ind.flags() & !FL_INLINE_DATA);
+                return true;
+            }
+            ck.fix(IssueKind::Superblock, 0, "files are stored in their inodes, but the superblock does not say so".into());
+            self.sb.set_feature_incompat(self.sb.feature_incompat() | INCOMPAT_INLINE_DATA);
+            self.sb_dirty = true;
+        }
+        if ind.has_extents() {
+            ck.fix(IssueKind::BadInode, ind.ino, "marked as stored both in its inode and in blocks".into());
+            ind.set_flags(ind.flags() & !FL_EXTENTS);
+            changed = true;
+        }
+        let len = match data {
+            Some(d) => d.len(),
+            None => {
+                let head = ind.i_block().to_vec();
+                if !ind.set_inline_data(&head) {
+                    // No room for even an empty attribute: not an inline file.
+                    ck.fix(IssueKind::BadInode, ind.ino, "marked as stored in its inode, which has no room for it".into());
+                    ind.set_flags(ind.flags() & !FL_INLINE_DATA);
+                    return true;
+                }
+                ck.fix(IssueKind::Xattr, ind.ino, format!("the part of the data after the first {} bytes is lost", INLINE_MIN));
+                changed = true;
+                INLINE_MIN
+            }
+        } as u64;
+        let bad = if ind.is_dir() { ind.size() != len } else { ind.size() > len };
+        if bad {
+            ck.fix(IssueKind::InodeSize, ind.ino, format!("the size is {}, but the inode holds {} bytes", ind.size(), len));
+            ind.set_size(len);
+            changed = true;
+        }
+        changed
     }
 
     /// Compare the resize inode's block map with the one its geometry
@@ -1732,7 +1816,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
     /// Whether an inode's `i_block` holds a block map to walk.
     fn has_block_map(&self, ind: &Inode) -> bool {
         let mode = ind.mode() & S_IFMT;
-        if ind.flags() & FL_INLINE_DATA != 0 || ind.ino == RESIZE_INO {
+        if ind.is_inline() || ind.ino == RESIZE_INO {
             return false;
         }
         if mode == S_IFLNK {
@@ -1896,6 +1980,9 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
 
     fn ck_dir(&mut self, ck: &mut Ck, d: u32) -> Result<(), Error> {
         let mut ind = self.raw_inode(d)?;
+        if ind.is_inline() {
+            return self.ck_inline_dir(ck, &mut ind);
+        }
         let w = self.list_blocks(ck, &mut ind)?;
         let nblk = ind.size() / self.bs as u64;
         let mut blocks: Vec<(u64, u64)> = Vec::new();
@@ -1950,6 +2037,39 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                     self.cache.get_new(&self.dev, pblk, Kind::Meta)?.copy_from_slice(&b);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Check a directory stored in its inode.
+    fn ck_inline_dir(&mut self, ck: &mut Ck, ind: &mut Inode) -> Result<(), Error> {
+        let d = ind.ino;
+        let mut b = ind.inline_data()?;
+        ck.dotdot.insert(d, le32(&b, 0));
+        let mut modified = false;
+        if ind.flags() & FL_INDEX != 0 {
+            ck.fix(IssueKind::DirIndex, d, "a folder stored in its inode cannot have an index".into());
+            ind.set_flags(ind.flags() & !FL_INDEX);
+            modified = true;
+        }
+        if b.len() != INLINE_MIN && b.len() < INLINE_MIN + 12 {
+            // Too short for an entry.
+            ck.fix(IssueKind::DirBlock, d, "the second part of the folder is damaged; it was dropped".into());
+            b.truncate(INLINE_MIN);
+            ind.set_size(INLINE_MIN as u64);
+            modified = true;
+        }
+        let mut seen: BTreeSet<Vec<u8>> = BTreeSet::new();
+        for r in inline_pieces(b.len()) {
+            let end = r.len();
+            let at = r.start;
+            let (offs, cut) = self.ck_dir_chain(ck, d, "the inode", &mut b[r.clone()], end);
+            modified |= cut;
+            modified |= self.ck_dir_entries(ck, ind, &mut b[r], &offs, (0, at), &mut seen);
+        }
+        if modified {
+            ind.set_inline_data(&b);
+            self.ck_put_inode(ind)?;
         }
         Ok(())
     }
@@ -2024,15 +2144,10 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         Ok(Ok(set))
     }
 
-    /// Check one (linear) directory block; returns whether it changed.
-    fn ck_dir_block(&mut self, ck: &mut Ck, dir: &Inode, lblk: u64, pblk: u64, b: &mut [u8], seen: &mut BTreeSet<Vec<u8>>) -> Result<bool, Error> {
-        let bs = self.bs;
-        let d = dir.ino;
-        let csum = self.sb.metadata_csum();
-        let mut modified = false;
-        let has_tail = csum && is_tail(b, bs - 12);
-        let end = if has_tail { bs - 12 } else { bs };
-        // 1. The rec_len chain.
+    /// Check that the entries of `b[..end]` follow each other to the end;
+    /// from the first damaged one on they are dropped. Returns where the
+    /// entries are and whether some were dropped.
+    fn ck_dir_chain(&self, ck: &mut Ck, d: u32, place: &str, b: &mut [u8], end: usize) -> (Vec<usize>, bool) {
         let mut offs: Vec<usize> = Vec::new();
         let mut off = 0;
         while off < end {
@@ -2042,7 +2157,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                 rl >= 12 && rl.is_multiple_of(4) && off + rl <= end && entry_size(nl) <= rl
             };
             if !ok {
-                ck.fix(IssueKind::DirBlock, d, format!("block {} has a damaged entry at offset {}; the rest of the block was dropped", lblk, off));
+                ck.fix(IssueKind::DirBlock, d, format!("{} has a damaged entry at offset {}; the rest was dropped", place, off));
                 match offs.last() {
                     Some(&p) => {
                         let rl = self.rec_len_to_disk(end - p);
@@ -2055,12 +2170,25 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                         offs.push(0);
                     }
                 }
-                modified = true;
-                break;
+                return (offs, true);
             }
             offs.push(off);
             off += self.rec_len_from_disk(le16(b, off + 4));
         }
+        (offs, false)
+    }
+
+    /// Check one (linear) directory block; returns whether it changed.
+    fn ck_dir_block(&mut self, ck: &mut Ck, dir: &Inode, lblk: u64, pblk: u64, b: &mut [u8], seen: &mut BTreeSet<Vec<u8>>) -> Result<bool, Error> {
+        let bs = self.bs;
+        let d = dir.ino;
+        let csum = self.sb.metadata_csum();
+        let mut modified = false;
+        let has_tail = csum && is_tail(b, bs - 12);
+        let end = if has_tail { bs - 12 } else { bs };
+        // 1. The rec_len chain.
+        let (mut offs, cut) = self.ck_dir_chain(ck, d, &format!("block {}", lblk), b, end);
+        modified |= cut;
         // 2. Room for the checksum tail.
         if csum && !has_tail {
             ck.fix(IssueKind::DirChecksum, d, format!("block {} has no checksum", lblk));
@@ -2178,12 +2306,21 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             }
             v
         };
-        for (k, &o) in offs.iter().enumerate() {
+        // '.' and '..' were checked above.
+        let own = if lblk == 0 { offs.len().min(2) } else { 0 };
+        modified |= self.ck_dir_entries(ck, dir, b, &offs[own..], (pblk, 0), seen);
+        Ok(modified)
+    }
+
+    /// Check the entries at `offs` of a directory block or inline piece that
+    /// starts at `at` (block, offset); returns whether something changed.
+    fn ck_dir_entries(&mut self, ck: &mut Ck, dir: &Inode, b: &mut [u8], offs: &[usize], at: (u64, usize), seen: &mut BTreeSet<Vec<u8>>) -> bool {
+        let d = dir.ino;
+        let ft = self.sb.has_incompat(INCOMPAT_FILETYPE);
+        let mut modified = false;
+        for &o in offs {
             let ino = le32(b, o);
             if ino == 0 {
-                continue;
-            }
-            if lblk == 0 && k < 2 {
                 continue;
             }
             let nl = b[o + 6] as usize;
@@ -2231,7 +2368,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             ck.add_ref(ino);
             if ck.idir.get(ino as u64) {
                 ck.parent.insert(ino, d);
-                ck.parent_entry.insert(ino, (d, pblk, o));
+                ck.parent_entry.insert(ino, (d, at.0, at.1 + o));
                 ck.names.insert(ino, (d, name.clone()));
                 if d == ROOT_INO && name == b"lost+found" {
                     ck.lost_found = ino;
@@ -2240,7 +2377,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                 ck.names.insert(ino, (d, name));
             }
         }
-        Ok(modified)
+        modified
     }
 
     // ---- pass 5 (before 3 and 4, which allocate): bitmaps and counts ----
@@ -2544,11 +2681,14 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                 if cycle {
                     // Cut the loop: drop the entry linking `t`.
                     if let Some(&(pd, blk, off)) = ck.parent_entry.get(&t) {
-                        let mut b = self.cache.get(&self.dev, blk)?.to_vec();
+                        let mut pind = self.raw_inode(pd)?;
+                        let mut b = if blk == 0 { pind.inline_data()? } else { self.cache.get(&self.dev, blk)?.to_vec() };
                         if le32(&b, off) == t {
                             set_le32(&mut b, off, 0);
-                            let pind = self.raw_inode(pd)?;
-                            if self.sb.metadata_csum() {
+                            if blk == 0 {
+                                pind.set_inline_data(&b);
+                                self.ck_put_inode(&mut pind)?;
+                            } else if self.sb.metadata_csum() {
                                 self.write_dir_block(&pind, blk, &mut b)?;
                             } else {
                                 self.cache.get_new(&self.dev, blk, Kind::Meta)?.copy_from_slice(&b);
@@ -2589,6 +2729,10 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
     /// Point a directory's '..' entry at `parent`.
     fn set_dotdot(&mut self, d: u32, parent: u32) -> Result<(), Error> {
         let mut ind = self.read_inode(d)?;
+        if ind.is_inline() {
+            set_le32(ind.i_block_mut(), 0, parent);
+            return self.ck_put_inode(&mut ind);
+        }
         let crate::extent::Map::Mapped { pblk, .. } = self.map_block(&ind, 0)? else { return Ok(()) };
         let mut b = self.cache.get(&self.dev, pblk)?.to_vec();
         set_le32(&mut b, 12, parent);
@@ -2611,7 +2755,6 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         } else {
             self.cache.get_new(&self.dev, pblk, Kind::Meta)?.copy_from_slice(&b);
         }
-        let _ = &mut ind;
         Ok(())
     }
 
@@ -2625,6 +2768,14 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         let lim = self.bs - self.tail_size();
         for d in ck.dirs.clone() {
             let mut ind = self.raw_inode(d)?;
+            if ind.is_inline() {
+                for (name, ino, _) in self.dir_entries(&ind)?.into_iter().skip(2) {
+                    if want.remove(&ino) {
+                        ck.names.insert(ino, (d, name));
+                    }
+                }
+                continue;
+            }
             let w = self.list_blocks(ck, &mut ind)?;
             for l in &w.leaves {
                 for i in 0..l.len {

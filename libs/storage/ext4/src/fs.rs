@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use crate::cache::{Cache, Kind};
 use crate::dir::{FT_DIR, FT_REG, ftype_of_mode};
 use crate::extent::{Map, init_root};
-use crate::inode::{FL_EXTENTS, FL_INLINE_DATA, Inode, ROOT_INO, S_IFDIR, S_IFLNK, S_IFREG};
+use crate::inode::{FL_EXTENTS, Inode, ROOT_INO, S_IFDIR, S_IFLNK, S_IFREG};
 use crate::journal::Journal;
 use crate::sb::*;
 use crate::{BlockDev, DirEntryInfo, Error, FileKind, Meta, Node, ReplayStats, SECTOR_SIZE};
@@ -456,7 +456,7 @@ impl<D: BlockDev> Ext4Fs<D> {
         match ind.kind() {
             FileKind::Dir => return Err(Error::IsDir),
             FileKind::Other => return Ok(0),
-            FileKind::Symlink if !ind.has_extents() && ind.size() < 60 && ind.flags() & FL_INLINE_DATA == 0 => {
+            FileKind::Symlink if !ind.has_extents() && ind.size() < 60 && !ind.is_inline() => {
                 let size = ind.size() as usize;
                 let off = (offset as usize).min(size);
                 let k = (size - off).min(buf.len());
@@ -465,16 +465,21 @@ impl<D: BlockDev> Ext4Fs<D> {
             }
             _ => {}
         }
-        if ind.flags() & FL_INLINE_DATA != 0 {
-            return Err(Error::Unsupported);
-        }
         let size = ind.size();
         if offset >= size || buf.is_empty() {
             return Ok(0);
         }
-        let total = ((size - offset) as usize).min(buf.len());
+        let total = (size - offset).min(buf.len() as u64) as usize;
         let bs = self.bs as u64;
         let mut done = 0usize;
+        if ind.is_inline() {
+            let data = ind.inline_data()?;
+            let from = offset.min(data.len() as u64) as usize;
+            let k = (data.len() - from).min(total);
+            buf[..k].copy_from_slice(&data[from..from + k]);
+            buf[k..total].fill(0);
+            done = total;
+        }
         while done < total {
             let pos = offset + done as u64;
             let lblk = u32::try_from(pos / bs).map_err(|_| Error::Corrupt)?;
@@ -542,7 +547,7 @@ impl<D: BlockDev> Ext4Fs<D> {
         if data.is_empty() {
             return Ok(0);
         }
-        if !ind.has_extents() || ind.flags() & FL_INLINE_DATA != 0 {
+        if !ind.has_extents() && !ind.is_inline() {
             return Err(Error::Unsupported);
         }
         let bs = self.bs as u64;
@@ -550,7 +555,7 @@ impl<D: BlockDev> Ext4Fs<D> {
         if end.div_ceil(bs) > u32::MAX as u64 {
             return Err(Error::NoSpace);
         }
-        let r = self.write_inner(&mut ind, offset, data);
+        let r = if self.write_inline(&mut ind, offset, data)? { Ok(()) } else { self.write_inner(&mut ind, offset, data) };
         // Even after an error, keep the inode consistent with what was done.
         let now = self.now();
         let written = match r {
@@ -570,7 +575,38 @@ impl<D: BlockDev> Ext4Fs<D> {
         Ok(written)
     }
 
-    fn write_inner(&mut self, ind: &mut Inode, offset: u64, data: &[u8]) -> Result<(), Error> {
+    /// Write into the inode itself if the file is (or may be) inline and
+    /// still fits; returns false, with the file's data in blocks, otherwise.
+    fn write_inline(&mut self, ind: &mut Inode, offset: u64, data: &[u8]) -> Result<bool, Error> {
+        let inline = ind.is_inline();
+        if !inline && !self.may_inline(ind) {
+            return Ok(false);
+        }
+        let end = offset + data.len() as u64;
+        if self.resize_inline(ind, end.max(ind.size()))? {
+            let mut b = ind.inline_data()?;
+            b[offset as usize..end as usize].copy_from_slice(data);
+            return if ind.set_inline_data(&b) { Ok(true) } else { Err(Error::Corrupt) };
+        }
+        if inline {
+            self.inline_to_blocks(ind)?;
+        }
+        Ok(false)
+    }
+
+    /// Make room for `size` bytes in the inode, with zeros past the current
+    /// end of the file; false (and no change) if they do not fit.
+    fn resize_inline(&mut self, ind: &mut Inode, size: u64) -> Result<bool, Error> {
+        if size > ind.max_inline() as u64 {
+            return Ok(false);
+        }
+        let mut b = if ind.is_inline() { ind.inline_data()? } else { Vec::new() };
+        b.truncate(ind.size().min(size) as usize);
+        b.resize(size as usize, 0);
+        Ok(ind.set_inline_data(&b))
+    }
+
+    pub(crate) fn write_inner(&mut self, ind: &mut Inode, offset: u64, data: &[u8]) -> Result<(), Error> {
         let bs = self.bs as u64;
         let end = offset + data.len() as u64;
         let last_blk = (end - 1) / bs; // inclusive
@@ -659,7 +695,11 @@ impl<D: BlockDev> Ext4Fs<D> {
             return Err(Error::NoSpace);
         }
         let cur = ind.size();
-        if size < cur {
+        if ind.is_inline() {
+            if size != cur && !self.resize_inline(&mut ind, size)? {
+                self.inline_to_blocks(&mut ind)?;
+            }
+        } else if size < cur {
             if !ind.has_extents() && size != 0 {
                 return Err(Error::Unsupported);
             }
@@ -748,9 +788,6 @@ impl<D: BlockDev> Ext4Fs<D> {
         ind.set_links(if is_dir { 2 } else { 1 });
         let r = (|| -> Result<(), Error> {
             if is_dir {
-                if !ind.has_extents() {
-                    return Err(Error::Unsupported);
-                }
                 self.dir_init(&mut ind, d.ino)?;
             }
             self.write_inode(&mut ind)?;
@@ -894,7 +931,7 @@ impl<D: BlockDev> Ext4Fs<D> {
         let now = self.now();
         let is_dir = ind.is_dir();
         let fast_symlink = ind.kind() == FileKind::Symlink && !ind.has_extents() && ind.size() < 60;
-        if ind.flags() & FL_INLINE_DATA != 0 || fast_symlink {
+        if ind.is_inline() || fast_symlink {
             // Nothing allocated in i_block.
         } else if ind.has_extents() {
             self.extent_truncate(ind, 0)?;
@@ -1084,9 +1121,11 @@ impl<D: BlockDev> Ext4Fs<D> {
             if ind.mode() != 0 {
                 if ind.links() == 0 {
                     self.release_inode(&mut ind)?;
-                } else if ind.has_extents() {
-                    let from = ind.size().div_ceil(self.bs as u64).min(u32::MAX as u64) as u32;
-                    self.extent_truncate(&mut ind, from)?;
+                } else {
+                    if ind.has_extents() {
+                        let from = ind.size().div_ceil(self.bs as u64).min(u32::MAX as u64) as u32;
+                        self.extent_truncate(&mut ind, from)?;
+                    }
                     ind.set_dtime(0);
                     self.write_inode(&mut ind)?;
                 }

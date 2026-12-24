@@ -117,6 +117,8 @@ struct Fixture {
     t: TempDir,
     pristine: PathBuf,
     files: BTreeMap<String, Vec<u8>>,
+    /// Small files are stored in their inodes.
+    inline: bool,
 }
 
 /// A populated image: small and large files, a folder with a few hundred
@@ -153,9 +155,10 @@ fn fixture(name: &str, extra: &[&str]) -> Fixture {
     symlink("Documents/welcome.txt", &st.join("link"));
     let img = t.path("pristine.img");
     mkfs(&img, 64, extra, Some(&st));
+    let inline = extra.iter().any(|a| a.contains("inline_data"));
     if extra.iter().any(|a| a.contains("^extent")) {
         // The crate only writes extent-mapped files.
-        return Fixture { t, pristine: img, files };
+        return Fixture { t, pristine: img, files, inline };
     }
     // A fragmented file: 12 separate extents need an extent tree block.
     let mut fs = Ext4Fs::mount(MemDev::load(&img)).unwrap();
@@ -173,7 +176,7 @@ fn fixture(name: &str, extra: &[&str]) -> Fixture {
     files.insert("frag.bin".into(), data);
     fs.into_inner().save(&img);
     fsck_clean(&img);
-    Fixture { t, pristine: img, files }
+    Fixture { t, pristine: img, files, inline }
 }
 
 impl Fixture {
@@ -212,6 +215,10 @@ fn scenario(fx: &Fixture, name: &str, touched: &[&str], e2fsck_dirty: bool, dama
         if touched.iter().any(|t| p == t || (t.ends_with('/') && p.starts_with(t))) {
             continue;
         }
+        if fx.inline {
+            debugfs_same(&img, p, d);
+            continue;
+        }
         let got = debugfs_cat(&img, p);
         assert!(&got == d, "{name}: {p} changed ({} bytes, was {})", got.len(), d.len());
     }
@@ -245,6 +252,7 @@ fn clean_volumes_check_clean() {
         ("no-journal", vec!["-O", "^has_journal"]),
         ("ext2-style", vec!["-O", "^extent,^flex_bg,^64bit"]),
         ("no-resize", vec!["-O", "^resize_inode"]),
+        ("inline", vec!["-O", "inline_data"]),
     ] {
         eprintln!("variant {name}");
         let fx = fixture(&format!("clean-{name}"), &args);
@@ -575,6 +583,56 @@ fn directories() {
     assert!(has(&r, IssueKind::BadEntry));
 }
 
+/// Damage to files and folders stored in their inodes.
+#[test]
+fn inline_data() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    let fx = fixture("inline", &["-O", "inline_data"]);
+    // Change bytes of an inode, then make its checksum right again.
+    let patch = |img: &Path, path: &str, at: u64, data: &[u8]| {
+        write_at(img, inode_offset(img, ino_of(img, path)) + at, data);
+        debugfs_w(img, &[format!("sif {path} checksum calc")]);
+    };
+    let r = scenario(&fx, "inline-file-size", &["Documents/welcome.txt"], false, |img| {
+        debugfs_w(img, &["sif /Documents/welcome.txt size 5000".into()]);
+    });
+    assert!(has(&r, IssueKind::InodeSize));
+    let r = scenario(&fx, "inline-dir-size", &[], true, |img| {
+        debugfs_w(img, &["sif /dir2/sub size 100".into()]);
+    });
+    assert!(has(&r, IssueKind::InodeSize));
+    let r = scenario(&fx, "inline-dir-entry", &["dir2/sub/"], true, |img| patch(img, "/dir2/sub", 0x28 + 8, &[7, 0]));
+    assert!(has(&r, IssueKind::DirBlock) && has(&r, IssueKind::Unattached));
+    let r = scenario(&fx, "inline-dir-parent", &[], true, |img| patch(img, "/dir2/sub", 0x28, &5000u32.to_le_bytes()));
+    assert!(has(&r, IssueKind::DotEntry));
+    let r = scenario(&fx, "inline-dir-stale-entry", &["dir2/sub/"], true, |img| debugfs_w(img, &["clri /dir2/sub/leaf.txt".into()]));
+    assert!(has(&r, IssueKind::BadEntry));
+    // The attribute with the rest of the data is gone.
+    let r = scenario(&fx, "inline-no-attribute", &["dir2/sub/leaf.txt"], true, |img| patch(img, "/dir2/sub/leaf.txt", 128 + 32, &[0; 4]));
+    assert!(has(&r, IssueKind::Xattr));
+    assert_eq!(debugfs_cat(&fx.t.path("inline-no-attribute.img"), "/dir2/sub/leaf.txt"), fx.files["dir2/sub/leaf.txt"][..60]);
+    let r = scenario(&fx, "inline-bad-attribute", &["dir2/sub/leaf.txt"], true, |img| patch(img, "/dir2/sub/leaf.txt", 128 + 32 + 4 + 8, &[0xFF; 4]));
+    assert!(has(&r, IssueKind::Xattr));
+    // Files in blocks with the flag, with and without the other one.
+    let r = scenario(&fx, "inline-flag-on-blocks", &[], true, |img| {
+        debugfs_w(img, &["sif /victim2.bin flags 0x10080000".into(), "sif /victim.txt flags 0x10000000".into()]);
+    });
+    assert!(has(&r, IssueKind::BadInode));
+    let r = scenario(&fx, "inline-and-extents", &[], true, |img| debugfs_w(img, &["sif /dir2/sub/leaf.txt flags 0x10080000".into()]));
+    assert!(has(&r, IssueKind::BadInode));
+    let r = scenario(&fx, "inline-no-feature", &[], true, |img| debugfs_w(img, &["feature -inline_data".into()]));
+    assert!(has(&r, IssueKind::Superblock));
+    let r = scenario(&fx, "extra-size", &[], true, |img| patch(img, "/victim2.bin", 0x80, &[0xF1, 0xFF]));
+    assert!(has(&r, IssueKind::BadInode));
+    // Two folders that contain each other, and nothing else does.
+    let r = scenario(&fx, "inline-loop", &["dir2/"], true, |img| {
+        debugfs_w(img, &["link /dir2 /dir2/sub/loop".into(), "unlink /dir2".into()]);
+    });
+    assert!(has(&r, IssueKind::Unattached));
+}
+
 #[test]
 fn superblock_and_unrepairable() {
     if !have_e2fsprogs() {
@@ -615,13 +673,15 @@ fn random_damage_never_panics() {
     if !have_e2fsprogs() {
         return;
     }
+    // More rounds (EXT4_TEST_ROUNDS=1000) find rarer damage.
+    let rounds = std::env::var("EXT4_TEST_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(80);
     let mut rng = Rng(99);
-    for args in [vec![], vec!["-b", "1024", "-O", "^metadata_csum"]] {
+    for args in [vec![], vec!["-b", "1024", "-O", "^metadata_csum"], vec!["-b", "1024", "-O", "inline_data,^metadata_csum"]] {
         let fx = fixture("random", &args);
         let pristine = std::fs::read(&fx.pristine).unwrap();
         let mut clean_after = 0;
         let mut repaired = 0;
-        for round in 0..80 {
+        for round in 0..rounds {
             let mut v = pristine.clone();
             let flips = 1 + rng.below(30) as usize;
             for _ in 0..flips {
@@ -641,7 +701,9 @@ fn random_damage_never_panics() {
                 if e2fsck_n(&img).0 == 0 {
                     clean_after += 1;
                 } else if std::env::var_os("EXT4_TEST_VERBOSE").is_some() {
-                    eprintln!("round {round}: e2fsck not clean after repair:\n{}\n{}", rr.to_text(), e2fsck_n(&img).1);
+                    let keep = fx.t.0.with_file_name(format!("ext4-round-{round}.img"));
+                    std::fs::copy(&img, &keep).unwrap();
+                    eprintln!("round {round} ({}): e2fsck not clean after repair:\n{}\n{}", keep.display(), rr.to_text(), e2fsck_n(&img).1);
                 }
                 // The repaired volume checks clean (or at least does not panic).
                 let _ = check_device(MemDev::load(&img), &opts(false));
