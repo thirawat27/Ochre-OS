@@ -4,7 +4,7 @@ A desktop operating system written in Rust: a monolithic kernel with its own
 compositing window server, 16-bit-per-channel colour, Thai-first text, its own
 programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 
-![Ochre-OS in a minute: start, programs, windows, App Store, settings, text mode](docs/screenshots/showcase.webp)
+![Ochre-OS in a minute: start, files, windows, settings, lock screen, text mode](docs/screenshots/showcase.webp)
 
 | | | |
 |---|---|---|
