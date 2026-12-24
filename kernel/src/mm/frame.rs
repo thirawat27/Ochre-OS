@@ -67,6 +67,8 @@ impl Bitmap {
         if self.test(f) {
             self.bits[f / 64] &= !(1 << (f % 64));
             self.free += 1;
+            // Single frames stay together at the bottom, so that large blocks find room.
+            self.hint = self.hint.min(f);
         }
     }
     fn alloc_one(&mut self) -> Option<usize> {
