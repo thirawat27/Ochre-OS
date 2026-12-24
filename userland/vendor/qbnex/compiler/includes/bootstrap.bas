@@ -1,0 +1,10 @@
+' Bootstrap include pack for qbnex.bas.
+' Keep this pack limited to declarations and bootstrap-safe globals.
+
+'$INCLUDE:'..\global\version.bas'
+'$INCLUDE:'..\global\constants.bas'
+'$INCLUDE:'..\utilities\error_handler_defs.bas'
+'$INCLUDE:'..\utilities\state.bas'
+'$INCLUDE:'..\utilities\ir_state.bas'
+'$INCLUDE:'..\utilities\opengl_global.bas'
+'$INCLUDE:'..\utilities\ini-manager\ini.bi'
