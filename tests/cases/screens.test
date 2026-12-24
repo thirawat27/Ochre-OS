@@ -1,0 +1,58 @@
+about: A second monitor of another size on a virtio-gpu: it is plugged in while the system runs, the Terminal is dragged over to it and maximized there, and comes back when it is pulled out
+arch: x86_64
+machine: usb-hid, gpu=virtio, screens=2
+markers: selftest: PASS | gpu: virtio-gpu 1600x900
+after: gpu: output 1 plugged in, 1280x720 | wm: screen 1 at 1600: 1280x720 | selftest: screens: ok | gpu: output 1 unplugged
+forbidden: panic | (terminal) killed | (desktop) killed | gpu: command | stopped responding | selftest: screens: FAIL
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type selftest screens
+key ret
+wait selftest: screens: ok
+monitor 1 1280 720
+wait wm: screen 1 at 1600: 1280x720
+screen 2880 900
+sleep 2000
+shot screens-0 0
+shot screens-1 1
+type selftest screens
+key ret
+wait selftest: screen 1 at 1600: 1280x720
+move 700 73
+down
+move 800 80
+sleep 50
+move 1200 90
+sleep 50
+move 1700 100
+sleep 50
+move 2200 110
+sleep 50
+up
+sleep 1500
+shot dragged-0 0
+shot dragged-1 1
+changed screens-1 dragged-1 200 110 700 400
+type selftest screens
+key ret
+wait selftest: window terminal on screen 1
+key meta_l+up
+sleep 1500
+shot full-1 1
+type selftest screens
+key ret
+wait selftest: window terminal on screen 1: 1280x720 maximized at 1600 0
+monitor 1 off
+wait gpu: output 1 unplugged
+sleep 2000
+screen 1600 900
+shot back-0 0
+type selftest screens
+key ret
+wait selftest: window terminal on screen 0: 1600x844 maximized
