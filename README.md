@@ -255,7 +255,7 @@ libs/         crates that the kernel and the programs share
   system/     abi, rt, std-ochre (Rust's standard library), libc (the C library), pkg, ...
   storage/    file systems, partition tables, archives
   net/        TLS, the configuration of IPv6, USB network adapters
-  graphics/   alovira-ochre (windows and widgets), alovira-soft (its renderer), text, pictures
+  graphics/   alovira-ochre (windows and widgets), alovira-soft (its renderer), wm (the window server), text, pictures
   web/        the document and the scripts of a page, history and bookmarks
 userland/     the programs, a workspace of its own
   desktop/    the desktop, Installer, Repair & Recovery

@@ -38,6 +38,8 @@ mod lock;
 pub mod notify;
 mod serve;
 mod shade;
+#[cfg(test)]
+mod tests;
 mod wallpaper;
 mod windows;
 

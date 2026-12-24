@@ -344,6 +344,7 @@ const HOST_CRATES: &[&str] = &[
     "abi",
     "basiclang",
     "gfx",
+    "windowing",
     "text",
     "image",
     "fat",
