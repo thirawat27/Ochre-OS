@@ -304,11 +304,11 @@ struct Painter {
 }
 
 fn font(name: &str) -> &'static [u8] {
-    std::fs::read(format!("/sys/fonts/{name}.ttf")).unwrap_or_default().leak()
+    rt::shm::file(&format!("/sys/fonts/{name}.ttf")).unwrap_or_default()
 }
 
 fn wide_font() -> &'static [u8] {
-    std::fs::read("/sys/fonts/NotoSansCJK-Regular.otf").unwrap_or_default().leak()
+    rt::shm::file("/sys/fonts/NotoSansCJK-Regular.otf").unwrap_or_default()
 }
 
 impl Painter {

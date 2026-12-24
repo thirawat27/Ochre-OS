@@ -6,7 +6,8 @@ use crate::{files, is_thai, programs};
 const FILE: &str = "/home/.desktop/startup";
 /// So that a damaged file cannot start any number of programs.
 pub const MOST: usize = 32;
-/// Programs that make no sense at the start.
+/// Programs that make no sense at the start. The desktop starts none of them, whoever wrote the
+/// file: a picture of the screen, for one, would be taken in the name of the user.
 const NEVER: [&str; 3] = ["taskmgr", "recovery", "shot"];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,7 +26,7 @@ pub fn parse(text: &str) -> Vec<Entry> {
     let mut all: Vec<Entry> = Vec::new();
     for line in text.lines().map(str::trim) {
         let name = line.trim_start_matches('#').trim();
-        if is_name(name) && all.len() < MOST && all.iter().all(|e| e.name != name) {
+        if is_name(name) && !NEVER.contains(&name) && all.len() < MOST && all.iter().all(|e| e.name != name) {
             all.push(Entry { name: name.into(), on: !line.starts_with('#') });
         }
     }
@@ -74,7 +75,7 @@ mod tests {
 
     #[test]
     fn only_names_of_programs_count() {
-        let all = parse("files\n\n../evil\n/sys/apps/x\nfiles\n# clock \na b\n.hidden\n");
+        let all = parse("files\n\n../evil\n/sys/apps/x\nfiles\nshot\n# clock \na b\n.hidden\n");
         assert_eq!(all, [Entry { name: "files".into(), on: true }, Entry { name: "clock".into(), on: false }]);
         let many: String = (0..100).map(|i| format!("p{i}\n")).collect();
         assert_eq!(parse(&many).len(), MOST);

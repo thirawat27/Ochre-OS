@@ -144,6 +144,14 @@ pub fn start_timer(hz: u32) {
     wr(TIMER_INIT, (per_ms * 1000 / hz).max(1));
 }
 
+/// One interrupt after `ns`, instead of the periodic ones.
+pub fn timer_once(ns: u64) {
+    let count = ns * LAPIC_PER_MS.load(Ordering::Relaxed) as u64 / 1_000_000;
+    wr(LVT_TIMER, TIMER_VECTOR as u32);
+    // Zero would stop it.
+    wr(TIMER_INIT, count.clamp(1, u32::MAX as u64) as u32);
+}
+
 // ---- I/O APIC -------------------------------------------------------------
 
 fn io_rd(reg: u32) -> u32 {

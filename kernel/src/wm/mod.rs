@@ -32,8 +32,10 @@ use crate::input::{self, InputEvent};
 use crate::mm::paging::flags;
 use crate::mm::vmm::VmError;
 use crate::mm::{PAGE_SIZE, frame, kvm, user};
+use crate::permission::{self, Who};
 use crate::proc;
 use crate::sched::{self, Mutex, WaitQueue};
+use abi::permission::{NOTICES, SCREEN, SETTINGS};
 use abi::win::{BORDER, MAX_HEADER, TITLE_H};
 use abi::{Event, Rect, WinCreate, err, ev, key, mods, win};
 use display::Display;
@@ -71,7 +73,12 @@ pub struct Window {
     pub cw: i32,
     pub ch: i32,
     pub stride: i32,
+    /// The pages of the buffer. Those that the window is too small to show are all `spare`.
     frames: Vec<usize>,
+    /// Memory for the pages that the window does not need yet (0: it needs all).
+    spare: usize,
+    /// What a page holds until the program has drawn there.
+    plain: Px,
     kva: usize,
     pub minimized: bool,
     pub maximized: Option<Rect>,
@@ -107,17 +114,15 @@ impl Window {
     fn pixels(&self) -> &[Px] {
         unsafe { core::slice::from_raw_parts(self.kva as *const Px, self.frames.len() * PAGE_SIZE / 8) }
     }
-    #[allow(clippy::mut_from_ref)]
-    fn pixels_mut(&self) -> &mut [Px] {
-        unsafe { core::slice::from_raw_parts_mut(self.kva as *mut Px, self.frames.len() * PAGE_SIZE / 8) }
-    }
     fn is_listed(&self) -> bool {
-        self.flags & (win::NO_TASKBAR | win::DESKTOP | win::POPUP | win::LOCK) == 0 && self.framed()
+        self.flags & (win::NO_TASKBAR | win::DESKTOP | win::POPUP | win::LOCK | win::ASK) == 0 && self.framed()
     }
     fn layer(&self) -> u8 {
         if self.flags & win::DESKTOP != 0 {
             0
         } else if self.flags & win::LOCK != 0 {
+            5
+        } else if self.flags & win::ASK != 0 {
             4
         } else if self.flags & (win::TOPMOST | win::POPUP) != 0 {
             3
@@ -184,6 +189,17 @@ impl Window {
     }
 }
 
+/// Tells whether a page of a buffer with rows of `stride` pixels holds any of
+/// the first `w` pixels of the first `h` rows.
+fn shown_pages(stride: i32, w: i32, h: i32) -> impl Fn(usize) -> bool {
+    const PIXELS: usize = PAGE_SIZE / 8;
+    let (stride, w, h) = (stride as usize, w as usize, h as usize);
+    move |page| {
+        let (row, column) = (page * PIXELS / stride, page * PIXELS % stride);
+        row < h && (column < w || (column + PIXELS > stride && row + 1 < h))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DragKind {
     Move,
@@ -232,6 +248,8 @@ const MIN_H: i32 = 100;
 const MAX_WINDOW_SIDE: u32 = 4096;
 /// Timers one process can have at a time (TIMER_SET).
 const MAX_TIMERS_PER_PROCESS: usize = 64;
+/// Windows as large as the main screen, whatever they want.
+const WHOLE_SCREEN: u32 = win::DESKTOP | win::LOCK | win::ASK;
 
 struct Timer {
     pid: u32,
@@ -245,7 +263,7 @@ type Caption = (u32, u8);
 
 /// A window drawn as a 3D card during an animation.
 struct Card {
-    px: Vec<Px>,
+    px: Arc<Vec<Px>>,
     w: i32,
     h: i32,
     quad: [(f32, f32); 4],
@@ -262,7 +280,7 @@ struct Screen {
     rect: Rect,
     back: Vec<Px>,
     wallpaper: Arc<Vec<Px>>,
-    backdrop: Arc<Vec<Px>>,
+    backdrop: Arc<wallpaper::Backdrop>,
     /// The last picture with what the settings do to it ([`shade`]).
     shaded: Vec<Px>,
     /// What has to be drawn again, on the desktop.
@@ -374,15 +392,10 @@ pub struct Wm {
     gui_alone: bool,
 }
 
-static FONT_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
-static FONT_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Bold.ttf");
-static FONT_THAI: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-Regular.ttf");
-static FONT_THAI_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-Bold.ttf");
-
-/// The CJK font straight from the initrd (no copy, no file system call, so
-/// it can be fetched while the window server's lock is held).
-fn cjk_font() -> &'static [u8] {
-    crate::splash::initrd_file("fonts/NotoSansCJK-Regular.otf").unwrap_or(&[])
+/// A font straight from the initrd (no copy, no file system call, so it can
+/// be fetched while the window server's lock is held).
+fn font(name: &str) -> &'static [u8] {
+    crate::splash::initrd_file(name).unwrap_or(&[])
 }
 
 // ---- public kernel API ----------------------------------------------------------
@@ -430,6 +443,7 @@ pub fn panic_takeover() {
 pub fn process_exited(pid: u32) {
     let mut g = WM.lock();
     let Some(wm) = g.as_mut() else { return };
+    let was_desktop = wm.check_desktop(pid).is_ok();
     let ids: Vec<u32> = wm.windows.iter().filter(|w| w.pid == pid).map(|w| w.id).collect();
     for id in ids {
         wm.destroy(id);
@@ -437,7 +451,32 @@ pub fn process_exited(pid: u32) {
     wm.timers.retain(|t| t.pid != pid);
     wm.notes.process_exited(pid);
     drop(g);
+    if was_desktop {
+        permission::desktop_ended();
+    }
     kick();
+}
+
+/// Has the desktop of user `uid` show question `id`, or take it away (0). False if it is not there.
+pub fn tell_question(uid: u32, id: u32) -> bool {
+    let g = WM.lock();
+    let Some(wm) = g.as_ref() else { return false };
+    let is_there = wm.desktop().and_then(|d| proc::get(d.pid)).is_some_and(|p| p.cred().uid == uid);
+    if is_there {
+        wm.tell_desktop(Event { kind: ev::PERMISSION, code: id, ..Default::default() });
+    }
+    is_there
+}
+
+/// `EPERM` for every program but the desktop.
+pub fn check_is_desktop() -> Result<(), isize> {
+    WM.lock().as_ref().ok_or(-err::ENODEV)?.check_desktop(proc::current_pid())
+}
+
+/// Starts a program of the system for the user at the desktop.
+fn start(name: &str) {
+    let opts = proc::SpawnOpts { who: Some(Who::at_desktop()), ..Default::default() };
+    let _ = proc::spawn_ex(&alloc::format!("/sys/apps/{name}"), &[], 0, opts);
 }
 
 pub fn notify_crash(pid: u32, name: &str, kind: i32) {
@@ -452,7 +491,7 @@ pub fn notify_crash(pid: u32, name: &str, kind: i32) {
             alloc::format!("Reason: {}. The rest of the system is not affected.", abi::fault::name(kind)),
         )
     };
-    if let Ok(id) = wm.notes.post(0, crate::users::Cred::ROOT, "system", &title, &body, "", crate::hal::now_ns()) {
+    if let Ok(id) = wm.notes.post(0, crate::users::Cred::ROOT, Who::at_desktop(), "system", &title, &body, "", crate::hal::now_ns()) {
         wm.tell_desktop(Event { kind: ev::NOTIFICATIONS_CHANGED, code: id, ..Default::default() });
     }
     wm.tell_desktop(Event { kind: ev::APP_CRASH, code: pid, x: kind, ..Default::default() });
@@ -575,12 +614,12 @@ fn wm_main(display: Box<dyn Display>) {
     let (w, h) = display.size();
     let t0 = crate::hal::now_ns();
     let fonts = text::FontSet::new(&text::FontData {
-        regular: FONT_REGULAR,
-        bold: FONT_BOLD,
+        regular: font("fonts/NotoSans-Regular.ttf"),
+        bold: font("fonts/NotoSans-Bold.ttf"),
         mono: &[],
-        thai: FONT_THAI,
-        thai_bold: FONT_THAI_BOLD,
-        cjk: Some(cjk_font),
+        thai: font("fonts/NotoSansThai-Regular.ttf"),
+        thai_bold: font("fonts/NotoSansThai-Bold.ttf"),
+        cjk: Some(|| font("fonts/NotoSansCJK-Regular.otf")),
     });
     let mut wm = Wm {
         display,
@@ -714,10 +753,11 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
                 action.clear();
             }
             let quiet = crate::config::get(abi::config::DND) == 1;
+            let who = permission::who();
             let mut g = WM.lock();
             let wm = g.as_mut().ok_or(-err::ENODEV)?;
             let now = crate::hal::now_ns();
-            let id = wm.notes.post(p.pid, p.cred(), &p.name, &title, &body, &action, now).map_err(|_| {
+            let id = wm.notes.post(p.pid, p.cred(), who, &p.name, &title, &body, &action, now).map_err(|_| {
                 klog!("wm: notify rate limited (pid {} {})", p.pid, p.name);
                 -err::EAGAIN
             })?;
@@ -728,12 +768,17 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             return Ok(id as isize);
         }
         sys::NOTIFY_LIST => {
+            permission::check(NOTICES)?;
             let s = WM.lock().as_ref().map(|w| w.notes.text()).unwrap_or_default();
             let n = text::floor_char(&s, s.len().min(a[1]));
             user::copy_to_user(a[0], &s.as_bytes()[..n])?;
             return Ok(s.len() as isize);
         }
         sys::NOTIFY_CLEAR => {
+            let is_own = WM.lock().as_ref().and_then(|w| w.notes.poster(a[0] as u32).cloned()).is_some_and(|who| permission::is_from_caller(&who));
+            if !is_own {
+                permission::check(NOTICES)?;
+            }
             let mut g = WM.lock();
             let wm = g.as_mut().ok_or(-err::ENODEV)?;
             if wm.notes.clear(a[0] as u32) {
@@ -745,11 +790,11 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             let mut g = WM.lock();
             let wm = g.as_mut().ok_or(-err::ENODEV)?;
             wm.check_desktop(p.pid)?;
-            let (action, cred) = wm.notes.action(a[0] as u32).ok_or(-err::ENOENT)?;
+            let (action, cred, who) = wm.notes.action(a[0] as u32).ok_or(-err::ENOENT)?;
             wm.notes.clear(a[0] as u32);
             wm.tell_desktop(Event { kind: ev::NOTIFICATIONS_CHANGED, ..Default::default() });
             drop(g);
-            run_action(&action, cred);
+            run_action(&action, cred, who);
             return Ok(0);
         }
         sys::UNLOCK => {
@@ -783,6 +828,7 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             return Ok(0);
         }
         sys::SCREEN_CAPTURE => {
+            permission::check(SCREEN)?;
             let g = WM.lock();
             let wm = g.as_ref().ok_or(-err::ENODEV)?;
             let n = (wm.w * wm.h) as usize;
@@ -806,6 +852,7 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
         }
         sys::SCREEN_PART => {
             let r: Rect = user::read_val(a[0])?;
+            permission::check(SCREEN)?;
             let g = WM.lock();
             let wm = g.as_ref().ok_or(-err::ENODEV)?;
             if r.is_empty() || screens::around(&wm.places).intersect(&r) != r || a[2] < (r.w * r.h) as usize {
@@ -824,6 +871,14 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             user::write_slice(a[1], &out)?;
             return Ok(out.len() as isize);
         }
+        sys::WM_CONFIG if a[0] == abi::wm::RELOAD_WALLPAPER => permission::check(SETTINGS)?,
+        sys::WM_CONFIG if a[0] == abi::wm::CLOSE => {
+            // The desktop closes windows of root, too.
+            let owner = WM.lock().as_ref().and_then(|wm| wm.get(a[1] as u32).map(|w| w.pid));
+            if let Some(owner) = owner.filter(|_| !permission::who().is_user()) {
+                proc::may_end(owner)?;
+            }
+        }
         _ => {}
     }
     let mut g = WM.lock();
@@ -831,6 +886,10 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
     let r = match num {
         sys::WIN_CREATE => {
             let mut wc: WinCreate = user::read_val(a[0])?;
+            // The desktop answers questions about programs, so it cannot be one.
+            if !permission::who().is_user() {
+                wc.flags &= !win::DESKTOP;
+            }
             let title = user::read_str(wc.title_ptr, wc.title_len.min(256)).unwrap_or_default();
             let (id, va, stride, cap) = wm.create(p.pid, &p.name, &title, &wc, Some(&p))?;
             wc.out_id = id;
@@ -1065,7 +1124,7 @@ impl Wm {
         self.lay_out();
         for s in &mut self.screens {
             s.wallpaper = Arc::new(alloc::vec![color::OPAQUE; s.back.len()]);
-            s.backdrop = s.wallpaper.clone();
+            s.backdrop = Arc::new(wallpaper::Backdrop::new(&s.wallpaper, s.rect.w, s.rect.h));
         }
     }
 
@@ -1194,7 +1253,7 @@ impl Wm {
 
 impl Size {
     /// The picture behind everything, and the blurred one.
-    fn load_wallpaper(&self, [kind, fit, ground, dim]: [i64; 4]) -> (Vec<Px>, Vec<Px>) {
+    fn load_wallpaper(&self, [kind, fit, ground, dim]: [i64; 4]) -> (Vec<Px>, wallpaper::Backdrop) {
         let t0 = crate::hal::now_ns();
         let mut wp = None;
         // Built-in wallpapers and the user's picture are image files; the
@@ -1234,7 +1293,7 @@ impl Size {
             let less = [256 * (100 - dim.min(100) as u32) / 100; 3];
             picture.iter_mut().for_each(|p| *p = shade::shaded(*p, &less));
         }
-        let backdrop = wallpaper::blurred(&picture, self.w, self.h);
+        let backdrop = wallpaper::Backdrop::new(&picture, self.w, self.h);
         klog!("wm: wallpaper {} ready in {} ms", kind, (crate::hal::now_ns() - t0) / 1_000_000);
         (picture, backdrop)
     }
@@ -1312,7 +1371,7 @@ impl Wm {
         for i in 0..self.windows.len() {
             let w = &self.windows[i];
             let (id, rect, flags) = (w.id, w.rect, w.flags);
-            if flags & (win::DESKTOP | win::LOCK) != 0 {
+            if flags & WHOLE_SCREEN != 0 {
                 // A larger screen needs a larger buffer: the desktop opens its
                 // window again when it hears about it.
                 if main_resized && (self.resize_client(id, main.w, main.h).is_err() || self.get(id).is_some_and(|d| d.cw != main.w)) {
@@ -1415,25 +1474,69 @@ impl Wm {
         }
     }
 
-    fn alloc_buffer(bytes: usize) -> Option<(Vec<usize>, usize)> {
+    /// A frame full of pixels of one color.
+    fn alloc_plain(plain: Px) -> Option<usize> {
+        let f = frame::alloc_for_program()?;
+        // SAFETY: the frame is nobody else's yet, and the direct map holds all of it.
+        unsafe { core::slice::from_raw_parts_mut(crate::mm::p2v(f) as *mut Px, PAGE_SIZE / 8) }.fill(plain);
+        Some(f)
+    }
+
+    /// Memory for a window's buffer: its pages, the one that stands for those
+    /// that are not `shown`, and where the kernel sees them.
+    fn alloc_buffer(bytes: usize, plain: Px, shown: impl Fn(usize) -> bool) -> Option<(Vec<usize>, usize, usize)> {
         let pages = bytes.div_ceil(PAGE_SIZE).max(1);
+        let spare = if (0..pages).all(&shown) { 0 } else { Self::alloc_plain(plain)? };
         let mut frames = Vec::with_capacity(pages);
-        for _ in 0..pages {
-            match frame::alloc_for_program() {
+        for page in 0..pages {
+            match if shown(page) { Self::alloc_plain(plain) } else { Some(spare) } {
                 Some(f) => frames.push(f),
                 None => {
-                    for f in frames {
-                        frame::free(f);
-                    }
+                    Self::free_buffer(&frames, spare);
                     return None;
                 }
             }
         }
         let Some(kva) = kvm::map_frames(&frames, flags::WRITE) else {
-            frames.into_iter().for_each(frame::free);
+            Self::free_buffer(&frames, spare);
             return None;
         };
-        Some((frames, kva))
+        Some((frames, spare, kva))
+    }
+
+    fn free_buffer(frames: &[usize], spare: usize) {
+        frames.iter().filter(|f| **f != spare).for_each(|f| frame::free(*f));
+        if spare != 0 {
+            frame::free(spare);
+        }
+    }
+
+    /// Gives a window the pages that it needs to show `cw` x `ch` pixels.
+    fn grow_buffer(&mut self, id: u32, cw: i32, ch: i32) -> Result<(), isize> {
+        let win = self.get_mut(id).ok_or(-err::EBADF)?;
+        if win.spare == 0 {
+            return Ok(());
+        }
+        let shown = shown_pages(win.stride, cw, ch + win.bar());
+        let mut new = Vec::new();
+        for page in (0..win.frames.len()).filter(|&p| win.frames[p] == win.spare && shown(p)) {
+            match Self::alloc_plain(win.plain) {
+                Some(f) => new.push((page, f)),
+                None => {
+                    new.iter().for_each(|n| frame::free(n.1));
+                    return Err(-err::ENOMEM);
+                }
+            }
+        }
+        if new.is_empty() {
+            return Ok(());
+        }
+        new.iter().for_each(|&(page, f)| win.frames[page] = f);
+        kvm::change_frames(win.kva, &new, flags::WRITE);
+        if let Some(p) = proc::get(win.pid) {
+            p.aspace.lock().change_shared(win.user_va, &new);
+        }
+        Ok(())
     }
 
     #[allow(clippy::type_complexity)]
@@ -1453,11 +1556,15 @@ impl Wm {
         if flags & win::LOCK != 0 && (self.lock.is_none() || self.check_desktop(pid).is_err()) {
             return Err(-err::EPERM);
         }
-        let (cw, ch) = if flags & (win::DESKTOP | win::LOCK) != 0 {
-            (self.w, self.h)
-        } else {
-            (wc.w.clamp(1, MAX_WINDOW_SIDE) as i32, wc.h.clamp(1, MAX_WINDOW_SIDE) as i32)
-        };
+        if flags & win::ASK != 0 {
+            if !permission::is_asking() || self.check_desktop(pid).is_err() {
+                return Err(-err::EPERM);
+            }
+            // What the user was doing with the mouse ends here.
+            (self.drag, self.pressed, self.capture) = (None, None, None);
+        }
+        let (cw, ch) =
+            if flags & WHOLE_SCREEN != 0 { (self.w, self.h) } else { (wc.w.clamp(1, MAX_WINDOW_SIDE) as i32, wc.h.clamp(1, MAX_WINDOW_SIDE) as i32) };
         let resizable = flags & win::RESIZABLE != 0;
         let (stride, rows) = if resizable {
             {
@@ -1469,13 +1576,17 @@ impl Wm {
         };
         let framed = flags & (win::BORDERLESS | win::DESKTOP) == 0;
         let bytes = (stride * (rows + if framed { TITLE_H } else { 0 })) as usize * 8;
-        let (frames, kva) = Self::alloc_buffer(bytes).ok_or(-err::ENOMEM)?;
+        // What a growing window shows until its program has drawn it again.
+        let plain = if self.dark { color::hex(0x1c1c1e) } else { color::hex(0xd9d9d9) };
+        let plain = if framed && flags & win::GLASS == 0 { plain | color::OPAQUE } else { 0 };
+        let shown = shown_pages(stride, cw, ch + if framed { TITLE_H } else { 0 });
+        let (frames, spare, kva) = Self::alloc_buffer(bytes, plain, shown).ok_or(-err::ENOMEM)?;
         let user_va = match p {
             Some(p) => match p.aspace.lock().map_shared(&frames, flags::WRITE) {
                 Ok(v) => v,
                 Err(_) => {
                     if kvm::unmap_frames(kva, frames.len()) {
-                        frames.into_iter().for_each(frame::free);
+                        Self::free_buffer(&frames, spare);
                     }
                     return Err(-err::ENOMEM);
                 }
@@ -1484,7 +1595,7 @@ impl Wm {
         };
         let (ow, oh) = if framed { (cw + 2 * BORDER, ch + TITLE_H + BORDER) } else { (cw, ch) };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let (x, y) = if flags & (win::DESKTOP | win::LOCK) != 0 {
+        let (x, y) = if flags & WHOLE_SCREEN != 0 {
             (0, 0)
         } else if flags & win::CENTER != 0 || (wc.x < 0 && wc.y < 0) {
             let n = self.windows.iter().filter(|w| w.framed()).count() as i32 % 8;
@@ -1503,6 +1614,8 @@ impl Wm {
             ch,
             stride,
             frames,
+            spare,
+            plain,
             kva,
             minimized: false,
             maximized: None,
@@ -1514,9 +1627,6 @@ impl Wm {
             icon: None,
         };
         let cap = w.frames.len() * PAGE_SIZE;
-        // What a growing window shows until its program has drawn it again.
-        let plain = if self.dark { color::hex(0x1c1c1e) } else { color::hex(0xd9d9d9) };
-        w.pixels_mut().fill(if framed && flags & win::GLASS == 0 { plain | color::OPAQUE } else { 0 });
         self.windows.push(w);
         self.sort_layers();
         if flags & (win::NO_FOCUS | win::DESKTOP) == 0 {
@@ -1537,7 +1647,7 @@ impl Wm {
                 // A desktop that was started again has to show the lock screen.
                 self.announce_lock();
             }
-        } else if self.effects && !minimized && flags & win::LOCK == 0 && (framed || flags & (win::GLASS | win::DOCK) == win::GLASS) {
+        } else if self.effects && !minimized && flags & (win::LOCK | win::ASK) == 0 && (framed || flags & (win::GLASS | win::DOCK) == win::GLASS) {
             let popup = flags & win::POPUP != 0 || !framed;
             self.start_anim(id, anim::Kind::Open, anim::open_from(r, popup), anim::Xf::rest(r), anim::OPEN_NS, None, r.w, r.h);
         }
@@ -1550,7 +1660,7 @@ impl Wm {
 
     fn destroy(&mut self, id: u32) {
         let Some(i) = self.windows.iter().position(|w| w.id == id) else { return };
-        let visible = !self.windows[i].minimized && self.windows[i].presented && self.windows[i].flags & (win::DESKTOP | win::LOCK) == 0;
+        let visible = !self.windows[i].minimized && self.windows[i].presented && self.windows[i].flags & WHOLE_SCREEN == 0;
         if self.effects && visible && (self.windows[i].framed() || self.windows[i].flags & win::GLASS != 0) {
             let r = self.windows[i].rect;
             let popup = self.windows[i].flags & win::POPUP != 0 || !self.windows[i].framed();
@@ -1561,7 +1671,7 @@ impl Wm {
             let from = self.anims.iter().find(|a| a.win == id).map(|a| a.current(now)).unwrap_or(anim::Xf::rest(r));
             self.anims.retain(|a| a.win != id);
             if let Some((px, gw, gh)) = self.snapshot(id) {
-                let ghost = anim::Ghost { px, w: gw, h: gh, rad, high };
+                let ghost = anim::Ghost { px: Arc::new(px), w: gw, h: gh, rad, high };
                 self.start_anim(id, anim::Kind::Close, from, anim::close_to(r, popup), anim::CLOSE_NS, Some(ghost), r.w, r.h);
             }
         } else {
@@ -1575,7 +1685,7 @@ impl Wm {
             unused = p.aspace.lock().unmap(w.user_va, w.frames.len() * PAGE_SIZE) != Err(VmError::Busy);
         }
         if kvm::unmap_frames(w.kva, w.frames.len()) && unused {
-            w.frames.iter().for_each(|&f| frame::free(f));
+            Self::free_buffer(&w.frames, w.spare);
         }
         self.add_damage(w.paint_rect());
         if self.capture == Some(id) {
@@ -1605,7 +1715,7 @@ impl Wm {
     }
 
     fn set_focus(&mut self, id: Option<u32>) {
-        let locked_out = |id| self.lock.is_some() && self.get(id).is_some_and(|w| w.flags & win::LOCK == 0);
+        let locked_out = |id| self.get(id).is_some_and(|w| !self.is_reached(w));
         if self.focus == id || id.is_some_and(locked_out) {
             return;
         }
@@ -1694,7 +1804,7 @@ impl Wm {
 
     /// Move a window by a part of it that is no title bar, while the button is held.
     fn drag_by_program(&mut self, id: u32) {
-        if self.buttons & abi::button::LEFT == 0 || self.lock.is_some() {
+        if self.buttons & abi::button::LEFT == 0 || self.only().is_some() {
             return;
         }
         let Some(w) = self.get(id) else { return };
@@ -1783,6 +1893,8 @@ impl Wm {
         if (win.stride * (ch + win.bar())) as usize > cap_px {
             return Err(-err::ENOMEM);
         }
+        self.grow_buffer(id, cw, ch)?;
+        let win = self.get_mut(id).unwrap();
         win.cw = cw;
         win.ch = ch;
         if win.framed() {
@@ -1907,8 +2019,21 @@ impl Wm {
 
     // ---- input ----------------------------------------------------------------------
 
+    /// The only kind of window that gets keys and the mouse now: the lock screen, or a question of
+    /// the system.
+    fn only(&self) -> Option<u32> {
+        if self.lock.is_some() {
+            return Some(win::LOCK);
+        }
+        (self.windows.iter().any(|w| w.flags & win::ASK != 0) && permission::is_asking()).then_some(win::ASK)
+    }
+
+    fn is_reached(&self, w: &Window) -> bool {
+        self.only().is_none_or(|kind| w.flags & kind != 0)
+    }
+
     fn window_at(&self, x: i32, y: i32) -> Option<u32> {
-        self.windows.iter().rev().find(|w| w.takes(x, y) && (self.lock.is_none() || w.flags & win::LOCK != 0)).map(|w| w.id)
+        self.windows.iter().rev().find(|w| w.takes(x, y) && self.is_reached(w)).map(|w| w.id)
     }
 
     fn handle_input(&mut self, e: InputEvent) {
@@ -1973,7 +2098,7 @@ impl Wm {
         }
         let (x, y) = (self.cx, self.cy);
         if self.capture.is_none()
-            && self.lock.is_none()
+            && self.only().is_none()
             && let Some((_, e)) = self.band_at(x, y)
         {
             return e.shape();
@@ -2139,7 +2264,7 @@ impl Wm {
         let ends = |x: i32| screens::ends_at(&self.places, x, self.cy);
         let (right, bottom) = (self.cx == self.w - 1 && ends(self.w), self.cy == self.h - 1);
         let at = ((right || self.cx == 0 && ends(-1)) && (bottom || self.cy == 0)).then_some(right as usize + 2 * bottom as usize);
-        if core::mem::replace(&mut self.corner, at) == at || self.buttons != 0 || self.lock.is_some() {
+        if core::mem::replace(&mut self.corner, at) == at || self.buttons != 0 || self.only().is_some() {
             return;
         }
         let Some(i) = at else { return };
@@ -2193,7 +2318,7 @@ impl Wm {
             return;
         }
         if bit == abi::button::LEFT
-            && self.lock.is_none()
+            && self.only().is_none()
             && let Some((id, edge)) = self.band_at(x, y)
         {
             self.close_popups_except(Some(id));
@@ -2319,7 +2444,9 @@ impl Wm {
     }
 
     fn key(&mut self, code: u32, pressed: bool, m: u16, ch: u32) {
-        if self.lock.is_some() {
+        // The screen can be locked while there is a question.
+        let locks = pressed && m & mods::GUI != 0 && code == key::A + 11;
+        if self.lock.is_some() || !locks && self.only().is_some() {
             if let Some(f) = self.focus {
                 self.send(f, Event { kind: if pressed { ev::KEY_DOWN } else { ev::KEY_UP }, code, ch, mods: m, ..Default::default() });
             }
@@ -2330,7 +2457,7 @@ impl Wm {
             self.gui_alone = false;
         }
         // Win+L (by key position, so it works with the Thai layout too).
-        if pressed && m & mods::GUI != 0 && code == key::A + 11 {
+        if locks {
             self.lock_screen();
             return;
         }
@@ -2363,7 +2490,7 @@ impl Wm {
         }
         if pressed {
             if code == key::PRINTSCREEN {
-                let _ = proc::spawn("/sys/apps/shot", &[], 0);
+                start("shot");
                 return;
             }
             if code == key::f(4) && m & mods::ALT != 0 {
@@ -2391,7 +2518,7 @@ impl Wm {
                 return;
             }
             if code == key::DELETE && m & mods::CTRL != 0 && m & mods::ALT != 0 {
-                let _ = proc::spawn("/sys/apps/taskmgr", &[], 0);
+                start("taskmgr");
                 return;
             }
             if m & mods::GUI != 0 && self.gui_key(code) {
@@ -2419,8 +2546,8 @@ impl Wm {
                 self.send_start_menu(1);
             }
             (k, _) if k == key::letter(b'd') => self.show_desktop(),
-            (k, _) if k == key::letter(b'e') => _ = proc::spawn("/sys/apps/files", &[], 0),
-            (k, _) if k == key::letter(b'i') => _ = proc::spawn("/sys/apps/settings", &[], 0),
+            (k, _) if k == key::letter(b'e') => start("files"),
+            (k, _) if k == key::letter(b'i') => start("settings"),
             _ => return false,
         }
         true
@@ -2633,7 +2760,7 @@ impl Wm {
                 let Some(win) = self.get(id) else { continue };
                 let (rad, high) = (win.radius(), win.layer() > 1);
                 let Some((px, w, h)) = self.snapshot(id) else { continue };
-                (px, w, h, rad, high)
+                (Arc::new(px), w, h, rad, high)
             };
             let quad = anim::corners(w, h, &xf);
             let opacity = (gfx::g3d::clamp01(xf.opacity) * 65535.0) as u32;
@@ -2693,7 +2820,7 @@ impl Wm {
             // What is out of the window has corners too, but nobody sees them.
             let (whole, clip) = (win.glass.map_or(body, |g| g.0.offset(rect.x, rect.y)), c.clip());
             c.set_clip(body.intersect(&clip));
-            c.glass(whole, rad, &s.backdrop, s.rect.w, 0);
+            c.glass(whole, rad, &s.backdrop, 0);
             c.set_clip(clip);
         }
         let cl = rect;
@@ -2762,9 +2889,11 @@ impl Wm {
         let ids_high: Vec<u32> = self
             .windows
             .iter()
-            .filter(|x| x.layer() > 1 && (self.lock.is_none() || x.flags & win::LOCK != 0) && !animated.contains(&x.id))
+            .filter(|x| x.layer() > 1 && x.flags & win::ASK == 0 && (self.lock.is_none() || x.flags & win::LOCK != 0) && !animated.contains(&x.id))
             .map(|x| x.id)
             .collect();
+        // Nothing covers a question, not even a window on its way.
+        let questions: Vec<u32> = self.windows.iter().filter(|x| x.flags & win::ASK != 0 && self.lock.is_none()).map(|x| x.id).collect();
         let locked = self.lock.is_some();
         let cards = if locked { Vec::new() } else { self.prepare_cards() };
         for si in 0..self.screens.len() {
@@ -2784,7 +2913,7 @@ impl Wm {
                     // over anyway.
                     let first = ids_low.iter().rposition(|&id| Some(id) != dragged && self.get(id).is_some_and(|x| x.hides(area)));
                     if locked && crate::config::get(abi::config::LOCK_LOOK) == 0 {
-                        c.blit(&self.screens[si].backdrop, w, h, w, 0, 0);
+                        c.glass(Rect::new(0, 0, w, h), 0, &self.screens[si].backdrop, 0);
                     } else if first.is_none() {
                         c.blit(&self.screens[si].wallpaper, w, h, w, 0, 0);
                     } else {
@@ -2796,7 +2925,7 @@ impl Wm {
                         {
                             let pr = Rect::new(sr.x - sx + 8, sr.y - sy + 8, sr.w - 16, sr.h - 16);
                             c.shadow(pr, 14, 18, 6, color::alpha(color::BLACK, 50));
-                            c.glass(pr, 14, &self.screens[si].backdrop, w, color::alpha(self.accent, 70));
+                            c.glass(pr, 14, &self.screens[si].backdrop, color::alpha(self.accent, 70));
                             c.round_rect_outline(pr, 14, color::alpha(self.accent, 200));
                         }
                         self.draw_window(&mut c, id, r, false, true, si);
@@ -2809,6 +2938,9 @@ impl Wm {
                     }
                     for card in cards.iter().filter(|k| k.high) {
                         Self::draw_card(&mut c, card, self.dark, (sx, sy));
+                    }
+                    for &id in &questions {
+                        self.draw_window(&mut c, id, r, false, true, si);
                     }
                     let mut covered = false;
                     if let Some(b) = self.boot.as_ref() {
@@ -2859,7 +2991,7 @@ impl Wm {
 
 /// Start a notification's action (`program [argument]`) as the user who
 /// posted it. Bare names are programs in /sys/apps or /home/apps.
-fn run_action(action: &str, cred: crate::users::Cred) {
+fn run_action(action: &str, cred: crate::users::Cred, who: Who) {
     let mut parts = action.splitn(2, ' ');
     let Some(prog) = parts.next().filter(|p| !p.is_empty() && !p.contains('/') && !p.contains("..")) else { return };
     let arg: Vec<String> = parts.next().map(|a| alloc::vec![String::from(a.trim())]).unwrap_or_default();
@@ -2867,7 +2999,7 @@ fn run_action(action: &str, cred: crate::users::Cred) {
         klog!("wm: notification action {} not found", prog);
         return;
     };
-    let opts = proc::SpawnOpts { cred: Some(cred), ..Default::default() };
+    let opts = proc::SpawnOpts { cred: Some(cred), who: Some(who), ..Default::default() };
     match crate::syscall::may_start(cred, &path).and_then(|()| proc::spawn_ex(&path, &arg, 0, opts)) {
         Ok(_) => klog!("wm: notification opened {}", prog),
         Err(e) => klog!("wm: notification action {}: {}", prog, abi::err::name(e)),

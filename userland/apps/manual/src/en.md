@@ -98,6 +98,7 @@ If the program for a picture, a sound or an archive is not on this computer, the
 - Ctrl+N opens a tab, Ctrl+W closes it, Ctrl+Tab goes to the next one.
 - Ctrl+H finds and replaces, Ctrl+G goes to a line, F5 writes the time.
 - Word wrap, line numbers and the size of letters are in the menu (⋯).
+- English words that are not in the dictionary get red dots below them. A right click on one offers others, adds it to your own list or ignores it. *Check spelling* in the menu turns this off; for source code it is off until you turn it on.
 
 **Markdown Reader** shows `.md` files laid out, with their headings at the side. It comes from the App Store.
 
@@ -199,6 +200,7 @@ Settings opens with **Windows key + I**. The search at its side finds a single s
 - **Desktop**, **Bar**, **Windows**: the picture, the clock, what the bar shows and where it is.
 - **Display**, **Sound**: size of the screen, night light, volume.
 - **Default apps**: which program opens a kind of file.
+- **Program permissions**: what programs may do, as you have answered.
 - **Startup**: programs that start with the computer.
 - **Save and restore**: takes your settings to another computer. *Reset this page* at the end of a page brings back its first settings.
 
@@ -215,6 +217,8 @@ In Thai, years are Buddhist (B.E.) unless you choose otherwise. The time zone an
 - **Lock** the computer with Windows key + L. It can also lock by itself after some minutes.
 - The administrator is called `root`. `sudo` in front of a command runs it as the administrator, after it asked for your password.
 - `ls -l` shows who may read and change a file. `chmod` and `chown` change that.
+- **Some things need your agreement.** Before a program first takes a picture of the screen, changes settings, turns the computer off, closes other programs or reads their notifications, Ochre asks you. *Don't allow* is always safe: the program goes on without it. Your answer is kept; change it in Settings, Program permissions. When a program was updated, Ochre asks again.
+- With the keyboard: **Tab**, then **Space** allows; **Enter** or **Esc** does not. Keys count after one second, so that you do not answer by accident.
 - A program that you do not trust can run in a box of its own: `contain --help` shows how.
 
 # Network {network}
@@ -285,6 +289,7 @@ Apps for Ochre are written in Rust or C, on another computer, with the tools in 
 | What happens | What to do |
 |---|---|
 | A program does not answer | Ctrl+Alt+Delete, choose it, *End task* |
+| A program says `EPERM` or cannot do something | You may have refused it: Settings, Program permissions |
 | A program closed by itself | The rest goes on. The report is in Repair & Recovery, Crash reports |
 | The whole system stopped and started again | The report is in the same place, for "the kernel". After three times in a row it stays stopped: start it with *safe mode* or *recovery* from the boot menu |
 | No sound | Look at the volume in *Now*, and in Settings, Sound |

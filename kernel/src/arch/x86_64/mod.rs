@@ -128,6 +128,9 @@ impl Timer for Arch {
     fn start_tick(hz: u32) {
         apic::start_timer(hz)
     }
+    fn interrupt_in(ns: u64) {
+        apic::timer_once(ns)
+    }
 }
 
 impl IrqController for Arch {
@@ -473,6 +476,7 @@ extern "C" fn x86_trap(f: &mut TrapFrame) {
     }
     let cpu = percpu::this();
     cpu.irq_depth.fetch_add(1, Ordering::Relaxed);
+    cpu.interrupts.fetch_add(1, Ordering::Relaxed);
     match v {
         apic::TIMER_VECTOR => {
             apic::eoi();

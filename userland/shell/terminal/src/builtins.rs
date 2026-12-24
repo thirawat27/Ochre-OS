@@ -198,7 +198,7 @@ pub fn run(args: &[String], c: &mut Context) -> i32 {
             if rest.is_empty() {
                 return c.usage("run <app> [args]");
             }
-            match spawn(c.shell, rest, &[], [-1; 3]) {
+            match spawn(c.shell, rest, &[], [-1; 3], false) {
                 Ok(pid) => {
                     c.out.styled(&format!("started {} (pid {pid})", rest[0]), GOOD);
                     0
@@ -241,8 +241,8 @@ pub fn run(args: &[String], c: &mut Context) -> i32 {
             }
         }
         "res" => resolution(first, c),
-        "shutdown" => rt::shutdown(),
-        "reboot" => rt::reboot(),
+        "shutdown" => c.fail(&format!("shutdown: {}", why(rt::shutdown()))),
+        "reboot" => c.fail(&format!("reboot: {}", why(rt::reboot()))),
         _ => c.fail(&format!("{name}: command not found (try 'help')")),
     }
 }
@@ -396,6 +396,13 @@ fn remember(name: &str, rest: &[String], c: &mut Context) -> i32 {
     }
     let mut status = 0;
     for a in rest {
+        if aliases {
+            // One from a file is not what the user typed.
+            match &c.shell.script {
+                Some(s) => _ = c.shell.lent.insert(a.split('=').next().unwrap_or(a).into(), s.clone()),
+                None => _ = c.shell.lent.remove(a.split('=').next().unwrap_or(a)),
+            }
+        }
         let map = if aliases { &mut c.shell.aliases } else { &mut c.shell.vars };
         let problem = match (name, a.split_once('=')) {
             ("alias" | "export", Some((n, v))) => {

@@ -7,6 +7,7 @@
 //! captured when it was destroyed) and draws that snapshot as a textured
 //! quad with `gfx::g3d::textured_quad`.
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use abi::Rect;
@@ -56,7 +57,7 @@ pub enum Kind {
 
 /// Pixels of a window that no longer exists (for the close animation).
 pub struct Ghost {
-    pub px: Vec<Px>,
+    pub px: Arc<Vec<Px>>,
     pub w: i32,
     pub h: i32,
     pub rad: i32,

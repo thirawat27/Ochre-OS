@@ -80,6 +80,10 @@ pub trait Inode: Send + Sync {
     fn bytes(&self) -> Option<&'static [u8]> {
         None
     }
+    /// Whether every change of the content is seen in the time of the file at once.
+    fn keeps_time(&self) -> bool {
+        false
+    }
     /// Size and free space in bytes of the file system it is on (`EINVAL` if that is not on a disk).
     fn space(&self) -> FsResult<(u64, u64)> {
         Err(-err::EINVAL)
@@ -231,6 +235,11 @@ pub fn lookup(path: &str) -> FsResult<Arc<dyn Inode>> {
     resolve(path, true, None, false)
 }
 
+/// Like [`lookup`], with the path after all symbolic links.
+pub fn locate(path: &str) -> FsResult<(Arc<dyn Inode>, String)> {
+    walk(path, true, None, false)
+}
+
 /// Like [`lookup`], but a symbolic link as the last component is returned
 /// itself (for `READLINK` and `lstat`-like uses).
 pub fn lookup_nofollow(path: &str) -> FsResult<Arc<dyn Inode>> {
@@ -253,6 +262,11 @@ const MAX_LINK_HOPS: usize = 40;
 /// where the path leads, and with `change` about changing that. Outside of it
 /// a missing file is refused like any other, so nobody can learn what is there.
 fn resolve(path: &str, follow_last: bool, cred: Option<Cred>, change: bool) -> FsResult<Arc<dyn Inode>> {
+    walk(path, follow_last, cred, change).map(|found| found.0)
+}
+
+/// [`resolve`], and where that is after all links.
+fn walk(path: &str, follow_last: bool, cred: Option<Cred>, change: bool) -> FsResult<(Arc<dyn Inode>, String)> {
     let mut path = String::from(path);
     let mut hops = 0;
     'restart: loop {
@@ -266,7 +280,7 @@ fn resolve(path: &str, follow_last: bool, cred: Option<Cred>, change: bool) -> F
                 return Err(-err::EACCES);
             }
             let next = match cur.lookup(comp) {
-                Err(e) if cred.is_some() => return crate::sandbox::check_path(&path, change).and(Err(e)),
+                Err(e) if cred.is_some() => return Err(crate::sandbox::check_path(&path, change).err().unwrap_or(e)),
                 found => found?,
             };
             let last = i + 1 == comps.len();
@@ -290,7 +304,7 @@ fn resolve(path: &str, follow_last: bool, cred: Option<Cred>, change: bool) -> F
         if cred.is_some() {
             crate::sandbox::check_path(&path, change)?;
         }
-        return Ok(cur);
+        return Ok((cur, path));
     }
 }
 
@@ -323,7 +337,11 @@ fn split_parent(path: &str) -> FsResult<(&str, &str)> {
 }
 
 pub fn read_file(path: &str) -> FsResult<Vec<u8>> {
-    let ino = lookup(path)?;
+    read_all(&lookup(path)?)
+}
+
+/// All that is in a file.
+pub fn read_all(ino: &Arc<dyn Inode>) -> FsResult<Vec<u8>> {
     let st = ino.stat();
     if st.is_dir != 0 {
         return Err(-err::EISDIR);

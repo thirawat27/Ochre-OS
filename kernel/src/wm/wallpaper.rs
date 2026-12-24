@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use gfx::{Px, color};
 
-pub use gfx::wallpaper::{blurred, render};
+pub use gfx::wallpaper::{Backdrop, render};
 
 /// File name of a built-in wallpaper in /sys/wallpapers (None for custom).
 pub fn file_for(kind: i64) -> Option<alloc::string::String> {
