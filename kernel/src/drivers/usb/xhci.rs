@@ -936,9 +936,7 @@ impl Xhci {
                 }
                 last_irqs = irqs;
                 let sig = self.sig;
-                // Once some have come, there is no hurry to look without one.
-                let wait = if irqs > 0 && misses == 0 { 1_000_000_000 } else { 50_000_000 };
-                sig.wq.wait_until_timeout(Some(now_ns() + wait), || sig.done.swap(false, Ordering::AcqRel) || self.events.lock().pending());
+                sig.wq.wait_until_timeout(Some(now_ns() + 50_000_000), || sig.done.swap(false, Ordering::AcqRel) || self.events.lock().pending());
             } else {
                 sched::sleep_ms(1);
             }
