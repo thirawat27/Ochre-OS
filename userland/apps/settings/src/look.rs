@@ -21,30 +21,20 @@ impl Look {
     }
 
     pub fn page(&mut self, ui: &mut Ui) {
-        mini::scene(ui, |ui| {
-            group(ui, tr("Mode"));
-            let theme = get(config::THEME);
-            ui.grid(2, 12.0, |ui, i| {
-                let value = theme & !1 | i as i64;
-                let name = [tr("Light"), tr("Dark")][i];
-                if mini::choice(ui, name, theme == value, |ui, r| mini::desk(ui, r, &mini::with(&[(config::THEME, value)]))) {
-                    set("theme", value);
-                }
-            });
-            ui.space(4.0);
-            group(ui, tr("Accent color"));
-            ui.caption(tr("Accent color"));
-            ui.flow(1, |ui, _| _ = ui.row(accent));
-        });
-        group(ui, tr("Looks"));
-        rows::section(ui, tr("Looks"), |ui| self.looks(ui));
+        group(ui, tr("Mode"));
+        let theme = get(config::THEME);
+        let mode = |word, dark| (word, theme & !1 | dark);
+        mini::choices(ui, "theme", config::THEME, &[mode(tr("Light"), 0), mode(tr("Dark"), 1)]);
         rows::section(ui, tr("Colors"), |ui| {
+            crate::wide_row(ui, tr("Accent color"), 230.0, accent);
             times(ui, tr("Dark in the evening"), "dark_times", config::DARK_TIMES, tr("Off"), (19 * 60, 6 * 60));
             switch(ui, tr("Take it from the picture"), "accent_follows", config::ACCENT_FOLLOWS);
             rows::door(ui, "Surfaces", tr("What everything is made of, and how round it is."), tr(material()));
             let moves = get(config::EFFECTS) == 1;
             rows::door(ui, "Motion", tr("How fast things move, or not at all."), tr(if moves { "On" } else { "Off" }));
         });
+        group(ui, tr("Looks"));
+        rows::open_section(ui, tr("Looks"), |ui| self.looks(ui));
         rows::section(ui, tr("Letters"), |ui| {
             let mut font = get(config::FONT) as usize;
             let own = std::path::Path::new(OWN_FONT).exists();
@@ -73,7 +63,7 @@ impl Look {
     fn looks(&mut self, ui: &mut Ui) {
         ui.caption(tr("Colors, surfaces, letters, the bar and windows, all at once."));
         let columns = if ui.available_width() < 420.0 { 2 } else { 4 };
-        ui.spacing = 12.0;
+        ui.spacing = 14.0;
         for line in 0..looks::MADE.len().div_ceil(columns) {
             ui.grid(columns, 14.0, |ui, i| {
                 let Some((name, values)) = looks::MADE.get(line * columns + i) else { return };
@@ -85,7 +75,7 @@ impl Look {
                 }
             });
         }
-        ui.spacing = 8.0;
+        ui.spacing = 12.0;
         let mut gone = None;
         // An empty row would leave a gap.
         if !self.kept.is_empty() {
@@ -105,7 +95,9 @@ impl Look {
             looks::forget(&self.kept[i].name);
             self.kept = looks::read();
         }
-        rows::fold(ui, "Keep the look you have now", tr("Under a name, to come back to it."), "", |ui| self.keep(ui));
+        rows::card(ui, |ui| {
+            rows::fold(ui, "Keep the look you have now", tr("Under a name, to come back to it."), "", |ui| self.keep(ui));
+        });
     }
 
     fn keep(&mut self, ui: &mut Ui) {

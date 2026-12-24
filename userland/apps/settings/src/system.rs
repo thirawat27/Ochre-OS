@@ -674,12 +674,9 @@ fn pointer(ui: &mut Ui) {
         let r = ui.allocate_response(id, vec2(68.0, 52.0), Sense::Click).tooltip(ui, tr(name));
         ui.focusable(&r);
         let chosen = get(config::CURSOR_SIZE) == i as i64;
-        let round = ui.ctx.theme.corners(10.0, r.rect.size());
-        let (fill, accent, ink) = (ui.surface.fill(), ui.ctx.theme.accent, ui.surface.text());
-        ui.painter().fill(r.rect, round, fill);
-        if chosen {
-            ui.painter().stroke(r.rect, round, 2.0, accent);
-        }
+        let round = ui.ctx.theme.corners(16.0, r.rect.size());
+        let ink = ui.surface.text();
+        alovira::wizard::choice(ui, &r, chosen, 16.0);
         ui.painter().icon(r.rect.center(), size, icons::CURSOR, if chosen || r.hovered { ink } else { ink.fade(0.6) });
         ui.focus_ring(id, r.rect, round);
         ui.describe(|| alovira::access::AccessNode::new(id, alovira::access::Role::Button, r.rect, tr(name)).selected(chosen));

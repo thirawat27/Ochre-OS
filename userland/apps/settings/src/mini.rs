@@ -6,12 +6,14 @@ use std::cell::RefCell;
 use abi::config;
 use alovira::access::{AccessNode, Role};
 use alovira::prelude::*;
-use alovira::{Outline, WALLPAPERS, theme_of};
+use alovira::{Outline, WALLPAPERS, theme_of, wizard};
 
 use crate::get;
 
 /// Width of the desktop to its height.
 pub const SHAPE: f32 = 1.6;
+/// How round these pictures are.
+pub const ROUND: f32 = 10.0;
 
 /// The pictures that can lie behind the windows, as small as they are shown.
 #[derive(Clone, Default)]
@@ -52,11 +54,11 @@ pub fn desk(ui: &mut Ui, r: Rect, setting: &dyn Fn(usize) -> i64) {
     let t = theme_of(setting);
     // Everything is measured in hundredths of the width.
     let u = r.width() / 100.0;
-    let outline = Outline::new(r, ui.ctx.theme.corners(r.width().sqrt() * 0.62, r.size()));
+    let outline = Outline::new(r, ui.ctx.theme.corners(ROUND, r.size()));
     let bold = TextStyle::new(24.0).weight(Weight::Bold);
     let clock = ui.layout_text("10:09", &bold, None);
     let letters = ui.layout_text("Aa", &TextStyle { monospace: setting(config::FONT) == 1, ..bold }, None);
-    let line = crate::rows::ground(&ui.ctx.theme).line;
+    let line = ui.surface.separator();
     let ground = Color::hex(setting(config::GROUND) as u32);
     let mut p = ui.painter().inside(outline);
 
@@ -186,40 +188,48 @@ pub fn now(ui: &mut Ui, width: f32) -> Rect {
     r
 }
 
-/// One of several choices as a picture with its name below it.
-pub fn choice(ui: &mut Ui, name: &str, chosen: bool, draw: impl FnOnce(&mut Ui, Rect)) -> bool {
+/// One of several choices: a tile as in the first setup, with a picture and its name below it.
+/// Without `chosen` it is not a choice but does something.
+pub fn choice(ui: &mut Ui, name: &str, chosen: impl Into<Option<bool>>, draw: impl FnOnce(&mut Ui, Rect)) -> bool {
+    const IN: f32 = 8.0;
+    /// Smaller tiles have no room for the mark. The line around the chosen one is enough there.
+    const MARKED: f32 = 200.0;
+    let chosen = chosen.into();
     let id = ui.name(("choice", name));
     let width = ui.available_width();
-    let style = ui.ctx.theme.caption();
-    let label = ui.layout_text(name, &style.max_lines(1), Some(width));
-    let height = (width / SHAPE).round();
-    let r = ui.allocate_response(id, vec2(width, height + 6.0 + label.size.y), Sense::Click);
+    let marked = width >= MARKED;
+    let theme = &ui.ctx.theme;
+    let style = if marked { TextStyle::new(theme.body_size + 1.0).weight(Weight::Semibold) } else { theme.body() };
+    let label = ui.layout_text(name, &style.max_lines(1), Some(width - if marked { 60.0 } else { 2.0 * IN + 4.0 }));
+    let art = ((width - 2.0 * IN) / SHAPE).round().min(168.0);
+    let r = ui.allocate_response(id, vec2(width, IN + art + 8.0 + label.size.y + 10.0), Sense::Click);
     ui.focusable(&r);
-    let place = rect(r.rect.min.x, r.rect.min.y, width, height);
-    let radius = width.sqrt() * 0.62;
-    let round = ui.ctx.theme.corners(radius, place.size());
-    let (accent, ink) = (ui.ctx.theme.accent, if chosen { ui.surface.text() } else { ui.surface.secondary() });
-    draw(ui, place);
     if r.hovered {
         ui.ctx.set_cursor(Cursor::Hand);
     }
-    if chosen {
-        let round = ui.ctx.theme.corners(radius + 3.0, place.size());
-        ui.painter().stroke(place.expand(3.5), round, 2.0, accent);
-    } else if r.hovered {
-        ui.painter().stroke(place, round, 1.5, ink);
+    wizard::choice(ui, &r, chosen == Some(true), 16.0);
+    let a = r.rect;
+    draw(ui, rect(a.min.x + IN, a.min.y + IN, width - 2.0 * IN, art));
+    let y = a.min.y + IN + art + 8.0;
+    if let Some(on) = chosen.filter(|_| marked) {
+        wizard::radio(ui, vec2(a.max.x - 23.0, y + 0.5 * label.size.y), on);
     }
-    ui.painter().text_centered(rect(place.min.x, place.max.y + 6.0, width, label.size.y), &label, ink, 1.0);
-    ui.focus_ring(id, place, round);
-    ui.describe(|| AccessNode::new(id, Role::Button, r.rect, name).selected(chosen));
+    let ink = ui.surface.text();
+    ui.painter().text(vec2(a.min.x + if marked { 14.0 } else { 10.0 }, y), &label, ink);
+    let round = ui.ctx.theme.corners(16.0, a.size());
+    ui.focus_ring(id, a, round);
+    ui.describe(|| match chosen {
+        Some(on) => AccessNode::new(id, Role::Radio, a, name).selected(on),
+        None => AccessNode::new(id, Role::Button, a, name),
+    });
     r.clicked
 }
 
 /// A setting whose choices are pictures of the desktop with each of them.
-pub fn choices(ui: &mut Ui, name: &str, key: usize, words: &[(&str, i64)], most: usize) {
+pub fn choices(ui: &mut Ui, name: &str, key: usize, words: &[(&str, i64)]) {
     let now = get(key);
-    ui.grid(words.len().max(most), 12.0, |ui, i| {
-        let Some((word, value)) = words.get(i) else { return };
+    ui.grid(words.len(), 14.0, |ui, i| {
+        let (word, value) = &words[i];
         if choice(ui, word, now == *value, |ui, r| desk(ui, r, &with(&[(key, *value)]))) {
             crate::set(name, *value);
         }

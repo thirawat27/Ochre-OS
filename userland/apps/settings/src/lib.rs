@@ -503,12 +503,6 @@ impl Program for Settings {
     }
 
     fn ui(&mut self, ui: &mut Ui) {
-        let ground = rows::ground(&ui.ctx.theme);
-        // A window that lets shine through what is behind it has only a tint of the ground.
-        let glass = ui.ctx.clear.a < 1.0;
-        if !glass {
-            ui.ctx.clear = ground.window;
-        }
         let narrow = is_narrow(ui);
         if ui.ctx.input.take_shortcut('f') {
             (self.seeks, self.finding) = (!narrow, narrow);
@@ -529,11 +523,10 @@ impl Program for Settings {
             goal = chosen.inner.map(|section| (Spot { section, deep: None }, None));
         }
         let sheet = rect(all.min.x + width, all.min.y, all.width() - width, all.height());
-        // Only its upper left corner is in the window.
-        let round = if narrow { Corners::Sharp } else { ui.ctx.theme.corners(14.0, sheet.size()) };
-        let drawn = Rect::from_min_max(sheet.min, sheet.max + vec2(40.0, 40.0));
-        ui.painter().clipped(sheet).fill(drawn, round, if glass { ground.sheet.alpha(0.5) } else { ground.sheet });
-        ui.painter().clipped(sheet).stroke(drawn, round, 1.0, ground.line);
+        if !narrow {
+            let line = ui.surface.separator();
+            ui.painter().fill(rect(sheet.min.x, sheet.min.y, 1.0, sheet.height()), 0.0, line);
+        }
         let found = if narrow { Vec::new() } else { find::search(&self.search) };
         let finds = !narrow && !self.search.trim().is_empty();
         let Spot { section, deep } = self.way.now;

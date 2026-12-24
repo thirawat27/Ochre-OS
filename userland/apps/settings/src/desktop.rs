@@ -64,7 +64,8 @@ impl Desktop {
             });
         });
         group(ui, tr("Picture"));
-        rows::section(ui, tr("Picture"), |ui| self.picture(ui));
+        rows::open_section(ui, tr("Picture"), |ui| self.picture(ui));
+        rows::card(ui, sizes_and_times);
         if let Some(file) = ui.ctx.chosen_files("wallpaper").and_then(|f| f.into_iter().next()) {
             match own_picture(&file) {
                 Ok(()) => {
@@ -86,8 +87,7 @@ impl Desktop {
         let columns = if ui.available_width() < 420.0 { 2 } else { 4 };
         let own = self.own.map(|_| (OWN, "Your picture"));
         let all: Vec<_> = WALLPAPERS.iter().enumerate().map(|(i, n)| (i as i64, *n)).chain(own).collect();
-        ui.spacing = 12.0;
-        ui.space(4.0);
+        ui.spacing = 14.0;
         for line in 0..(all.len() + 1).div_ceil(columns) {
             ui.grid(columns, 14.0, |ui, i| match all.get(line * columns + i) {
                 Some((number, name)) => {
@@ -96,7 +96,7 @@ impl Desktop {
                     }
                 }
                 None if line * columns + i == all.len() => {
-                    if mini::choice(ui, tr("Choose a picture…"), false, other) {
+                    if mini::choice(ui, tr("Choose a picture…"), None, other) {
                         ui.ctx.choose_files(
                             FileDialog::open("wallpaper").title(tr("Choose a picture")).kind(tr("Pictures"), &["png", "bmp"]).starts_in("/home/Pictures"),
                         );
@@ -105,36 +105,39 @@ impl Desktop {
                 None => {}
             });
         }
-        ui.spacing = 8.0;
-        if now == OWN {
-            choose_long(
-                ui,
-                tr("Size of your picture"),
-                "picture_fit",
-                config::PICTURE_FIT,
-                &[tr("Fills the screen"), tr("Seen as a whole"), tr("Its own size"), tr("Repeats")],
-            );
-        }
-        let mut all = SLIDES.to_vec();
-        if !all.contains(&get(config::SLIDES)) {
-            all.push(get(config::SLIDES));
-        }
-        let names: Vec<String> = all
-            .iter()
-            .map(|m| match m {
-                0 => tr("Never").into(),
-                1440 => tr("Every day").into(),
-                m if m % 60 == 0 => format!("{} {}", m / 60, tr("h")),
-                m => format!("{m} {}", tr("min")),
-            })
-            .collect();
-        let mut now = all.iter().position(|m| *m == get(config::SLIDES)).unwrap_or(0);
-        row(ui, tr("Another picture after"), |ui| {
-            if ui.combo_sized(tr("Another picture after"), &mut now, &names, 130.0) {
-                set("slides", all[now]);
-            }
-        });
     }
+}
+
+/// How the picture lies on the screen, and when another one comes.
+fn sizes_and_times(ui: &mut Ui) {
+    if get(config::WALLPAPER) == OWN {
+        choose_long(
+            ui,
+            tr("Size of your picture"),
+            "picture_fit",
+            config::PICTURE_FIT,
+            &[tr("Fills the screen"), tr("Seen as a whole"), tr("Its own size"), tr("Repeats")],
+        );
+    }
+    let mut all = SLIDES.to_vec();
+    if !all.contains(&get(config::SLIDES)) {
+        all.push(get(config::SLIDES));
+    }
+    let names: Vec<String> = all
+        .iter()
+        .map(|m| match m {
+            0 => tr("Never").into(),
+            1440 => tr("Every day").into(),
+            m if m % 60 == 0 => format!("{} {}", m / 60, tr("h")),
+            m => format!("{m} {}", tr("min")),
+        })
+        .collect();
+    let mut now = all.iter().position(|m| *m == get(config::SLIDES)).unwrap_or(0);
+    row(ui, tr("Another picture after"), |ui| {
+        if ui.combo_sized(tr("Another picture after"), &mut now, &names, 130.0) {
+            set("slides", all[now]);
+        }
+    });
 }
 
 /// What each corner of the screen does.
@@ -157,11 +160,8 @@ pub fn corners(ui: &mut Ui) {
 
 pub fn bar(ui: &mut Ui) {
     use config::show;
-    mini::scene(ui, |ui| {
-        group(ui, tr("Edge of the screen"));
-        ui.caption(tr("Edge of the screen"));
-        mini::choices(ui, "bar_top", config::BAR_TOP, &[(tr("Below"), 0), (tr("Above"), 1)], 2);
-    });
+    group(ui, tr("Edge of the screen"));
+    mini::choices(ui, "bar_top", config::BAR_TOP, &[(tr("Bar below"), 0), (tr("Bar above"), 1)]);
     rows::section(ui, tr("Place"), |ui| {
         choose(ui, tr("Size"), "bar_size", config::BAR_SIZE, &[tr("Small"), tr("Medium"), tr("Large")]);
         choose(ui, tr("Apps in the bar"), "bar_centered", config::BAR_CENTERED, &[tr("At the left"), tr("In the middle")]);
@@ -184,11 +184,8 @@ pub fn bar(ui: &mut Ui) {
 }
 
 pub fn windows(ui: &mut Ui) {
-    mini::scene(ui, |ui| {
-        group(ui, tr("Buttons of windows"));
-        ui.caption(tr("Buttons of windows"));
-        mini::choices(ui, "buttons_left", config::BUTTONS_LEFT, &[(tr("At the left"), 1), (tr("At the right"), 0)], 2);
-    });
+    group(ui, tr("Buttons of windows"));
+    mini::choices(ui, "buttons_left", config::BUTTONS_LEFT, &[(tr("Buttons at the left"), 1), (tr("Buttons at the right"), 0)]);
     rows::section(ui, tr("Look"), |ui| {
         slide(ui, tr("Shadows"), "shadows", config::SHADOWS, (0, 200), 10, "%");
         switch(ui, tr("What is behind shines through"), "window_glass", config::WINDOW_GLASS);
@@ -210,7 +207,7 @@ fn own_picture(file: &std::path::Path) -> Result<(), String> {
 
 /// One of the pictures, as it would fill the screen.
 fn thumbnail(ui: &mut Ui, r: Rect, number: i64) {
-    let round = ui.ctx.theme.corners(r.width().sqrt() * 0.62, r.size());
+    let round = ui.ctx.theme.corners(mini::ROUND, r.size());
     let fill = ui.surface.fill();
     match mini::picture(number) {
         Some((image, shape)) => ui.painter().image_part(r, round, image, mini::cover(r.size(), shape), Color::WHITE),
@@ -220,7 +217,7 @@ fn thumbnail(ui: &mut Ui, r: Rect, number: i64) {
 
 /// The place where another picture could be.
 fn other(ui: &mut Ui, r: Rect) {
-    let round = ui.ctx.theme.corners(r.width().sqrt() * 0.62, r.size());
+    let round = ui.ctx.theme.corners(mini::ROUND, r.size());
     let (fill, line, ink) = (ui.surface.fill(), ui.surface.separator(), ui.surface.secondary());
     ui.painter().fill(r, round, fill);
     ui.painter().stroke(r, round, 1.0, line);

@@ -9,27 +9,6 @@ use alovira::{Key, icons};
 
 use crate::{Section, notes};
 
-/// Colors of the ground, warm like the pigment: the window and its column, the sheet that a page
-/// is on, and the cards on it.
-#[derive(Clone, Copy)]
-pub struct Ground {
-    pub window: Color,
-    pub sheet: Color,
-    pub card: Color,
-    pub line: Color,
-}
-
-pub fn ground(theme: &Theme) -> Ground {
-    let strong = theme.increase_contrast;
-    if theme.dark {
-        let line = Color::rgba(1.0, 0.94, 0.86, if strong { 0.34 } else { 0.075 });
-        Ground { window: Color::hex(0x141110), sheet: Color::hex(0x1c1917), card: Color::hex(0x282421), line }
-    } else {
-        let line = Color::rgba(0.24, 0.16, 0.08, if strong { 0.45 } else { 0.09 });
-        Ground { window: Color::hex(0xe8e1d6), sheet: Color::hex(0xf6f2ec), card: Color::hex(0xfffefc), line }
-    }
-}
-
 thread_local! {
     static SECTION: Cell<Section> = const { Cell::new(Section::Home) };
     /// Rows in this card so far; `None` outside of one.
@@ -52,46 +31,27 @@ pub fn go_in(title: &'static str) {
     DOOR.set(Some(title));
 }
 
-/// Groups rows on a surface. It has the size of the last frame, as all that is drawn below its
-/// content.
+/// Groups rows on the card of the library.
 pub fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
+    // The card takes its inner space from what is left of the visible page, which is nothing for one
+    // that begins below it. So it gets a place that is always high enough.
+    const ENOUGH: f32 = 10_000.0;
     let before = ROWS.replace(Some(0));
-    let inside = |ui: &mut Ui| {
-        ui.spacing = 8.0;
-        content(ui)
-    };
-    // What the user has chosen as a material counts here as well.
-    let r = if ui.ctx.theme.regular.finish.is_glass() {
-        let id = ui.name("card");
-        let kept = ui.ctx.try_get::<f32>(id).unwrap_or_else(|| {
-            ui.ctx.request_relayout();
-            0.0
-        });
-        let place = Rect::from_min_size(ui.cursor(), vec2(ui.available_width(), kept));
-        let g = ground(&ui.ctx.theme);
-        if kept > 0.0 {
-            let round = ui.ctx.theme.corners(14.0, place.size());
-            ui.painter().fill(place, round, g.card);
-            ui.painter().stroke(place, round, 1.0, g.line);
-        }
-        // The space above and below is part of the content: `padded` takes both from what is left
-        // of the visible page, which is nothing for a card that begins below it.
-        let placed = ui.padded(Insets::symmetric(16.0, 0.0), |ui| {
-            ui.space(10.0);
-            let r = inside(ui);
-            ui.space(10.0);
-            r
-        });
-        if (placed.rect.height() - kept).abs() > 0.5 {
-            ui.ctx.set(id, placed.rect.height());
-            ui.ctx.request_relayout();
-        }
-        placed.inner
-    } else {
-        ui.card(inside).inner
-    };
+    let (id, at, width) = (ui.name("card"), ui.cursor(), ui.available_width());
+    let placed = ui.at(id, rect(at.x, at.y, width, ENOUGH), |ui| {
+        ui.card(|ui| {
+            ui.spacing = 8.0;
+            content(ui)
+        })
+    });
+    let r = ui.allocate(vec2(width, placed.inner.rect.height()));
+    if ui.ctx.theme.regular.finish.is_glass() {
+        // The thin edge that tiles have as well: a dark card is hardly lighter than the ground.
+        let (round, line) = (ui.ctx.theme.corners(20.0, r.size()), ui.surface.separator());
+        ui.painter().stroke(r, round, 1.0, line);
+    }
     ROWS.set(before);
-    r
+    placed.inner.inner
 }
 
 /// A card with a title above it.
@@ -102,6 +62,20 @@ pub fn section<R>(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui) -> R) 
             ui.spacing = 6.0;
             headline(ui, title);
             card(ui, content)
+        })
+        .inner
+    })
+    .inner
+}
+
+/// The same without a card, for tiles that stand on the ground themselves.
+pub fn open_section<R>(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui) -> R) -> R {
+    let width = ui.available_width();
+    ui.keyed(("group", title), |ui| {
+        ui.column(width, |ui| {
+            ui.spacing = 8.0;
+            headline(ui, title);
+            content(ui)
         })
         .inner
     })
@@ -124,7 +98,7 @@ fn part(ui: &mut Ui) {
     ROWS.set(Some(before + 1));
     if before > 0 {
         let (at, width) = (ui.cursor(), ui.available_width());
-        let line = ground(&ui.ctx.theme).line;
+        let line = ui.surface.separator();
         ui.painter().fill(rect(at.x, (at.y - 4.0).round(), width, 1.0), 0.0, line);
     }
 }
@@ -368,7 +342,8 @@ pub fn title(ui: &mut Ui, way: Option<&str>, title: &str, menu: impl FnOnce(&mut
         ui.describe(|| AccessNode::new(id, Role::Link, r.rect, way));
         up = r.clicked;
     }
-    let style = TextStyle::new(ui.ctx.theme.title_size).weight(Weight::Bold);
+    // As large as the question of a setup page.
+    let style = TextStyle::new(ui.ctx.theme.title_size + 5.0).weight(Weight::Bold);
     let width = ui.available_width();
     let l = ui.layout_text(title, &style, Some(width - 48.0));
     let height = l.size.y.max(ui.ctx.theme.control_height);

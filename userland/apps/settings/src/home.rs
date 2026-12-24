@@ -280,15 +280,12 @@ fn tile_of(ui: &mut Ui, icon: Icon, color: Color, title: &'static str, state: &s
     let head = (name.size.y + below.size.y).max(30.0);
     let r = ui.allocate_response(id, vec2(width, 12.0 + head + 10.0 + control_height + 10.0), Sense::Click);
     ui.focusable(&r);
-    let g = rows::ground(&ui.ctx.theme);
-    let round = ui.ctx.theme.corners(14.0, r.rect.size());
-    let (ink, quiet, hover) = (ui.surface.text(), ui.surface.secondary(), ui.surface.fill());
-    ui.painter().fill(r.rect, round, g.card);
+    let round = ui.ctx.theme.corners(16.0, r.rect.size());
+    let (ink, quiet) = (ui.surface.text(), ui.surface.secondary());
+    alovira::wizard::choice(ui, &r, false, 16.0);
     if r.hovered {
         ui.ctx.set_cursor(Cursor::Hand);
-        ui.painter().fill(r.rect, round, hover.fade(0.6));
     }
-    ui.painter().stroke(r.rect, round, 1.0, g.line);
     let top = r.rect.min.y + 12.0;
     rows::badge(ui, vec2(r.rect.min.x + 29.0, top + 0.5 * head), 30.0, icon, color);
     let y = top + 0.5 * (head - words);

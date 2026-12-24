@@ -156,10 +156,10 @@ pub fn column(ui: &mut Ui, now: Section) -> Option<Section> {
                 ui.painter().fill(r.rect.shrink(0.5), round, hover);
             }
             if t > 0.01 {
-                let ground = crate::rows::ground(&ui.ctx.theme);
-                let fill = if ui.ctx.theme.dark { Color::hex(0x3a332d) } else { ground.card };
+                let fill = if ui.ctx.theme.dark { Color::WHITE.alpha(0.1) } else { Color::WHITE };
+                let line = ui.surface.separator();
                 ui.painter().fill(r.rect.shrink(0.5), round, fill.fade(t.min(1.0)));
-                ui.painter().stroke(r.rect.shrink(0.5), round, 1.0, ground.line.fade(t.min(1.0)));
+                ui.painter().stroke(r.rect.shrink(0.5), round, 1.0, line.fade(t.min(1.0)));
             }
             let y = r.rect.center().y;
             badge(ui, vec2(r.rect.min.x + 8.0 + 0.5 * mark, y), mark, p.icon, g.color);

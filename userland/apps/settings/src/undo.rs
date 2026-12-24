@@ -284,7 +284,6 @@ impl Undo {
             ui.focusable(&b);
             let corners = ui.ctx.theme.corners(9.0, press.size());
             let mut p = ui.painter().faded(t.min(1.0));
-            p.shadow(r, round, 22.0, Color::BLACK.alpha(0.28));
             p.fill(r, round, ground);
             p.fill(press, corners, ink.alpha(if b.hovered { 0.24 } else { 0.13 }));
             p.text(vec2(r.min.x + 18.0, r.center().y - 0.5 * text.size.y), &text, ink);
