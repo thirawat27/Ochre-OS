@@ -21,7 +21,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   futexes, pipes, W^X everywhere, SMEP/SMAP (x86) and PAN/PXN/UXN (ARM), guard-paged
   kernel stacks, a crash in one app never takes the system down.
 - **Window server** in the kernel: blurred glass, shadows, 3D window animations, edge
-  snapping, notifications, a lock screen. Colour is 16 bits per channel end to end,
+  snapping, notifications, a lock screen, several screens (virtio-gpu). Colour is 16 bits per channel end to end,
   dithered for 8-bit displays.
 - **Desktop**: a bar along the lower edge, and three sheets that stand on it: the programs
   with a search, what is going on now (notifications, month, volume, switches), and the open
@@ -184,6 +184,11 @@ with a 256 MiB EFI system partition (Limine, the kernel and the system image) an
 an ext4 `/home` on the rest. The installed disk starts with **UEFI** firmware (not
 legacy BIOS). Cancel or <kbd>Esc</kbd> goes on to the live desktop without touching any
 disk. From a terminal as root: `installer --list`, `installer --install <disk> --yes`.
+
+*Text only* installs a much smaller system with terminals and no desktop (`--text` on the command
+line; `ochre run --text` tries it). `sudo desktop install` (set a password with `passwd` first) adds the desktop later, from the install medium, a
+folder, an `.iso` file or a web address; `sudo desktop remove` takes it out again and `desktop status`
+tells what is there.
 
 Try it in QEMU: `ochre suite --only install` installs on a blank disk and then
 starts that disk on its own.

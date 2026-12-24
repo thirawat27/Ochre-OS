@@ -447,8 +447,9 @@ impl Main {
         let id = Self::menu_id();
         let chosen = if on_files { self.tab().chosen() } else { Vec::new() };
         let (in_trash, searches) = (self.tab().is_trash(), self.tab().find.is_some());
+        let others = self.others.clone();
         let act = popup(ui, id, rect(at.x, at.y, 1.0, 1.0), 240.0, |ui| {
-            let mut groups = if on_files { items_for(&chosen, in_trash, searches) } else { items_of_folder(in_trash, searches) };
+            let mut groups = if on_files { items_for(&chosen, &others, in_trash, searches) } else { items_of_folder(in_trash, searches) };
             groups.retain(|g| !g.is_empty());
             // An item is 38 points high and a line between groups about 4.
             let tall = groups.iter().map(|g| 38.0 * g.len() as f32 + 4.0).sum::<f32>();
@@ -666,7 +667,18 @@ fn item(icon: Icon, name: &str, keys: &'static str, act: Act) -> Item {
     (icon, tr(name).into(), keys, act)
 }
 
-fn items_for(chosen: &[Entry], in_trash: bool, searches: bool) -> Vec<Vec<Item>> {
+/// The programs besides the usual one that open a single chosen file.
+pub fn others_for(chosen: &[Entry]) -> Vec<&'static str> {
+    let [e] = chosen else { return Vec::new() };
+    if e.is_dir {
+        return Vec::new();
+    }
+    let own = files::program_for(&e.path);
+    let all = files::kind(&e.name).and_then(|k| files::KINDS.iter().find(|x| x.0 == k)).map_or(&["notepad"][..], |k| k.1);
+    all.iter().copied().filter(|p| Some(*p) != own && alovira::apps::is_installed(p)).collect()
+}
+
+fn items_for(chosen: &[Entry], others: &[&'static str], in_trash: bool, searches: bool) -> Vec<Vec<Item>> {
     if in_trash {
         return vec![
             vec![item(icons::UNDO, "Put back", "", Act::PutBack), item(icons::EYE, "Look inside", "Space", Act::Look)],
@@ -676,14 +688,9 @@ fn items_for(chosen: &[Entry], in_trash: bool, searches: bool) -> Vec<Vec<Item>>
     let one = if let [one] = chosen { Some(one) } else { None };
     let files = !chosen.iter().any(|e| e.is_dir);
     let mut first = vec![item(icons::FOLDER_OPEN, "Open", "Enter", Act::Open)];
-    if let Some(e) = one.filter(|e| !e.is_dir) {
-        let known = files::kind(&e.name);
-        let own = files::program_for(&e.path);
-        let others = known.and_then(|k| files::KINDS.iter().find(|x| x.0 == k)).map_or(&["notepad"][..], |k| k.1);
-        for p in others.iter().filter(|p| Some(**p) != own && alovira::apps::is_installed(p)) {
-            let title = programs::title(p, alovira::is_thai()).unwrap_or(p);
-            first.push((icons::APPS, format!("{} {title}", tr("Open with")), "", Act::OpenWith(p)));
-        }
+    for p in others {
+        let title = programs::title(p, alovira::is_thai()).unwrap_or(p);
+        first.push((icons::APPS, format!("{} {title}", tr("Open with")), "", Act::OpenWith(p)));
     }
     if chosen.iter().all(|e| e.is_dir) {
         first.push(item(icons::PLUS, "Open in new tab", "Ctrl+Enter", Act::OpenTab));

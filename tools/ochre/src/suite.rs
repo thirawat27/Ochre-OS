@@ -15,7 +15,7 @@
 //! arch: all                       (all | x86_64 | aarch64)
 //! fixture: fresh-home, http       (see fixtures::setup)
 //! apps: chess                     (app files of build/apps that are installed before)
-//! machine: usb-hid, wav           (usb-hid usb-hub wav gic2 acpi-off disk=nvme|ide audio=ac97 net=virtio gpu=std smp=1 boot=recovery)
+//! machine: usb-hid, wav           (usb-hid usb-hub wav gic2 acpi-off disk=nvme|ide audio=ac97 net=virtio gpu=std smp=1 screens=2 boot=recovery)
 //! markers: selftest: PASS | net: IPv6 link-local
 //! after: edge: PASS               (must appear after the script)
 //! forbidden: killed               (must never appear)
@@ -175,6 +175,11 @@ fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Opt
                 });
             }
             Some(("gpu", v)) => o.gpu = v.into(),
+            Some(("screens", v)) => {
+                // Outputs of the graphics card. The script plugs monitors in with `monitor`.
+                let n: usize = v.parse().ok().filter(|n| (2..=4).contains(n)).ok_or(format!("bad screens '{v}' (2 to 4)"))?;
+                m.monitors = (0..n).map(|_| crate::qmp::free_vnc_port()).collect();
+            }
             Some(("smp", v)) => o.smp = v.parse().map_err(|_| format!("bad smp '{v}'"))?,
             Some(("boot", v)) => boot = Some(v.to_string()),
             Some(("audio", v)) => m.audio_dev = Some(v.into()),
@@ -249,6 +254,36 @@ fn put_apps(arch: Arch, apps: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn check_of(case: &Case, fx: &fixtures::Active, boot: Option<&str>) -> Check {
+    Check {
+        markers: case.markers.iter().map(|s| fx.expand(s)).collect(),
+        markers_after: case.after.iter().map(|s| fx.expand(s)).collect(),
+        // Every case: the kernel's own report of a sleeping lock taken inside a spin lock.
+        forbidden: case.forbidden.iter().map(|s| fx.expand(s)).chain(core::iter::once(String::from("BUG: sleeping lock"))).collect(),
+        panics: case.panics,
+        script: (!case.script.trim().is_empty()).then(|| fx.expand(&case.script)),
+        recovery_boot: boot == Some("recovery"),
+        text_mode: boot == Some("text"),
+        install_boot: boot == Some("install"),
+        ..Check::default()
+    }
+}
+
+/// The post check `installed-runs NAME`: starts the disk that the case has installed on, with the
+/// steps of `tests/cases/installed/NAME.test`. There `boot=` tells what is expected to start.
+fn run_installed(arch: Arch, name: &str, base: &Opts) -> Result<(), String> {
+    let path = root().join("tests/cases/installed").join(format!("{name}.test"));
+    let case = parse_case(name, &fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?)?;
+    println!("[{}] installed-runs {name}: {} ...", arch.name(), case.about);
+    let (o, mut m, boot, _, vars) = configure(&case, arch, base)?;
+    let mut fx = fixtures::setup(arch, &case.fixtures)?;
+    fx.vars.extend(vars);
+    m.boot_from = Some(qemu::extra_disk_path(arch));
+    let out = qemu::boot_test(arch, &o, &m, &check_of(&case, &fx, boot.as_deref()));
+    let _ = fs::write(build_dir().join(format!("suite-{}-installed-{name}.log", arch.name())), &out.log);
+    if out.failures.is_empty() { Ok(()) } else { Err(out.failures.join("; ")) }
+}
+
 fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
     let t0 = Instant::now();
     let tag = format!("[{}] {}", arch.name(), case.name);
@@ -262,31 +297,24 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
         if boot.is_some() || m.cmdline.is_some() {
             // A panic is the end of a case, unless the case is about panics.
             let words = [m.cmdline.as_deref().unwrap_or(""), if case.panics == 0 { NO_RESTART } else { "" }].join(" ");
-            image::make_boot_image_with(arch, boot.clone(), Some(words.trim()));
+            image::make_boot_image_with(arch, boot.clone(), Some(words.trim()), false);
         }
         image::make_data_disk(arch, false);
-        let check = Check {
-            markers: case.markers.iter().map(|s| fx.expand(s)).collect(),
-            markers_after: case.after.iter().map(|s| fx.expand(s)).collect(),
-            // Every case: the kernel's own report of a sleeping lock taken inside a spin lock.
-            forbidden: case.forbidden.iter().map(|s| fx.expand(s)).chain(core::iter::once(String::from("BUG: sleeping lock"))).collect(),
-            panics: case.panics,
-            script: (!case.script.trim().is_empty()).then(|| fx.expand(&case.script)),
-            recovery_boot: boot.as_deref() == Some("recovery"),
-            text_mode: boot.as_deref() == Some("text"),
-            install_boot: boot.as_deref() == Some("install"),
-            ..Check::default()
-        };
+        let check = check_of(case, &fx, boot.as_deref());
         let out = qemu::boot_test(arch, &o, &m, &check);
         if boot.is_some() || m.cmdline.is_some() {
-            image::make_boot_image_with(arch, None, Some(NO_RESTART)); // back to the normal default entry
+            image::make_boot_image_with(arch, None, Some(NO_RESTART), false); // back to the normal default entry
         }
         // Keep the log of every case for the report.
         let _ = fs::write(build_dir().join(format!("suite-{}-{}.log", arch.name(), case.name)), &out.log);
         why.extend(out.failures);
         drop(fx);
         for p in &case.post {
-            if let Err(e) = fixtures::post_check(arch, &fx_free_expand(p), wav.as_deref()) {
+            let done = match p.strip_prefix("installed-runs ") {
+                Some(name) => run_installed(arch, name.trim(), base),
+                None => fixtures::post_check(arch, &fx_free_expand(p), wav.as_deref()),
+            };
+            if let Err(e) = done {
                 why.push(format!("post check `{p}`: {e}"));
             }
         }
@@ -392,7 +420,7 @@ pub fn run(o: &Opts) -> bool {
         }
     }
     for &a in &arches {
-        image::make_boot_image_with(a, None, Some(NO_RESTART));
+        image::make_boot_image_with(a, None, Some(NO_RESTART), false);
     }
     // One thread per architecture.
     let per_arch: Vec<Vec<CaseResult>> = std::thread::scope(|s| {
@@ -535,6 +563,12 @@ home-file /a.txt hi there
             let c = Case { machine: vec![bad.into()], ..Case::default() };
             assert!(configure(&c, Arch::X86_64, &Opts::default()).is_err(), "{bad}");
         }
+        let screens = Case { machine: vec!["screens=2".into()], ..Case::default() };
+        assert_eq!(configure(&screens, Arch::X86_64, &Opts::default()).unwrap().1.monitors.len(), 2);
+        for bad in ["screens=1", "screens=9", "screens="] {
+            let c = Case { machine: vec![bad.into()], ..Case::default() };
+            assert!(configure(&c, Arch::X86_64, &Opts::default()).is_err(), "{bad}");
+        }
         let long = Case { machine: vec![format!("cmdline={}", "a".repeat(65))], ..Case::default() };
         assert!(configure(&long, Arch::X86_64, &Opts::default()).is_err());
     }
@@ -542,8 +576,9 @@ home-file /a.txt hi there
     #[test]
     fn every_case_file_parses() {
         let dir = root().join("tests/cases");
-        let cases = load_cases(&dir).unwrap();
+        let mut cases = load_cases(&dir).unwrap();
         assert!(!cases.is_empty(), "no cases in {}", dir.display());
+        cases.extend(load_cases(&dir.join("installed")).unwrap());
         for c in &cases {
             for item in &c.machine {
                 assert!(configure(c, Arch::X86_64, &Opts::default()).is_ok(), "{}: machine option {item}", c.name);

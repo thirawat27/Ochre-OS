@@ -89,6 +89,8 @@ the whole suite.
 | `users` | core | `sudo` refused without a password; `passwd` sets one; a wrong password refused, the right one runs `id` as root; `passwd` removes it; passwords never shown |
 | `terminal-pty` | core | programs run by the Terminal see a terminal of the window's size and are its foreground process; raw keys (a, ↑ as `ESC [ A`, Ctrl+C as `03`), then line mode again |
 | `gpu-virtio` | core | x86_64 on the paravirtual GPU (the default display): hardware cursor, 1280×800, 1920×1080 and back to 1600×900; 9000×9000 and 0×0 are refused |
+| `screens` | core | a second monitor (1280×720) is plugged into a virtio-gpu while the system runs; the Terminal is dragged over to it and maximised there, and comes back when it is pulled out; `selftest screens` logs the screens and windows, and pictures of parts that no screen has are refused |
+| `screens-layout` | core | the main screen, the order and the size of the second screen are chosen in Settings and are the same after a restart |
 | `net-rtl8139` | compatibility | DHCP, IPv6, HTTP and ping through a Realtek RTL8139; a 404 and a closed port give errors |
 | `net-usb` | compatibility | QEMU's USB network adapter (CDC-ECM) as the only card: DHCP, IPv6 SLAAC, HTTP (a 404 too) and ping; the USB keyboard and tablet beside it are not taken for network cards, no frame is dropped |
 | `net-usb-rndis` | compatibility | the same adapter through RNDIS (Android tethering's protocol, chosen with the kernel word `usbnet=rndis`): initialise, MAC query, packet filter, DHCP, SLAAC, HTTP; a closed port gives an error |
@@ -103,6 +105,7 @@ the whole suite.
 | `audio-capture` | core | the self-test's tone reaches the sound card (recorded to a WAV file) |
 | `disk-ide` | compatibility | `/home` on a parallel ATA disk (PIIX3, x86_64); reads past the end, with an overflowing LBA or of a partial sector are refused (every boot checks this on each disk: `range checks FAILED` fails a case) |
 | `install` | core | the installer (boot entry *install*) on a blank 512 MiB disk; that disk then starts by itself through UEFI and passes the self-test |
+| `desktop-install` | core | the installer with *Text only*; the installed disk starts in the text mode and passes the self-test there; `desktop install` is refused for an ordinary user, a changed description, another kernel, a damaged image and a full boot partition; a reset in the middle of copying leaves the text mode; then it is installed from a stick and the next start has the desktop; `desktop remove` goes back; it is installed again from the install medium and from a web server (`tests/cases/installed`) |
 | `install-refusals` | core | a 64 MiB disk is too small and the /home disk is in use, so nothing can be chosen; Esc goes on to the desktop; the small disk is untouched |
 | `install-cancel` | core | answering No to "Erase everything" writes nothing |
 | `sandbox-wasm` | security | `contain` keeps a program from other files; a WebAssembly program writes only to the folder it was given |
@@ -149,7 +152,7 @@ the whole suite.
 | `services` | core | three boots in text mode: a service that crashes comes back, one that always crashes is given up, an ordinary user is refused every change (also by raw requests and with the places for clients taken), a stubborn one is killed, the killed manager comes back, `disable` and `enable` last over a boot; `httpd` serves the host (`tests/fixtures/web_client.py`: ranges, dates, keep-alive, ways out of the folder, wrong requests, 300 clients that vanish, 300 that say nothing, slow ones, 150 at once) |
 | `server-limits` | core | `selftest server`: 220 sockets in one program, 64 clients at once, clients that vanish before they are accepted, listeners until the memory for them is used up; logs what a socket costs |
 | `start-menu` | core | a right click on an app pins it to the bar and unpins it; the arrow keys choose an app, also when they are pressed faster than the screen is drawn, and Enter opens it |
-| `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; one appears on the screen and a click on it opens the Calculator; Do not disturb keeps a post without showing it |
+| `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; one appears on the screen and a click on it opens Notepad; Do not disturb keeps a post without showing it |
 | `lock-screen` | security | Win+L locks over the session; nothing of the windows shows and keys reach no window; three wrong passwords are refused (each delayed), the right one unlocks; the password is removed again |
 
 ### What the self-test covers
@@ -329,7 +332,8 @@ runs can forward ports with `OCHRE_HOSTFWD=tcp:127.0.0.1:8080-:80` (several sepa
 click), `rclick` / `mclick` (right / middle button, optionally `x y`), `wheel n` /
 `hwheel n` (n steps; positive down or right), `down`, `up`, `device id`,
 `press key` / `release key` (hold a key, e.g. Alt for the switcher), `sleep ms`, `wait text` (30 s, fails the case if it never appears), `waitn n text`
-(until it appears n times, e.g. after a reboot), `shot name`, `changed a b x y w h`
+(until it appears n times, e.g. after a reboot), `shot name` (`shot name 1` for the second output), `monitor 1 1280 720` and `monitor 1 off`
+(plug a monitor into an output, with `machine: screens=2`), `changed a b x y w h`
 (fails unless that area differs between screenshots `a` and `b`: catches windows that
 stop repainting), `qmp {json}`, `host command` (a shell command on the host with
 `$OCHRE_HOME_IMG` set; in WSL on Windows). Pointer moves are absolute: a case that
@@ -341,7 +345,9 @@ skipped.
 `sd-file PATH TEXT` (the file on the SD card image contains TEXT), `wav-sound`,
 `disk2-blank` (the extra disk is still all zeros), `installed-boots` (QEMU starts again from
 the extra disk alone, without the boot medium and the /home disk, and must reach the
-self-test's PASS with `/home` on that disk; log in `build/suite-<arch>-installed-boot.log`).
+self-test's PASS with `/home` on that disk; log in `build/suite-<arch>-installed-boot.log`), `installed-runs NAME` (the same
+disk again, with the machine and the steps of `tests/cases/installed/NAME.test`; `boot=text` there means
+that the text mode is expected).
 
 Tips:
 

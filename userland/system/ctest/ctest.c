@@ -653,11 +653,13 @@ static void threads(void) {
     CHECK(f && sem_init(&sem, 0, 0) == 0 && REFUSED(sem_trywait(&sem), -1, EAGAIN) && pthread_barrier_init(&barrier, NULL, 4) == 0);
     CHECK(pthread_rwlock_wrlock(&rw) == 0 && pthread_rwlock_tryrdlock(&rw) == EBUSY);
     for (int i = 0; i < 4; i++) CHECK(pthread_create(&t[i], NULL, meets, f) == 0);
-    CHECK(pthread_rwlock_unlock(&rw) == 0 && pthread_rwlock_unlock(&rw) == EPERM);
+    CHECK(pthread_rwlock_unlock(&rw) == 0);
     for (int i = 0; i < 4; i++) CHECK(sem_wait(&sem) == 0);
     long serial = 0;
     for (int i = 0; i < 4; i++) serial += pthread_join(t[i], &r) == 0 ? (long)r : 100;
     CHECK(serial == 1 && initialized == 1);
+    /* Only now: while the threads ran, one of them could have had the lock. */
+    CHECK(pthread_rwlock_unlock(&rw) == EPERM);
     char line[64];
     int lines = 0, whole = 0;
     rewind(f);

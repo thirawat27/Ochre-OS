@@ -117,6 +117,12 @@ impl Picture {
     }
 }
 
+/// Whether a file can be the icon of an app: a PNG picture with sides of at most 512 pixels. Asked
+/// before a file from outside is decoded, which takes as much memory as the picture says.
+pub fn is_icon(file: &[u8]) -> bool {
+    file.starts_with(b"\x89PNG\r\n\x1a\n") && image::dimensions(file).is_some_and(|(w, h)| w.max(h) <= 512)
+}
+
 /// Reads the bytes of a PNG or BMP file.
 pub fn decode(file: &[u8]) -> Option<Picture> {
     let i = image::decode(file).ok()?;
@@ -175,6 +181,12 @@ pub fn program_icon(ctx: &mut Context, name: &str, size: f32) -> Option<ImageId>
     icon
 }
 
+/// The icon of a program is another one now.
+pub fn forget_icon(ctx: &mut Context, name: &str) {
+    let window = ctx.window().to_owned();
+    ICONS.with_borrow_mut(|i| i.extract_if(|key, _| key.0 == window && key.1 == name).filter_map(|i| i.1).for_each(|id| ctx.remove_image(id)));
+}
+
 /// The window is gone, and its images with it.
 pub fn forget(window: &str) {
     ICONS.with_borrow_mut(|i| i.retain(|key, _| key.0 != window));
@@ -196,6 +208,14 @@ mod tests {
         assert_eq!((s.width, s.height), (2, 1));
         assert_eq!(s.rgba, [200, 10, 0, 255, 90, 90, 90, 127]);
         assert_eq!(p.clone().smaller(64).rgba, p.rgba);
+    }
+
+    #[test]
+    fn only_small_pictures_are_icons() {
+        let png = |w: u32, h: u32| [b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec(), w.to_be_bytes().to_vec(), h.to_be_bytes().to_vec()].concat();
+        assert!(is_icon(&png(128, 128)) && is_icon(&png(512, 512)));
+        assert!(!is_icon(&png(513, 8)) && !is_icon(&png(8, 8000)) && !is_icon(&png(128, 128)[..20]));
+        assert!(!is_icon(b"GIF89a\x10\0\x10\0") && !is_icon(b""));
     }
 
     #[test]

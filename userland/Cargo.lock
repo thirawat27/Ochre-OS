@@ -881,6 +881,7 @@ dependencies = [
  "abi",
  "alovira-ochre",
  "archive",
+ "installer",
  "manual",
  "pkg",
  "rt",
@@ -1755,6 +1756,7 @@ dependencies = [
  "ext4",
  "fat",
  "gpt",
+ "pkg",
  "rt",
  "sha256",
 ]
@@ -2973,6 +2975,20 @@ name = "sha256"
 version = "0.1.0"
 
 [[package]]
+name = "shell"
+version = "0.1.0"
+dependencies = [
+ "httpd",
+ "installer",
+ "rt",
+ "services",
+ "store",
+ "terminal",
+ "tools",
+ "wasm",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3437,21 +3453,17 @@ dependencies = [
  "desktop",
  "disks",
  "files",
- "httpd",
  "installer",
  "manual",
  "notepad",
  "opener",
  "recovery",
  "rt",
- "services",
  "settings",
  "shot",
  "store",
  "taskmgr",
  "terminal",
- "tools",
- "wasm",
 ]
 
 [[package]]

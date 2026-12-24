@@ -2,7 +2,7 @@
 
 use alovira::prelude::*;
 use alovira::startup::{Entry, MOST, installed, read, write};
-use alovira::{icons, is_thai, program_icon, programs};
+use alovira::{apps, icons, program_icon};
 
 #[derive(Default)]
 pub struct Page {
@@ -29,14 +29,14 @@ impl Page {
             ui.card(|ui| {
                 let mut gone = None;
                 for (i, e) in new.iter_mut().enumerate() {
-                    let title = programs::title(&e.name, is_thai()).unwrap_or(&e.name).to_owned();
+                    let title = apps::title_of(&e.name);
                     ui.keyed(e.name.clone(), |ui| {
-                        ui.setting(title.as_str(), |ui| {
+                        ui.setting(&*title, |ui| {
                             if let Some(icon) = program_icon(ui.ctx, &e.name, 24.0) {
                                 let place = ui.allocate(Vec2::splat(24.0));
                                 ui.painter().image(place, 0.0, icon);
                             }
-                            ui.add(Toggle::new(title.as_str(), &mut e.on).hide_label());
+                            ui.add(Toggle::new(&*title, &mut e.on).hide_label());
                             if ui.add(Button::icon_only(icons::TRASH).plain().small()).tooltip(ui, tr("Remove from the list")).clicked {
                                 gone = Some(i);
                             }

@@ -1,7 +1,8 @@
 //! FAT volumes in the VFS. When a disk appears, each partition is probed:
 //! the volume labelled "OCHRE HOME" (or the first FAT volume on a fixed disk
 //! that is not the boot volume) becomes `/home`; removable disks (USB flash
-//! drives) are mounted on `/usb`.
+//! drives) are mounted on `/usb`. The boot partition of an installed system is
+//! root's, on `/boot`: the command `desktop` changes what the next start loads.
 //!
 //! Consistency: while a volume has changes that may not be on the disk yet,
 //! its "not cleanly unmounted" mark (FAT entry 1 / boot sector state bit,
@@ -51,6 +52,8 @@ pub struct FatVolume {
     fs: Mutex<FatFs<Dev>>,
     pub label: String,
     pub dev_name: String,
+    /// Only for root: the boot partition of the running system.
+    private: bool,
     /// Changed since the last flush.
     dirty: AtomicBool,
     /// The on-disk "not cleanly unmounted" mark is set (by us). Only
@@ -97,6 +100,9 @@ impl Inode for FatInode {
     fn stat(&self) -> Stat {
         let m = self.vol.fs.lock().meta(self.node());
         match m {
+            Ok(m) if self.vol.private => {
+                Stat { size: m.size, mtime: m.mtime, is_dir: m.is_dir as u8, mode: if m.is_dir { 0o700 } else { 0o600 }, ..Default::default() }
+            }
             // FAT has no owners: everything belongs to the desktop's account, as
             // Unix systems mount such disks for the user who plugged them in.
             Ok(m) => Stat {
@@ -253,8 +259,9 @@ impl FatVolume {
         let dirty = self.fs.lock().is_marked_dirty().unwrap_or(false);
         let t0 = crate::hal::now_ns();
         let result = if dirty {
-            self.check(&CheckOptions::REPAIR)
-        } else if removable {
+            // What a stopped copy left on the boot partition is of no use and would fill it.
+            self.check(&if self.private { CheckOptions { lost: LostAction::Free, ..CheckOptions::REPAIR } } else { CheckOptions::REPAIR })
+        } else if removable || self.private {
             // Removable media can be large; they are checked when the user asks.
             return;
         } else {
@@ -370,7 +377,7 @@ fn clock() -> u64 {
     crate::time::unix_time()
 }
 
-fn try_mount(d: Arc<dyn BlockDevice>) -> Option<Arc<FatVolume>> {
+fn try_mount(d: Arc<dyn BlockDevice>, loaded_from: bool) -> Option<Arc<FatVolume>> {
     let name = d.name();
     let mut fs = match FatFs::mount(Dev(d.clone())) {
         Ok(fs) => fs,
@@ -384,10 +391,12 @@ fn try_mount(d: Arc<dyn BlockDevice>) -> Option<Arc<FatVolume>> {
     };
     fs.set_clock(clock);
     let label = fs.label();
+    let private = loaded_from && label.eq_ignore_ascii_case("OCHRE BOOT");
     Some(Arc::new(FatVolume {
         fs: Mutex::new(fs),
         label,
         dev_name: name,
+        private,
         dirty: AtomicBool::new(false),
         marked: AtomicBool::new(false),
         idle_rounds: AtomicU32::new(0),
@@ -397,11 +406,12 @@ fn try_mount(d: Arc<dyn BlockDevice>) -> Option<Arc<FatVolume>> {
 /// Called by the block layer for every new disk.
 pub fn disk_added(d: Arc<dyn BlockDevice>) {
     let removable = d.removable();
+    let loaded_from = !removable && block::loaded_from(&*d);
     for part in block::partitions(&d) {
         if super::ext4::partition_added(&part, removable) {
             continue;
         }
-        let Some(vol) = try_mount(part.clone()) else { continue };
+        let Some(vol) = try_mount(part.clone(), loaded_from) else { continue };
         let label = vol.label.clone();
         let is_boot = label.eq_ignore_ascii_case("OCHRE BOOT") || {
             let fs = &vol.fs;
@@ -415,6 +425,8 @@ pub fn disk_added(d: Arc<dyn BlockDevice>) {
         let have_home = super::mounts().iter().any(|m| m.0 == "/home" && (m.2 == "fat32" || m.2 == "ext4"));
         let target = if removable {
             Some("/usb")
+        } else if vol.private {
+            Some("/boot")
         } else if label.eq_ignore_ascii_case("OCHRE HOME") || (!have_home && !is_boot) {
             Some("/home")
         } else {

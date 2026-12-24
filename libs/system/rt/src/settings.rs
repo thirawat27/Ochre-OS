@@ -10,12 +10,17 @@ pub const PATH: &str = "/home/settings.ini";
 /// Config key for a settings.ini name.
 pub fn key_of(name: &str) -> Option<usize> {
     use abi::config::*;
+    // The value tells which output it is for.
+    if name.strip_prefix("screen_size_").is_some_and(|n| n.parse::<usize>().is_ok_and(|n| n < MAX_SCREENS)) {
+        return Some(SCREEN_SIZE);
+    }
     Some(match name {
         "language" => LANGUAGE,
         "theme" => THEME,
         "timezone" => TZ_OFFSET,
         "wallpaper" => WALLPAPER,
-        "resolution" => RESOLUTION,
+        // From before there were several screens: of the first output, whichever is the main one.
+        "resolution" => SCREEN_SIZE,
         "volume" => VOLUME,
         "mouse_speed" => MOUSE_SPEED,
         "effects" => EFFECTS,
@@ -70,6 +75,8 @@ pub fn key_of(name: &str) -> Option<usize> {
         "focus_follows" => FOCUS_FOLLOWS,
         "window_glass" => WINDOW_GLASS,
         "draw_on_card" => DRAW_ON_CARD,
+        "screen_main" => SCREEN_MAIN,
+        "screen_order" => SCREEN_ORDER,
         _ => return None,
     })
 }

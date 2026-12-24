@@ -283,6 +283,16 @@ impl AddressSpace {
         });
     }
 
+    /// Gives every page back. No thread of the program may run any more, so no processor has the
+    /// table loaded: a thread counts as ended only after the switch to another table.
+    pub fn clear(&mut self) {
+        for v in core::mem::take(&mut self.vmas).values() {
+            self.pt.revoke(v.start, v.end);
+            self.release_pages(v);
+        }
+        Arch::flush_user_asid(self.asid);
+    }
+
     /// Populate the page containing `va` for an access. Returns false if the
     /// access is not allowed (the caller then kills the process).
     pub fn handle_fault(&mut self, va: usize, write: bool, exec: bool) -> bool {
@@ -368,14 +378,7 @@ impl AddressSpace {
 
 impl Drop for AddressSpace {
     fn drop(&mut self) {
-        let vmas: Vec<Vma> = self.vmas.values().cloned().collect();
-        // No thread is left that could use it, and no processor has it loaded.
-        for v in &vmas {
-            self.pt.revoke(v.start, v.end);
-            self.release_pages(v);
-        }
-        self.vmas.clear();
-        Arch::flush_user_asid(self.asid);
+        self.clear();
         let pt = core::mem::replace(&mut self.pt, PageTable { root: 0 });
         pt.destroy_user();
     }

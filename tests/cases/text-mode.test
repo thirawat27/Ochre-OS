@@ -1,5 +1,6 @@
 about: The text mode: the boot entry shows a terminal and no desktop; commands with a pipe, a second terminal on Alt+F2, a new password that the next login asks for (a wrong one is refused), and `mode desktop -n`, which goes on to the desktop (the password is removed there, so the test disk ends as it started)
 machine: boot=text
+fixture: fresh-home
 markers: selftest: PASS
 after: desktop: ready
 forbidden: panic | (console) killed | (sh) killed

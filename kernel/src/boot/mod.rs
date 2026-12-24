@@ -53,7 +53,6 @@ pub fn init() -> BootInfo {
     let mut all = [(0usize, 0usize, 0u64); MAX_REGIONS];
     let mut nu = 0;
     let mut na = 0;
-    let mut total = 0;
     for e in mm_resp.entries() {
         if na < MAX_REGIONS {
             all[na] = (e.base as usize, e.length as usize, e.kind);
@@ -62,7 +61,6 @@ pub fn init() -> BootInfo {
         if e.kind == limine::MEMMAP_USABLE && nu < MAX_REGIONS {
             usable[nu] = Region { base: e.base as usize, len: e.length as usize };
             nu += 1;
-            total += e.length as usize;
         }
     }
     if nu < MAX_REGIONS
@@ -72,9 +70,8 @@ pub fn init() -> BootInfo {
         nu += 1;
     }
     mm::frame::init(&usable[..nu]);
-    // Initial heap: 1/8 of RAM, between 16 and 128 MiB.
-    let heap = (total / 8).clamp(16 << 20, 128 << 20);
-    mm::heap::init(heap);
+    // It grows by as much when it is full. Large blocks do not come from it.
+    mm::heap::init(16 << 20);
     crate::kept::load();
 
     // Build our own kernel page tables.

@@ -10,5 +10,6 @@ alovira = { workspace = true }
 ext4 = { path = "../../../libs/storage/ext4" }
 fat = { path = "../../../libs/storage/fat" }
 gpt = { path = "../../../libs/storage/gpt" }
+pkg = { workspace = true }
 rt = { workspace = true }
 sha256 = { path = "../../../libs/system/sha256" }

@@ -4,7 +4,7 @@
 const TITLES: &[(&str, &str, &str)] = &[
     ("files", "Files", "ไฟล์"),
     ("terminal", "Terminal", "เทอร์มินัล"),
-    ("notepad", "Notepad", "โน้ต"),
+    ("notepad", "Notepad", "แผ่นจดบันทึก"),
     ("browser", "Browser", "เบราว์เซอร์"),
     ("settings", "Settings", "การตั้งค่า"),
     ("paint", "Paint", "วาดภาพ"),

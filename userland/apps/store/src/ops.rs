@@ -169,9 +169,18 @@ fn fetch(web: &dyn Web, source: &str, file: &str, limit: u64) -> Result<Vec<u8>,
 
 /// The icon of an app that a registry offers: a PNG picture beside its list.
 pub fn registry_icon(a: &Available) -> Option<Vec<u8>> {
+    icon_from(&Internet, a)
+}
+
+fn icon_from(web: &dyn Web, a: &Available) -> Option<Vec<u8>> {
     let list = if a.source == REGISTRY { REGISTRY_URL } else { &a.source };
     let url = format!("{}index/{}.png", list.strip_suffix("packages.txt")?, a.manifest.name);
-    Internet.get(&url).ok().filter(|p| p.len() as u64 <= pkg::MAX_ICON)
+    let mut file = Vec::new();
+    let status = web.download(&url, pkg::MAX_ICON, &mut |part| {
+        file.extend_from_slice(part);
+        true
+    });
+    (status == Ok(200) && alovira::is_icon(&file)).then_some(file)
 }
 
 /// How an app gets here.
@@ -268,7 +277,8 @@ fn offered(web: &dyn Web, source: &str) -> Result<Vec<Available>, String> {
             size: e.size,
             source: source.into(),
             origin: origin.clone(),
-            license: "GPL-3.0".into(),
+            // The index of a repository does not say it.
+            license: String::new(),
             way: Way::Package(e),
         })
         .collect())
@@ -537,6 +547,20 @@ mod tests {
     fn seen(lists: &[(&str, &[pkg::Listed])]) -> Catalog {
         let web = Fake(lists.iter().map(|(url, apps)| (url.replace("registry", REGISTRY_URL), pkg::listing_text(apps).into_bytes())).collect());
         ask(&web, lists.iter().map(|l| l.0.to_string()).collect())
+    }
+
+    #[test]
+    fn an_icon_is_a_small_picture() {
+        let png = |side: u32| [b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec(), side.to_be_bytes().repeat(2)].concat();
+        let of = |file: Vec<u8>| {
+            let a = listed_apps(&pkg::listing_text(&[app("hi", "1.0", b"hi")]), OTHER, &|_| false).unwrap().remove(0);
+            icon_from(&Fake([("https://a.b/index/hi.png".to_owned(), file)].into()), &a)
+        };
+        assert_eq!(of(png(64)), Some(png(64)));
+        let large = [png(64), vec![0; pkg::MAX_ICON as usize]].concat();
+        for bad in [png(8000), large, b"GIF89a\x10\0\x10\0".to_vec(), Vec::new()] {
+            assert_eq!(of(bad), None);
+        }
     }
 
     fn installed_app(name: &str, version: &str) -> Installed {

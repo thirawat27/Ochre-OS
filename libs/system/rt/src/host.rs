@@ -399,6 +399,10 @@ impl Host {
                     refresh: 60,
                 },
             ),
+            sys::SCREENS => {
+                let rect = abi::Rect::new(0, 0, self.screen.0, self.screen.1);
+                give(&[abi::ScreenPlace { output: 0, main: 1, rect, room: rect }], a[0], a[1])
+            }
             sys::SCREEN_CAPTURE => {
                 let (w, h) = (self.screen.0 as usize, self.screen.1 as usize);
                 let out = bytes_of::<u64>(a[0], a[1].min(w * h));

@@ -109,8 +109,24 @@ loader, its menu (without the install entry) and artwork from `/sys/boot`, check
 everything it can before the first write, then writes a GPT (`libs/storage/gpt`), formats a
 256 MiB FAT32 EFI system partition (`OCHRE BOOT`), copies and reads back the files, and
 formats the rest as ext4 (`OCHRE HOME`, `ext4::format`). At the next start the boot volume
-is recognised and not mounted, and the ext4 volume becomes `/home`. Only UEFI starts an
+is recognised and mounted on `/boot`, and the ext4 volume becomes `/home`. Only UEFI starts an
 installed disk; there is no legacy BIOS boot code on it.
+
+**A system without the desktop.** There are two system images. The whole one (`boot/initrd.tar`) has the
+programs of the desktop in `/sys/system` and the shell and the tools in `/sys/shell`. The text-only one
+(`boot/text.tar`) is made out of it by leaving out what `/sys/desktop.txt` lists (`pkg::image::text_only`):
+the programs, icons, sounds, wallpapers, the dictionaries, the handbook and the large font. The kernel is the
+same and starts in the text mode if there is no `/sys/system`. The installer writes one of the two, and
+the boot menu names it; `ochre build` makes both, and `--text` boots the smaller one.
+On an installed system the boot partition is mounted on `/boot`, only for root. `sudo desktop install`
+(`userland/desktop/installer/src/command.rs`) takes the whole image from the install medium, a folder, an
+`.iso` file or a web address. A signed description beside it (`desktop.txt`, `desktop.sig`) has its
+size, its SHA-256 and that of the kernel it was built with, which has to be the running one. The image
+is written to a new file, read back, renamed, and only then does the boot menu change, with a second
+complete menu in place while it does (`esp.rs`): a stop at any time leaves a system that starts.
+`sudo desktop remove` is the way back: it makes the text-only image from the running one, changes the menu
+and deletes the whole image. Files in `/home` stay. A desktop of another build is refused: there is
+no update of the kernel through this command.
 
 ## Hardware abstraction
 
@@ -132,7 +148,9 @@ The four-level page-table walker is shared (`kernel/src/mm/paging.rs`).
 ## Memory
 
 - **Frames** (`mm/frame.rs`): a bitmap over the usable memory map.
-- **Heap** (`mm/heap.rs`): per-CPU slab caches in front of a multi-region allocator.
+- **Heap** (`mm/heap.rs`): per-CPU slab caches in front of a multi-region allocator, which begins
+  with 16 MiB and grows by as much. Blocks of 256 KiB and more (pictures, files) are frames of
+  their own and go back when they are freed.
 - **Kernel virtual area** (`mm/kvm.rs`, from `0xffff_c000_0000_0000`): guard-paged kernel
   stacks, MMIO, window buffers.
 - **User address spaces** (`mm/vmm.rs`): areas (`Vma`) are anonymous (zero-filled on
@@ -353,9 +371,19 @@ are clamped to 4096 pixels per side; a process has at most 64 timers.
 | `mod.rs` | windows, focus, input routing, timers, compositor, system calls |
 | `draw.rs` | where the buttons of a title bar are, the pointer |
 | `anim.rs` | 3D open / close / minimise transitions |
-| `display.rs` | firmware framebuffer / virtio-gpu, dithering to the scan-out format |
+| `display.rs` | what a display offers (its outputs, showing a picture, the size, the pointer); the firmware framebuffer; dithering to the scan-out format |
+| `libs/graphics/gfx/src/screens.rs` | where several screens are, and which one a point or a window belongs to (host tests) |
 | `wallpaper.rs`, `bootscreen.rs` | wallpapers and the blurred backdrop; boot and power screens |
 | `notify.rs`, `lock.rs`, `shade.rs` | the list of notifications; the locked state and the password check; brightness and warm colours |
+
+With several outputs (virtio-gpu) the screens stand side by side as one desktop, their upper edges
+at y = 0. The main one, with the bar, begins at (0, 0), so a program that knows of one screen only
+finds it there; what is left of it has negative places. Each screen has its own size, picture,
+wallpaper and damaged areas. When a monitor is plugged in or pulled out, the display's interrupt
+handler calls `wm::screens_changed`, and the thread of the window server lays the screens out again:
+windows stay on their screens, and those whose screen is gone come to the main one. `SCREENS` tells
+programs the places, `SCREEN_PART` gives a picture over several screens; `SCREEN_INFO`,
+`SCREEN_CAPTURE` and the setting `RESOLUTION` mean the main screen, as before.
 
 The window server draws no controls. A window's title bar is the top of its own buffer, drawn by
 the program (`libs/graphics/alovira-ochre/src/frame.rs`); the server knows where its buttons are, so moving,
