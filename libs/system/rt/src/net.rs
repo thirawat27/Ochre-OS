@@ -2,12 +2,17 @@
 //!
 //! HTTP and HTTPS requests are in [`crate::http`].
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 pub use tls::{ErrorKind as TlsErrorKind, SessionInfo};
 
+use tls::rustls::lock::{Lock, MakeMutex, MutexGuard, Poisoned};
+
+use crate::sync::Mutex;
 use crate::sys::{self, call1, call2, call3, call4, check};
 use abi::{NetInfo, NetInfo6};
 
@@ -251,16 +256,41 @@ pub const EXTRA_CERT_DIRS: [&str; 2] = ["/sys/certs", "/home/certs"];
 /// and certificates cannot be checked.
 const CLOCK_MIN: u64 = 1_704_067_200;
 
-static CONFIG: crate::sync::Mutex<Option<Arc<tls::rustls::ClientConfig>>> = crate::sync::Mutex::new(None);
+static CONFIG: Mutex<Option<tls::Config>> = Mutex::new(None);
 
 fn wall_clock() -> Option<u64> {
     let s = crate::time::now_ms() / 1000;
     (s >= CLOCK_MIN).then_some(s)
 }
 
+/// The lock around the TLS sessions.
+struct Locked<T>(Mutex<T>);
+
+impl<T> core::fmt::Debug for Locked<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        f.write_str("Locked")
+    }
+}
+
+impl<T: Send> Lock<T> for Locked<T> {
+    fn lock(&self) -> Result<MutexGuard<'_, T>, Poisoned> {
+        Ok(Box::new(self.0.lock()))
+    }
+}
+
+struct Locks;
+
+impl MakeMutex for Locks {
+    fn make_mutex<T: Send + 'static>(value: T) -> Arc<dyn Lock<T>> {
+        Arc::new(Locked(Mutex::new(value)))
+    }
+}
+
 /// The shared TLS client configuration: TLS 1.3 and 1.2, Mozilla's roots plus the
-/// certificates in [`EXTRA_CERT_DIRS`]. Built on first use.
-pub fn tls_config() -> Result<Arc<tls::rustls::ClientConfig>, tls::Error> {
+/// certificates in [`EXTRA_CERT_DIRS`], without those that a revocation list there (`*.crl`)
+/// names. Built on first use. It holds the sessions of this process: a second connection to a
+/// host resumes the first, but nothing outlives the program or reaches another.
+pub fn tls_config() -> Result<tls::Config, tls::Error> {
     let mut c = CONFIG.lock();
     if let Some(cfg) = c.as_ref() {
         return Ok(cfg.clone());
@@ -270,16 +300,21 @@ pub fn tls_config() -> Result<Arc<tls::rustls::ClientConfig>, tls::Error> {
         let Ok(entries) = crate::fs::read_dir(dir) else { continue };
         for e in entries {
             let name = e.name();
+            let list = name.ends_with(".crl");
             if e.is_dir == 0
-                && (name.ends_with(".pem") || name.ends_with(".crt"))
-                && let Ok(pem) = crate::fs::read(&crate::fs::join(dir, name))
+                && (list || name.ends_with(".pem") || name.ends_with(".crt"))
+                && let Ok(file) = crate::fs::read(&crate::fs::join(dir, name))
             {
-                trust.add_pem(&pem);
+                if list {
+                    trust.add_crl(&file);
+                } else {
+                    trust.add_pem(&file);
+                }
             }
         }
     }
     let platform = tls::Platform { random: crate::random_fill, unix_time: wall_clock };
-    let cfg = tls::client_config(&platform, trust)?;
+    let cfg = tls::client_config::<Locks>(&platform, trust)?;
     *c = Some(cfg.clone());
     Ok(cfg)
 }
@@ -289,11 +324,36 @@ pub fn tls_reload_trust() {
     *CONFIG.lock() = None;
 }
 
+/// A certificate with its private key, for servers that want to know who is there. Only
+/// connections for requests that name it can show it ([`crate::http::Request::identity`]).
+pub struct Identity {
+    pub(crate) config: tls::Config,
+    /// Tells it from others, for connections that are used again.
+    pub(crate) id: u64,
+}
+
+impl core::fmt::Debug for Identity {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        write!(f, "Identity({})", self.id)
+    }
+}
+
+impl Identity {
+    /// Of two PEM files, which can also be the same one: the certificate followed by those between
+    /// it and its authority, and the private key (RSA, ECDSA with P-256 or P-384, or Ed25519;
+    /// without a password).
+    pub fn new(chain: &[u8], key: &[u8]) -> Result<Arc<Identity>, tls::Error> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let config = tls_config()?.with_identity::<Locks>(chain, key)?;
+        Ok(Arc::new(Identity { config, id: NEXT.fetch_add(1, Ordering::Relaxed) }))
+    }
+}
+
 /// Connect to `host:port` and perform a verified TLS handshake. `host` (a DNS name or an
 /// IPv4/IPv6 address) is also the name the server certificate must be valid for.
 pub fn tls_connect(host: &str, port: u16) -> Result<TlsStream, TlsConnectError> {
     let config = tls_config().map_err(TlsConnectError::Tls)?;
     let ip = resolve_any(host).map_err(TlsConnectError::Net)?;
     let tcp = TcpStream::connect_addr(ip, port).map_err(TlsConnectError::Net)?;
-    tls::TlsStream::connect(config, host, tcp).map_err(TlsConnectError::Tls)
+    tls::TlsStream::connect(&config, host, tcp).map_err(TlsConnectError::Tls)
 }

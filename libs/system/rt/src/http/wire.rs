@@ -2,11 +2,13 @@
 
 use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{Error, header, headers};
+use super::{Client, Error, Request, header, headers};
 use crate::net::{self, SessionInfo, TcpStream, TlsStream};
+use crate::sync::Mutex;
 
 /// Largest response header block accepted.
 const MAX_HEAD: usize = 64 * 1024;
@@ -24,10 +26,26 @@ pub trait Link: Send {
     fn is_quiet(&self) -> bool;
 }
 
+/// What a request wants of its encrypted connection beyond the usual.
+#[derive(Clone, Debug, Default)]
+pub struct Secrecy {
+    /// Who asks, if the server wants to know.
+    pub identity: Option<Arc<net::Identity>>,
+    /// Ask the authority whether it has revoked the certificate, and give up if there is no telling.
+    pub check_revoked: bool,
+}
+
+impl Secrecy {
+    /// Requests with different ones never share a connection.
+    pub(super) fn key(&self) -> (u64, bool) {
+        (self.identity.as_ref().map_or(0, |i| i.id), self.check_revoked)
+    }
+}
+
 /// What a client needs from the system. Tests bring their own.
 pub trait System: Send + Sync {
     /// Connects to the server of `url`: verified TLS for https, and then what it agreed on.
-    fn connect(&self, url: &super::Url) -> Result<(Box<dyn Link>, Option<SessionInfo>), Error>;
+    fn connect(&self, url: &super::Url, secrecy: &Secrecy) -> Result<(Box<dyn Link>, Option<SessionInfo>), Error>;
     /// Milliseconds that only go forward.
     fn uptime_ms(&self) -> u64;
     /// Seconds since 1970.
@@ -86,8 +104,15 @@ impl Drop for Secure {
     }
 }
 
+/// A list of revoked certificates. What was fetched is used for as long as its server says.
+fn fetch_list(url: &str) -> Option<Vec<u8>> {
+    static LISTS: Mutex<Option<Arc<Client>>> = Mutex::new(None);
+    let client = LISTS.lock().get_or_insert_with(|| Arc::new(Client::new().with_cache(None))).clone();
+    client.send(&Request::get(url)).ok().filter(|r| r.status == 200).map(|r| r.body)
+}
+
 impl System for Ochre {
-    fn connect(&self, url: &super::Url) -> Result<(Box<dyn Link>, Option<SessionInfo>), Error> {
+    fn connect(&self, url: &super::Url, secrecy: &Secrecy) -> Result<(Box<dyn Link>, Option<SessionInfo>), Error> {
         // A request made right after boot should not fail just because DHCP is still running.
         net::wait_for_address(15_000);
         let ip = net::resolve_any(&url.host).map_err(|e| {
@@ -99,8 +124,11 @@ impl System for Ochre {
             return Ok((Box::new(Plain(tcp)), None));
         }
         let fd = tcp.fd();
-        let config = net::tls_config().map_err(Error::Tls)?;
-        let tls = TlsStream::connect(config, &url.host, tcp).map_err(tls_error)?;
+        let config = secrecy.identity.as_ref().map_or_else(net::tls_config, |i| Ok(i.config.clone())).map_err(Error::Tls)?;
+        let tls = TlsStream::connect(&config, &url.host, tcp).map_err(tls_error)?;
+        if secrecy.check_revoked {
+            config.check_revocation(&url.host, tls.peer_certificates(), &mut fetch_list).map_err(Error::Tls)?;
+        }
         let info = tls.info();
         Ok((Box::new(Secure { tls, fd }), Some(info)))
     }
