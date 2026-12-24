@@ -8,6 +8,7 @@ mod desktop;
 mod find;
 mod look;
 mod looks;
+mod permissions;
 mod startup;
 mod system;
 
@@ -34,13 +35,14 @@ enum Section {
     Startup,
     Storage,
     Programs,
+    Permissions,
     Backup,
     About,
 }
 
 impl Section {
     /// What it is called on the command line, its title, its icon, and words to find it by.
-    const ALL: [(Self, &str, &str, Icon, &str); 16] = [
+    const ALL: [(Self, &str, &str, Icon, &str); 17] = [
         (
             Self::Look,
             "look",
@@ -61,6 +63,13 @@ impl Section {
         (Self::Startup, "startup", "Startup", icons::POWER, "start boot login programs autostart"),
         (Self::Storage, "storage", "Storage", icons::DRIVE, "disk space volumes"),
         (Self::Programs, "apps", "Default apps", icons::APPS, "open files with"),
+        (
+            Self::Permissions,
+            "permissions",
+            "Program permissions",
+            icons::SHIELD,
+            "security privacy allow ask programs screen picture power close notifications",
+        ),
         (Self::Backup, "backup", "Save and restore", icons::SAVE, "export import file backup move reset"),
         (Self::About, "about", "About", icons::INFO, "version processor memory uptime restart shut down recovery power"),
     ];
@@ -93,6 +102,7 @@ struct Settings {
     desktop: desktop::Desktop,
     system: system::System,
     startup: startup::Page,
+    permissions: permissions::Page,
     backup: backup::Page,
 }
 
@@ -123,10 +133,9 @@ fn slide(ui: &mut Ui, title: &str, name: &str, key: usize, range: (i64, i64), st
     wide_row(ui, title, 180.0, |ui| {
         let width = (ui.available_width() - 70.0).clamp(80.0, 200.0);
         let r = ui.add(Slider::new(title, &mut v, range.0..=range.1).step(step).width(width));
-        if r.changed {
-            _ = rt::config_set(key, v);
-        }
-        if r.released || (r.changed && !r.pressed) {
+        let is_set = !r.changed || rt::config_set(key, v).is_ok();
+        // One that was refused must not come with the next start.
+        if is_set && (r.released || (r.changed && !r.pressed)) {
             rt::settings::store(name, v);
         }
         let value = ui.layout_text(&format!("{v}{unit}"), &ui.ctx.theme.body(), None);
@@ -233,6 +242,7 @@ impl Settings {
     fn turned(&mut self) {
         self.resets = false;
         self.startup.leave();
+        self.permissions.leave();
         self.system.look_again();
     }
 }
@@ -257,6 +267,7 @@ impl Program for Settings {
         }
         if e.kind == abi::ev::FOCUS {
             self.system.look_again();
+            self.permissions.leave();
         }
         // Only these pages show something that changes by itself.
         e.kind == abi::ev::TIMER && !matches!(Section::ALL[self.section].0, Section::Network | Section::Time | Section::About)
@@ -278,6 +289,7 @@ impl Program for Settings {
         let (search, hit, seeks, finding) = (&mut self.search, &mut self.hit, &mut self.seeks, &mut self.finding);
         let (look, desk, system, startup, backup, resets) =
             (&mut self.look, &mut self.desktop, &mut self.system, &mut self.startup, &mut self.backup, &mut self.resets);
+        let permissions = &mut self.permissions;
         kit::beside(
             ui,
             |ui| goal = side(ui, &mut section, &found, search, hit, seeks),
@@ -298,6 +310,7 @@ impl Program for Settings {
                         Section::Bar => desktop::bar(ui),
                         Section::Windows => desktop::windows(ui),
                         Section::Startup => startup.ui(ui),
+                        Section::Permissions => permissions.ui(ui),
                         Section::Backup => backup.ui(ui),
                         _ => system.page(ui, which),
                     }
@@ -331,9 +344,16 @@ impl Program for Settings {
             self.system.read_again(ui.ctx);
             self.startup.leave();
         }
-        if let Some(what) = [&mut self.look.wrong, &mut self.desktop.wrong, &mut self.system.wrong, &mut self.startup.wrong, &mut self.backup.wrong]
-            .into_iter()
-            .find_map(Option::take)
+        if let Some(what) = [
+            &mut self.look.wrong,
+            &mut self.desktop.wrong,
+            &mut self.system.wrong,
+            &mut self.startup.wrong,
+            &mut self.backup.wrong,
+            &mut self.permissions.wrong,
+        ]
+        .into_iter()
+        .find_map(Option::take)
         {
             self.wrong = Some(what);
         }
@@ -435,6 +455,7 @@ pub fn main() {
         desktop: desktop::Desktop::default(),
         system: system::System::new(),
         startup: startup::Page::default(),
+        permissions: permissions::Page::default(),
         backup: backup::Page::default(),
     });
 }

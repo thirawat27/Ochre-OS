@@ -433,7 +433,11 @@ pub fn syscall(a: [usize; 6]) -> Result<isize, isize> {
         op::SET => {
             let path = user::read_str(a[1], a[2])?;
             let state = State::from_number(a[4]).filter(|_| a[3] < COUNT).ok_or(-err::EINVAL)?;
-            BOOK.lock().change(uid, &path, a[3], state)
+            let changed = BOOK.lock().change(uid, &path, a[3], state);
+            if changed {
+                klog!("permission: {} ({}): {} from now on", path, KINDS[a[3]], ["ask", "yes", "no"][state.number()]);
+            }
+            changed
         }
         op::FORGET => {
             let path = user::read_str(a[1], a[2])?;
