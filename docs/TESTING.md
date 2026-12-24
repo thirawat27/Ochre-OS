@@ -119,6 +119,8 @@ the whole suite.
 | `text-select` | core | in Notepad a double click selects a word (replaced by typing) and a triple click a line; the saved file shows both |
 | `context-menu` | core | Notepad's right-click menu: Select all, Copy and Paste double the text (checked in the saved file); a menu at the screen's bottom-right corner opens above-left; the Browser's address field menu pastes |
 | `terminal-tools` | core | `top` fills the window and ends with `q`; `sed`, `xargs`, `printf`, `bc`, `paste` and `nc` over the loopback write what they should |
+| `basic-tools` | core | in the text mode: `dd`, `tac`, `expr`, `strings`, `hostname`, `nproc`, `groups`, `timeout`, `mount`, `free` and `sync` write what they should; `ss` and `lsof` show the user's own programs, those of root only with `sudo` |
+| `accounts` | core | `useradd`, `usermod`, `groupadd` and their opposites; a new user logs in to a folder of their own; refused: bad and taken names, root, the desktop's user, who is logged in, an ordinary user; `userdel -r` follows no link; e2fsck |
 | `app-menus` | core | right-click menus of the desktop (Open Terminal), the Terminal (Clear) and a Files folder (New folder) |
 | `tooltip` | core | resting on the Browser's Forward button shows "Forward"; moving straight onto Back shows "Back"; a click hides it |
 | `caption-buttons` | core | a right click on a window's Close button opens the window menu and the window stays open |

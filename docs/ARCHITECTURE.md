@@ -204,7 +204,7 @@ subsystems.
 | memory | `MMAP` 20, `MUNMAP` 21, `MPROTECT` 22 |
 | files | `OPEN` 30, `READ` 31, `WRITE` 32, `CLOSE` 33, `SEEK` 34, `READDIR` 35, `MKDIR` 36, `UNLINK` 37, `RENAME` 38, `STAT` 39, `FSYNC` 40, `MOUNTS` 41, `PIPE` 42, `DUP2` 43, `POLL` 44, `DUP` 45, `FCNTL` 46, `FTRUNCATE` 47, `FSTAT` 48, `CHDIR` 49, and `GETCWD` 105, `SYMLINK` 106, `READLINK` 107, `LSTAT` 108, `SHM_CREATE` 109, `MMAP_FD` 110, `DISK_SPACE` 157 |
 | local sockets, terminals | `LOCAL_LISTEN` 111, `LOCAL_CONNECT` 112, `LOCAL_ACCEPT` 113, `SOCKETPAIR` 114, `LOCAL_PEER` 115, `PTY_OPEN` 116, `PTY_CTL` 117 |
-| users | `GETUID` 118, `GETGID` 119, `SETUID` 120, `SETGID` 121, `CHMOD` 122, `CHOWN` 123, `ELEVATE` 124, `PASSWD` 125, `USER_NAME` 126 |
+| users | `GETUID` 118, `GETGID` 119, `SETUID` 120, `SETGID` 121, `CHMOD` 122, `CHOWN` 123, `ELEVATE` 124, `PASSWD` 125, `USER_NAME` 126, `GROUP_NAME` 127 |
 | power | `POWER_INFO` 130 |
 | windows | `WIN_CREATE` 50 … `LOCK_SCREEN` 69 (windows, clipboard, screen, timers, notifications), `WIN_GLASS` 150 … `WIN_HEADER` 155 |
 | network | `SOCKET` 70 … `NET_INFO6` 78, `NET_BIND` 140 … `NET_SHUTDOWN` 147 |
@@ -242,7 +242,10 @@ sticky directory (`/tmp`, `/home`) only an entry's owner may remove or rename it
 program needs an execute bit (root too). Root passes every other check. Signals and kills
 go only to one's own processes unless root. `CHOWN` is root-only, `CHMOD` owner-only.
 Passwords (PBKDF2-HMAC-SHA256, root-only `/home/.ochre/passwd`) are needed only to become
-root (`ELEVATE`, used by `sudo`); a wrong one costs a second. The kernel's own file calls are
+root (`ELEVATE`, used by `sudo`); a wrong one costs a second. `useradd` and the like
+(`userland/shell/tools/src/accounts.rs`) change that file as root, writing it new and renaming it.
+Groups made by `groupadd` have their names in `/home/.ochre/groups` (`name:gid`); every other
+account is in the group with its own number, and nobody is in more than one. The kernel's own file calls are
 unchecked; what it creates in `/home` belongs to the desktop's account. Shutting down,
 settings and screen capture remain open to every process that is not in a sandbox.
 
@@ -268,7 +271,7 @@ never calls into a file system while holding its mount-table spin lock.
 | `/home` | ext4 volume labelled `OCHRE HOME` on a fixed disk (RAM-backed if there is none) |
 | `/usb` | FAT32 or ext4 on removable USB storage, mounted and unmounted on hot-plug |
 | `/tmp` | RAM file system |
-| `/proc` | what the kernel knows, as text (`fs/procfs.rs`): `version`, `cmdline`, `uptime`, `meminfo`, `cpuinfo`, `loadavg` (what is ready to run now, not an average), `stat`, `mounts`, `filesystems`, and for each process `cmdline`, `comm`, `status`, `environ`, `maps`, `cwd`, `exe`, `fd` |
+| `/proc` | what the kernel knows, as text (`fs/procfs.rs`): `version`, `cmdline`, `uptime`, `meminfo`, `cpuinfo`, `loadavg` (what is ready to run now, not an average), `stat`, `mounts`, `filesystems`, `sockets` (a line `kind state local remote pid` for each network socket of the reader's own processes, of all for root), and for each process `cmdline`, `comm`, `status`, `environ`, `maps`, `cwd`, `exe`, `fd` (links to what is open; only for the owner and root) |
 | `/dev` | `null`, `zero`, `full`, `random`, `urandom`, and `speaker` on x86_64 (`fs/devfs.rs`) |
 
 Partitions (MBR or GPT) are probed by content: an ext4 superblock first, then a FAT boot
