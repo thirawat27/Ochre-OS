@@ -108,6 +108,8 @@ pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
                 a.start_server("tls_server.py", &["--certs".into(), dir.display().to_string()])?;
                 make_data_disk(arch, false);
                 crate::image::put_files(arch, &[dir.join("ca.pem")], "/certs/ochre-test-ca.pem");
+                crate::image::put_files(arch, &[dir.join("ca.crl")], "/certs/ochre-test-ca.crl");
+                crate::image::put_files(arch, &[dir.join("client.pem")], "/client.pem");
             }
             "usb-stick" => usb_stick(arch, false)?,
             "usb-stick-dirty" => usb_stick(arch, true)?,
