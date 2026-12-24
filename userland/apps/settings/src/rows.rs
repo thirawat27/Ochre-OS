@@ -315,7 +315,10 @@ pub fn fold<R>(ui: &mut Ui, title: &'static str, help: &str, state: &str, conten
 /// Between the sections that share a page.
 pub fn tabs(ui: &mut Ui, now: &mut usize, names: &[&str]) -> bool {
     let width = ui.available_width();
-    let natural: f32 = names.iter().map(|n| ui.layout_text(n, &ui.ctx.theme.body(), None).size.x + 28.0).sum();
+    // All are as wide as the longest word, which is bold while it is chosen.
+    let bold = ui.ctx.theme.body().weight(Weight::Semibold);
+    let longest = names.iter().map(|n| ui.layout_text(n, &bold, None).size.x).fold(0.0, f32::max);
+    let natural = (longest + 28.0) * names.len() as f32;
     // As wide as the words need, but never wider than the page.
     let r = ui.add(Segmented::new(now, names).width((natural + 8.0).max(0.6 * width).min(width)));
     r.changed

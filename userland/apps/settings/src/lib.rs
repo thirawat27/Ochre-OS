@@ -261,6 +261,9 @@ fn swatch(ui: &mut Ui, name: &str, color: Color, chosen: bool) -> bool {
     let (middle, ink) = (r.rect.center(), ui.surface.text());
     let round = |half: f32| Rect::from_center_size(middle, Vec2::splat(2.0 * half));
     ui.painter().fill(round(grown), Corners::Round(grown), color);
+    // For a sample that is like the ground.
+    let edge = ui.surface.separator();
+    ui.painter().stroke(round(grown), Corners::Round(grown), 1.0, edge);
     if chosen {
         ui.painter().stroke(round(grown + 2.5), Corners::Round(grown + 2.5), 1.5, ink);
     }

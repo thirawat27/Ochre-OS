@@ -334,6 +334,11 @@ impl System {
         rows::card(ui, |ui| {
             rows::fold(ui, "Password", tr("It unlocks the screen and is asked for before changes to the system."), tr("Change…"), |ui| {
                 let mut go = false;
+                // Above the fields: below them it would be outside of a small window.
+                if let Some((text, good)) = &self.password {
+                    let b = if *good { Banner::success(text.as_str()) } else { Banner::error(text.as_str()) };
+                    b.show(ui);
+                }
                 let width = ui.available_width().min(340.0);
                 for (hint, text) in [("Current password", &mut self.old), ("New password", &mut self.new), ("New password again", &mut self.again)] {
                     let r = ui.add(TextField::new(tr(hint), text).password().max_length(abi::user::MAX_PASSWORD).width(width));
@@ -343,10 +348,6 @@ impl System {
                 go |= ui.prominent_button(tr("Change password")).clicked;
                 if go {
                     self.change_password();
-                }
-                if let Some((text, good)) = &self.password {
-                    let b = if *good { Banner::success(text.as_str()) } else { Banner::error(text.as_str()) };
-                    b.show(ui);
                 }
                 ui.space(4.0);
             });
@@ -423,7 +424,7 @@ impl System {
             rows::card(ui, |ui| {
                 let free = files::size(whole.saturating_sub(used));
                 let help = format!("{} {} {}  ·  {}  ({})", files::size(used), tr("used of"), files::size(whole), v.place, v.kind);
-                Row::new(&title).help(&help).show(ui, |ui| ui.strong(&format!("{free} {}", tr("free"))));
+                Row::new(&title).help(&help).show(ui, |ui| ui.strong(format!("{free} {}", tr("free"))));
                 if v.place != own {
                     space::bar(ui, &[(Color::hex(0x6f675f), used)], whole);
                     ui.space(4.0);

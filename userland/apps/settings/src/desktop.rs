@@ -95,12 +95,10 @@ impl Desktop {
                         set("wallpaper", *number);
                     }
                 }
-                None if line * columns + i == all.len() => {
-                    if mini::choice(ui, tr("Choose a picture…"), None, other) {
-                        ui.ctx.choose_files(
-                            FileDialog::open("wallpaper").title(tr("Choose a picture")).kind(tr("Pictures"), &["png", "bmp"]).starts_in("/home/Pictures"),
-                        );
-                    }
+                None if line * columns + i == all.len() && mini::choice(ui, tr("Choose a picture…"), None, other) => {
+                    ui.ctx.choose_files(
+                        FileDialog::open("wallpaper").title(tr("Choose a picture")).kind(tr("Pictures"), &["png", "bmp"]).starts_in("/home/Pictures"),
+                    );
                 }
                 None => {}
             });

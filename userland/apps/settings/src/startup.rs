@@ -35,7 +35,7 @@ impl Page {
                     ui.keyed(e.name.clone(), |ui| {
                         let icon = program_icon(ui.ctx, &e.name, 28.0);
                         Row::new(&title).image(icon).show(ui, |ui| {
-                            rows::toggle(ui, &*title, &mut e.on);
+                            rows::toggle(ui, &title, &mut e.on);
                             if ui.add(Button::icon_only(icons::TRASH).plain().small()).tooltip(ui, tr("Remove from the list")).clicked {
                                 gone = Some(i);
                             }
