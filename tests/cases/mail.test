@@ -1,0 +1,87 @@
+about: Mail against a mailbox on the host, encrypted from the start and with STARTTLS: the messages are listed, one in Thai with TIS-620 and one with a file are read; a wrong password and a wrong certificate are refused; a message is sent and comes back; then the window signs in, reads and answers
+arch: all
+fixture: mail, fresh-home
+markers: selftest: PASS
+after: mail: listed 50 of 63 messages | expect: ok /tmp/list | expect: ok /tmp/later | expect: ok /tmp/thai | expect: ok /tmp/file | expect: ok /tmp/wrong | expect: ok /tmp/bad | mail: sent a message | mail: listed 50 of 64 messages | expect: ok /tmp/back | mail: ready with 0 accounts | mail: 5 folders | mail: 50 of 64 messages | mail: a message with 0 files | mail: 50 of 65 messages
+forbidden: panic | recovery: crash report | expect: FAIL | (mail) killed | ochre-mail
+timeout: 500
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+# A password from a pipe is one that the tests may show; the window below asks for it.
+type echo ochre-mail | mail --list me@example.com ${HOST_IP}:${IMAPS_PORT} > /tmp/list; run selftest expect /tmp/list Letter number 60
+key ret
+wait expect: ok /tmp/list
+type echo ochre-mail | mail --list me@example.com starttls://${HOST_IP}:${IMAP_PORT} > /tmp/later; run selftest expect /tmp/later 50 of 63 messages
+key ret
+wait expect: ok /tmp/later
+type echo ochre-mail | mail --read me@example.com ${HOST_IP}:${IMAPS_PORT} 63 > /tmp/thai; run selftest expect /tmp/thai somchai@example.com
+key ret
+wait expect: ok /tmp/thai
+type echo ochre-mail | mail --read me@example.com ${HOST_IP}:${IMAPS_PORT} 62 > /tmp/file; run selftest expect /tmp/file .pdf, 13500 bytes
+key ret
+wait expect: ok /tmp/file
+type echo nonsense | mail --list me@example.com ${HOST_IP}:${IMAPS_PORT} > /tmp/wrong; run selftest expect /tmp/wrong does not accept the name or the password
+key ret
+wait expect: ok /tmp/wrong
+type echo ochre-mail | mail --list me@example.com ${HOST_IP}:${BADMAIL_PORT} > /tmp/bad; run selftest expect /tmp/bad certificate of the server is wrong
+key ret
+wait expect: ok /tmp/bad
+type echo ochre-mail | mail --send me@example.com starttls://${HOST_IP}:${SMTP_PORT} me@example.com Greetings Hello
+key ret
+wait mail: sent a message
+type echo ochre-mail | mail --list me@example.com ${HOST_IP}:${IMAPS_PORT} > /tmp/back; run selftest expect /tmp/back Greetings
+key ret
+wait expect: ok /tmp/back
+# The window: the account is set up with the keys alone.
+type mail
+key ret
+wait mail: ready with 0 accounts
+sleep 3000
+key tab
+key ret
+sleep 1500
+type me@example.com
+key tab
+type Me
+key tab
+type ochre-mail
+key tab
+key tab
+key ctrl+a
+type ${HOST_IP}
+key tab
+key ctrl+a
+type ${IMAPS_PORT}
+key tab
+key tab
+key ctrl+a
+type ${HOST_IP}
+key tab
+key ctrl+a
+type ${SMTPS_PORT}
+sleep 500
+shot mail-account
+key ctrl+s
+wait mail: 5 folders
+wait mail: 50 of 64 messages
+sleep 1000
+key down
+wait mail: a message with 0 files
+sleep 2000
+shot mail
+key ctrl+r
+sleep 1500
+type Thank you
+key ctrl+ret
+wait mail: sent a message
+sleep 1000
+key ctrl+u
+wait mail: 50 of 65 messages
+sleep 2000
+shot mail-answered

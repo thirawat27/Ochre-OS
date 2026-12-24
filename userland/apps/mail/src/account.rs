@@ -68,7 +68,7 @@ pub fn read_accounts(text: &str) -> (Vec<Account>, Option<usize>, usize) {
     (r.items, r.bad, count)
 }
 
-pub fn write_accounts(all: &Vec<Account>) -> String {
+pub fn write_accounts(all: &[Account]) -> String {
     let server = |s: &Server| [s.host.clone(), s.port.to_string(), if s.safety == Safety::Tls { "tls" } else { "starttls" }.into()];
     to_text(
         "mail",
@@ -172,6 +172,7 @@ impl Draft {
 pub fn read_drafts(text: &str) -> (Vec<Draft>, Option<usize>, usize) {
     let r = from_text("drafts", text, |f| {
         let ([id, account, to, cc, bcc, subject, body, answers, references, folder, uid], files) = f.split_first_chunk::<11>()?;
+        let (files, []) = files.as_chunks::<2>() else { return None };
         let uid: u32 = number(uid)?;
         Some(Draft {
             id: number(id)?,
@@ -184,15 +185,14 @@ pub fn read_drafts(text: &str) -> (Vec<Draft>, Option<usize>, usize) {
             answers: answers.clone(),
             references: references.clone(),
             origin: (uid > 0).then(|| (folder.clone(), uid)),
-            files: files.chunks_exact(2).map(|c| (c[0].clone(), c[1].clone())).collect(),
+            files: files.iter().map(|[n, p]| (n.clone(), p.clone())).collect(),
         })
-        .filter(|_| files.len().is_multiple_of(2))
     });
     let count = r.items.len();
     (r.items, r.bad, count)
 }
 
-pub fn write_drafts(all: &Vec<Draft>) -> String {
+pub fn write_drafts(all: &[Draft]) -> String {
     to_text(
         "drafts",
         all.iter().map(|d| {
@@ -269,7 +269,7 @@ mod tests {
     fn accounts_come_back() {
         let (imap, smtp, _) = guess("k@me.com");
         let a = Account { id: 7, name: "ก\tข".into(), address: "k@me.com".into(), user: "k".into(), imap, smtp, signature: "--\nก".into() };
-        let text = write_accounts(&vec![a.clone(), Account { id: 8, ..a.clone() }]);
+        let text = write_accounts(&[a.clone(), Account { id: 8, ..a.clone() }]);
         assert_eq!(read_accounts(&text), (vec![a.clone(), Account { id: 8, ..a }], None, 2));
         assert_eq!(read_accounts(&text.replace("starttls", "none")).1, Some(2));
         assert_eq!(read_accounts(&text.replace("imap.mail.me.com", "a b")).1, Some(2));

@@ -39,11 +39,11 @@ impl Way {
         let mut touched = false;
         ui.caption(name);
         ui.row(|ui| {
-            let width = (ui.available_width() - 90.0 - 210.0 - 2.0 * ui.spacing).max(120.0);
+            let width = (ui.available_width() - 80.0 - 140.0 - 2.0 * ui.spacing).max(120.0);
             touched |= ui.add(TextField::new(tr("Server"), &mut self.host).name(format!("{name}: {}", tr("Server"))).width(width).max_length(253)).changed;
-            let port = TextField::new(tr("Port"), &mut self.port).name(format!("{name}: {}", tr("Port"))).width(90.0).max_length(5);
+            let port = TextField::new(tr("Port"), &mut self.port).name(format!("{name}: {}", tr("Port"))).width(80.0).max_length(5);
             touched |= ui.add(port.accept(|c| c.is_ascii_digit())).changed;
-            if ui.combo_sized(format!("{name}: {}", tr("Encryption")), &mut self.safety, &[tr("TLS"), tr("STARTTLS")], 210.0) {
+            if ui.combo_sized(format!("{name}: {}", tr("Encryption")), &mut self.safety, &[tr("TLS"), tr("STARTTLS")], 140.0) {
                 self.port = ports[self.safety].to_string();
                 touched = true;
             }
@@ -125,11 +125,11 @@ impl Form {
             ui.centered(kit::PAGE, |ui| {
                 ui.padded(Insets::symmetric(24.0, 12.0), |ui| {
                     ui.row_right(|ui| {
-                        save |= ui.prominent_button(tr(if self.is_new { "Add account" } else { "Save" })).clicked;
-                        cancel |= ui.button(tr("Cancel")).clicked;
                         if !self.is_new {
                             self.removing |= ui.add(Button::new(tr("Remove account…")).icon(icons::TRASH)).clicked;
                         }
+                        cancel |= ui.button(tr("Cancel")).clicked;
+                        save |= ui.prominent_button(tr(if self.is_new { "Add account" } else { "Save" })).clicked;
                     });
                 });
             });
@@ -211,6 +211,7 @@ impl Question {
     /// The password and whether to keep it, or `Some(None)` for none.
     pub fn show(&mut self, ui: &mut Ui) -> Option<Option<(Zeroizing<String>, bool)>> {
         let (mut open, mut go) = (true, false);
+        let mut cancel = ui.ctx.has_keyboard() && ui.ctx.take_escape();
         let width = (ui.area().width() - 32.0).min(420.0);
         ui.modal("password", &mut open, width, |ui| {
             ui.spacing = 12.0;
@@ -229,14 +230,11 @@ impl Question {
                 ui.caption(tr(KEPT));
             }
             ui.row_right(|ui| {
+                cancel |= ui.button(tr("Cancel")).clicked;
                 go |= ui.prominent_button(tr("Sign in")).clicked;
-                if ui.button(tr("Cancel")).clicked {
-                    self.password.clear();
-                    self.focus = true;
-                }
             });
         });
-        if !open || self.focus {
+        if !open || cancel {
             return Some(None);
         }
         (go && !self.password.is_empty()).then(|| Some((std::mem::take(&mut self.password), self.keep)))

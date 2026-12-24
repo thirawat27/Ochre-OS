@@ -375,7 +375,7 @@ impl Imap {
             }
             let mut row = Row::default();
             let mut came = None;
-            for pair in about.list().chunks_exact(2) {
+            for pair in about.list().as_chunks::<2>().0 {
                 let (key, value) = (&pair[0], &pair[1]);
                 if key.is("UID") {
                     row.uid = value.number().unwrap_or(0);
@@ -426,7 +426,7 @@ impl Imap {
             if let [_, _, what, about] = v
                 && what.is("FETCH")
             {
-                raw = about.list().chunks_exact(2).find(|p| p[0].is("BODY[]")).map(|p| p[1].text().to_vec()).or(raw.take());
+                raw = about.list().as_chunks::<2>().0.iter().find(|p| p[0].is("BODY[]")).map(|p| p[1].text().to_vec()).or(raw.take());
             }
         })?;
         raw.ok_or_else(|| Trouble::Refused(alovira::tr("the message is not there any more").into()))

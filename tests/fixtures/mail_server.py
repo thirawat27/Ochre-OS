@@ -124,7 +124,7 @@ class Imap(Talk):
                 what += " " + words[2].upper().decode("ascii", "replace")
                 words = words[1:]
             if what == "LOGOUT":
-                self.say("* BYE", f"{tag} OK")
+                self.say("* BYE", f"{tag} OK bye")
                 return
             with LOCK:
                 end = self.do(what, words[2:])
@@ -136,7 +136,7 @@ class Imap(Talk):
     def do(self, what, args):
         if what == "CAPABILITY":
             self.say("* CAPABILITY " + self.can())
-            return "OK"
+            return "OK done"
         if what == "STARTTLS":
             return "OK go"
         if what == "LOGIN":
@@ -148,7 +148,7 @@ class Imap(Talk):
             return "BAD log in first"
         if what == "LIST":
             self.say(*[f'* LIST (\\HasNoChildren {u}) "/" "{n}"' for n, u in BOX.uses.items()])
-            return "OK"
+            return "OK done"
         if what in ("STATUS", "SELECT", "APPEND"):
             name = quoted(args[0])
             if name not in BOX.boxes:
@@ -174,26 +174,26 @@ class Imap(Talk):
                     raw = m[2] if whole else m[2].split(b"\r\n\r\n", 1)[0] + b"\r\n\r\n"
                     label = "BODY[]" if whole else "BODY[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID CONTENT-TYPE)]"
                     self.say(f"* {n} FETCH (UID {m[0]} FLAGS ({' '.join(sorted(m[1]))}) RFC822.SIZE {len(m[2])} INTERNALDATE \"24-Dec-2026 02:15:00 +0000\" {label} {{{len(raw)}}}".encode(), raw + b")")
-            return "OK"
+            return "OK done"
         if what == "UID SEARCH":
             text = quoted(args[-1])
             hits = [m[0] for m in self.box if ("\\Deleted" in m[1] if text == "DELETED" else self.has(m[2], text))]
             self.say("* SEARCH " + " ".join(map(str, hits)))
-            return "OK"
+            return "OK done"
         found = [m for m in self.box if m[0] == int(args[0])] if args else []
         if what == "UID STORE":
             flags = set(args[2].decode().strip("()").split())
             for m in found:
                 m[1] = m[1] | flags if args[1].startswith(b"+") else m[1] - flags
-            return "OK"
+            return "OK done"
         if what == "UID MOVE":
             for m in found:
                 self.box.remove(m)
                 BOX.add(quoted(args[1]), m[2], m[1])
-            return "OK"
+            return "OK done"
         if what == "UID EXPUNGE":
             self.box[:] = [m for m in self.box if m not in found or "\\Deleted" not in m[1]]
-            return "OK"
+            return "OK done"
         return "BAD what?"
 
     @staticmethod

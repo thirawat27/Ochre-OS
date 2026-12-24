@@ -325,7 +325,7 @@ fn a_mailbox() {
     assert_eq!(Mail::read(&i.read("INBOX", 60).unwrap()).text, "สวัสดี");
     assert!(matches!(i.read("INBOX", 999), Err(Trouble::Refused(_))));
     i.flag("INBOX", 60, "\\Seen", true).unwrap();
-    assert_eq!(i.list("INBOX", 0).unwrap().0[0].seen, true);
+    assert!(i.list("INBOX", 0).unwrap().0[0].seen);
     assert_eq!(i.search("INBOX", "number 5").unwrap().1, 11);
     assert_eq!(i.search("INBOX", "ไม่มี").unwrap(), (Vec::new(), 0));
     i.put("INBOX", 60, Some("Gone")).unwrap();

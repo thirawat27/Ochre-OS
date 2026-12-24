@@ -99,6 +99,7 @@ impl Page {
                     ui.subheading(tr("New message"));
                 }
                 ui.row_right(|ui| {
+                    attach = tool(ui, icons::ATTACH, tr("Attach files"));
                     more(ui, tr("More"), 220.0, |ui| {
                         if ui.add(MenuItem::new(tr("Copies (Cc, Bcc)")).icon(icons::USER_PLUS).checked(self.copies)).clicked {
                             self.copies ^= true;
@@ -106,7 +107,6 @@ impl Page {
                         self.asking |= ui.add(MenuItem::new(tr("Discard the draft")).icon(icons::TRASH).destructive()).clicked;
                     });
                     send |= ui.add(Button::new(tr("Send")).icon(icons::SEND).prominent()).tooltip(ui, "Ctrl+Enter").clicked;
-                    attach = tool(ui, icons::ATTACH, tr("Attach files"));
                 });
             });
             if !self.error.is_empty() {
@@ -134,7 +134,7 @@ impl Page {
             if !self.draft.files.is_empty() {
                 self.files(ui);
             }
-            let line = ui.ctx.theme.body_size * 1.45;
+            let line = ui.ctx.theme.body_size * 1.31;
             let rows = ((ui.available_height() - 24.0) / line).floor().max(5.0) as usize;
             let r = ui.add(TextField::new(tr("Your message"), &mut self.draft.text).name(tr("Your message")).rows(rows).width(width).max_length(500_000));
             if std::mem::take(&mut self.focus) {

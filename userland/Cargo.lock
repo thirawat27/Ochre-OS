@@ -4111,6 +4111,7 @@ dependencies = [
  "ledger",
  "logs",
  "magnifier",
+ "mail",
  "manual",
  "mdview",
  "network",

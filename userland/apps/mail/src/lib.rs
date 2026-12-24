@@ -125,8 +125,8 @@ struct Post {
 impl Post {
     fn new() -> Self {
         _ = std::fs::create_dir_all(FOLDER);
-        let accounts = Kept::new("mail", &format!("{FOLDER}/accounts"), account::read_accounts, account::write_accounts);
-        let drafts = Kept::new("mail", &format!("{FOLDER}/drafts"), account::read_drafts, account::write_drafts);
+        let accounts = Kept::new("mail", &format!("{FOLDER}/accounts"), account::read_accounts, |a| account::write_accounts(a));
+        let drafts = Kept::new("mail", &format!("{FOLDER}/drafts"), account::read_drafts, |d| account::write_drafts(d));
         log(&format!("ready with {} accounts and {} drafts", accounts.now.len(), drafts.now.len()));
         Self {
             accounts,
@@ -680,7 +680,9 @@ impl Post {
         if menu {
             let name = short(self.place_name(), 24);
             MenuButton::new(name).icon(icons::FOLDER).menu_width(280.0).show(ui, |ui| {
-                let r = rect(ui.cursor().x, ui.cursor().y, ui.available_width(), 340.0);
+                let lines = self.accounts.now.iter().map(|a| 1 + self.boxes.get(&a.id).map_or(1, Vec::len)).sum::<usize>() + 1;
+                let height = (34.0 * lines as f32 + 8.0 * self.accounts.now.len() as f32 + 12.0).min(340.0);
+                let r = rect(ui.cursor().x, ui.cursor().y, ui.available_width(), height);
                 let was = self.at.clone();
                 ui.at(ui.id().with("in"), r, |ui| self.folders(ui));
                 ui.allocate(r.size());
