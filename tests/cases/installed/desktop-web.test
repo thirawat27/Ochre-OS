@@ -7,12 +7,42 @@ after: desktop: ready
 timeout: 300
 script:
 sleep 1500
-type sudo desktop install http://${HOST_IP}:${HTTP_PORT}/nothing
+type passwd
+key ret
+sleep 900
+key ret
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+sleep 1500
+type sudo sh
+key ret
+sleep 1200
+type abc123
+key ret
+sleep 1500
+type desktop install http://${HOST_IP}:${HTTP_PORT}/nothing
 key ret
 wait the server answers 404
-type sudo desktop install http://${HOST_IP}:${HTTP_PORT}
+type desktop install http://${HOST_IP}:${HTTP_PORT}
 key ret
-wait desktop command: The desktop is installed. It begins with the next start
-type sudo reboot
+waitn 1 desktop command: The desktop is installed. It begins with the next start
+type exit
 key ret
-wait desktop: ready
+sleep 700
+type passwd
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 700
+key ret
+sleep 700
+key ret
+sleep 1500
+type reboot
+key ret
+waitn 1 desktop: ready

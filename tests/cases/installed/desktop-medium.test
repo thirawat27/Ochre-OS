@@ -7,12 +7,42 @@ after: desktop command: The desktop was removed
 timeout: 300
 script:
 sleep 1500
-type sudo desktop install
+type passwd
 key ret
-wait desktop command: The desktop is installed. It begins with the next start
-type sudo reboot
+sleep 900
 key ret
-wait desktop: ready
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+sleep 1500
+type sudo sh
+key ret
+sleep 1200
+type abc123
+key ret
+sleep 1500
+type desktop install
+key ret
+waitn 1 desktop command: The desktop is installed. It begins with the next start
+type exit
+key ret
+sleep 700
+type passwd
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 700
+key ret
+sleep 700
+key ret
+sleep 1500
+type reboot
+key ret
+waitn 1 desktop: ready
 waitn 2 selftest: PASS
 sleep 2500
 key meta_l
@@ -22,6 +52,36 @@ sleep 500
 key ret
 wait apps/terminal
 sleep 2500
-type sudo desktop remove
+type passwd
 key ret
-wait desktop command: The desktop was removed
+sleep 900
+key ret
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+sleep 1500
+type sudo sh
+key ret
+sleep 1200
+type abc123
+key ret
+sleep 1500
+type desktop remove
+key ret
+waitn 1 desktop command: The desktop was removed
+type exit
+key ret
+sleep 700
+type passwd
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 700
+key ret
+sleep 700
+key ret
+sleep 1500

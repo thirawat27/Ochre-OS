@@ -16,26 +16,39 @@ wait desktop command: desktop: only root may do this
 type cat /boot/boot/kernel | wc -c > /home/kernel.txt; run selftest expect /home/kernel.txt 0
 key ret
 wait expect: ok /home/kernel.txt
-type sudo desktop install /usb/forged
+# sudo needs a password. The shell of root then needs none.
+type passwd
 key ret
-wait is not signed by the makers of this system
-type sudo desktop install /usb/other
+sleep 900
 key ret
-wait is from another build than this system
-type sudo desktop install /usb/damaged
+sleep 500
+type abc123
 key ret
-wait the file is damaged or incomplete
-type sudo cp /usb/good/initrd.tar /boot/a; sudo cp /usb/good/initrd.tar /boot/b; sudo cp /usb/good/initrd.tar /boot/c
-key ret
-sleep 1000
-type sudo desktop install /usb/good
-key ret
-wait desktop command: desktop: the boot partition has
-shot text-refusals
-type sudo rm /boot/a /boot/b /boot/c
+sleep 500
+type abc123
 key ret
 sleep 1500
-type sudo desktop install /usb/good
+type sudo sh
+key ret
+sleep 1200
+type abc123
+key ret
+sleep 1500
+type desktop install /usb/forged
+key ret
+wait is not signed by the makers of this system
+type desktop install /usb/other
+key ret
+wait is from another build than this system
+type desktop install /usb/damaged
+key ret
+waitn 1 the file is damaged or incomplete
+type cp /usb/good/initrd.tar /boot/a; cp /usb/good/initrd.tar /boot/b; desktop install /usb/good
+key ret
+waitn 1 desktop command: desktop: the boot partition has
+sleep 700
+shot text-refusals
+type rm /boot/a /boot/b; desktop install /usb/good
 key ret
 waitn 2 desktop command: copying
 sleep 700
@@ -43,14 +56,39 @@ qmp {"execute":"system_reset"}
 waitn 2 console: ready
 waitn 2 selftest: PASS
 sleep 2000
-type sudo desktop install /usb/good
+type user
 key ret
-wait desktop command: The desktop is installed. It begins with the next start
+sleep 1000
+type abc123
+key ret
+sleep 2000
+type sudo sh
+key ret
+sleep 1200
+type abc123
+key ret
+sleep 1500
+type desktop install /usb/good
+key ret
+waitn 1 desktop command: The desktop is installed. It begins with the next start
 sleep 700
 shot text-installed
-type sudo reboot
+type exit
 key ret
-wait desktop: ready
+sleep 700
+type passwd
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 700
+key ret
+sleep 700
+key ret
+sleep 1500
+type reboot
+key ret
+waitn 1 desktop: ready
 sleep 3000
 shot desktop-installed
 key meta_l
@@ -60,12 +98,42 @@ sleep 500
 key ret
 wait apps/terminal
 sleep 2500
-type sudo desktop remove
+type passwd
 key ret
-wait desktop command: The desktop was removed
+sleep 900
+key ret
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+sleep 1500
+type sudo sh
+key ret
+sleep 1200
+type abc123
+key ret
+sleep 1500
+type desktop remove
+key ret
+waitn 1 desktop command: The desktop was removed
 sleep 700
 shot desktop-removed
-type sudo reboot
+type exit
+key ret
+sleep 700
+type passwd
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 700
+key ret
+sleep 700
+key ret
+sleep 1500
+type reboot
 key ret
 waitn 3 console: ready
 sleep 1500

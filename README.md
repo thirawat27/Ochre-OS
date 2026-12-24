@@ -184,7 +184,7 @@ legacy BIOS). Cancel or <kbd>Esc</kbd> goes on to the live desktop without touch
 disk. From a terminal as root: `installer --list`, `installer --install <disk> --yes`.
 
 *Text only* installs a much smaller system with terminals and no desktop (`--text` on the command
-line; `ochre run --text` tries it). `sudo desktop install` adds the desktop later, from the install medium, a
+line; `ochre run --text` tries it). `sudo desktop install` (set a password with `passwd` first) adds the desktop later, from the install medium, a
 folder, an `.iso` file or a web address; `sudo desktop remove` takes it out again and `desktop status`
 tells what is there.
 
