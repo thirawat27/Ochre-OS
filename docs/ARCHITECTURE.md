@@ -1,4 +1,4 @@
-# Ochre-OS — architecture
+# Ochre OS — architecture
 
 How the pieces fit together, for people and agents changing the system. Paths are
 relative to the repository root. Testing is described in [TESTING.md](TESTING.md), the look of
@@ -39,9 +39,11 @@ listed in `Cargo.lock`.
 | `libs/graphics/alovira-virgl` | Lets `wgpu`, and so Alovira's own renderer, draw on a 3D graphics card that QEMU offers through virgl |
 | `libs/graphics/virgl` | Translates the shaders for such a card |
 | `libs/graphics/gfx` | What the kernel draws with: 64-bit canvas, blending, blur, shadows, pointer shapes, wallpapers to fall back on, software 3D (`g3d`, also for 3D Studio) |
+| `libs/graphics/wm` | The window server (package `windowing`): windows, focus, input, animations, the lock, composing. What it needs of the system comes through a trait, `Host`; tested on the host |
 | `libs/graphics/text` | Glyph rasterizer (TrueType and CFF outlines read on demand), font fallback (Latin/Greek/Cyrillic, Thai, CJK loaded on first use), Thai shaping; for the kernel's own screens |
 | `libs/graphics/image` | PNG (8/16-bit, interlaced), JPEG, GIF and BMP decoders, PNG encoders, scaling |
 | `libs/storage/fat` | FAT12/16/32 with long names, formatter, checker/repairer |
+| `libs/storage/exfat` | exFAT, reading and writing, formatter, checker that repairs what a sudden end leaves behind; the cache of sectors is that of `fat` |
 | `libs/storage/ext4` | ext4 with extents, `metadata_csum`, inline data, quota, clusters, jbd2 journal, checker/repairer, formatter (`format`) |
 | `libs/storage/gpt` | GUID partition tables (UEFI specification) and the installer's disk layout |
 | `libs/system/basiclang` | The script language: compiles BASIC to small steps and runs them within limits; the system behind a trait; see [BASIC.md](BASIC.md) |
@@ -52,7 +54,8 @@ listed in `Cargo.lock`.
 | `libs/net/ip6conf` | What the network says about IPv6: router advertisements, SLAAC, DHCPv6, the choice of a source address |
 | `libs/net/peers` | What two machines say to each other, with its limits, and the pairing code; see [PEERS.md](PEERS.md) |
 | `libs/system/sha256` | SHA-256 (system file manifest), HMAC and PBKDF2 (passwords) |
-| `libs/storage/archive`, `libs/system/pkg` | zip, tar and gzip, and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
+| `libs/storage/backup` | `/home` in one `.tar.gz` on another volume and back, in small parts; for the command `backup` and Settings. It goes into a file `.part` that is read again before it gets its name; a file that comes back is made in the private folder `/home/.ochre-restore` first |
+| `libs/storage/archive`, `libs/system/pkg` | zip, tar and gzip, with the feature `more` also reading xz, zstd and 7z (programs only, never the kernel), and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
 | `libs/web/web`, `libs/web/js`, `libs/web/browserdata` | The document that the scripts of a page see, the JavaScript engine, history and bookmarks of the Browser. Layout and drawing are Blitz's (`userland/apps/browser/src/page.rs`) |
 | `libs/system/permit` | What programs may do only if the user agrees: the rules, the answers, the question |
 | `libs/system/aml`, `libs/net/usbnet`, `libs/system/usbhid`, `libs/storage/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters and input devices, SD cards |
@@ -72,7 +75,7 @@ The crates in `libs` are `no_std` (+ `alloc`), except `alovira-ochre`, `alovira-
 They depend on each other only like this: `alovira-ochre → alovira-soft, alovira-virgl, rt, abi,
 archive, image, pkg`, `alovira-virgl → virgl, rt, abi`, `rt → abi, tls, archive, permit`,
 `libc → rt, abi, cmath`, `pkg → archive, sha256`, `web → js`,
-`peers → sha256`, `js → cmath`, `text → gfx`, `gfx → abi`. The file system and image
+`peers → sha256`, `js → cmath`, `wm → gfx, text, image, abi`, `text → gfx`, `gfx → abi`. The file system and image
 libraries know nothing about the kernel; the kernel adapts them (`kernel/src/fs`).
 
 ## Boot
@@ -408,7 +411,7 @@ never calls into a file system while holding its mount-table spin lock.
 |---|---|
 | `/sys` | read-only initrd (tar): `system` (the programs in one file), `apps/` (links to it, and programs of their own), fonts, dictionaries, translations, icons, wallpapers, sounds, the built-in package repository, `manifest.txt` |
 | `/home` | ext4 volume labelled `OCHRE HOME` on a fixed disk (RAM-backed if there is none) |
-| `/usb` | FAT32 or ext4 on removable USB storage, mounted and unmounted on hot-plug |
+| `/usb` | FAT32, exFAT or ext4 on removable USB storage, mounted and unmounted on hot-plug |
 | `/tmp` | RAM file system |
 | `/proc` | what the kernel knows, as text (`fs/procfs.rs`): `version`, `cmdline`, `uptime`, `meminfo`, `cpuinfo`, `loadavg` (what is ready to run now, not an average), `stat`, `mounts`, `filesystems`, `sockets` (a line `kind state local remote pid` for each network socket of the reader's own processes, of all for root), and for each process `cmdline`, `comm`, `status`, `environ`, `maps`, `cwd`, `exe`, `fd` (links to what is open; only for the owner and root) |
 | `/dev` | `null`, `zero`, `full`, `random`, `urandom`, and `speaker` on x86_64 (`fs/devfs.rs`) |
@@ -431,6 +434,11 @@ sector.
   that a repair could make worse. It restores the superblock, the group descriptors and the
   journal's inode from their copies, makes the copies, the journal's superblock and the quota
   files anew, and fills missing folder blocks.
+- **exFAT** (`libs/storage/exfat`, mounted by the same `kernel/src/fs/fat.rs`): from the published
+  specification; sectors of 512 to 4096 bytes, clusters of up to 32 MB, entries of other systems
+  stay with their file. A volume that was not unmounted cleanly is checked at mount: the map of
+  clusters is made right, half-written entries are mended, contents that lost their name become
+  `lost-<number>` in the root. Not supported: TexFAT (two FATs)
 - **FAT** (`libs/storage/fat`, `kernel/src/fs/fat.rs`): FAT12/16/32 with long names, a
   write-back cache and the "in use" mark; a volume that was not unmounted cleanly is
   checked and repaired at mount.
@@ -461,7 +469,11 @@ Task Manager shows frames per second and milliseconds per frame. For each damage
 rectangle it starts at the topmost opaque window that covers it (no wallpaper or windows
 under it are drawn). Pixels are converted to the display's 32-bit format with SSE2/NEON.
 
-It runs in the kernel as a thread (`kernel/src/wm`). Apps create windows (`WIN_CREATE`),
+It is a library, `libs/graphics/wm`, that knows nothing about the kernel: time, input, the settings,
+files, events for programs, the memory of windows and the display come through the trait `Host`. The
+kernel runs it on a thread (`kernel/src/wm`) and keeps the system calls: it copies what their
+pointers point to, checks permissions, hands the rest over as a `Request`, and copies the `Answer`
+back once the lock of the window server is free again. Apps create windows (`WIN_CREATE`),
 draw into a shared 64-bit-per-pixel buffer (its address space is for the whole screen if the window
 can grow, its memory only for the size it has or had) and call `WIN_PRESENT` for the changed
 rectangle; the compositor redraws damaged areas at up to 60 Hz, only while something
@@ -470,20 +482,25 @@ are clamped to 4096 pixels per side; a process has at most 64 timers.
 
 | File | Role |
 |---|---|
-| `mod.rs` | windows, focus, input routing, timers, compositor, system calls |
+| `kernel/src/wm/mod.rs` | the thread, system calls and their checks, notifications, clipboard, timers, the screen for a panic |
+| `kernel/src/wm/host.rs` | the kernel as the `Host`; the memory of windows, mapped for the program and the kernel |
+| `kernel/src/wm/display.rs` | what a display offers (its outputs, showing a picture, the size, the pointer); the firmware framebuffer; dithering to the scan-out format |
+| `libs/graphics/wm/src/lib.rs` | `Host`, a window, a screen and its damage, the loop (`Wm::turn`) |
+| `serve.rs` | what programs ask for, and whose window it has to be |
+| `windows.rs`, `layout.rs` | opening, closing, layers, focus, moving, sizing, snapping; the settings, the screens, the room beside the bar |
+| `input.rs`, `compose.rs` | pointer and keys; drawing the picture |
 | `draw.rs` | where the buttons of a title bar are, the pointer |
 | `anim.rs` | 3D open / close / minimise transitions |
-| `display.rs` | what a display offers (its outputs, showing a picture, the size, the pointer); the firmware framebuffer; dithering to the scan-out format |
 | `libs/graphics/gfx/src/screens.rs` | where several screens are, and which one a point or a window belongs to (host tests) |
 | `wallpaper.rs`, `bootscreen.rs` | wallpapers and the blurred backdrop; boot and power screens |
 | `carry.rs`, `libs/graphics/gfx/src/carry.rs` | dragging from one program to another; its rules (host tests) |
-| `notify.rs`, `lock.rs`, `shade.rs` | the list of notifications; the locked state and the password check; brightness and warm colours |
+| `notify.rs`, `lock.rs`, `shade.rs` | the list of notifications (the kernel holds it); the locked state; brightness and warm colours |
 
 With several outputs (virtio-gpu) the screens stand side by side as one desktop, their upper edges
 at y = 0. The main one, with the bar, begins at (0, 0), so a program that knows of one screen only
 finds it there; what is left of it has negative places. Each screen has its own size, picture,
 wallpaper and damaged areas. When a monitor is plugged in or pulled out, the display's interrupt
-handler calls `wm::screens_changed`, and the thread of the window server lays the screens out again:
+handler calls `wm::screens_changed` in the kernel, and the thread of the window server lays the screens out again:
 windows stay on their screens, and those whose screen is gone come to the main one. `SCREENS` tells
 programs the places, `SCREEN_PART` gives a picture over several screens; `SCREEN_INFO`,
 `SCREEN_CAPTURE` and the setting `RESOLUTION` mean the main screen, as before.
@@ -597,7 +614,6 @@ Recorded, not yet acted on (each needs its own change):
 
 | Item | Evidence | Impact | Direction |
 |---|---|---|---|
-| Large modules | `kernel/src/wm/mod.rs` (~2 550 lines: windows, input, timers, compositor, syscalls), `libs/storage/ext4/src/check.rs` (~3 200), `kernel/src/drivers/usb/xhci.rs` (~1 650) | every change touches a large file; review is harder | split along the existing responsibilities (e.g. `wm/syscall.rs`, `wm/input.rs`), one move at a time, with the suite as the safety net |
-| Window-server lock held across user copies | `kernel/src/wm/mod.rs` `syscall`: `WM.lock()` is held while reading `WinCreate` / titles from user memory | latency for every app while one app's page is faulted in | copy arguments in before taking the lock |
+| Large modules | `libs/storage/ext4/src/check.rs` (~3 200), `kernel/src/drivers/usb/xhci.rs` (~1 650) | every change touches a large file; review is harder | split along the existing responsibilities, one move at a time, with the suite as the safety net |
 | Bootloader memory not reclaimed | the kernel never returns Limine's reclaimable regions to the frame allocator | a few MiB unused | reclaim once nothing references Limine's responses |
 | Exit codes kept for the last 128 processes | `kernel/src/proc.rs` `EXITED` | a parent that waits after more than 128 other processes have ended gets `ECHILD` instead of the code | keep the code with the parent until it waits (zombie entry) |

@@ -788,7 +788,7 @@ function scrollBy(x, y) {
 }
 for (const f of [scrollTo, scrollBy]) hide(g, f.name, f);
 hide(g, "scroll", scrollTo);
-const navigator = { userAgent: h.agent, language: "th-TH", languages: Object.freeze(["th-TH", "en"]), onLine: true, cookieEnabled: true, platform: "Ochre-OS",
+const navigator = { userAgent: h.agent, language: "th-TH", languages: Object.freeze(["th-TH", "en"]), onLine: true, cookieEnabled: true, platform: "Ochre OS",
     vendor: "", appName: "Netscape", appVersion: h.agent.replace("Mozilla/", ""), product: "Gecko", maxTouchPoints: 0, hardwareConcurrency: 1, webdriver: false, doNotTrack: null };
 tag(navigator, "Navigator");
 hide(g, "navigator", navigator);

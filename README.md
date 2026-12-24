@@ -1,15 +1,16 @@
-# Ochre-OS
+# Ochre OS
 
 A desktop operating system written in Rust: a monolithic kernel with its own
 compositing window server, 16-bit-per-channel colour, Thai-first text, its own
 programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 
-![Desktop](docs/screenshots/desktop.jpg)
+![Ochre OS in a minute: start, files, windows, settings, lock screen, text mode](docs/screenshots/showcase.webp)
 
-| | |
-|---|---|
-| ![Windows](docs/screenshots/windows.jpg) | ![Window switcher](docs/screenshots/switcher.jpg) |
-| ![Apps](docs/screenshots/launcher.jpg) | ![Now](docs/screenshots/quick.jpg) |
+| | | |
+|---|---|---|
+| ![Desktop](docs/screenshots/desktop.jpg) | ![Programs](docs/screenshots/launcher.jpg) | ![Windows](docs/screenshots/windows.jpg) |
+| ![Window switcher](docs/screenshots/switcher.jpg) | ![Notifications and switches](docs/screenshots/quick.jpg) | ![Settings, dark](docs/screenshots/settings.jpg) |
+| ![Browser](docs/screenshots/browser.jpg) | ![Showcase, from the App Store](docs/screenshots/showcase.jpg) | ![3D Studio](docs/screenshots/3d.jpg) |
 
 > **Status:** a hobby OS under active development. It is developed
 > and tested in QEMU (x86_64 q35 + OVMF, AArch64 virt + AAVMF), and has not been tested on
@@ -35,7 +36,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 - **Other scripts**: Latin, Greek, Cyrillic and Vietnamese (Noto Sans), Chinese,
   Japanese and Korean (Noto Sans CJK).
 - **Storage**: `/home` on **ext4** (extents, metadata checksums, jbd2 journal replayed
-  after a crash), USB sticks on **FAT32** or ext4, a read-only system image, RAM `/tmp`.
+  after a crash), USB sticks on **FAT32**, **exFAT** or ext4, a read-only system image, RAM `/tmp`.
   Damaged volumes are checked and repaired at mount.
 - **Network**: DHCP, DNS, TCP, UDP, ping, NTP, IPv6 (SLAAC, DHCPv6), and **HTTPS** (TLS 1.3 / 1.2
   with certificate verification, revocation lists and client certificates). Programs reach each other over 127.0.0.1.
@@ -64,7 +65,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 - **Sandboxes**: `contain` starts a program that reaches only the files, and the network or
   windows, that it is given; `/proc` and `/dev` are there for scripts and ports.
 - **Self-repair**: a Repair & Recovery app (disk check and repair, system file
-  verification, settings reset, crash reports) and a recovery boot entry. *Reset Ochre-OS* there,
+  verification, settings reset, crash reports) and a recovery boot entry. *Reset Ochre OS* there,
   in Settings › About and as `resetos` puts the system back to as if just installed.
 
 ## Apps
@@ -74,7 +75,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Files | folders, search, copy / cut / paste, drag and drop (also to the desktop and into other programs), rename, trash, USB drives |
 | Notepad | tabs, undo / redo, find and replace, line numbers, zoom, word wrap, spell check for English |
 | Terminal | shell with tabs, pipes, redirection, variables, aliases and completion (`help` lists the commands; `admin`, `passwd`, `chmod`, `chown`, `ls -l` for users and permissions); a program typed by name runs in the foreground with live output and input (<kbd>Ctrl</kbd>+<kbd>D</kbd> ends input, <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it) |
-| Command-line tools | `grep`, `sed`, `find`, `sort`, `xargs`, `tar`, `zip`, `gzip`, `curl`, `wget`, `nc`, `less`, `top`, `diff`, `dd`, `expr`, `timeout`, `free`, `ss`, `lsof` and more; `useradd`, `usermod`, `userdel`, `groupadd` and `groupdel` for accounts; in `userland/shell/tools` |
+| Command-line tools | `backup`, `grep`, `sed`, `find`, `sort`, `xargs`, `tar`, `zip`, `gzip`, `curl`, `wget`, `nc`, `less`, `top`, `diff`, `dd`, `expr`, `timeout`, `free`, `ss`, `lsof` and more; `useradd`, `usermod`, `userdel`, `groupadd` and `groupdel` for accounts; in `userland/shell/tools` |
 | Browser | pages laid out and drawn by [Blitz](https://github.com/DioxusLabs/blitz) (grid, flexbox, floats, sticky, gradients, shadows, transforms, web fonts, SVG), forms, cookies, a cache and our own JavaScript (modules, `fetch`, custom elements, storage), over HTTP and HTTPS; tabs, pages that load in the background, select and copy text, find in page, zoom, back / forward, history, bookmarks, suggestions while typing an address, downloads to `/home/Downloads` |
 | Settings, Task Manager | looks, desktop, display, sound, network, time, language, startup, default apps; CPU and memory of each process |
 | Screenshot | <kbd>PrintScreen</kbd> saves a 16-bit PNG to `/home/Pictures` |
@@ -187,7 +188,7 @@ frame.
 
 Press a key within 2 seconds of the bootloader starting: *verbose boot* (kernel log
 instead of the splash), *safe mode* (one CPU), *recovery* (Repair & Recovery instead of
-the desktop), *text mode* (a terminal instead of the desktop) or *Install Ochre-OS on a disk*.
+the desktop), *text mode* (a terminal instead of the desktop) or *Install Ochre OS on a disk*.
 
 ### Installing
 
@@ -264,7 +265,7 @@ libs/         crates that the kernel and the programs share
   system/     abi, rt, std-ochre (Rust's standard library), libc (the C library), pkg, ...
   storage/    file systems, partition tables, archives
   net/        TLS, the configuration of IPv6, USB network adapters
-  graphics/   alovira-ochre (windows and widgets), alovira-soft (its renderer), text, pictures
+  graphics/   alovira-ochre (windows and widgets), alovira-soft (its renderer), wm (the window server), text, pictures
   web/        the document and the scripts of a page, history and bookmarks
 userland/     the programs, a workspace of its own
   desktop/    the desktop, Installer, Repair & Recovery

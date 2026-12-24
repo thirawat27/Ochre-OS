@@ -8,35 +8,7 @@ use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 use crate::sync::SpinLock;
 use abi::{key, mods};
-
-#[derive(Clone, Copy, Debug)]
-pub enum InputEvent {
-    Key {
-        code: u32,
-        pressed: bool,
-        mods: u16,
-        ch: u32,
-    },
-    /// Relative motion (mouse).
-    MouseRel {
-        dx: i32,
-        dy: i32,
-        wheel: i32,
-    },
-    /// Absolute position in 0..=32767 (tablet).
-    MouseAbs {
-        x: u32,
-        y: u32,
-        wheel: i32,
-    },
-    Buttons {
-        buttons: u32,
-    },
-    /// Horizontal wheel steps, positive to the right.
-    HWheel {
-        d: i32,
-    },
-}
+pub use windowing::InputEvent;
 
 static QUEUE: SpinLock<VecDeque<InputEvent>> = SpinLock::named("input", VecDeque::new());
 static MODS: AtomicU16 = AtomicU16::new(0);

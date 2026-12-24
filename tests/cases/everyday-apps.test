@@ -2,7 +2,7 @@ about: Everyday apps from the Terminal: Clock checks times and runs a timer, Cal
 arch: all
 fixture: fresh-home
 markers: selftest: PASS
-after: clock: valid time "07:30" | clock: refused time "25:61" | clock: refused time "7" | calendar: refused date "2026-02-30" | calendar: refused: | calendar: added an event on 2026-12-25 | calendar: 1 events on 2026-12-25 | calendar: refused to remove a missing event | archives: created /tmp/help.zip with 2 files | archives: listed 3 entries of /tmp/help.zip | archives: extracted 2 files to /tmp/out (0 skipped) | archives: refused /tmp/help.zip: /tmp/out/help/en.txt already exists | archives: refused /sys/help/en.txt: not a zip, tar or gzip archive | logs: refused an empty or over-long filter | charmap: U+0E01 covered | charmap: U+4E2D covered | charmap: refused "U+D800" | clock: timer finished
+after: clock: valid time "07:30" | clock: refused time "25:61" | clock: refused time "7" | calendar: refused date "2026-02-30" | calendar: refused: | calendar: added an event on 2026-12-25 | calendar: 1 events on 2026-12-25 | calendar: refused to remove a missing event | archives: created /tmp/help.zip with 2 files | archives: listed 3 entries of /tmp/help.zip | archives: extracted 2 files to /tmp/out (0 skipped) | archives: refused /tmp/help.zip: /tmp/out/help/en.txt already exists | archives: refused /sys/help/en.txt: not an archive of a known kind | logs: refused an empty or over-long filter | charmap: U+0E01 covered | charmap: U+4E2D covered | charmap: refused "U+D800" | clock: timer finished
 forbidden: panic | recovery: crash report | (terminal) killed
 script:
 key meta_l

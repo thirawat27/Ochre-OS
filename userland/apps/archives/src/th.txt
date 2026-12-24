@@ -14,6 +14,6 @@ Pack a folder… = บีบอัดโฟลเดอร์…
 Pack files… = บีบอัดไฟล์…
 Extracted to = แตกไฟล์ไปที่
 No archive is open = ยังไม่ได้เปิดไฟล์บีบอัด
-Open a zip, tar or gzip file to look inside, or pack files into a new one with the plus. = เปิดไฟล์ zip, tar หรือ gzip เพื่อดูข้างใน หรือกดเครื่องหมายบวกเพื่อบีบอัดไฟล์ใหม่
+Open an archive (zip, tar, 7z and others) to look inside, or pack files into a new one with the plus. = เปิดไฟล์บีบอัด (zip, tar, 7z และอื่นๆ) เพื่อดูข้างใน หรือกดเครื่องหมายบวกเพื่อบีบอัดไฟล์ใหม่
 Opening = กำลังเปิด
 Packing = กำลังบีบอัด

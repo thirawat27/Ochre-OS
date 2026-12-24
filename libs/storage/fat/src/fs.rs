@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec;
 
-use crate::cache::{Cache, Mirror};
+use crate::cache::{Cache, Mirror, PREFETCH_SECTORS, Src};
 use crate::dirent::{ATTR_ARCHIVE, RawEnt, rd16, rd32, wr32};
 use crate::time;
 use crate::{BlockDev, Error, Meta, Node, SECTOR_SIZE};
@@ -13,10 +13,6 @@ const SS: u64 = SECTOR_SIZE as u64;
 pub const DEFAULT_CACHE_SECTORS: usize = 256;
 /// Largest file size FAT can represent.
 pub(crate) const MAX_FILE_SIZE: u64 = u32::MAX as u64;
-/// Transfers of at least this many whole sectors bypass the cache.
-const DIRECT_MIN_SECTORS: usize = 16;
-/// Read-ahead on cache misses for file data, in sectors.
-const PREFETCH_SECTORS: u64 = 32;
 /// Read-ahead on cache misses for FAT sectors.
 const FAT_PREFETCH: u64 = 8;
 /// Number of remembered (chain, index) -> cluster positions.
@@ -166,28 +162,6 @@ struct PosEntry {
     /// Index of `cluster` within the chain.
     idx: u32,
     cluster: u32,
-}
-
-/// Source of data for [`FatFs::write_data`].
-#[derive(Clone, Copy)]
-pub(crate) enum Src<'a> {
-    Data(&'a [u8]),
-    Zero(usize),
-}
-
-impl Src<'_> {
-    fn len(&self) -> usize {
-        match self {
-            Src::Data(d) => d.len(),
-            Src::Zero(n) => *n,
-        }
-    }
-    fn copy_to(&self, from: usize, dst: &mut [u8]) {
-        match self {
-            Src::Data(d) => dst.copy_from_slice(&d[from..from + dst.len()]),
-            Src::Zero(_) => dst.fill(0),
-        }
-    }
 }
 
 fn zero_clock() -> u64 {
@@ -786,48 +760,13 @@ impl<D: BlockDev> FatFs<D> {
             let n = run_bytes.min(want) as usize;
             let avail = ((coff % SS) + run_bytes.min(size - pos)).div_ceil(SS);
             let lba = self.cluster_lba(c) + coff / SS;
-            self.read_span(lba, (coff % SS) as usize, &mut buf[done..done + n], avail)?;
+            self.cache.read_span(&self.dev, lba, (coff % SS) as usize, &mut buf[done..done + n], avail)?;
             let last = ((coff + n as u64 - 1) / cs) as u32;
             self.pos_store(first, cidx + last, c + last);
             done += n;
             pos += n as u64;
         }
         Ok(len)
-    }
-
-    /// Read `buf` from physically contiguous sectors starting at byte `off`
-    /// of sector `lba`. `avail` sectors from `lba` may be prefetched.
-    fn read_span(&mut self, mut lba: u64, mut off: usize, buf: &mut [u8], avail: u64) -> Result<(), Error> {
-        let end_lba = lba + avail;
-        let mut i = 0;
-        while i < buf.len() {
-            let pf = (end_lba.saturating_sub(lba)).clamp(1, PREFETCH_SECTORS) as u32;
-            if off != 0 || buf.len() - i < SECTOR_SIZE {
-                let k = (SECTOR_SIZE - off).min(buf.len() - i);
-                let slot = self.cache.get(&self.dev, lba, pf)?;
-                buf[i..i + k].copy_from_slice(&self.cache.sector(slot)[off..off + k]);
-                i += k;
-                off = 0;
-                lba += 1;
-                continue;
-            }
-            let full = (buf.len() - i) / SECTOR_SIZE;
-            if full >= DIRECT_MIN_SECTORS {
-                let b = &mut buf[i..i + full * SECTOR_SIZE];
-                self.dev.read(lba, b).map_err(|_| Error::Io)?;
-                self.cache.overlay(lba, b);
-            } else {
-                for j in 0..full {
-                    let l = lba + j as u64;
-                    let pf = (end_lba.saturating_sub(l)).clamp(1, PREFETCH_SECTORS) as u32;
-                    let slot = self.cache.get(&self.dev, l, pf)?;
-                    buf[i + j * SECTOR_SIZE..][..SECTOR_SIZE].copy_from_slice(self.cache.sector(slot));
-                }
-            }
-            i += full * SECTOR_SIZE;
-            lba += full as u64;
-        }
-        Ok(())
     }
 
     /// Write `data` to `file` at `offset`, extending the file (zero-filling
@@ -953,63 +892,11 @@ impl<D: BlockDev> FatFs<D> {
             let (c, run) = self.run_at(first, cidx, max_run)?;
             let n = (run as u64 * cs - coff).min(want) as usize;
             let lba = self.cluster_lba(c) + coff / SS;
-            self.write_span(lba, (coff % SS) as usize, &src, done, n, pos, old_size)?;
+            self.cache.write_span(&self.dev, lba, (coff % SS) as usize, &src, done, n, pos, old_size)?;
             let last = ((coff + n as u64 - 1) / cs) as u32;
             self.pos_store(first, cidx + last, c + last);
             done += n;
             pos += n as u64;
-        }
-        Ok(())
-    }
-
-    /// Write `n` bytes of `src` (from `src_off`) to contiguous sectors
-    /// starting at byte `off` of `lba`; `fpos` is the file offset.
-    #[allow(clippy::too_many_arguments)]
-    fn write_span(&mut self, mut lba: u64, mut off: usize, src: &Src<'_>, src_off: usize, n: usize, mut fpos: u64, old_size: u64) -> Result<(), Error> {
-        let mut i = 0;
-        while i < n {
-            if off != 0 || n - i < SECTOR_SIZE {
-                let k = (SECTOR_SIZE - off).min(n - i);
-                let sector_start = fpos - off as u64;
-                let slot = if sector_start >= old_size { self.cache.get_overwrite(&self.dev, lba)? } else { self.cache.get(&self.dev, lba, 1)? };
-                src.copy_to(src_off + i, &mut self.cache.sector_mut(slot)[off..off + k]);
-                i += k;
-                fpos += k as u64;
-                off = 0;
-                lba += 1;
-                continue;
-            }
-            let full = (n - i) / SECTOR_SIZE;
-            let bytes = full * SECTOR_SIZE;
-            if full >= DIRECT_MIN_SECTORS {
-                match src {
-                    Src::Data(d) => {
-                        let b = &d[src_off + i..src_off + i + bytes];
-                        self.dev.write(lba, b).map_err(|_| Error::Io)?;
-                        self.cache.absorb(lba, b);
-                    }
-                    Src::Zero(_) => {
-                        let chunk = full.min(256);
-                        let zeros = vec![0u8; chunk * SECTOR_SIZE];
-                        let mut s = 0;
-                        while s < full {
-                            let m = (full - s).min(chunk);
-                            let b = &zeros[..m * SECTOR_SIZE];
-                            self.dev.write(lba + s as u64, b).map_err(|_| Error::Io)?;
-                            self.cache.absorb(lba + s as u64, b);
-                            s += m;
-                        }
-                    }
-                }
-            } else {
-                for j in 0..full {
-                    let slot = self.cache.get_overwrite(&self.dev, lba + j as u64)?;
-                    src.copy_to(src_off + i + j * SECTOR_SIZE, self.cache.sector_mut(slot));
-                }
-            }
-            i += bytes;
-            fpos += bytes as u64;
-            lba += full as u64;
         }
         Ok(())
     }

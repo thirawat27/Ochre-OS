@@ -20,6 +20,8 @@ abi = { workspace = true }
 gfx = { path = "../libs/graphics/gfx" }
 text = { path = "../libs/graphics/text" }
 image = { path = "../libs/graphics/image" }
+windowing = { path = "../libs/graphics/wm" }
+exfat = { path = "../libs/storage/exfat" }
 fat = { path = "../libs/storage/fat" }
 ext4 = { path = "../libs/storage/ext4" }
 filelock = { path = "../libs/system/filelock" }

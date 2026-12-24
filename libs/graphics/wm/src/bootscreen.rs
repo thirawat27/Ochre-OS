@@ -1,5 +1,5 @@
 //! The boot / power screen drawn by the window server: the splash image
-//! (decoded once by `crate::splash`), a spinner, and a status line. It fades
+//! (which the system has decoded), a spinner, and a status line. It fades
 //! out into the desktop when the desktop has drawn its first frame, and
 //! fades in again for "Shutting down" / "Restarting".
 

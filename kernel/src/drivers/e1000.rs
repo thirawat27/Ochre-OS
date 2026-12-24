@@ -205,7 +205,7 @@ impl NetDevice for E1000 {
                 self.rx_desc(i).write_volatile(RxDesc { addr: (self.rx_bufs.pa + i * BUF) as u64, len: 0, csum: 0, status: 0, errors: 0, special: 0 });
             }
             self.rx_next = (i + 1) % NRX;
-            if self.rx_next % (NRX / 2) == 0 {
+            if self.rx_next.is_multiple_of(NRX / 2) {
                 self.give_back();
             }
             if frame.is_some() {

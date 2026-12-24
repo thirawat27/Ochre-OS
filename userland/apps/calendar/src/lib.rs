@@ -154,12 +154,14 @@ impl Calendar {
                 chosen = Some((day, r.double_clicked));
             }
             let (is_now, on, inside) = (day == now, day == self.day, self.week || day.month() == self.day.month());
+            // Days are sheets of paper, and what is not of this month lies further back.
+            let paper = if ui.ctx.theme.dark { Color::WHITE.alpha(0.06) } else { Color::WHITE };
             let fill = if on {
-                s.strong_fill()
+                accent.alpha(0.14)
             } else if r.hovered {
                 s.fill()
             } else {
-                s.fill().fade(0.45)
+                paper
             };
             ui.painter().fill(cell, Corners::Round(8.0), if inside || on { fill } else { fill.fade(0.3) });
             if on {

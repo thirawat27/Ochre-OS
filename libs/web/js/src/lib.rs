@@ -1,4 +1,4 @@
-//! A JavaScript engine for Ochre-OS, written from the ECMAScript language
+//! A JavaScript engine for Ochre OS, written from the ECMAScript language
 //! specification: a lexer, a parser to a syntax tree, a compiler to
 //! instructions of a stack machine, and that machine over a heap with a
 //! mark-and-sweep collector that also runs in the middle of long scripts.

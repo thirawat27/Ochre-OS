@@ -1,0 +1,66 @@
+about: The command backup saves /home on a USB stick, reads it again and brings a folder back; a newer file stays unless it is asked to go
+arch: all
+fixture: usb-stick
+machine: usb-hid
+markers: selftest: PASS | on /usb
+after: expect: ok /home/refused | expect: ok /home/look | expect: ok /home/Trip/plan.txt | expect: ok /home/Trip/link | expect: ok /home/kept | expect: ok /home/Trip/new.txt | power: shutting down
+forbidden: panic | expect: FAIL
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type mkdir /home/Trip
+key ret
+sleep 1000
+type write /home/Trip/plan.txt first-plan
+key ret
+sleep 1000
+type ln -s plan.txt /home/Trip/link
+key ret
+sleep 1000
+type backup save /home/b.tar.gz 2> /home/refused
+key ret
+sleep 2000
+type run selftest expect /home/refused another disk
+key ret
+wait expect: ok /home/refused
+type backup save /usb/b.tar.gz && backup look /usb/b.tar.gz > /home/look
+key ret
+sleep 15000
+type run selftest expect /home/look a good backup
+key ret
+wait expect: ok /home/look
+type rm -r /home/Trip && backup restore /usb/b.tar.gz Trip
+key ret
+sleep 5000
+type run selftest expect /home/Trip/plan.txt first-plan
+key ret
+wait expect: ok /home/Trip/plan.txt
+type run selftest expect /home/Trip/link first-plan
+key ret
+wait expect: ok /home/Trip/link
+type write /home/Trip/plan.txt second-plan
+key ret
+sleep 1000
+type backup restore /usb/b.tar.gz Trip/plan.txt > /home/kept; cp /home/Trip/plan.txt /home/Trip/new.txt
+key ret
+sleep 5000
+type run selftest expect /home/kept newer here, so it stays: Trip/plan.txt
+key ret
+wait expect: ok /home/kept
+type run selftest expect /home/Trip/new.txt second-plan
+key ret
+wait expect: ok /home/Trip/new.txt
+type backup restore -f /usb/b.tar.gz Trip/plan.txt
+key ret
+sleep 5000
+qmp {"execute":"system_powerdown"}
+sleep 8000
+post:
+e2fsck-clean
+usb-fsck-clean
+home-file /Trip/plan.txt first-plan
