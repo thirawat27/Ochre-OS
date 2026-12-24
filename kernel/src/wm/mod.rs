@@ -538,7 +538,8 @@ fn event_wait(p: &alloc::sync::Arc<proc::Process>, out: usize, timeout: usize) -
     let mut ev = None;
     p.event_wq.wait_until_timeout(deadline, || {
         ev = p.events.lock().pop_front();
-        ev.is_some()
+        // A signal is taken on the way out: a program that waits for the user can be ended, too.
+        ev.is_some() || crate::signal::deliverable()
     });
     match ev {
         Some(e) => {

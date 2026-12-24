@@ -49,7 +49,8 @@ pub fn wait(addr: usize, val: u32, timeout_ms: usize) -> Result<isize, isize> {
         }
     }
     let deadline = if timeout_ms == usize::MAX { None } else { Some(crate::hal::now_ns().saturating_add((timeout_ms as u64).saturating_mul(1_000_000))) };
-    let ok = q.wait_until_timeout(deadline, || *SEQ.lock().get(&key).unwrap_or(&0) != start_seq);
+    // A signal ends the wait as if somebody had woken it: who waits looks at the word again.
+    let ok = q.wait_until_timeout(deadline, || *SEQ.lock().get(&key).unwrap_or(&0) != start_seq || crate::signal::deliverable());
     release(key, q);
     if ok { Ok(0) } else { Err(-err::ETIMEDOUT) }
 }
