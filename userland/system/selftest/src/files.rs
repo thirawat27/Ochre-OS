@@ -95,7 +95,7 @@ fn bad_fds() -> bool {
             sys::call2(sys::FSTAT, 999, p) == -err::EBADF,
             sys::call2(sys::FTRUNCATE, 999, 0) == -err::EBADF,
             // DUPFD at or past the table size.
-            sys::call3(sys::FCNTL, dup_source(), fcntl::DUPFD, 64) == -err::EINVAL,
+            sys::call3(sys::FCNTL, dup_source(), fcntl::DUPFD, rt::abi::MAX_OPEN) == -err::EINVAL,
             sys::call3(sys::FCNTL, dup_source(), fcntl::DUPFD, usize::MAX) == -err::EINVAL,
             fcntl_bad_cmd(),
             table_full(),
@@ -123,7 +123,7 @@ fn table_full() -> bool {
             Ok(fd) => extra.push(fd),
             Err(e) => break e == -err::EMFILE,
         }
-        if extra.len() > 100 {
+        if extra.len() > rt::abi::MAX_OPEN {
             break false;
         }
     };

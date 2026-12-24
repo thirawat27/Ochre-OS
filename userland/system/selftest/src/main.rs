@@ -17,6 +17,7 @@ mod notes;
 mod perms;
 mod polls;
 mod ptys;
+mod server;
 mod shm;
 mod signals;
 
@@ -102,6 +103,8 @@ fn main() -> i32 {
         Some(n) if n.starts_with("poll-") => return polls::child(n),
         Some(n) if n.starts_with("local-") => return locals::child(n, &args[1..]),
         Some(n) if n.starts_with("pty-") => return ptys::child(n),
+        Some("perm-as") => return perms::as_child(),
+        Some("server") => return server::main(),
         Some("perm-user") => return perms::user_child(),
         Some("box-outer") => return boxes::outer(),
         Some("box-inner") => return boxes::inner(),

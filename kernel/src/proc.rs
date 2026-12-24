@@ -49,7 +49,7 @@ pub struct SpawnOpts {
     pub cred: Option<crate::users::Cred>,
 }
 
-pub const MAX_FDS: usize = 64;
+pub const MAX_FDS: usize = abi::MAX_OPEN;
 const MAX_EVENTS: usize = 512;
 
 pub struct Process {

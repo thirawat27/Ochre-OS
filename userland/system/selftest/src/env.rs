@@ -97,8 +97,8 @@ fn refusals() -> bool {
             sized(abi::env::MAX as u64 + 1) == -err::E2BIG,
             sized(1 << 32) == -err::E2BIG,
             sized(u64::MAX) == -err::E2BIG,
-            start("env-none", 2, 0, 0) == -err::EINVAL,
-            start("env-none", 3, 0, 0) == -err::EINVAL,
+            start("env-none", 4, 0, 0) == -err::EINVAL,
+            start("env-none", 5, 0, 0) == -err::EINVAL,
             start("env-none", u32::MAX, 0, 0) == -err::EINVAL,
         ],
     )

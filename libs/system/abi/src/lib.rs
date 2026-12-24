@@ -408,6 +408,11 @@ pub mod pty {
 pub mod local {
     /// Longest name (as a Unix-domain socket path).
     pub const MAX_NAME: usize = 108;
+    /// Names that begin like this can only be taken by root (`EPERM`), so that who connects to
+    /// one knows that a program of the system answers.
+    pub const SYSTEM: &str = "ochre.";
+    /// Where the service manager listens.
+    pub const SERVICES: &str = "ochre.services";
     /// Longest queue of connections waiting for `LOCAL_ACCEPT`.
     pub const MAX_BACKLOG: usize = 128;
     /// Flag: reads, writes and accepts return `EAGAIN` instead of waiting.
@@ -696,6 +701,9 @@ pub struct SpawnEx {
 pub mod spawn {
     /// The block is a [`SpawnEnv`](crate::SpawnEnv).
     pub const ENV: u32 = 1;
+    /// The block is a [`SpawnAs`](crate::SpawnAs): the new process runs as another user. Only for
+    /// root (`EPERM`).
+    pub const AS: u32 = 2;
 }
 
 /// Parameters of `SPAWN_EX` with [`spawn::ENV`]. What stands behind [`SpawnEx`] is only read with
@@ -708,6 +716,15 @@ pub struct SpawnEnv {
     /// all that the new process would have by itself.
     pub env_ptr: u64,
     pub env_len: u64,
+}
+
+/// Parameters of `SPAWN_EX` with [`spawn::AS`]. The variables count only with [`spawn::ENV`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SpawnAs {
+    pub env: SpawnEnv,
+    pub uid: u32,
+    pub gid: u32,
 }
 
 /// Environment variables between programs: UTF-8, `NAME=value` with a NUL after each. A name is
@@ -1589,8 +1606,11 @@ pub mod sock {
     /// receive an IPv6 address (AAAA record) when the name has no IPv4
     /// address. The call then returns 4 (address in the first 4 bytes) or 6.
     pub const RESOLVE_ANY: usize = 1;
-    /// Most connections a listening socket keeps waiting.
-    pub const MAX_BACKLOG: usize = 16;
+    /// Most connections a listening socket keeps waiting. Each place has the buffers of a
+    /// connection (96 KiB) from the start.
+    pub const MAX_BACKLOG: usize = 64;
+    /// What programs ask for that do not say how many.
+    pub const USUAL_BACKLOG: usize = 16;
     /// Largest UDP datagram sent or received (no IP fragmentation).
     pub const MAX_DATAGRAM: usize = 1472;
     /// `NET_SETOPT` options.
@@ -1665,6 +1685,8 @@ pub const VERSION: &str = "Ochre 0.1";
 /// Longest path (in bytes) a system call accepts, and the longest symbolic
 /// link target. The C library's `PATH_MAX` is the same value.
 pub const MAX_PATH: usize = 4096;
+/// Most descriptors that a process has open.
+pub const MAX_OPEN: usize = 256;
 
 #[cfg(test)]
 mod tests {
@@ -1718,6 +1740,7 @@ mod tests {
         // (kernel memory would leak through it): every byte is a named field.
         assert_eq!(core::mem::size_of::<SpawnEx>(), 3 * 4 + 4 + 8 + 8);
         assert_eq!(core::mem::size_of::<SpawnEnv>(), core::mem::size_of::<SpawnEx>() + 8 + 8);
+        assert_eq!(core::mem::size_of::<SpawnAs>(), core::mem::size_of::<SpawnEnv>() + 4 + 4);
         assert_eq!(core::mem::size_of::<DiskSpace>(), 8 + 8);
         assert_eq!(core::mem::size_of::<PollFd>(), 4 + 2 + 2);
         assert_eq!(core::mem::size_of::<ProcInfo>(), 6 * 4 + 8 + 8 + 32);

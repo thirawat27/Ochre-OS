@@ -18,7 +18,7 @@ const DIR: &str = "/tmp/.perm";
 const STRANGER: u32 = 2000;
 
 /// Every check: (name, passed).
-pub fn checks() -> [(&'static str, bool); 6] {
+pub fn checks() -> [(&'static str, bool); 7] {
     // Wrong passwords are answered after a deliberate wait: run that child
     // while the other checks go on, so boot is not slowed down.
     let elevate = proc::spawn("/sys/apps/selftest", &["perm-elevate", "user"]);
@@ -27,6 +27,7 @@ pub fn checks() -> [(&'static str, bool); 6] {
         ("perm: ids and account names", ids()),
         ("perm: root's chmod / chown", root_attrs()),
         ("perm: what another user is refused", stranger()),
+        ("perm: programs started as another user", started_as()),
         ("perm: signals only to own processes", crate::run(&["perm-signal", &format!("{}", proc::getpid())]) == 0),
         ("perm: elevate / passwd refusals", elevate.and_then(proc::wait) == Ok(0) && elevate_stranger.and_then(proc::wait) == Ok(0)),
         ("perm: /home owners", home()),
@@ -110,6 +111,39 @@ fn stranger() -> bool {
     let _ = fs::remove("/tmp/.perm-roots");
     let _ = fs::remove("/tmp/.perm-mine");
     check_all("perm stranger", &[ready, root_noexec, code == 0, runs])
+}
+
+fn start_as(path: &str, args: &[&str], uid: u32) -> Result<u32, isize> {
+    proc::spawn_as(path, args, "/", [-1; 3], &[], (uid, uid))
+}
+
+/// Root starts a program as somebody else, and what that one may not run is not run.
+fn started_as() -> bool {
+    let private = "/tmp/.perm-program";
+    let ready = fs::copy("/sys/apps/whoami", private).is_ok() && user::chmod(private, 0o700).is_ok();
+    let ok = [
+        start_as("/sys/apps/selftest", &["perm-as"], STRANGER).and_then(proc::wait) == Ok(0),
+        user::uid() == user::ROOT,
+        ready && start_as(private, &[], STRANGER) == Err(-err::EACCES),
+        start_as("/sys/apps/selftest", &["perm-as"], user::KEEP) == Err(-err::EINVAL),
+    ];
+    let _ = fs::remove(private);
+    check_all("perm as", &ok)
+}
+
+/// Child `selftest perm-as`, started as `STRANGER`.
+pub fn as_child() -> i32 {
+    let is_stranger = user::uid() == STRANGER && user::gid() == STRANGER && user::set_uid(0) == Err(-err::EPERM);
+    let ok = [
+        is_stranger,
+        // Not even as itself.
+        start_as("/sys/apps/whoami", &[], 0) == Err(-err::EPERM),
+        start_as("/sys/apps/whoami", &[], STRANGER) == Err(-err::EPERM),
+        // The names of the system.
+        rt::local::listen("ochre.services", 1) == Err(-err::EPERM),
+        rt::local::listen("ochre.anything", 1) == Err(-err::EPERM),
+    ];
+    !check_all("perm as another", &ok) as i32
 }
 
 fn drop_to(uid: u32) -> bool {

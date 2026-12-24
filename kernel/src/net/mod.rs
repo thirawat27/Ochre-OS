@@ -56,6 +56,9 @@ use device::{MAX_FRAME, NET_WQ, NetDevice};
 const TCP_RX_BUF: usize = 64 * 1024;
 const TCP_TX_BUF: usize = 32 * 1024;
 const UDP_BUF: usize = 16 * 1024;
+/// TCP sockets take at most an eighth of the memory, and never more than this. Without a limit a
+/// program with some listeners could take all of it, and the kernel cannot go on without memory.
+const TCP_MOST: usize = 128 << 20;
 const UDP_MAX_PAYLOAD: usize = 1472;
 /// Largest chunk copied per send/recv call.
 const IO_CHUNK: usize = 64 * 1024;
@@ -63,6 +66,8 @@ const CONNECT_TIMEOUT_MS: u64 = 10_000;
 const RECV_TIMEOUT_MS: u64 = 30_000;
 const SEND_TIMEOUT_MS: u64 = 30_000;
 const RESOLVE_TIMEOUT_MS: u64 = 5_000;
+/// How long a client may take to finish the handshake with a listener.
+const HANDSHAKE_S: u64 = 10;
 /// How long a closed TCP socket may linger to finish its shutdown.
 const LINGER_MS: u64 = 5_000;
 /// Use the QEMU user-network defaults when DHCP has not answered by then.
@@ -398,10 +403,30 @@ impl Stack {
         Err(-err::EADDRINUSE)
     }
 
-    fn new_tcp(&mut self) -> SocketHandle {
+    fn new_tcp(&mut self) -> Result<SocketHandle, isize> {
+        let most = (crate::mm::frame::stats().0 / 8).min(TCP_MOST) / (TCP_RX_BUF + TCP_TX_BUF);
+        if self.sockets.iter().filter(|(_, s)| matches!(s, smoltcp::socket::Socket::Tcp(_))).count() >= most {
+            return Err(-err::ENOMEM);
+        }
         let rx = tcp::SocketBuffer::new(vec![0u8; TCP_RX_BUF]);
         let tx = tcp::SocketBuffer::new(vec![0u8; TCP_TX_BUF]);
-        self.sockets.add(tcp::Socket::new(rx, tx))
+        Ok(self.sockets.add(tcp::Socket::new(rx, tx)))
+    }
+
+    /// Keeps the places of listeners open: one whose client has gone before it was accepted waits
+    /// for the next, and a handshake that a client does not finish does not hold one for ever.
+    fn tend_listeners(&mut self) {
+        for s in self.socks.values() {
+            let Some(port) = s.local else { continue };
+            for &h in &s.backlog {
+                let t = self.sockets.get_mut::<tcp::Socket>(h);
+                match t.state() {
+                    tcp::State::Closed => _ = t.listen(port),
+                    tcp::State::SynReceived => t.set_timeout(Some(smoltcp::time::Duration::from_secs(HANDSHAKE_S))),
+                    _ => t.set_timeout(None),
+                }
+            }
+        }
     }
 
     /// Run smoltcp once and handle DHCP and closed sockets. Returns whether
@@ -451,6 +476,8 @@ impl Stack {
             self.apply(Some(cfg), "static fallback, no DHCP answer");
             changed = true;
         }
+
+        self.tend_listeners();
 
         // Finish or abort the shutdown of sockets their owners closed.
         let ns = now_ns();
@@ -689,7 +716,7 @@ fn open(kind: usize, pid: u32) -> Result<u32, isize> {
     };
     with_stack(|s| {
         let handle = match kind {
-            Kind::Tcp => s.new_tcp(),
+            Kind::Tcp => s.new_tcp()?,
             Kind::Udp => {
                 let rx = udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 16], vec![0u8; UDP_BUF]);
                 let tx = udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 16], vec![0u8; UDP_BUF]);
@@ -698,8 +725,8 @@ fn open(kind: usize, pid: u32) -> Result<u32, isize> {
         };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         s.socks.insert(id, Sock::new(pid, kind, handle));
-        id
-    })
+        Ok(id)
+    })?
 }
 
 fn connect(id: u32, pid: u32, ip: IpAddress, port: u16) -> Result<(), isize> {
@@ -919,9 +946,16 @@ fn listen(id: u32, pid: u32, backlog: usize) -> Result<(), isize> {
         let n = backlog.clamp(1, abi::sock::MAX_BACKLOG);
         let mut hs = Vec::with_capacity(n);
         for _ in 0..n {
-            let h = s.new_tcp();
-            s.sockets.get_mut::<tcp::Socket>(h).listen(port).map_err(|_| -err::EINVAL)?;
-            hs.push(h);
+            match s.new_tcp() {
+                Ok(h) => {
+                    let _ = s.sockets.get_mut::<tcp::Socket>(h).listen(port);
+                    hs.push(h);
+                }
+                Err(e) => {
+                    hs.into_iter().for_each(|h| _ = s.sockets.remove(h));
+                    return Err(e);
+                }
+            }
         }
         if let Some(sk) = s.socks.get_mut(&id) {
             sk.backlog = hs;
@@ -953,7 +987,11 @@ fn accept(id: u32, pid: u32, timeout_ms: usize) -> Result<(u32, IpEndpoint), isi
         let h = sk.backlog[i];
         let remote = s.sockets.get::<tcp::Socket>(h).remote_endpoint()?;
         // A fresh socket takes the accepted one's place in the backlog.
-        let fresh = s.new_tcp();
+        let fresh = match s.new_tcp() {
+            Ok(h) => h,
+            Err(e) => return Some(Err(e)),
+        };
+        s.sockets.get_mut::<tcp::Socket>(h).set_timeout(None);
         if s.sockets.get_mut::<tcp::Socket>(fresh).listen(port).is_err() {
             s.sockets.remove(fresh);
             return Some(Err(-err::EINVAL));
