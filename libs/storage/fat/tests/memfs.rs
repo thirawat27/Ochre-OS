@@ -382,6 +382,10 @@ fn timestamps() {
     fs.set_clock(|| 0);
     let g = fs.create(root, "u", false).unwrap();
     assert_eq!(fs.meta(g).unwrap().mtime, 315_532_800);
+    fs.set_modified(g, 1_600_000_001).unwrap();
+    assert_eq!(fs.meta(g).unwrap().mtime, 1_600_000_000);
+    let root = fs.root();
+    assert_eq!(fs.set_modified(root, 1), Err(Error::Unsupported));
 }
 
 #[test]
