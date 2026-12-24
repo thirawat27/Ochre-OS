@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use alovira::prelude::*;
-use alovira::{decode, files, icons, is_thai, kit, program_icon, waker};
+use alovira::{decode, files, forget_icon, icons, is_thai, kit, program_icon, waker};
 
 use ops::{Available, Catalog, Installed};
 
@@ -111,7 +111,7 @@ impl Program for Store {
     }
 
     fn ui(&mut self, ui: &mut Ui) {
-        self.hear();
+        self.hear(ui.ctx);
         let before = self.section;
         let mut section = self.section;
         let rows = self.sections();
@@ -166,13 +166,14 @@ impl Store {
     fn read(&mut self) {
         self.reading = true;
         let tell = self.news.0.clone();
+        let here: Vec<String> = self.icons.keys().cloned().collect();
         std::thread::spawn(move || {
             let (catalog, own) = (ops::catalog(), ops::installed());
             let others: Vec<_> =
                 catalog.items.iter().filter(|a| a.is_from_outside() && !own.iter().any(|i| i.manifest.name == a.manifest.name)).cloned().collect();
             _ = tell.send(News::Catalog(catalog, own));
             waker().wake();
-            for a in others {
+            for a in others.into_iter().filter(|a| !here.contains(&a.manifest.name)) {
                 let Some(icon) = ops::registry_icon(&a) else { continue };
                 if tell.send(News::Icon(a.manifest.name, icon)).is_err() {
                     return;
@@ -182,7 +183,7 @@ impl Store {
         });
     }
 
-    fn hear(&mut self) {
+    fn hear(&mut self, ctx: &mut Context) {
         while let Ok(n) = self.news.1.try_recv() {
             match n {
                 News::Catalog(cat, own) => {
@@ -191,16 +192,21 @@ impl Store {
                     self.errors = cat.errors;
                     ops::log(&format!("store: {} apps available", self.all.len()));
                     self.own(own);
+                    // A source that did not answer may still have it.
+                    if self.errors.is_empty()
+                        && let Some(name) = self.page.take_if(|p| self.all.iter().all(|e| e.manifest.name != *p))
+                    {
+                        self.said = Some(Said { good: false, text: format!("{} {name}", tr("No source offers this app:")), name });
+                    }
                 }
-                News::Icon(name, icon) => {
-                    self.drawn.retain(|k, _| k.0 != name);
-                    _ = self.icons.insert(name, icon);
-                }
+                News::Icon(name, icon) => _ = self.icons.entry(name).or_insert(icon),
                 News::Part(name, part) => _ = self.work.insert(name, part),
                 News::Done(own, said) => {
                     self.work.remove(&said.name);
                     ops::log(&format!("store: {}", said.text));
                     self.own(own);
+                    // Until now it was the plain one.
+                    forget_icon(ctx, &said.name);
                     self.said = Some(said);
                 }
             }
