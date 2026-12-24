@@ -54,6 +54,7 @@ listed in `Cargo.lock`.
 | `libs/net/ip6conf` | What the network says about IPv6: router advertisements, SLAAC, DHCPv6, the choice of a source address |
 | `libs/net/peers` | What two machines say to each other, with its limits, and the pairing code; see [PEERS.md](PEERS.md) |
 | `libs/system/sha256` | SHA-256 (system file manifest), HMAC and PBKDF2 (passwords) |
+| `libs/storage/backup` | `/home` in one `.tar.gz` on another volume and back, in small parts; for the command `backup` and Settings. It goes into a file `.part` that is read again before it gets its name; a file that comes back is made in the private folder `/home/.ochre-restore` first |
 | `libs/storage/archive`, `libs/system/pkg` | zip, tar and gzip, with the feature `more` also reading xz, zstd and 7z (programs only, never the kernel), and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
 | `libs/web/web`, `libs/web/js`, `libs/web/browserdata` | The document that the scripts of a page see, the JavaScript engine, history and bookmarks of the Browser. Layout and drawing are Blitz's (`userland/apps/browser/src/page.rs`) |
 | `libs/system/permit` | What programs may do only if the user agrees: the rules, the answers, the question |

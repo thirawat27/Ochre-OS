@@ -174,7 +174,12 @@ const CRC_TABLE: [u32; 256] = {
 };
 
 pub fn crc32(data: &[u8]) -> u32 {
-    let mut c = !0u32;
+    crc32_more(0, data)
+}
+
+/// The checksum of what has the checksum `sum`, followed by `data`.
+pub fn crc32_more(sum: u32, data: &[u8]) -> u32 {
+    let mut c = !sum;
     for &b in data {
         c = CRC_TABLE[((c ^ b as u32) & 0xff) as usize] ^ (c >> 8);
     }

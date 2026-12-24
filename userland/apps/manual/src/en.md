@@ -225,6 +225,13 @@ Settings opens with **Windows key + I**. The search at its side finds a single s
 - **Startup**: programs that start with the computer.
 - **Save and restore**: takes your settings to another computer. *Reset this page* at the end of a page brings back its first settings.
 
+**A backup** of all your files is there too, in *Save and restore*:
+
+- Plug in a USB stick and choose *Save a backup…*. Documents, settings and installed apps go into one `.tar.gz` file, which is read again at once to be sure.
+- *Choose a backup…* reads such a file and brings back everything, or one folder. What is newer on this computer stays, unless you switch on *Also replace what is newer here*. For a new computer switch it on, so that your settings come along.
+- Accounts, the trash, caches and logs are not in it. The file has no password, so keep the stick in a safe place.
+- In the Terminal: `backup save`, `backup look` and `backup restore`. With `admin` in front the files of other users are in it as well.
+
 # Language and time {language}
 
 English and Thai are there, in Settings, Time and language. The **~** key changes what the keyboard types.

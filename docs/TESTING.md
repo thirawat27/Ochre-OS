@@ -7,7 +7,7 @@ ochre suite --arch all
 ```
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `basiclang`, `gfx`,
-   `windowing`, `text`, `image`, `fat`, `exfat`, `filelock`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
+   `windowing`, `text`, `image`, `fat`, `exfat`, `filelock`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `backup`, `pkg`,
    `web`, `js`, `tls`, `peers`, `usbnet`, `ip6conf`, `usbhid`, `permit`, `sdcard`, `browserdata`,
    `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
@@ -68,6 +68,7 @@ the whole suite.
 | `usb-repair` | incident | a stick left dirty with a lost cluster is repaired at mount |
 | `usb-exfat` | core | an exFAT stick mounts on `/usb`; files, a folder and renames made in Ochre are on it afterwards, and nothing is left to repair |
 | `usb-exfat-repair` | incident | an exFAT stick with the mark of use, clusters of nobody and a wrong checksum is repaired at mount |
+| `backup` | core | `backup` saves `/home` on a stick, refuses the disk of `/home`, brings one folder back with its link, and leaves a newer file alone unless `-f` is given |
 | `usb-hub` | core | keyboard, tablet and stick behind two nested hubs |
 | `ipv6` | core | a network with IPv6 only (`ipv6_router.py`): addresses from three prefixes and DHCPv6, one that ends after 25 s, a renewal, a name server from DHCPv6, the source address of connections, a router that goes away |
 | `http` | core | plain, chunked, gzip and redirected HTTP; IPv6 SLAAC |
@@ -463,6 +464,11 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   everything that is not supported give an error, never a panic. What a real card draws is not
   covered by any automatic test: that needs QEMU with `virtio-gpu-gl-pci` and a display with
   OpenGL.
+- `libs/storage/backup`: a home folder in memory goes into an archive and comes back with owners,
+  permissions, times and links; the archive opens with `libs/storage/archive`; newer files, one
+  folder, a disk that is full at every point, files that cannot be read, leftovers of a power cut,
+  links and names that lead out of the folder, and archives that are cut or changed at every
+  seventh byte: those change nothing
 - `libs/storage/archive`: zip, tar, tar.gz and gzip written by `zip`, `tar` and `gzip` read
   back; ours accepted by `unzip -t`, `tar` and `gzip -t`; names with `..`, absolute
   paths and drive letters refused (also from archives made by Python's zipfile and
