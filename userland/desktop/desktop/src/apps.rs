@@ -40,6 +40,8 @@ pub struct App {
     pub name: String,
     pub path: String,
     pub title: String,
+    /// The English one, which is found in Thai too.
+    pub english: String,
     /// In [`GROUPS`].
     pub group: usize,
 }
@@ -63,7 +65,10 @@ pub fn find() -> Vec<App> {
             continue;
         };
         let (group, order) = place_of(&name).unwrap_or((SYSTEM, usize::MAX));
-        all.push((order, App { path: format!("/sys/apps/{name}"), title: title.into(), group, name }));
+        all.push((
+            order,
+            App { path: format!("/sys/apps/{name}"), title: title.into(), english: programs::title(&name, false).unwrap_or(title).into(), group, name },
+        ));
     }
     for file in files_in("/home/apps") {
         let name = archive::app::stem(&file).unwrap_or(&file).to_owned();
@@ -73,14 +78,11 @@ pub fn find() -> Vec<App> {
         }
         let path = format!("/home/apps/{file}");
         // Programs from the App Store and those in one file have a title in both languages.
-        let manifest = if file == name {
-            std::fs::read_to_string(format!("/home/apps/.pkg/{name}/PACKAGE")).ok().and_then(|t| pkg::parse_manifest(&t).ok())
-        } else {
-            rt::app::AppFile::open(&path).ok().and_then(|f| pkg::parse_app(&f.manifest()?).ok())
-        };
-        let title = manifest.filter(|m| m.name == name).map_or(name.clone(), |m| m.title_in(if thai { "th" } else { "en" }).to_owned());
+        let manifest = alovira::apps::manifest(&name);
+        let title_in = |lang| manifest.as_ref().map_or(&*name, |m| m.title_in(lang)).to_owned();
+        let (title, english) = (title_in(if thai { "th" } else { "en" }), title_in("en"));
         let (group, order) = place_of(&name).unwrap_or((STORE, usize::MAX));
-        all.push((order, App { path, title, group, name }));
+        all.push((order, App { path, title, english, group, name }));
     }
     all.sort_by(|(a, x), (b, y)| (x.group, a, &x.title).cmp(&(y.group, b, &y.title)));
     all.into_iter().map(|a| a.1).collect()
