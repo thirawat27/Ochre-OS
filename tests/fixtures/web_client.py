@@ -14,6 +14,13 @@ BIG = bytes(i % 251 for i in range(3_000_000))
 
 
 def connect(timeout=30):
+    # The port is QEMU's, which has few places for clients that come at once. Windows refuses the
+    # others, before the guest hears of them; elsewhere they wait.
+    for _ in range(100):
+        try:
+            return socket.create_connection(("127.0.0.1", PORT), timeout=timeout)
+        except ConnectionRefusedError:
+            time.sleep(0.1)
     return socket.create_connection(("127.0.0.1", PORT), timeout=timeout)
 
 
