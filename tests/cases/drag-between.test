@@ -1,0 +1,146 @@
+about: Dragging between programs: a file from the desktop onto the Terminal writes its path, and onto Notepad opens it in a tab; marked text of Notepad goes into the line of the Terminal; a file from a Files window onto the desktop moves there; Escape ends a drag without a drop
+arch: all
+machine: usb-hid
+markers: selftest: PASS
+after: expect: ok /home/Desktop/carry.txt | wm: drag ended | expect: ok /home/Desktop/carry.txt | expect: ok /home/Desktop/away.txt
+forbidden: panic | expect: FAIL
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+# Out of the way of what opens later.
+move 700 73
+down
+move 760 120
+sleep 60
+move 900 220
+sleep 60
+move 1050 320
+sleep 60
+move 1150 373
+sleep 200
+up
+sleep 1200
+type write /home/Desktop/carry.txt hello
+key ret
+sleep 800
+type mkdir /home/box
+key ret
+sleep 800
+type write /home/box/away.txt bye
+key ret
+sleep 3000
+# The path of a file.
+type run selftest expect
+key spc
+shot drag-before
+move 66 60
+sleep 200
+down
+sleep 100
+move 90 90
+sleep 100
+move 300 300
+sleep 400
+shot drag-label
+changed drag-before drag-label 290 310 130 50
+move 1300 600
+sleep 600
+shot drag-over
+up
+waitn 1 wm: dropped
+sleep 800
+type hello
+key ret
+waitn 1 expect: ok /home/Desktop/carry.txt
+# Nothing happens after Escape.
+move 66 60
+sleep 200
+down
+sleep 100
+move 90 90
+sleep 100
+move 1300 600
+sleep 400
+key esc
+wait wm: drag ended
+sleep 200
+up
+sleep 600
+# The file opens in a tab of Notepad.
+key meta_l
+sleep 1500
+type notepad
+sleep 500
+key ret
+wait apps/notepad
+sleep 3000
+move 66 60
+sleep 200
+down
+sleep 100
+move 90 90
+sleep 100
+move 700 300
+sleep 600
+up
+waitn 2 wm: dropped
+sleep 1500
+click 700 400
+sleep 300
+key ctrl+home
+type X
+key ctrl+s
+sleep 1500
+shot drag-notepad
+# What is marked there goes into the line of the Terminal.
+click 1300 600
+sleep 500
+type run selftest expect /home/Desktop/carry.txt
+key spc
+click 700 400
+sleep 300
+key ctrl+a
+sleep 300
+move 385 130
+sleep 200
+down
+sleep 100
+move 400 150
+sleep 100
+move 700 300
+sleep 100
+move 1300 600
+sleep 600
+shot drag-text
+up
+waitn 3 wm: dropped
+sleep 800
+key ret
+waitn 2 expect: ok /home/Desktop/carry.txt
+# From a folder onto the desktop.
+type open /home/box
+key ret
+wait apps/files
+sleep 3000
+move 566 163
+sleep 200
+down
+sleep 100
+move 540 190
+sleep 100
+move 150 400
+sleep 600
+shot drag-files
+up
+waitn 4 wm: dropped
+sleep 3000
+click 1400 700
+sleep 500
+type run selftest expect /home/Desktop/away.txt bye
+key ret
+sleep 1500

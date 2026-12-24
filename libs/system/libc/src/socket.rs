@@ -107,10 +107,6 @@ pub(crate) fn is_socket(fd: c_int) -> bool {
 }
 
 /// `O_NONBLOCK` of a socket.
-pub(crate) fn nonblock(fd: c_int) -> bool {
-    get(fd).is_some_and(|s| s.nonblock)
-}
-
 pub(crate) fn set_nonblock(fd: c_int, on: bool) -> bool {
     let set = sysret(call3(sys::NET_SETOPT, fd as usize, OPT_NONBLOCK, on as usize)) == 0;
     if set {

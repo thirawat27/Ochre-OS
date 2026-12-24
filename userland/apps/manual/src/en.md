@@ -52,6 +52,14 @@ In nearly every program:
 - Double-click a word to select it, Thai words too. Click three times for the whole line.
 - Rest the pointer on a button that only has an icon to see its name.
 - Ctrl and the wheel make text larger or smaller in Notepad.
+- **Drag** files and marked text into other windows. The label next to the pointer says what will happen, and Esc stops it.
+
+| Drag | What happens |
+|---|---|
+| Files onto a folder, another Files window or the desktop | They move there, or are copied to another disk. Ctrl always copies |
+| Files onto Notepad or Browser | They open |
+| Files onto Terminal | Their paths are written |
+| Marked text of Notepad, Browser or Terminal onto a text field | It is copied there |
 
 The speed of the pointer, its size, and the side of the main button are in Settings, Mouse and keys.
 
@@ -98,6 +106,7 @@ If the program for a picture, a sound or an archive is not on this computer, the
 - Ctrl+N opens a tab, Ctrl+W closes it, Ctrl+Tab goes to the next one.
 - Ctrl+H finds and replaces, Ctrl+G goes to a line, F5 writes the time.
 - Word wrap, line numbers and the size of letters are in the menu (⋯).
+- English words that are not in the dictionary get red dots below them. A right click on one offers others, adds it to your own list or ignores it. *Check spelling* in the menu turns this off; for source code it is off until you turn it on.
 
 **Markdown Reader** shows `.md` files laid out, with their headings at the side. It comes from the App Store.
 
@@ -152,6 +161,35 @@ Commands can be joined: `ls /home | sort`, `ls > list.txt`, `cd work && ls`.
 
 Most tools show their options with `--help`. For what the Terminal does itself, such as `ls`, `ps` and `df`, write `help ls`.
 
+# BASIC {basic}
+
+A script does for you what you would do again and again. Write it in Notepad, save it with the ending `.bas`, and type its name in the Terminal:
+
+- `backup.bas /home/Documents` runs a script of the current folder, or of `/home/scripts`.
+- `basic` alone runs every line as you type it. `HELP` there explains all words.
+- `basic --check FILE.bas` only looks for mistakes.
+
+A double click in Files runs a script, too. The first time Ochre asks; *Edit* opens it in Notepad.
+
+| To do | Written |
+|---|---|
+| Show something | `PRINT "Hello"; name$` |
+| Ask for something | `INPUT "Your name"; name$` |
+| Do it only if | `IF x > 5 THEN` … `ELSE` … `END IF` |
+| Repeat and count | `FOR i = 1 TO 10` … `NEXT` |
+| Repeat as long as | `WHILE x < 5` … `WEND` |
+| A command of your own | `SUB hello(name$)` … `END SUB` |
+| What was typed behind the name | `ARG$(1)`, `ARGC` |
+| Read and write files | `READFILE$(file$)`, `WRITEFILE file$, text$` |
+| Run a program | `RUN "tar", "-czf", "all.tar.gz", "folder"` |
+| Run a line of the Terminal | `SHELL "ls > list.txt"` |
+| Show a window | `MSGBOX "Done"` |
+| Go on after a mistake | `TRY` … `CATCH` … `END TRY` |
+
+A mistake tells the file and the line. **Ctrl+C** stops a script.
+
+There are examples in `/sys/basic`: `/sys/basic/guess.bas` is a game, and `backup.bas` packs a folder. Copy one to `/home/scripts` to change it.
+
 # App Store {store}
 
 Ochre comes with what a computer needs to work. The **App Store** has the rest: Photos, Paint, Music, Calculator, Clock, Calendar, Archives, games and more. It installs apps, updates them and removes them.
@@ -170,6 +208,7 @@ Settings opens with **Windows key + I**. The search at its side finds a single s
 - **Desktop**, **Bar**, **Windows**: the picture, the clock, what the bar shows and where it is.
 - **Display**, **Sound**: size of the screen, night light, volume.
 - **Default apps**: which program opens a kind of file.
+- **Program permissions**: what programs may do, as you have answered.
 - **Startup**: programs that start with the computer.
 - **Save and restore**: takes your settings to another computer. *Reset this page* at the end of a page brings back its first settings.
 
@@ -186,6 +225,8 @@ In Thai, years are Buddhist (B.E.) unless you choose otherwise. The time zone an
 - **Lock** the computer with Windows key + L. It can also lock by itself after some minutes.
 - The administrator is called `root`. `sudo` in front of a command runs it as the administrator, after it asked for your password.
 - `ls -l` shows who may read and change a file. `chmod` and `chown` change that.
+- **Some things need your agreement.** Before a program first takes a picture of the screen, changes settings, turns the computer off, closes other programs or reads their notifications, Ochre asks you. *Don't allow* is always safe: the program goes on without it. Your answer is kept; change it in Settings, Program permissions. When a program was updated, Ochre asks again.
+- With the keyboard: **Tab**, then **Space** allows; **Enter** or **Esc** does not. Keys count after one second, so that you do not answer by accident.
 - A program that you do not trust can run in a box of its own: `contain --help` shows how.
 
 # Network {network}
@@ -199,6 +240,8 @@ Settings, Network shows the address of the computer. If a page does not open, tr
 3. `nslookup example.com` asks whether names are found.
 
 A phone that shares its internet over USB works like a network card.
+
+**Other computers with Ochre:** switch on *Settings*, Other machines, on both, and press *Pair*. Agree only if both screens show the same code. Then `peer send NAME FILE` sends something, `peer ls NAME` shows what the other one shares, and `remote NAME` opens a shell there. Received files are in *Received*.
 
 # Pictures of the screen {shot}
 
@@ -256,7 +299,9 @@ Apps for Ochre are written in Rust or C, on another computer, with the tools in 
 | What happens | What to do |
 |---|---|
 | A program does not answer | Ctrl+Alt+Delete, choose it, *End task* |
+| A program says `EPERM` or cannot do something | You may have refused it: Settings, Program permissions |
 | A program closed by itself | The rest goes on. The report is in Repair & Recovery, Crash reports |
+| The whole system stopped and started again | The report is in the same place, for "the kernel". After three times in a row it stays stopped: start it with *safe mode* or *recovery* from the boot menu |
 | No sound | Look at the volume in *Now*, and in Settings, Sound |
 | No network | See the page *Network* |
 | The disk is full | `du -sh /home/*` shows what takes the space. Empty the Trash in Files |

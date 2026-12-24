@@ -27,12 +27,14 @@ key ret
 sleep 500
 type abc123
 key ret
-sleep 1500
+waitn 1 password of uid 1000 changed
+sleep 700
 type sudo sh
 key ret
 sleep 1200
 type abc123
 key ret
+waitn 1 (sudo) became root
 sleep 1500
 type desktop install /usb/forged
 key ret
@@ -43,12 +45,12 @@ wait is from another build than this system
 type desktop install /usb/damaged
 key ret
 waitn 1 the file is damaged or incomplete
-type cp /usb/good/initrd.tar /boot/a; cp /usb/good/initrd.tar /boot/b; desktop install /usb/good
+type cp /usb/good/initrd.tar /boot/a; cp /usb/good/initrd.tar /boot/b; cp /usb/good/initrd.tar /boot/c; desktop install /usb/good
 key ret
 waitn 1 desktop command: desktop: the boot partition has
 sleep 700
 shot text-refusals
-type rm /boot/a /boot/b; desktop install /usb/good
+type rm /boot/a /boot/b /boot/c; desktop install /usb/good
 key ret
 waitn 2 desktop command: copying
 sleep 700
@@ -67,6 +69,7 @@ key ret
 sleep 1200
 type abc123
 key ret
+waitn 2 (sudo) became root
 sleep 1500
 type desktop install /usb/good
 key ret
@@ -85,7 +88,8 @@ sleep 700
 key ret
 sleep 700
 key ret
-sleep 1500
+waitn 1 password of uid 1000 removed
+sleep 700
 type reboot
 key ret
 waitn 1 desktop: ready
@@ -108,12 +112,14 @@ key ret
 sleep 500
 type abc123
 key ret
-sleep 1500
+waitn 2 password of uid 1000 changed
+sleep 700
 type sudo sh
 key ret
 sleep 1200
 type abc123
 key ret
+waitn 3 (sudo) became root
 sleep 1500
 type desktop remove
 key ret
@@ -132,7 +138,8 @@ sleep 700
 key ret
 sleep 700
 key ret
-sleep 1500
+waitn 2 password of uid 1000 removed
+sleep 700
 type reboot
 key ret
 waitn 3 console: ready

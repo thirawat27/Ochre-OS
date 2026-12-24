@@ -50,6 +50,14 @@ pub fn styled(text: &str, s: Style) -> String {
 pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let folder = std::env::current_dir().map_or_else(|_| "/".into(), |d| d.to_string_lossy().into_owned());
+    // Programs are started with these three, which whoever started the shell may have closed. What
+    // is opened gets the lowest number that is free.
+    for fd in 0..3 {
+        match rt::fs::dup(fd) {
+            Ok(copy) => rt::fs::close_fd(copy),
+            Err(_) => _ = rt::fs::File::open("/dev/null", abi::open::READ | abi::open::WRITE).map(std::mem::forget),
+        }
+    }
     // Ctrl+C is for the line that runs, never for the shell itself.
     let _ = rt::signal::handle(sig::INT, on_interrupt);
     let session = Session::outside(&folder, Arc::new(Mutex::new(Vec::new())));
@@ -199,7 +207,7 @@ impl<'a> Typist<'a> {
                         shell::remember(&self.session.history, &line);
                     }
                     let began = rt::time::uptime_ms();
-                    Runner::new(self.session).line(shell, &line);
+                    Runner::typed(self.session).line(shell, &line);
                     shell.took = rt::time::uptime_ms().saturating_sub(began);
                 }
                 Typed::Left => shell.status = 128 + sig::INT as i32,

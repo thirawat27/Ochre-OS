@@ -5,7 +5,7 @@
 
 mod decimal;
 mod regex;
-mod tool;
+pub mod tool;
 
 pub mod accounts;
 pub mod archives;

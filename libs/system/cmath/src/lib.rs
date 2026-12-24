@@ -14,6 +14,8 @@
 #![no_std]
 #![allow(clippy::excessive_precision, clippy::unreadable_literal)]
 
+pub mod complex;
+
 // ---- constants (generated from exact values of pi, ln 2, ln 10) ------------------------
 
 const LN2_HI: f64 = f64::from_bits(0x3fe62e42fee00000);

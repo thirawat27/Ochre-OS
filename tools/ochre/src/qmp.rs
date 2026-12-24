@@ -311,6 +311,7 @@ pub struct ScriptEnv<'a> {
 /// | `monitor head w h`, `monitor head off` | plug a monitor into an output of the graphics card (`screens=`) or pull it out |
 /// | `changed a b x y w h` | fail unless the area differs between screenshots `a` and `b` (a window that stopped repainting) |
 /// | `qmp {json}` | raw QMP command (hot-plug etc.) |
+/// | `2 step` | the step on the second machine (`machine: second`) |
 /// | `host command` | shell command on the host (in WSL on Windows) with `$OCHRE_HOME_IMG` = the data disk's ext4 partition; a non-zero exit fails the run |
 ///
 /// Returns the list of failed steps (empty: all passed).
@@ -488,6 +489,21 @@ pub fn run_script(q: &mut Qmp, text: &str, env: &ScriptEnv) -> Vec<String> {
             }
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+    failed
+}
+
+/// Runs a script on two machines: a line that begins with `2 ` is for the second one.
+pub fn run_script_on_two(q: [&mut Qmp; 2], text: &str, env: [&ScriptEnv; 2]) -> Vec<String> {
+    let [first, second] = q;
+    let mut failed = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        let bad = match line.strip_prefix("2 ") {
+            Some(rest) => run_script(second, rest, env[1]),
+            None => run_script(first, line, env[0]),
+        };
+        failed.extend(bad.into_iter().map(|f| format!("(script line {}: {line}) {f}", n + 1)));
     }
     failed
 }

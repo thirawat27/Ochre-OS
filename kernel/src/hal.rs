@@ -47,6 +47,8 @@ pub trait Timer {
     fn now_ns() -> u64;
     /// Start the periodic scheduler tick on this CPU.
     fn start_tick(hz: u32);
+    /// Stop the tick and interrupt this CPU once, after `ns` (at most a few seconds).
+    fn interrupt_in(ns: u64);
 }
 
 /// Interrupt controller.
@@ -125,6 +127,8 @@ pub fn wait_for_interrupt() {
 }
 
 pub fn halt_forever() -> ! {
+    // Nobody shall miss this CPU: the system is about to be off.
+    crate::sched::stop_watch();
     loop {
         irq_disable();
         <Arch as Cpu>::wait_for_interrupt();

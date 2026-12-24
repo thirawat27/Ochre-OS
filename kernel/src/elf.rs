@@ -24,21 +24,24 @@ impl core::ops::Deref for Image {
     }
 }
 
+/// The frames of `len` bytes from `off` of something that stays in memory, if they lie on whole pages.
+pub fn frames_at(bytes: &'static [u8], off: usize, len: usize) -> Option<Vec<usize>> {
+    let base = (bytes.as_ptr() as usize + off).checked_sub(crate::mm::hhdm())?;
+    base.is_multiple_of(PAGE_SIZE).then(|| (0..len.div_ceil(PAGE_SIZE)).map(|i| base + i * PAGE_SIZE).collect())
+}
+
 /// Code of kept images that instruction fetch sees already (needed once on real ARM cores).
 static SYNCED: SpinLock<Vec<usize>> = SpinLock::named("elf", Vec::new());
 
-/// The frames of `len` bytes of the image from `off`, if they lie on whole pages.
+/// [`frames_at`] for a segment of a program.
 fn frames_of(image: &'static [u8], off: usize, len: usize, exec: bool) -> Option<Vec<usize>> {
-    let va = image.as_ptr() as usize + off;
-    let base = va.checked_sub(crate::mm::hhdm())?;
-    if !base.is_multiple_of(PAGE_SIZE) {
-        return None;
-    }
+    let frames = frames_at(image, off, len)?;
+    let (va, base) = (image.as_ptr() as usize + off, *frames.first()?);
     if exec && !SYNCED.lock().contains(&base) {
         crate::arch::sync_icache(va, len);
         SYNCED.lock().push(base);
     }
-    Some((0..len.div_ceil(PAGE_SIZE)).map(|i| base + i * PAGE_SIZE).collect())
+    Some(frames)
 }
 
 const PT_LOAD: u32 = 1;

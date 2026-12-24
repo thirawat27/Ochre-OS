@@ -256,6 +256,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "basic"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "alovira-ochre",
+ "basiclang",
+ "rt",
+]
+
+[[package]]
+name = "basiclang"
+version = "0.1.0"
+
+[[package]]
 name = "bit-set"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -881,6 +895,7 @@ dependencies = [
  "abi",
  "alovira-ochre",
  "archive",
+ "files",
  "installer",
  "manual",
  "pkg",
@@ -974,6 +989,7 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29fcf32e6c73d1079f83ab4d782de2d81620346a5f38c6237a86a22f8368980a"
 dependencies = [
+ "pkcs8",
  "signature",
 ]
 
@@ -1009,6 +1025,7 @@ dependencies = [
  "group",
  "hkdf",
  "hybrid-array",
+ "pkcs8",
  "rand_core 0.10.1",
  "sec1",
  "subtle",
@@ -2033,6 +2050,7 @@ dependencies = [
  "abi",
  "alovira-ochre",
  "rt",
+ "spellbook",
 ]
 
 [[package]]
@@ -2312,6 +2330,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
+name = "peer"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "alovira-ochre",
+ "peers",
+ "rt",
+ "services",
+ "sha256",
+ "tls",
+ "tools",
+]
+
+[[package]]
+name = "peers"
+version = "0.1.0"
+dependencies = [
+ "sha256",
+]
+
+[[package]]
 name = "pem-rfc7468"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2338,6 +2377,13 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "permit"
+version = "0.1.0"
+dependencies = [
+ "abi",
+]
 
 [[package]]
 name = "phf"
@@ -2759,6 +2805,7 @@ dependencies = [
  "brotli-decompressor",
  "encoding_rs",
  "miniz_oxide 0.9.1",
+ "permit",
  "tls",
 ]
 
@@ -2789,6 +2836,7 @@ version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
+ "hashbrown 0.15.5",
  "once_cell",
  "rustls-pki-types",
  "rustls-webpki",
@@ -2956,7 +3004,10 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "alovira-ochre",
+ "peer",
+ "peers",
  "rt",
+ "services",
 ]
 
 [[package]]
@@ -2978,8 +3029,10 @@ version = "0.1.0"
 name = "shell"
 version = "0.1.0"
 dependencies = [
+ "basic",
  "httpd",
  "installer",
+ "peer",
  "rt",
  "services",
  "store",
@@ -3099,6 +3152,16 @@ checksum = "eeb7109d23f319619d4cc0de5464613c8b7b1a09db2774a58101459cf6be2f10"
 dependencies = [
  "borsh",
  "serde_core",
+]
+
+[[package]]
+name = "spellbook"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d204abcbdf8e88729306a8d0ca01a79d8a49969fe1f84696909d6dbc4321c1a"
+dependencies = [
+ "foldhash 0.2.0",
+ "hashbrown 0.17.2",
 ]
 
 [[package]]
@@ -3457,6 +3520,7 @@ dependencies = [
  "manual",
  "notepad",
  "opener",
+ "peer",
  "recovery",
  "rt",
  "settings",
@@ -3502,6 +3566,7 @@ dependencies = [
  "abi",
  "alovira-ochre",
  "archive",
+ "basic",
  "gfx",
  "manual",
  "rt",

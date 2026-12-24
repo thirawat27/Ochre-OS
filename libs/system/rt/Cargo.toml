@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 abi = { workspace = true }
+permit = { path = "../permit" }
 tls = { path = "../../net/tls" }
 archive = { path = "../../storage/archive" }
 brotli-decompressor = { version = "6.4", default-features = false }

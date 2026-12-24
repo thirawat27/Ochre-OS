@@ -443,6 +443,7 @@ pub unsafe extern "C" fn nanosleep(req: *const timespec, rem: *mut timespec) -> 
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct timeval {
     pub tv_sec: i64,
     pub tv_usec: c_long,

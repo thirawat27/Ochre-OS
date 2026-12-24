@@ -8,11 +8,12 @@ use rt::{fs, proc, shm, sys};
 const PAGE: usize = 4096;
 
 /// Every check: (name, passed).
-pub fn checks() -> [(&'static str, bool); 5] {
+pub fn checks() -> [(&'static str, bool); 6] {
     [
         ("shm shared with a child", shared_with_child()),
         ("shm outlives close, then freed", lifetime()),
         ("file mapping is a private copy", file_copy()),
+        ("system file mapped where it is", system_file()),
         ("shm / mmap_fd refusals", refusals()),
         ("shm absurd sizes refused", huge_sizes()),
     ]
@@ -90,6 +91,36 @@ fn file_copy() -> bool {
     drop(f);
     let _ = fs::remove(path);
     check_all("file mapping", &[same, file_untouched, from_offset])
+}
+
+/// A large file of `/sys` that is only read takes no memory. One that may be
+/// written to is a copy, which the file does not notice.
+fn system_file() -> bool {
+    const FONT: &str = "/sys/fonts/NotoSansCJK-Regular.otf";
+    let Ok(f) = fs::File::open(FONT, open::READ) else { return false };
+    let len = f.stat().map_or(0, |s| s.size as usize);
+    let before = free_kb();
+    let Ok(p) = shm::map(f.fd(), len, mmap::READ, 0) else { return false };
+    let taken = before.saturating_sub(free_kb());
+    let m = unsafe { core::slice::from_raw_parts(p as *const u8, len) };
+    let mut part = alloc::vec![0u8; 10_000];
+    let same = f.read(&mut part) == Ok(part.len()) && m[..part.len()] == part[..];
+    let tail = f.seek(len as i64 - 100, 0).is_ok() && f.read(&mut part[..100]) == Ok(100) && m[len - 100..] == part[..100];
+    let first = m[0];
+    let own = shm::map(f.fd(), PAGE, mmap::READ | mmap::WRITE, 0).is_ok_and(|q| {
+        unsafe { *(q as *mut u8) = !first };
+        rt::heap::munmap(q, PAGE);
+        m[0] == first
+    });
+    rt::heap::munmap(p, len);
+    // Its memory is still the file's.
+    let again = shm::map(f.fd(), PAGE, mmap::READ, 0).is_ok_and(|q| unsafe { *(q as *const u8) } == first);
+    // The tables for the pages take some.
+    let small = taken < 1024;
+    if !small {
+        rt::println!("selftest: mapping {} KiB of a font took {} KiB", len / 1024, taken);
+    }
+    check_all("system file", &[len > 10 << 20, same, tail, own, again, small])
 }
 
 fn refusals() -> bool {

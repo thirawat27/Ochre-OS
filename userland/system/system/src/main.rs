@@ -22,6 +22,7 @@ programs! {
     manual = manual::main,
     notepad = notepad::main,
     opener = opener::main,
+    peerd = peer::peerd,
     recovery = recovery::main,
     settings = settings::main,
     shot = shot::main,

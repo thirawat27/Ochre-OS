@@ -1,20 +1,26 @@
-Player decodes with Symphonia 0.6.1 (https://github.com/pdeljanov/Symphonia) and
-xmrsplayer 0.15.0 (https://codeberg.org/sbechet/xmrsplayer), both used unchanged. The source of
-Symphonia, which is under the Mozilla Public License 2.0, is at the address above and at
-https://crates.io/crates/symphonia/0.6.1.
+Player decodes with Symphonia 0.6.1 (https://github.com/pdeljanov/Symphonia), opuscule 0.2.2
+(https://github.com/bryal/opuscule) and xmrsplayer 0.15.0
+(https://codeberg.org/sbechet/xmrsplayer), all used unchanged. The sources of Symphonia and
+opuscule, which are under the Mozilla Public License 2.0, are at the addresses above and at
+https://crates.io/crates/symphonia/0.6.1 and https://crates.io/crates/opuscule/0.2.2.
 The program itself is a part of Ochre-OS and under the GNU General Public License 3.0
 (https://github.com/thirawat27/Ochre-OS/blob/main/LICENSE).
 These are the licences of everything in the program. Where there is a choice, it is used under MIT.
 
 ==============================================================================
+opuscule 0.2.2 (MPL-2.0)
 symphonia 0.6.1 (MPL-2.0)
 symphonia-bundle-flac 0.6.1 (MPL-2.0)
 symphonia-bundle-mp3 0.6.1 (MPL-2.0)
+symphonia-codec-aac 0.6.1 (MPL-2.0)
 symphonia-codec-adpcm 0.6.1 (MPL-2.0)
+symphonia-codec-alac 0.6.1 (MPL-2.0)
 symphonia-codec-pcm 0.6.1 (MPL-2.0)
 symphonia-codec-vorbis 0.6.1 (MPL-2.0)
 symphonia-common 0.6.1 (MPL-2.0)
 symphonia-core 0.6.1 (MPL-2.0)
+symphonia-format-isomp4 0.6.1 (MPL-2.0)
+symphonia-format-mkv 0.6.1 (MPL-2.0)
 symphonia-format-ogg 0.6.1 (MPL-2.0)
 symphonia-format-riff 0.6.1 (MPL-2.0)
 symphonia-metadata 0.6.1 (MPL-2.0)
@@ -4132,6 +4138,54 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+opuscule 0.2.2 (BSD-3-Clause), of the parts that come from libopus
+------------------------------------------------------------------------------
+Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,
+                    Jean-Marc Valin, Timothy B. Terriberry,
+                    CSIRO, Gregory Maxwell, Mark Borgerding,
+                    Erik de Castro Lopo, Mozilla, Amazon
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+- Neither the name of Internet Society, IETF or IETF Trust, nor the
+names of specific contributors, may be used to endorse or promote
+products derived from this software without specific prior written
+permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
+OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Opus is subject to the royalty-free patent licenses which are
+specified at:
+
+Xiph.Org Foundation:
+https://datatracker.ietf.org/ipr/1524/
+
+Microsoft Corporation:
+https://datatracker.ietf.org/ipr/1914/
+
+Broadcom Corporation:
+https://datatracker.ietf.org/ipr/1526/
 
 ==============================================================================
 These name their licence without its text:

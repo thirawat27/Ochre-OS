@@ -128,6 +128,9 @@ impl Timer for Arch {
     fn start_tick(hz: u32) {
         apic::start_timer(hz)
     }
+    fn interrupt_in(ns: u64) {
+        apic::timer_once(ns)
+    }
 }
 
 impl IrqController for Arch {
@@ -441,6 +444,11 @@ pub fn hw_random() -> Option<u64> {
     if c1 & (1 << 30) != 0 { try_insn(false) } else { None }
 }
 
+/// Out of the caches into the memory, for what has to be there after a restart.
+pub fn write_back(_of: &[u8]) {
+    unsafe { asm!("wbinvd", options(nostack, preserves_flags)) };
+}
+
 /// x86 keeps instruction and data caches coherent.
 pub fn sync_icache(_kva: usize, _len: usize) {}
 
@@ -468,6 +476,7 @@ extern "C" fn x86_trap(f: &mut TrapFrame) {
     }
     let cpu = percpu::this();
     cpu.irq_depth.fetch_add(1, Ordering::Relaxed);
+    cpu.interrupts.fetch_add(1, Ordering::Relaxed);
     match v {
         apic::TIMER_VECTOR => {
             apic::eoi();

@@ -12,6 +12,7 @@ use alovira_core::{Color, Context, NewWindow, Surface, TextEngine, Theme, Ui, ve
 use rt::win::RawWindow;
 
 use crate::dialog::{self, Picker};
+use crate::drag::Drags;
 use crate::events::{Translator, frames, shape_of};
 use crate::field::FieldMenu;
 use crate::lang::{self, tr};
@@ -20,6 +21,8 @@ use crate::{Program, frame, pictures, theme_of};
 
 /// Time between two frames while something moves.
 const FRAME_NS: u64 = 16_000_000;
+/// After so long without a frame, the memory for painting goes back. Less than a cursor takes to blink.
+const REST_MS: u64 = 300;
 
 /// The timer that wakes the loop for another thread.
 const WAKE_TIMER: u32 = 0x414c_4f56;
@@ -196,6 +199,7 @@ struct Shown {
     translator: Translator,
     events: Vec<Event>,
     field_menu: FieldMenu,
+    drags: Drags,
     /// Of what is below the title bar, in pixels.
     size: (i32, i32),
     title: String,
@@ -247,6 +251,7 @@ impl Shown {
             translator: Translator::default(),
             events: Vec::new(),
             field_menu: FieldMenu::default(),
+            drags: Drags::default(),
             title: tr(&o.title).to_owned(),
             english: Some(o.title.clone()),
             icon: own_icon(),
@@ -275,7 +280,7 @@ impl Shown {
             ev::FOCUS => self.focused = true,
             ev::BLUR => (self.focused, self.held) = (false, false),
             ev::MOUSE_DOWN => self.held = true,
-            ev::MOUSE_UP => self.held = false,
+            ev::MOUSE_UP | ev::DRAG_END => self.held = false,
             ev::WHEEL | ev::HWHEEL => self.translator.faster = rt::config_get(config::SCROLL_SPEED) - 100,
             _ => {}
         }
@@ -285,6 +290,13 @@ impl Shown {
             e.y += TITLE_H;
         }
         let events = &mut self.events;
+        let at = vec2(e.x as f32, e.y as f32) / scale;
+        let id = self.raw.id;
+        let is_drag = self.drags.event(&mut self.ctx, events, &e, at, || rt::win::drag_take(id));
+        // Which keys are held counts also then.
+        if is_drag && !matches!(e.kind, ev::DRAG_OVER | ev::DROP) {
+            return;
+        }
         if self.translator.translate(&e, scale, |e| events.push(e)) {
             events.push(Event::Paste(rt::win::clip_get()));
         }
@@ -316,9 +328,10 @@ impl Shown {
         let held = self.ctx.input.modifiers;
         let mut parts = frames(self.events.drain(..), held.command || held.alt);
         let last = parts.pop().unwrap_or_default();
-        let (menu, chosen) = (&mut self.field_menu, &mut self.events);
+        let (menu, drags, chosen) = (&mut self.field_menu, &mut self.drags, &mut self.events);
         let mut describe = |ctx: &mut Context| {
             menu.begin(ctx);
+            drags.begin(ctx);
             alovira_widgets::run(ctx, |ui| {
                 let mut all = |ui: &mut Ui| {
                     if bar == 0 {
@@ -339,6 +352,7 @@ impl Shown {
                 }
                 chosen.extend(menu.show(ui));
             });
+            drags.look(ctx);
         };
         // Only the last of them is drawn.
         let mut commands = Vec::new();
@@ -347,8 +361,14 @@ impl Shown {
         }
         let out = self.ctx.run(view, self.clock, last, describe);
         commands.extend(out.commands.iter().cloned());
-        self.needed |= !self.events.is_empty();
-        self.field_menu.end(&mut self.ctx, out.access.clone());
+        self.field_menu.end(&mut self.ctx, out.access.as_deref().unwrap_or_default());
+        if let Some((kind, data)) = self.drags.end(&mut self.ctx, out.access.as_deref(), &mut self.events) {
+            self.drags.started(rt::win::drag_start(self.raw.id, kind, &data).is_ok());
+        }
+        if let Some(effect) = self.drags.answer() {
+            rt::win::drag_answer(self.raw.id, effect);
+        }
+        self.needed |= !self.events.is_empty() || self.drags.is_busy();
         if bar > 0 {
             let taken = shell.taken(&self.ctx, width, scale);
             if taken != self.taken {
@@ -445,6 +465,18 @@ impl<P: Program> Host<P> {
             let now = rt::time::uptime_ns();
             let next = self.windows.iter().filter_map(Shown::next).min();
             let mut wait = next.map(|t| Duration::from_nanos(t.saturating_sub(now)).as_micros().div_ceil(1000) as u64);
+            if alovira_soft::holds_memory() && wait.is_none_or(|w| w > REST_MS) {
+                match rt::win::event_wait(Some(REST_MS)) {
+                    Some(e) => {
+                        self.event(&e);
+                        wait = Some(0);
+                    }
+                    None => {
+                        alovira_soft::rest();
+                        continue;
+                    }
+                }
+            }
             // Everything that is there already belongs to the same frame.
             while let Some(e) = rt::win::event_wait(wait) {
                 self.event(&e);
@@ -670,8 +702,27 @@ mod fonts {
 
     pub fn engine() -> TextEngine {
         let names = ["NotoSans-Regular", "NotoSans-Bold", "NotoSansThai-Regular", "NotoSansThai-Bold", "NotoSansMono-Regular"];
-        TextEngine::from_fonts(names.iter().filter_map(|n| std::fs::read(format!("/sys/fonts/{n}.ttf")).ok()))
+        TextEngine::from_fonts(names.iter().filter_map(|n| of_system(&format!("/sys/fonts/{n}.ttf"))))
     }
+
+    /// A font file of the system. The memory that it lies in is the same for all programs.
+    fn of_system(path: &str) -> Option<Vec<u8>> {
+        #[cfg(target_os = "ochre")]
+        if let Ok(file) = rt::shm::file(path)
+            && file.len() >= LARGE
+        {
+            // SAFETY: the engine takes only a `Vec`, and never writes to it. The heap of a program
+            // maps every block of this size for itself and gives it back with `MUNMAP` for its
+            // address and size (`libs/system/std-ochre/sys/alloc/ochre.rs`), which is right for a
+            // mapped file as well.
+            return Some(unsafe { Vec::from_raw_parts(file.as_ptr().cast_mut(), file.len(), file.len()) });
+        }
+        std::fs::read(path).ok()
+    }
+
+    /// More than what the heap of a program cuts from larger pieces.
+    #[cfg(target_os = "ochre")]
+    const LARGE: usize = 16 << 10;
 
     /// The theme for the settings, with the font of the user if there is one.
     pub fn theme(text: &mut TextEngine) -> Theme {
@@ -694,7 +745,7 @@ mod fonts {
 
     pub fn load_rest(text: &mut TextEngine) {
         LOADED.store(true, Ordering::Relaxed);
-        if let Ok(file) = std::fs::read("/sys/fonts/NotoSansCJK-Regular.otf") {
+        if let Some(file) = of_system("/sys/fonts/NotoSansCJK-Regular.otf") {
             text.add_font(file);
         }
     }

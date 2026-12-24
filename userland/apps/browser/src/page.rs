@@ -131,7 +131,7 @@ fn fonts() -> FontContext {
     let all = FONTS.get_or_init(|| {
         let mut c = Collection::new(CollectionOptions { shared: false, system_fonts: false });
         let mut add = |name: &str| {
-            let data = std::fs::read(format!("{}/{name}", font_dir())).unwrap_or_default();
+            let data = font(name);
             c.register_fonts(Blob::new(Arc::new(data)), None).into_iter().map(|f| f.0).collect::<Vec<_>>()
         };
         let sans = add("NotoSans-Regular.ttf");
@@ -153,9 +153,12 @@ fn fonts() -> FontContext {
     FontContext { collection: all.clone(), source_cache: SourceCache::new_shared() }
 }
 
-fn font_dir() -> &'static str {
-    // Tests run without a system.
-    if cfg!(test) { concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts") } else { "/sys/fonts" }
+fn font(name: &str) -> &'static [u8] {
+    if cfg!(test) {
+        // Tests run without a system.
+        return std::fs::read(format!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/{}"), name)).unwrap_or_default().leak();
+    }
+    rt::shm::file(&format!("/sys/fonts/{name}")).unwrap_or_default()
 }
 
 /// The size of the window, in its own pixels, and how large to draw.
@@ -1194,6 +1197,18 @@ impl Page {
         self.dom.get_selected_text().map(|t| t.replace(OBJECT, ""))
     }
 
+    /// Whether a point of the window is on selected text.
+    pub fn is_selected_at(&self, x: f32, y: f32) -> bool {
+        let is_in = |a: Area| (a.x..a.x + a.w).contains(&x) && (a.y..a.y + a.h).contains(&y);
+        self.dom.get_text_selection_ranges().into_iter().any(|r| self.areas(r).into_iter().any(is_in))
+    }
+
+    /// Whether one can write at a point of the window.
+    pub fn is_field_at(&self, x: f32, y: f32) -> bool {
+        let has_text = |n: NodeId| self.dom.get_node(n).and_then(|n| n.element_data()?.text_input_data()).is_some();
+        self.dom.hit(x, y).is_some_and(|h| self.dom.node_chain(h.node_id).into_iter().any(has_text))
+    }
+
     fn select(&mut self, from: (NodeId, usize), to: (NodeId, usize)) {
         self.dom.set_text_selection(from.0, from.1, to.0, to.1);
         self.stale = true;
@@ -1609,6 +1624,20 @@ mod tests {
         drag(&mut p, (2.0, middle(a)), (2.0, middle(a)));
         click_text(&mut p, "push");
         assert_eq!(p.selected_text(), None);
+    }
+
+    #[test]
+    fn selected_text_and_fields_are_found_under_the_pointer() {
+        let mut p = page("<p>first line</p><p>second line</p><input value=x>");
+        let place = |p: &Page, text: &str| p.areas(p.find(text)[0])[0];
+        let (a, b) = (place(&p, "first line"), place(&p, "second line"));
+        let middle = |a: Area| (a.x + 0.5 * a.w, a.y + 0.5 * a.h);
+        assert!(!p.is_selected_at(middle(a).0, middle(a).1));
+        drag(&mut p, (a.x + 1.0, middle(a).1), (a.x + a.w - 1.0, middle(a).1));
+        assert!(p.is_selected_at(middle(a).0, middle(a).1) && !p.is_selected_at(middle(b).0, middle(b).1));
+        assert!(!p.is_selected_at(a.x + a.w + 20.0, middle(a).1), "beside it nothing is selected");
+        let field = p.dom.query_selector("input").unwrap().and_then(|n| p.area(n)).unwrap();
+        assert!(p.is_field_at(middle(field).0, middle(field).1) && !p.is_field_at(middle(a).0, middle(a).1));
     }
 
     #[test]

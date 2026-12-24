@@ -6,19 +6,22 @@ pub mod buffer;
 mod file;
 pub mod format;
 pub mod parts;
+mod spell;
 pub mod view;
 pub mod words;
 
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
 
 use abi::{ev, key, mods};
 use alovira::context::Command;
 use alovira::prelude::*;
-use alovira::{FileDialog, files, icons, is_thai, kit, waker};
+use alovira::{FileDialog, Response, drag, files, icons, is_thai, kit, waker};
 
 use buffer::{Buffer, Pos, Wanted, pos};
 use file::{File, Stamp};
 use format::{Encoding, LineEnd};
+use spell::Spell;
 use view::View;
 
 /// Where new files go.
@@ -27,6 +30,12 @@ const FOLDER: &str = "/home/Documents";
 const QUICK: u64 = 1 << 20;
 /// Most places that are marked while searching.
 const MOST_FOUND: usize = 10_000;
+/// Most files that are opened when they are dropped at once.
+const AT_ONCE: usize = 12;
+/// Whether to check the spelling of texts and of source code: the settings, and what they are at first.
+const SPELLING: [(&str, i64); 2] = [("notepad.spelling", 1), ("notepad.spelling_code", 0)];
+/// Seconds that the menu of a wrong word waits for suggestions. After that it opens without them.
+const WAIT: f64 = 0.4;
 
 /// A text that is open.
 struct Tab {
@@ -68,6 +77,11 @@ impl Tab {
         format!("{}{}", if self.buffer.is_modified() { "• " } else { "" }, self.name())
     }
 
+    /// Whether it is source code, which has a switch of its own for the spelling.
+    fn is_code(&self) -> bool {
+        self.path.as_deref().is_some_and(spell::is_code)
+    }
+
     fn is_untouched(&self) -> bool {
         self.path.is_none() && self.buffer.is_empty() && !self.buffer.is_modified()
     }
@@ -106,6 +120,24 @@ struct Find {
     of: Option<(Wanted, u64, u64)>,
 }
 
+/// The menu for the text.
+#[derive(Default)]
+struct TextMenu {
+    /// The wrong word that it is about.
+    word: Option<(Pos, Pos, String)>,
+    /// The click that opens it, and since when it waits.
+    waits: Option<(Response, f64)>,
+}
+
+/// What was chosen in it.
+enum Chosen {
+    Act(Action),
+    /// Something else for the wrong word.
+    Fix(String),
+    Add,
+    Ignore,
+}
+
 /// What was read in the background, by the number of the tab.
 type News = (u64, Result<File, String>);
 
@@ -129,6 +161,10 @@ struct Notepad {
     wrap: bool,
     numbers: bool,
     mono: bool,
+    /// Whether to check the spelling of texts, and of source code.
+    spelling: [bool; 2],
+    spell: Option<Spell>,
+    text_menu: TextMenu,
     size: f32,
     news: (Sender<News>, Receiver<News>),
     later: Option<Action>,
@@ -161,6 +197,7 @@ enum Action {
     Wrap,
     Numbers,
     Mono,
+    Spelling,
     Zoom(i32),
     Tab(bool),
 }
@@ -200,6 +237,9 @@ impl Notepad {
             wrap: setting("notepad.wrap", 1) != 0,
             numbers: setting("notepad.numbers", 0) != 0,
             mono: setting("notepad.mono", 0) != 0,
+            spelling: SPELLING.map(|(name, usual)| setting(name, usual) != 0),
+            spell: Some(Spell::default()),
+            text_menu: TextMenu::default(),
             size: (setting("notepad.size", view::SIZE as i64) as f32).clamp(8.0, 48.0),
             news: channel(),
             later: None,
@@ -453,6 +493,10 @@ impl Notepad {
             Action::Wrap => Self::toggle(&mut self.wrap, "notepad.wrap"),
             Action::Numbers => Self::toggle(&mut self.numbers, "notepad.numbers"),
             Action::Mono => Self::toggle(&mut self.mono, "notepad.mono"),
+            Action::Spelling => {
+                let code = usize::from(self.tabs[now].is_code());
+                Self::toggle(&mut self.spelling[code], SPELLING[code].0);
+            }
             Action::Zoom(0) => view.size = view::SIZE,
             Action::Zoom(by) => view.zoom(by as f32),
             Action::Tab(back) => view.tab(buffer, back),
@@ -523,7 +567,7 @@ impl Notepad {
     /// The menu with everything.
     fn menu(&mut self, ui: &mut Ui) {
         let mut chosen = None;
-        let on = [(Action::Wrap, self.wrap), (Action::Numbers, self.numbers), (Action::Mono, self.mono)];
+        let on = [(Action::Wrap, self.wrap), (Action::Numbers, self.numbers), (Action::Mono, self.mono), (Action::Spelling, self.checks(self.now))];
         MenuButton::icon_only(icons::MORE).name(tr("More")).menu_width(250.0).show(ui, |ui| {
             let groups: [&[(&str, Icon, &str, Action)]; 4] = [
                 &[
@@ -542,6 +586,7 @@ impl Notepad {
                     ("Word wrap", icons::TURN_DOWN_LEFT, "", Action::Wrap),
                     ("Line numbers", icons::NUMBERED_LIST, "", Action::Numbers),
                     ("Equal letter widths", icons::CODE, "", Action::Mono),
+                    ("Check spelling", icons::TEXT, "", Action::Spelling),
                 ],
                 &[
                     ("Zoom in", icons::ZOOM_IN, "Ctrl++", Action::Zoom(1)),
@@ -628,12 +673,110 @@ impl Notepad {
         }
     }
 
+    /// Whether the spelling of a tab is checked.
+    fn checks(&self, tab: usize) -> bool {
+        self.spelling[usize::from(self.tabs[tab].is_code())]
+    }
+
+    /// Takes in what is known about words, and lets the dictionary go when no tab needs it.
+    fn hear_spelling(&mut self, ui: &mut Ui) {
+        let used = (0..self.tabs.len()).any(|i| self.checks(i));
+        let Some(spell) = &mut self.spell else { return };
+        if let Some((what, why)) = spell.hear() {
+            ui.toast(format!("{}: {why}", tr(what)));
+        }
+        if !used {
+            spell.stop();
+        }
+    }
+
+    /// The wrong word at the caret, or the one that is selected.
+    fn wrong_word(&mut self) -> Option<(Pos, Pos, String)> {
+        if !self.checks(self.now) {
+            return None;
+        }
+        let b = &self.tabs[self.now].buffer;
+        let (from, to) = b.selection();
+        let line = b.line(from.line);
+        let (a, z) = self.spell.as_mut()?.wrong_at(line, from.at)?;
+        let word = (pos(from.line, a), pos(from.line, z), line[a..z].to_owned());
+        (from == to || (from, to) == (word.0, word.1)).then_some(word)
+    }
+
+    /// The response that the menu belongs to. There is none while a click on a wrong word waits for
+    /// suggestions, so that nothing moves below the pointer once the menu is there.
+    fn wait_for_words(&mut self, ui: &mut Ui, r: Response) -> Option<Response> {
+        let now = ui.ctx.time();
+        if r.secondary_clicked {
+            (self.text_menu.word, self.text_menu.waits) = (self.wrong_word(), None);
+            if let (Some((_, _, word)), Some(spell)) = (&self.text_menu.word, &mut self.spell) {
+                spell.look_up(word);
+                self.text_menu.waits = Some((r, now));
+            }
+        }
+        let Some((click, since)) = self.text_menu.waits else { return Some(r) };
+        // It counts as open already, or the system would show its own menu for text fields.
+        ui.ctx.set_open(r.id.with("context menu"), !r.pressed);
+        if r.pressed {
+            self.text_menu.waits = None;
+        } else if self.suggestions().is_some() || now - since >= WAIT {
+            self.text_menu.waits = None;
+            return Some(click);
+        } else {
+            ui.ctx.request_repaint_after(Duration::from_secs_f64((WAIT - (now - since)).max(0.001)));
+        }
+        None
+    }
+
+    fn suggestions(&self) -> Option<Vec<String>> {
+        self.spell.as_ref()?.suggestions(&self.text_menu.word.as_ref()?.2)
+    }
+
+    /// Does something about the wrong word of the menu.
+    fn fix(&mut self, chosen: Chosen) {
+        let (Some((from, to, word)), Some(spell)) = (self.text_menu.word.clone(), &mut self.spell) else { return };
+        match chosen {
+            Chosen::Fix(new) => {
+                let Tab { view, buffer, .. } = &mut self.tabs[self.now];
+                // The text may have changed since.
+                if buffer.fit(to) == to && buffer.fit(from) == from && buffer.between(from, to) == word {
+                    buffer.replace(from, to, &new);
+                    view.show_caret();
+                }
+            }
+            Chosen::Add => spell.add(&word),
+            Chosen::Ignore => spell.ignore(&word),
+            Chosen::Act(_) => {}
+        }
+        self.tab().view.take_focus();
+    }
+
     /// The menu for the text.
-    fn text_menu(&mut self, ui: &mut Ui, r: &alovira::Response) -> Option<Action> {
+    fn text_menu(&mut self, ui: &mut Ui, r: Response) -> Option<Chosen> {
+        let r = self.wait_for_words(ui, r)?;
+        let suggested = self.suggestions();
         let b = &self.tabs[self.now].buffer;
         let (undo, redo, chosen) = (b.can_undo(), b.can_redo(), b.has_selection());
         r.context_menu(ui, |ui| {
             let mut out = None;
+            if self.text_menu.word.is_some() {
+                for (i, word) in suggested.iter().flatten().enumerate() {
+                    if ui.keyed(("suggestion", i), |ui| ui.add(MenuItem::new(word.as_str())).clicked).inner {
+                        out = Some(Chosen::Fix(word.clone()));
+                    }
+                }
+                if suggested.as_ref().is_none_or(Vec::is_empty) {
+                    let label = if suggested.is_some() { "No suggestions" } else { "Looking for words…" };
+                    ui.enabled(false, |ui| _ = ui.add(MenuItem::new(tr(label))));
+                }
+                ui.separator();
+                for (name, icon, what) in [("Add to dictionary", icons::BOOK_PLUS, Chosen::Add), ("Ignore", icons::EYE_OFF, Chosen::Ignore)] {
+                    if ui.add(MenuItem::new(tr(name)).icon(icon)).clicked {
+                        out = Some(what);
+                    }
+                }
+                ui.separator();
+            }
             let items = [
                 ("Undo", icons::UNDO, "Ctrl+Z", Action::Undo, undo),
                 ("Redo", icons::REDO, "Ctrl+Y", Action::Redo, redo),
@@ -645,7 +788,7 @@ impl Notepad {
             ];
             for (name, icon, keys, action, on) in items {
                 if ui.enabled(on, |ui| ui.add(MenuItem::new(tr(name)).icon(icon).shortcut(keys)).clicked) {
-                    out = Some(action);
+                    out = Some(Chosen::Act(action));
                 }
             }
             out
@@ -960,9 +1103,16 @@ impl Program for Notepad {
 
     fn ui(&mut self, ui: &mut Ui) {
         self.hear();
+        self.hear_spelling(ui);
         self.chosen(ui.ctx);
         if let Some(a) = Self::shortcut(ui.ctx).or(self.later.take()) {
             self.act(ui, a);
+        }
+        let all = ui.ctx.screen();
+        if self.asks.is_none()
+            && let Some(drag::Files(paths)) = drag::take(ui.ctx, all, drag::Effect::Take)
+        {
+            paths.iter().take(AT_ONCE).for_each(|p| self.open(p));
         }
         let title = self.title(kit::is_narrow(ui));
         ui.ctx.command(Command::SetTitle(title));
@@ -982,16 +1132,26 @@ impl Program for Notepad {
             }
             (tab.view.wrap, tab.view.numbers, tab.view.mono, tab.view.size) = (self.wrap, self.numbers, self.mono, self.size);
             let found = if self.find.open { std::mem::take(&mut self.find.found) } else { Vec::new() };
+            if self.spelling[usize::from(tab.is_code())] {
+                tab.view.spell = self.spell.take();
+            }
             let r = ui.keyed(tab.id, |ui| tab.view.show(ui, tr("Text"), &mut tab.buffer, &found)).inner;
             self.size = tab.view.size;
+            if let Some(mut spell) = tab.view.spell.take() {
+                spell.ask();
+                self.spell = Some(spell);
+            }
             if self.find.open {
                 self.find.found = found;
             }
             if again {
                 self.again(self.now);
             }
-            if let Some(a) = self.text_menu(ui, &r) {
-                self.later = Some(a);
+            if let Some(chosen) = self.text_menu(ui, r) {
+                match chosen {
+                    Chosen::Act(a) => self.later = Some(a),
+                    chosen => self.fix(chosen),
+                }
                 ui.ctx.request_repaint();
             }
         }

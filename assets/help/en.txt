@@ -14,7 +14,7 @@ In text: Ctrl+C copy, Ctrl+X cut, Ctrl+V paste, Ctrl+Z undo, Ctrl+A select all.
 
 # Mouse
 Drag any edge or corner of a window to resize it; the pointer shows a double arrow there. Right-click a title bar for Minimise, Maximise, Always on top and Close; middle-click it to send the window to the back. Middle-click an app in the dock to open another window of it.
-Right-click almost anywhere for a menu: the desktop, text, Files, the Terminal, the Browser, Photos. Double-click a word to select it (Thai words too), triple-click to select a line. Rest the pointer on an icon button to see what it does.
+Right-click almost anywhere for a menu: the desktop, text, Files, the Terminal, the Browser, Photos. Drag files and marked text into other windows: files open in Notepad and Browser, write their path into the Terminal, and move to a folder or the desktop (Ctrl copies); Esc stops it. Double-click a word to select it (Thai words too), triple-click to select a line. Rest the pointer on an icon button to see what it does.
 
 # Browser
 Type an address or a search in the address bar and press Enter. Pages load in the background: the window keeps working, the Reload button becomes Stop (or press Esc).

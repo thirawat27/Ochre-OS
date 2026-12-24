@@ -1,0 +1,125 @@
+about: Scripts in BASIC start by their name with its ending (arguments, a loop, files, running a program, in a pipe); without the ending the right name is told; mistakes tell the file and the line; Ctrl+C stops one, also after it ran a program; a question in a window; scripts from elsewhere ask before they run for the first time, in the Terminal and in a window
+fixture: fresh-home
+markers: selftest: PASS
+after: opener: runs win.bas
+forbidden: panic | recovery: crash report | expect: FAIL | (basic) killed | (opener) killed | (terminal) killed
+timeout: 300
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type echo 'FOR i = 1 TO 3' > t.bas; echo 's += i' >> t.bas; echo NEXT >> t.bas
+key ret
+sleep 800
+type echo 'WRITEFILE "/tmp/o", ARG$(2) & s' >> t.bas; echo 'RUN "false"' >> t.bas
+key ret
+sleep 800
+type echo 'PRINT READFILE$("/tmp/o"); ARGC; SHELL$("echo hi | tr h H")' >> t.bas; echo 'END STATUS + 6' >> t.bas
+key ret
+sleep 800
+# SHELL$ ended well, so STATUS is 0 again.
+type t.bas a "b c" > r1; echo code $? >> r1; run selftest expect /home/r1 b c62Hi
+key ret
+wait expect: ok /home/r1
+type cp r1 r2; run selftest expect /home/r2 code 6
+key ret
+wait expect: ok /home/r2
+type t.bas a xy | tr a-z A-Z > r3; run selftest expect /home/r3 XY62HI
+key ret
+wait expect: ok /home/r3
+type sh -c t > r4 2>&1; echo code $? >> r4; run selftest expect /home/r4 t: not found. Did you mean t.bas?; run selftest expect /home/r4 code 127
+key ret
+waitn 2 expect: ok /home/r4
+type sh -c 'exit 3'; echo code $? > r7; run selftest expect /home/r7 code 3
+key ret
+wait expect: ok /home/r7
+type echo 'PRINT 1' > bad.bas; echo 'PRINT 5 / x' >> bad.bas; bad.bas 2> r5; echo code $? >> r5; cat r5 | tr '\n' ' ' > r6
+key ret
+sleep 1500
+type run selftest expect /home/r6 bad.bas, line 2: a number was divided by 0 code 1
+key ret
+wait expect: ok /home/r6
+type echo 'PRIMT 1' | basic 2> r7; echo code $? >> r7; type t.bas >> r7; run selftest expect /home/r7 code 2
+key ret
+wait expect: ok /home/r7
+type run selftest expect /home/r7 basic, line 1: PRIMT is not known; run selftest expect /home/r7 t.bas is /home/t.bas, a script
+key ret
+waitn 3 expect: ok /home/r7
+type echo 'WRITEFILE "/home/r0", "completed"' > tabbed.bas
+key ret
+sleep 800
+type tabb
+key tab
+sleep 500
+key ret
+sleep 1500
+type run selftest expect /home/r0 completed
+key ret
+wait expect: ok /home/r0
+# After SHELL the keyboard belongs to the script again.
+type echo 'SHELL "true"' > loop.bas; echo 'DO: LOOP' >> loop.bas; loop.bas
+key ret
+sleep 2500
+key ctrl+c
+sleep 1000
+type echo code $? > r8; run selftest expect /home/r8 code 130
+key ret
+wait expect: ok /home/r8
+type echo one two one > w; /sys/basic/words.bas w > r9; run selftest expect /home/r9 2 different words
+key ret
+wait expect: ok /home/r9
+type basic
+key ret
+sleep 1500
+type x = 20
+key ret
+type PRINT x + 1
+key ret
+sleep 800
+type HELP LEFT$
+key ret
+sleep 800
+shot basic-typing
+type BYE
+key ret
+sleep 800
+type echo 'IF ASK("Go on?", "A question") THEN WRITEFILE "/home/r10", "it was yes"' > ask.bas; ask.bas
+key ret
+sleep 3500
+shot basic-question
+key tab
+key tab
+key spc
+sleep 2000
+type run selftest expect /home/r10 it was yes
+key ret
+wait expect: ok /home/r10
+type mkdir -p Downloads; echo 'WRITEFILE "/home/r11", "it may"' > Downloads/d.bas; Downloads/d.bas
+key ret
+sleep 1500
+shot basic-elsewhere
+type r
+key ret
+sleep 1500
+type Downloads/d.bas; run selftest expect /home/r11 it may
+key ret
+wait expect: ok /home/r11
+type echo 'WRITEFILE "/home/r12", CURDIR$' > win.bas; echo 'PRINT "Done"' >> win.bas; open /home/win.bas
+key ret
+wait apps/opener
+sleep 2500
+shot basic-open
+key tab
+key tab
+key tab
+key spc
+wait opener: runs win.bas
+sleep 4000
+shot basic-window
+type run selftest expect /home/r12 /home
+key ret
+wait expect: ok /home/r12

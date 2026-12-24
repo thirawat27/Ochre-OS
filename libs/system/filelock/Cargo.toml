@@ -1,0 +1,8 @@
+[package]
+name = "filelock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The table of file locks: record locks of processes and locks of open files"
+
+[dependencies]

@@ -19,8 +19,10 @@ pub struct PerCpu {
     /// Hardware id (LAPIC id / MPIDR affinity)
     pub hw_id: AtomicU64,
     pub online: AtomicBool,
-    /// Timer ticks handled on this CPU.
-    pub ticks: AtomicU64,
+    /// Interrupts handled on this CPU, those of the timer among them.
+    pub interrupts: AtomicU64,
+    /// How often this CPU went on with another thread.
+    pub switches: AtomicU64,
     /// Nanoseconds spent in the idle thread / elsewhere.
     pub idle_ns: AtomicU64,
     pub busy_ns: AtomicU64,
@@ -37,7 +39,8 @@ impl PerCpu {
             id,
             hw_id: AtomicU64::new(0),
             online: AtomicBool::new(false),
-            ticks: AtomicU64::new(0),
+            interrupts: AtomicU64::new(0),
+            switches: AtomicU64::new(0),
             idle_ns: AtomicU64::new(0),
             busy_ns: AtomicU64::new(0),
             irq_depth: AtomicUsize::new(0),

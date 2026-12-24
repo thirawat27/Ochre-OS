@@ -14,6 +14,7 @@
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::{err, pty, sig};
 
@@ -174,7 +175,7 @@ impl Pty {
 pub struct PtyEnd {
     pty: Arc<Pty>,
     master: bool,
-    nonblock: bool,
+    pub nonblock: AtomicBool,
 }
 
 impl core::fmt::Debug for PtyEnd {
@@ -238,7 +239,7 @@ impl PtyEnd {
             }
             false
         };
-        if self.nonblock {
+        if self.nonblock.load(Ordering::Relaxed) {
             if !take() {
                 return Err(-err::EAGAIN);
             }
@@ -299,7 +300,7 @@ impl PtyEnd {
                 s.screen(&data);
                 true
             };
-            let ok = if self.nonblock {
+            let ok = if self.nonblock.load(Ordering::Relaxed) {
                 put()
             } else {
                 let mut signalled = false;
@@ -315,7 +316,7 @@ impl PtyEnd {
                 return if done > 0 { Ok(done as isize) } else { Err(-err::EIO) };
             }
             if !ok {
-                let e = if self.nonblock { -err::EAGAIN } else { -err::EINTR };
+                let e = if self.nonblock.load(Ordering::Relaxed) { -err::EAGAIN } else { -err::EINTR };
                 return if done > 0 { Ok(done as isize) } else { Err(e) };
             }
             p.changed();
@@ -390,8 +391,8 @@ impl PtyEnd {
                         return Err(-err::EINVAL);
                     }
                     drop(s);
-                    if arg != 0 && proc::get(arg as u32).is_none() {
-                        return Err(-err::ESRCH);
+                    if arg != 0 {
+                        proc::may_put_in_front(arg as u32)?;
                     }
                     p.st.lock().fg = arg as u32;
                     Ok(0)
@@ -456,8 +457,8 @@ pub fn sys_open(out: usize, flags: usize) -> Result<isize, isize> {
         ),
         wq: WaitQueue::new(),
     });
-    let m = Arc::new(PtyEnd { pty: t.clone(), master: true, nonblock: flags & pty::MASTER_NONBLOCK != 0 });
-    let s = Arc::new(PtyEnd { pty: t, master: false, nonblock: false });
+    let m = Arc::new(PtyEnd { pty: t.clone(), master: true, nonblock: AtomicBool::new(flags & pty::MASTER_NONBLOCK != 0) });
+    let s = Arc::new(PtyEnd { pty: t, master: false, nonblock: AtomicBool::new(false) });
     let fm = p.alloc_fd(FdObj::Pty(m))?;
     let fs = match p.alloc_fd(FdObj::Pty(s)) {
         Ok(f) => f,

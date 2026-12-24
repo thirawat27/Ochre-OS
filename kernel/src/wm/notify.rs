@@ -10,6 +10,8 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::permission::Who;
+
 pub const MAX_KEPT: usize = 50;
 pub const MAX_TITLE: usize = 100;
 pub const MAX_BODY: usize = 500;
@@ -23,6 +25,8 @@ pub struct Note {
     pub title: String,
     pub body: String,
     pub action: String,
+    /// For whom the action runs.
+    pub who: Who,
     pub time: u64,
 }
 
@@ -43,7 +47,7 @@ fn clean(s: &str, max: usize, lines: bool) -> String {
 impl Notes {
     /// Add a notification; `Err` when the process posts too often.
     #[allow(clippy::too_many_arguments)]
-    pub fn post(&mut self, pid: u32, cred: crate::users::Cred, app: &str, title: &str, body: &str, action: &str, now: u64) -> Result<u32, ()> {
+    pub fn post(&mut self, pid: u32, cred: crate::users::Cred, who: Who, app: &str, title: &str, body: &str, action: &str, now: u64) -> Result<u32, ()> {
         let minute = 60_000_000_000;
         let slot = match self.recent.iter().position(|r| r.0 == pid) {
             Some(i) => i,
@@ -68,6 +72,7 @@ impl Notes {
             title: clean(title, MAX_TITLE, false),
             body: clean(body, MAX_BODY, true),
             action: clean(action, MAX_ACTION, false),
+            who,
             time: crate::time::unix_time(),
         };
         let id = n.id;
@@ -101,8 +106,13 @@ impl Notes {
         s
     }
 
-    /// What a click on a notification starts, and as whom.
-    pub fn action(&self, id: u32) -> Option<(String, crate::users::Cred)> {
-        self.list.iter().find(|n| n.id == id).map(|n| (n.action.clone(), n.cred))
+    /// Whom the program acted for that posted a notification.
+    pub fn poster(&self, id: u32) -> Option<&Who> {
+        self.list.iter().find(|n| n.id == id).map(|n| &n.who)
+    }
+
+    /// What a click on a notification starts, as whom and for whom.
+    pub fn action(&self, id: u32) -> Option<(String, crate::users::Cred, Who)> {
+        self.list.iter().find(|n| n.id == id).map(|n| (n.action.clone(), n.cred, n.who.clone()))
     }
 }

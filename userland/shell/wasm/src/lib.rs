@@ -60,6 +60,8 @@ pub fn main() {
 fn start(o: &Options) -> Result<i32, String> {
     let file = &o.program[0];
     let code = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+    // Until the end: this process runs nothing else.
+    let _acts = rt::permission::act_for(file, &code, false).map_err(|e| format!("{file}: {}", rt::abi::err::name(e)))?;
     let mut state = wasi::State::new(o.program.clone(), o.env.clone());
     let mut rules = String::new();
     for f in &o.folders {

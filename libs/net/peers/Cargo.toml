@@ -1,0 +1,9 @@
+[package]
+name = "peers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What machines with Ochre say to each other: announcements, pairing, messages, and the checks of what arrives"
+
+[dependencies]
+sha256 = { path = "../../system/sha256" }

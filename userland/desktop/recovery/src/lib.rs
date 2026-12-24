@@ -241,7 +241,7 @@ impl Recovery {
                 ui.flow(2, |ui, i| match i {
                     0 => {
                         if ui.add(Button::new(tr("Restart normally")).icon(icons::REFRESH).prominent()).clicked && !self.writes() {
-                            rt::reboot();
+                            _ = rt::reboot();
                         }
                     }
                     _ => {

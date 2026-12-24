@@ -178,7 +178,8 @@ pub mod sys {
     pub const LOCAL_ACCEPT: usize = 113;
     /// A connected pair of local sockets: `(*mut [u32; 2], flags)`.
     pub const SOCKETPAIR: usize = 114;
-    /// Process id of the other end of a connected local socket: `(fd)`.
+    /// Who has the other end of a connected local socket: `(fd, what)`, see
+    /// [`local::PEER_PID`](crate::local::PEER_PID).
     pub const LOCAL_PEER: usize = 115;
     /// New pseudo-terminal: `(*mut [u32; 2], flags)` <- (master, slave);
     /// `flags`: [`pty::MASTER_NONBLOCK`](crate::pty::MASTER_NONBLOCK). The program
@@ -223,6 +224,26 @@ pub mod sys {
     /// `SCREEN_PART(*const Rect, *mut u64, n)` -> pixels: a picture of a part of the desktop, over
     /// several screens if it is so large. What no screen shows is 0.
     pub const SCREEN_PART: usize = 171;
+    /// `ACT_FOR(path, path_len, text, text_len, flags)`: from now on this thread, and the threads and
+    /// programs that it starts, act for the script `path`, whose content is `text`: the user is asked
+    /// about the script and not about the program that reads it ([`permission`](crate::permission)).
+    /// This only ever takes rights away. With `path_len` 0 the last one ends (`EINVAL`: there is none).
+    /// `EAGAIN` for more than [`permission::DEPTH`](crate::permission::DEPTH) in each other. `flags`:
+    /// [`permission::TYPED`](crate::permission::TYPED).
+    pub const ACT_FOR: usize = 180;
+    /// `PERMISSION(op, …)`: what programs may do, `op` from [`permission::op`](crate::permission::op).
+    pub const PERMISSION: usize = 181;
+    /// `DRAG_START(window, kind, ptr, len)`: what the pressed button drags out of a window of the
+    /// caller may go to other programs from now on ([`crate::drag`]). `EACCES` while that window
+    /// does not hold the pressed button, or for a file that a sandboxed program may not read;
+    /// `EBUSY` while something is dragged already. The window gets `ev::DRAG_END` in the end,
+    /// except when it is let go over that window itself.
+    pub const DRAG_START: usize = 230;
+    /// `DRAG_ANSWER(window, effect)`: what a window would do with what is over it.
+    pub const DRAG_ANSWER: usize = 231;
+    /// `DRAG_TAKE(window, *mut u8, len)` -> length of what was dropped on a window. The data is
+    /// copied and forgotten only when all of it fits; `ENOENT` when there is none.
+    pub const DRAG_TAKE: usize = 232;
     /// `(uid, *mut u8, len)` -> length of the account name of `uid`
     /// (`ENOENT` for an unknown id).
     pub const USER_NAME: usize = 126;
@@ -323,6 +344,27 @@ pub mod sys {
     /// `GPU_COPY(fd, &GpuCopy)`: copies between a resource and the memory behind it. What was
     /// submitted before is done when it returns.
     pub const GPU_COPY: usize = 164;
+
+    // Files, as POSIX has them.
+    /// `FILE_INFO(path, path_len, follow, *mut FileInfo)`: [`FileInfo`](crate::FileInfo) of
+    /// `path`; with `follow` 0, of the link itself.
+    pub const FILE_INFO: usize = 200;
+    /// `FD_INFO(fd, *mut FileInfo)`: the same of a descriptor of any kind.
+    pub const FD_INFO: usize = 201;
+    /// `SET_TIMES(path, path_len, follow, *const FileTimes)`: for the owner and root; with both
+    /// [`times::NOW`](crate::times::NOW), for all who may write to it.
+    pub const SET_TIMES: usize = 202;
+    /// `FD_SET_TIMES(fd, *const FileTimes)`.
+    pub const FD_SET_TIMES: usize = 203;
+    /// `LINK(old, old_len, new, new_len)`: a second name for a file (a link is not followed).
+    /// `EPERM` for a directory, for a file of others that the caller cannot read and write, and
+    /// on a file system without such links.
+    pub const LINK: usize = 204;
+    /// `FILE_LOCK(fd, command, *mut FileLock)`: see [`lock`](crate::lock).
+    pub const FILE_LOCK: usize = 205;
+    /// `ITIMER(*const Timer, *mut Timer)`: starts, changes or stops (`value` 0) the process's
+    /// timer, which raises `SIGALRM`, and writes what it was before. Either may be 0.
+    pub const ITIMER: usize = 206;
 }
 
 /// Flags in [`sys::DISK_LIST`] lines.
@@ -424,6 +466,10 @@ pub mod local {
     pub const SERVICES: &str = "ochre.services";
     /// Longest queue of connections waiting for `LOCAL_ACCEPT`.
     pub const MAX_BACKLOG: usize = 128;
+    /// `LOCAL_PEER`: the process id (0 until it was accepted).
+    pub const PEER_PID: usize = 0;
+    /// `LOCAL_PEER`: the user that it ran as when it connected (`ENOTCONN` until it was accepted).
+    pub const PEER_USER: usize = 1;
     /// Flag: reads, writes and accepts return `EAGAIN` instead of waiting.
     pub const NONBLOCK: usize = 1;
 }
@@ -433,7 +479,7 @@ pub mod local {
 /// folder, `w PATH` to change it too.
 pub mod sandbox {
     pub const NETWORK: usize = 1;
-    /// Windows, the clipboard, notifications, sound, the graphics card.
+    /// Windows, the clipboard, dragging, notifications, sound, the graphics card.
     pub const WINDOWS: usize = 2;
 }
 
@@ -443,6 +489,51 @@ pub mod fcntl {
     pub const DUPFD: usize = 0;
     /// The descriptor's access flags ([`open`](crate::open) `READ`/`WRITE`/`APPEND`).
     pub const GETFL: usize = 3;
+    /// Sets `APPEND` and `NONBLOCK` as they are in `arg`; its other bits do not count. `EINVAL`
+    /// for `NONBLOCK` on what cannot wait less.
+    pub const SETFL: usize = 4;
+}
+
+/// Commands of `FILE_LOCK`, for the bytes of [`FileLock`](crate::FileLock).
+///
+/// The locks of a process: it has a lock once, replaces it with the next one for the same bytes,
+/// and loses all on a file when it closes any descriptor of that file. `WHOLE` instead locks the
+/// file for the open file that `fd` is, until its last descriptor is closed; the two kinds do not
+/// see each other. No lock stops a read or write. Waiting ends with `EINTR` at a signal, and is
+/// refused with `EDEADLK` where it would never end; `ENOLCK`: there are too many locks.
+pub mod lock {
+    /// Takes the lock, or lets go of it with `UNLOCK`; `EAGAIN` if somebody else has one.
+    pub const SET: usize = 0;
+    /// The same, and waits.
+    pub const SET_WAIT: usize = 1;
+    /// Writes a lock that is in the way, or `UNLOCK` as the kind.
+    pub const GET: usize = 2;
+    /// Added to `SET` and `SET_WAIT`.
+    pub const WHOLE: usize = 4;
+
+    /// Kinds. `SHARED` needs a descriptor to read from and `EXCLUSIVE` one to write to, but not
+    /// with `WHOLE`.
+    pub const SHARED: u32 = 0;
+    pub const EXCLUSIVE: u32 = 1;
+    pub const UNLOCK: u32 = 2;
+}
+
+/// Instead of a time in [`FileTimes`](crate::FileTimes).
+pub mod times {
+    /// The time stays.
+    pub const KEEP: i64 = i64::MIN;
+    pub const NOW: i64 = i64::MIN + 1;
+}
+
+/// What a file is ([`FileInfo`](crate::FileInfo)).
+pub mod kind {
+    pub const FILE: u8 = 0;
+    pub const DIR: u8 = 1;
+    pub const LINK: u8 = 2;
+    pub const DEVICE: u8 = 3;
+    pub const PIPE: u8 = 4;
+    pub const SOCKET: u8 = 5;
+    pub const TERMINAL: u8 = 6;
 }
 
 /// POSIX signals (the usual numbers, so a C library maps them one to one).
@@ -585,9 +676,12 @@ pub mod err {
     pub const ENOSPC: isize = 28;
     pub const ESPIPE: isize = 29;
     pub const EROFS: isize = 30;
+    pub const EMLINK: isize = 31;
     pub const EPIPE: isize = 32;
     pub const ERANGE: isize = 34;
+    pub const EDEADLK: isize = 35;
     pub const ENAMETOOLONG: isize = 36;
+    pub const ENOLCK: isize = 37;
     /// Too many symbolic links in a path (a loop).
     pub const ELOOP: isize = 40;
     pub const ENOSYS: isize = 38;
@@ -630,7 +724,10 @@ pub mod err {
             ENOSPC => "no space left on device",
             ESPIPE => "illegal seek",
             EROFS => "read-only file system",
+            EMLINK => "too many links",
             EPIPE => "broken pipe",
+            EDEADLK => "deadlock avoided",
+            ENOLCK => "too many locks",
             ENAMETOOLONG => "name too long",
             ELOOP => "too many levels of symbolic links",
             ENOSYS => "not implemented",
@@ -656,6 +753,10 @@ pub mod open {
     pub const TRUNCATE: usize = 8;
     pub const APPEND: usize = 16;
     pub const DIRECTORY: usize = 32;
+    /// With `CREATE`: `EEXIST` if there is anything with that name, also a link.
+    pub const EXCLUSIVE: usize = 64;
+    /// `EAGAIN` instead of waiting (no difference for a file).
+    pub const NONBLOCK: usize = 128;
 }
 
 /// Flags for `PIPE`.
@@ -713,6 +814,9 @@ pub mod spawn {
     /// The block is a [`SpawnAs`](crate::SpawnAs): the new process runs as another user. Only for
     /// root (`EPERM`).
     pub const AS: u32 = 2;
+    /// The user typed this command and waits for its end. It says something only where there is no
+    /// desktop ([`permission`](crate::permission)), and only from a program that acts for nobody.
+    pub const TYPED: u32 = 4;
 }
 
 /// Parameters of `SPAWN_EX` with [`spawn::ENV`]. What stands behind [`SpawnEx`] is only read with
@@ -796,6 +900,56 @@ pub mod layout {
     pub const USER_MAX: usize = 0x0000_8000_0000_0000;
 }
 
+/// What a program does only if the user allows it. Programs of the system (`/sys`) are not asked
+/// about, unless another program started them.
+pub mod permission {
+    /// Pictures of the screen, and so of the windows of others.
+    pub const SCREEN: usize = 0;
+    /// The settings of the system, and its clock.
+    pub const SETTINGS: usize = 1;
+    /// Turning the computer off or starting it again.
+    pub const POWER: usize = 2;
+    /// Ending programs that it did not start, or sending signals to them.
+    pub const PROGRAMS: usize = 3;
+    /// Reading and removing the notifications of others.
+    pub const NOTICES: usize = 4;
+    /// How many kinds there are.
+    pub const COUNT: usize = 5;
+
+    /// The answers: none yet, yes, no.
+    pub const ASK: usize = 0;
+    pub const ALLOW: usize = 1;
+    pub const REFUSE: usize = 2;
+
+    /// Most scripts and programs in each other that a thread acts for.
+    pub const DEPTH: usize = 32;
+
+    /// `ACT_FOR`: the user typed the name of the script. It says something only where there is no
+    /// desktop, and only from a program that acts for nobody.
+    pub const TYPED: usize = 1;
+
+    /// What `PERMISSION` does. All but `ASKED` and `ANSWER` are for programs that act for nobody
+    /// (`EPERM`), and are about the answers of the caller's user.
+    pub mod op {
+        /// `(LIST, buf, len)` -> full length of the list: the word `ask` or `allow` (everything), then
+        /// a line for each program with a sign for each kind (`?`, `+`, `-`) and the path, in which
+        /// `%XX` stands for a byte.
+        pub const LIST: usize = 0;
+        /// `(SET, path, path_len, kind, answer)`. `ENOENT` for a program without answers.
+        pub const SET: usize = 1;
+        /// `(FORGET, path, path_len)`: it is asked about again.
+        pub const FORGET: usize = 2;
+        /// `(SWITCH, on)`: whether the user is asked (1) or everything is allowed (0).
+        pub const SWITCH: usize = 3;
+        /// `(ASKED, buf, len)` -> length of `ID KIND CHANGED PATH`, what the user is asked now
+        /// (desktop only). `CHANGED` is 1 if the last answers were about another file at that path.
+        /// `ENOENT` if there is no question.
+        pub const ASKED: usize = 4;
+        /// `(ANSWER, id, answer)`: what the user said (desktop only). `ENOENT` for an old question.
+        pub const ANSWER: usize = 5;
+    }
+}
+
 /// Window flags for `win_create`.
 pub mod win {
     /// No frame: the window's buffer has no title bar above the client area.
@@ -823,6 +977,9 @@ pub mod win {
     pub const DOCK: u32 = 1024;
     /// Shown while the screen is locked, and the only thing that is (desktop only).
     pub const LOCK: u32 = 2048;
+    /// Over everything but a locked screen, and the only one that gets keys and the mouse: a question
+    /// of the system ([`super::permission`]). For the desktop only, and while there is a question.
+    pub const ASK: u32 = 4096;
 
     /// Height of the title bar. It is the top of the window's buffer: the
     /// program draws it, and the window server moves the window by it and
@@ -985,6 +1142,36 @@ pub mod ev {
     /// (desktop only) `code` 1 = the screen was locked (`x` 1: the account has
     /// a password), 0 = unlocked, 2 = the password was wrong.
     pub const LOCKED: u16 = 25;
+    /// (desktop only) There is a question for the user about a program: `code` is its number
+    /// (`PERMISSION` with `ASKED` tells the rest), or 0 when there is none any more.
+    pub const PERMISSION: u16 = 26;
+    /// Something from another window is over this one, at (`x`, `y`): `code` says what kind
+    /// ([`crate::drag`]), but not what it is. Answer with `DRAG_ANSWER`.
+    pub const DRAG_OVER: u16 = 40;
+    /// It went away, or will not come.
+    pub const DRAG_LEAVE: u16 = 41;
+    /// It was dropped at (`x`, `y`): `DRAG_TAKE` gives it.
+    pub const DROP: u16 = 42;
+    /// (to the window it came from) It is over. `code`: what the other window said that it does.
+    pub const DRAG_END: u16 = 43;
+}
+
+/// Dragging from one program to another.
+pub mod drag {
+    /// Whole paths, one in a line. Only the paths travel: who may not read a file still may not.
+    pub const FILES: u32 = 1;
+    pub const TEXT: u32 = 2;
+
+    /// Effects: what the window under the pointer would do.
+    pub const NOTHING: u32 = 0;
+    pub const COPY: u32 = 1;
+    pub const MOVE: u32 = 2;
+    /// It takes it, and says no more.
+    pub const TAKE: u32 = 3;
+
+    /// Most bytes.
+    pub const MAX: usize = 256 * 1024;
+    pub const MOST_PATHS: usize = 10_000;
 }
 
 /// Modifier bits in `Event::mods`.
@@ -1218,6 +1405,60 @@ pub struct Stat {
     /// A symbolic link (only seen by calls that do not follow links).
     pub is_link: u8,
     pub _pad: [u8; 3],
+}
+
+/// What a file system knows of a file (`FILE_INFO`, `FD_INFO`). Times are Unix time in seconds.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileInfo {
+    pub size: u64,
+    /// The file system and the file's number on it: together they tell files apart.
+    pub dev: u64,
+    pub ino: u64,
+    pub atime: i64,
+    pub mtime: i64,
+    pub ctime: i64,
+    /// Space it takes, in bytes.
+    pub allocated: u64,
+    /// How many names it has.
+    pub links: u32,
+    pub uid: u32,
+    pub gid: u32,
+    /// Permission bits.
+    pub mode: u16,
+    /// [`kind`](crate::kind).
+    pub kind: u8,
+    pub read_only: u8,
+}
+
+/// `SET_TIMES`: Unix time in seconds, or one of [`times`](crate::times).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileTimes {
+    pub atime: i64,
+    pub mtime: i64,
+}
+
+/// `FILE_LOCK`: bytes `start..end` of a file, `end` 0 for "up to the end, however far it grows".
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileLock {
+    pub start: u64,
+    pub end: u64,
+    /// [`lock::SHARED`](crate::lock::SHARED) and so on.
+    pub kind: u32,
+    /// `GET`: the process that has the lock.
+    pub pid: u32,
+}
+
+/// `ITIMER`, in nanoseconds.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Timer {
+    /// Until it goes off, 0 for never.
+    pub value: u64,
+    /// Then again and again after this time, 0 for only once.
+    pub interval: u64,
 }
 
 /// A resource of the graphics card (`GPU_CREATE`), in the numbers of Gallium and virgl.
@@ -1701,7 +1942,8 @@ pub struct NetInfo6 {
     pub count: u32,
     /// `NET6_*` flags.
     pub flags: u32,
-    /// Interface addresses: the link-local one first, then SLAAC ones.
+    /// Interface addresses: the link-local one first, then those from the
+    /// network (there can be more than fit).
     pub addrs: [[u8; 16]; 4],
     pub prefix: [u8; 4],
     /// Default router learned from router advertisements (if `NET6_ROUTER`).
@@ -1712,6 +1954,8 @@ pub struct NetInfo6 {
 pub const NET6_ROUTER: u32 = 1;
 /// `NetInfo6::flags`: an address was configured from a router advertisement.
 pub const NET6_SLAAC: u32 = 2;
+/// `NetInfo6::flags`: a DHCPv6 server has given an address.
+pub const NET6_DHCP: u32 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -1791,6 +2035,10 @@ mod tests {
         assert_eq!(core::mem::size_of::<CpuStat>(), 8 + 8 + 4 + 4);
         assert_eq!(core::mem::size_of::<PowerInfo>(), 4 + 6 + 2);
         assert_eq!(core::mem::size_of::<Stat>(), 8 + 8 + 4 + 4 + 2 + 1 + 1 + 1 + 3);
+        assert_eq!(core::mem::size_of::<FileInfo>(), 7 * 8 + 3 * 4 + 2 + 1 + 1);
+        assert_eq!(core::mem::size_of::<FileTimes>(), 2 * 8);
+        assert_eq!(core::mem::size_of::<FileLock>(), 2 * 8 + 2 * 4);
+        assert_eq!(core::mem::size_of::<Timer>(), 2 * 8);
         assert_eq!(core::mem::size_of::<ScreenInfo>(), 6 * 4);
         assert_eq!(core::mem::size_of::<ScreenPlace>(), 2 * 4 + 2 * 16);
         assert_eq!(core::mem::size_of::<WmStats>(), 8 * 8);

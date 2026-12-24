@@ -6,7 +6,8 @@
 //!   ECDHE-RSA with the same three AEADs,
 //! - key exchange: X25519, P-256, P-384,
 //! - signature verification (handshake and certificate chain): ECDSA P-256 / P-384,
-//!   Ed25519, RSA PKCS#1 v1.5 and RSA-PSS with SHA-256/384/512 (RSA keys of 2048..8192 bits).
+//!   Ed25519, RSA PKCS#1 v1.5 and RSA-PSS with SHA-256/384/512 (RSA keys of 2048..8192 bits),
+//! - signatures of client certificates: the same algorithms ([`crate::keys`]).
 //!
 //! Randomness comes from a function supplied by the platform (on Ochre `rt::random_fill`,
 //! the kernel CSPRNG), so nothing here depends on an operating system.
@@ -24,8 +25,8 @@ use rustls::crypto::cipher::{
     OutboundPlainMessage, PrefixedPayload, Tls12AeadAlgorithm, Tls13AeadAlgorithm, UnsupportedOperationError,
 };
 use rustls::crypto::{
-    self, ActiveKeyExchange, CipherSuiteCommon, CryptoProvider, GetRandomFailed, KeyExchangeAlgorithm, KeyProvider, SecureRandom, SharedSecret,
-    SupportedKxGroup, WebPkiSupportedAlgorithms,
+    self, ActiveKeyExchange, CipherSuiteCommon, CryptoProvider, GetRandomFailed, KeyExchangeAlgorithm, SecureRandom, SharedSecret, SupportedKxGroup,
+    WebPkiSupportedAlgorithms,
 };
 use rustls::{
     CipherSuite, ConnectionTrafficSecrets, ContentType, NamedGroup, PeerMisbehaved, ProtocolVersion, SignatureScheme, SupportedCipherSuite, Tls12CipherSuite,
@@ -37,7 +38,7 @@ pub type RandomFn = fn(&mut [u8]);
 
 /// Build the provider. `random` must fill its argument with secure random bytes.
 ///
-/// A handful of small objects (the random source and the key-exchange groups, which rustls
+/// A handful of small objects (the random source, the key loader and the key-exchange groups, which rustls
 /// wants as `&'static`) are leaked, so build the provider once per process.
 pub fn provider(random: RandomFn) -> CryptoProvider {
     let rng: &'static Random = Box::leak(Box::new(Random(random)));
@@ -51,7 +52,7 @@ pub fn provider(random: RandomFn) -> CryptoProvider {
         kx_groups: groups.to_vec(),
         signature_verification_algorithms: ALGORITHMS,
         secure_random: rng,
-        key_provider: &NoKeys,
+        key_provider: Box::leak(Box::new(crate::keys::Keys(*rng))),
     }
 }
 
@@ -94,16 +95,6 @@ impl rand_core::TryRng for Random {
 }
 
 impl rand_core::TryCryptoRng for Random {}
-
-/// Client certificates are not supported, so there are no private keys to load.
-#[derive(Debug)]
-struct NoKeys;
-
-impl KeyProvider for NoKeys {
-    fn load_private_key(&self, _key: pki_types::PrivateKeyDer<'static>) -> Result<alloc::sync::Arc<dyn rustls::sign::SigningKey>, rustls::Error> {
-        Err(rustls::Error::General("private keys are not supported".into()))
-    }
-}
 
 // ---------------------------------------------------------------------------------------------
 // Hashes and HMAC
@@ -617,7 +608,7 @@ impl SignatureVerificationAlgorithm for Ed25519 {
 static ED25519: &dyn SignatureVerificationAlgorithm = &Ed25519;
 
 /// RSA keys outside this range (in bits) are rejected, as browsers and webpki/ring do.
-const RSA_BITS: core::ops::RangeInclusive<usize> = 2048..=8192;
+pub(crate) const RSA_BITS: core::ops::RangeInclusive<usize> = 2048..=8192;
 
 fn rsa_key(der: &[u8]) -> Result<rsa::PublicKey, InvalidSignature> {
     use rsa::pkcs1::DecodeRsaPublicKey;

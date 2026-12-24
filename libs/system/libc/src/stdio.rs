@@ -422,6 +422,8 @@ pub unsafe extern "C" fn fclose(f: *mut FILE) -> c_int {
         let _g = LIB.hold();
         OPEN.get().retain(|&x| x != f);
     }
+    // A new stream may get the same address.
+    take_shell(f);
     if !standard {
         drop(unsafe { Box::from_raw(f) });
     }
@@ -821,17 +823,71 @@ pub unsafe extern "C" fn tmpnam(buf: *mut c_char) -> *mut c_char {
     dst
 }
 
-/// There is no command interpreter to run commands with.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn popen(_cmd: *const c_char, _mode: *const c_char) -> *mut FILE {
-    set_errno(crate::ENOSYS);
-    null_mut()
+/// The streams of `popen` and the shells at their other ends.
+static SHELLS: Global<Vec<(*mut FILE, c_int)>> = Global::new(Vec::new());
+
+/// The shell of `f`, which has none after this.
+fn take_shell(f: *mut FILE) -> Option<c_int> {
+    let _g = LIB.hold();
+    let all = SHELLS.get();
+    let i = all.iter().position(|s| s.0 == f)?;
+    Some(all.swap_remove(i).1)
 }
 
+/// `sh -c cmd` with a pipe as its output (`r`) or its input (`w`).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pclose(_f: *mut FILE) -> c_int {
-    set_errno(abi::err::ECHILD as c_int);
-    -1
+pub unsafe extern "C" fn popen(cmd: *const c_char, mode: *const c_char) -> *mut FILE {
+    use crate::unistd::{pipe, posix_spawn_file_actions_addclose, posix_spawn_file_actions_adddup2, posix_spawn_file_actions_init, posix_spawn_file_actions_t};
+    let reads = match unsafe { cstr(mode) } {
+        b"r" | b"re" | b"er" => true,
+        b"w" | b"we" | b"ew" => false,
+        _ => {
+            set_errno(EINVAL);
+            return null_mut();
+        }
+    };
+    let mut fds = [0; 2];
+    if unsafe { pipe(fds.as_mut_ptr()) } < 0 {
+        return null_mut();
+    }
+    let (own, other, at) = if reads { (fds[0], fds[1], 1) } else { (fds[1], fds[0], 0) };
+    let mut fa = core::mem::MaybeUninit::<posix_spawn_file_actions_t>::uninit();
+    let started = unsafe {
+        posix_spawn_file_actions_init(fa.as_mut_ptr());
+        // Descriptors 0 to 2 reach the shell. In a program without them the pipe has these
+        // numbers, and a shell that holds the end for writing never sees the end of its input.
+        for fd in fds.into_iter().filter(|fd| *fd <= 2) {
+            posix_spawn_file_actions_addclose(fa.as_mut_ptr(), fd);
+        }
+        posix_spawn_file_actions_adddup2(fa.as_mut_ptr(), other, at);
+        crate::stdlib::start_shell(cmd, fa.as_ptr())
+    };
+    close(other);
+    match started {
+        Ok(pid) => {
+            let f = from_fd(own, if reads { O_RDONLY } else { O_WRONLY });
+            let _g = LIB.hold();
+            SHELLS.get().push((f, pid));
+            f
+        }
+        Err(e) => {
+            close(own);
+            set_errno(e);
+            null_mut()
+        }
+    }
+}
+
+/// Closes the stream and waits for the shell; its status as `waitpid` gives it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pclose(f: *mut FILE) -> c_int {
+    let Some(pid) = take_shell(f) else {
+        set_errno(abi::err::ECHILD as c_int);
+        return -1;
+    };
+    unsafe { fclose(f) };
+    let mut status = 0;
+    if unsafe { crate::stdlib::wait_for(pid, &mut status) } { status } else { -1 }
 }
 
 /// For the formatting functions: write to a stream.

@@ -1,7 +1,8 @@
 //! Recovery support: the recovery boot mode (kernel command line
 //! `recovery`, Limine entry "Ochre (recovery)"), in which init starts the
 //! Repair & Recovery app instead of the desktop, and crash reports written
-//! to `/home/logs/crash-<time>.txt` whenever an app crashes.
+//! to `/home/logs/crash-<time>.txt` whenever an app crashes and, after the
+//! restart, for a panic of the kernel.
 
 use alloc::format;
 use alloc::string::String;
@@ -96,6 +97,47 @@ fn write_report(pid: u32, name: &str, kind: i32, unix: u64, local: u64, uptime: 
     klog!("recovery: crash report {}", path);
     prune();
     Ok(())
+}
+
+/// The kernel failed and the system was restarted: the end of its log in a report like that of an
+/// app, so that it is listed with them.
+pub fn panic_report(p: &crate::kept::Panic) {
+    let off = crate::time::TZ_OFFSET_MIN.load(Ordering::Relaxed);
+    let local = (p.unix as i64 + off * 60).max(0) as u64;
+    let (y, mo, d) = crate::time::ymd(local);
+    let (h, mi, s) = crate::time::hms(local);
+    let path = format!("{LOG_DIR}/crash-{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}-kernel.txt");
+    let reason = p.log.split("KERNEL PANIC").nth(1).and_then(|t| t.lines().skip(1).find(|l| !l.starts_with("thread '"))).unwrap_or("unknown");
+    let text = format!(
+        "Ochre crash report\r\n\
+         ==================\r\n\
+         App:      the kernel\r\n\
+         Reason:   {reason}\r\n\
+         Time:     {y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}, unix {unix}\r\n\
+         Uptime:   {up_s}.{up_ms:03} s\r\n\
+         System:   {ver} ({arch})\r\n\
+         \r\n\
+         The kernel failed and the whole system was started again ({n} in a row).\r\n\
+         \r\n\
+         Kernel log until then\r\n\
+         ---------------------\r\n\
+         {log}\r\n",
+        unix = p.unix,
+        up_s = p.uptime_ms / 1000,
+        up_ms = p.uptime_ms % 1000,
+        ver = abi::VERSION,
+        arch = crate::arch::NAME,
+        n = p.in_row,
+        log = p.log.replace('\n', "\r\n"),
+    );
+    if fs::stat(LOG_DIR).is_err() {
+        let _ = fs::mkdir(LOG_DIR);
+    }
+    match fs::write_file(&path, text.as_bytes()) {
+        Ok(()) => klog!("recovery: the kernel failed before this start, report {}", path),
+        Err(e) => klog!("recovery: cannot write the report of the kernel panic: {}", abi::err::name(e)),
+    }
+    prune();
 }
 
 /// Keep only the newest [`KEEP_REPORTS`] crash reports (their names sort

@@ -6,9 +6,10 @@ Two layers, both run by one command:
 ochre suite --arch all
 ```
 
-1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
-   `text`, `image`, `fat`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
-   `web`, `js`, `tls`, `usbnet`, `usbhid`, `sdcard`, `browserdata`, `rt`, `virgl`,
+1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `basiclang`, `gfx`,
+   `text`, `image`, `fat`, `filelock`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
+   `web`, `js`, `tls`, `peers`, `usbnet`, `ip6conf`, `usbhid`, `permit`, `sdcard`, `browserdata`,
+   `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
@@ -66,9 +67,11 @@ the whole suite.
 | `usb-stick` | core | a FAT32 stick on xHCI mounts on `/usb` and reads back |
 | `usb-repair` | incident | a stick left dirty with a lost cluster is repaired at mount |
 | `usb-hub` | core | keyboard, tablet and stick behind two nested hubs |
+| `ipv6` | core | a network with IPv6 only (`ipv6_router.py`): addresses from three prefixes and DHCPv6, one that ends after 25 s, a renewal, a name server from DHCPv6, the source address of connections, a router that goes away |
 | `http` | core | plain, chunked, gzip and redirected HTTP; IPv6 SLAAC |
 | `http-hostile` | security | a 2^64−1 chunk size and a broken status line give errors, not hangs or crashes |
 | `tls` | security | TLS 1.3 and 1.2 succeed; expired, wrong-name and self-signed certificates are refused |
+| `tls-identity` | security | a client certificate is shown only by the request that names it; a certificate revoked by a list in `/home/certs` is refused; `curl --check-revoked` with a certificate that is listed, one that is not, and one whose list is missing |
 | `browser` | core | the Browser loads a page |
 | `browser-css` | core | a page with inline and linked CSS and PNG, JPEG (progressive, EXIF-rotated), GIF (interlaced, transparent) and `data:` URL images is rendered and a link in it is followed; a missing style sheet and a file that is not an image are skipped |
 | `browser-js` | core | JavaScript in the Browser: an external and inline scripts change the page, a click runs a handler (text and background change), a timer changes the title; a hostile page (endless loop, throwing script, runaway recursion) is contained and later scripts still run |
@@ -80,6 +83,7 @@ the whole suite.
 | `text-mode` | rest | the text mode: commands and a pipe, a second terminal, login with a password (a wrong one is refused), and the way to the desktop |
 | `safe-mode` | core | the safe-mode entry runs on one CPU |
 | `disk-nvme`, `disk-ahci` | compatibility | `/home` on NVMe and SATA; virtio-net; firmware framebuffer |
+| `disk-scsi` | compatibility | `/home` on a disk behind a virtio-scsi controller that is not its first unit; the CD drive beside it is no disk |
 | `arm-gicv2-dt` | compatibility | AArch64 with GICv2 and a device tree (like a Raspberry Pi 4) |
 | `disk-repair-mounted` | incident | the Recovery app's check and repair of the mounted `/home`, twice (it used to deadlock the machine and damage the journal); `/tmp` gives an error; `e2fsck` clean afterwards |
 | `poll-net` | core | `POLL` on a TCP socket: writable after connecting, readable when the reply arrives, `IN`+`HUP` when the server closes |
@@ -87,11 +91,13 @@ the whole suite.
 | `display-mode` | core | the resolution changes on QEMU's standard VGA; 1366×768, 9000×9000, 0×0, −5×−5 and text are refused |
 | `power-button` | core | QEMU's power button (`system_powerdown`) shuts the system down cleanly: the ACPI fixed event on x86, the Generic Event Device on ARM |
 | `users` | core | `sudo` refused without a password; `passwd` sets one; a wrong password refused, the right one runs `id` as root; `passwd` removes it; passwords never shown |
+| `info-live` | core | `info` keeps its numbers up to date until a key is pressed, and that key is the first one of the next command (screenshots before and after) |
 | `terminal-pty` | core | programs run by the Terminal see a terminal of the window's size and are its foreground process; raw keys (a, ↑ as `ESC [ A`, Ctrl+C as `03`), then line mode again |
 | `gpu-virtio` | core | x86_64 on the paravirtual GPU (the default display): hardware cursor, 1280×800, 1920×1080 and back to 1600×900; 9000×9000 and 0×0 are refused |
 | `screens` | core | a second monitor (1280×720) is plugged into a virtio-gpu while the system runs; the Terminal is dragged over to it and maximised there, and comes back when it is pulled out; `selftest screens` logs the screens and windows, and pictures of parts that no screen has are refused |
 | `screens-layout` | core | the main screen, the order and the size of the second screen are chosen in Settings and are the same after a restart |
 | `net-rtl8139` | compatibility | DHCP, IPv6, HTTP and ping through a Realtek RTL8139; a 404 and a closed port give errors |
+| `net-igb` | compatibility | the same through an Intel 82576 server card |
 | `net-usb` | compatibility | QEMU's USB network adapter (CDC-ECM) as the only card: DHCP, IPv6 SLAAC, HTTP (a 404 too) and ping; the USB keyboard and tablet beside it are not taken for network cards, no frame is dropped |
 | `net-usb-rndis` | compatibility | the same adapter through RNDIS (Android tethering's protocol, chosen with the kernel word `usbnet=rndis`): initialise, MAC query, packet filter, DHCP, SLAAC, HTTP; a closed port gives an error |
 | `net-usb-unplug` | incident | the adapter is unplugged while in use: the network goes down cleanly and a request gets an error; another adapter plugged in gets DHCP and serves HTTP |
@@ -113,15 +119,19 @@ the whole suite.
 | `audio-ac97` | compatibility | the self-test's tone through an AC'97 controller (x86_64) reaches the recorded output |
 | `graphics-perf` | core | windows open, maximise and switch with Alt+Tab; `selftest wmstats` logs the compositor's frames and time per frame (drawing, present, flush), pixels and hidden areas; the self-test checks that the vector pixel conversion equals the per-pixel formula |
 | `help` | core | F1 opens the page about the program in front, the search for apps finds pages of Help, `help NAME` in Terminal explains a command, prints a page, and says when there is nothing |
+| `basic` | core | scripts in BASIC: started by their name with its ending (arguments, a loop, files, running a program, in a pipe), `backup` alone names `backup.bas`, a mistake tells its line and gives 1, one in the script itself 2, Ctrl+C 130; `open` asks before a script runs for the first time, then runs it in a Terminal |
 | `disks-help` | core | the command-line modes of Disks and Help: `/home` is checked, a volume that is not mounted and an empty search are refused |
 | `settings-pages` | core | Settings: *Account and lock* refuses two different new passwords (and the password stays as it was), then other pages are opened with the mouse (USB tablet); the self-test refuses bad switch values, odd text settings and default apps that do not handle the kind |
 | `store` | core | `pkg` installs an app from an HTTP source and runs it, upgrades and removes it; refuses unknown and malformed names, removing a system program, non-HTTP sources, an index changed after signing, one signed by an untrusted key, a package whose SHA-256 differs from its index; the App Store installs the same app from its page |
 | `std` | core | a program built with Rust's standard library: arguments, collections, clocks, files and folders, working directory, and the file system's refusals as `std::io::ErrorKind`s (each check logged) |
 | `idle` | core | with Task Manager open, once a second for 20 s: CPU busy time of every CPU, free memory and which processes used CPU (`selftest idle`); the log shows what keeps an idle system busy (about 1 % with Task Manager drawing its graphs) |
+| `memory` | core | what the system takes at rest (`selftest load`): memory in use, of the kernel's heap and of every process with the Terminal, then with Files and Settings too, and the interrupts, thread switches, frames and pixels of each second; with the three open not more than 130 MiB and 600 interrupts a second |
 | `window-drag` | core | the pointer appears in screenshots where it moved; dragging the Terminal by its title bar moves it (gliding after the pointer, settling where it was left); compositor time per frame before and after |
+| `drag-between` | core | dragging between programs: a file from the desktop writes its path into the Terminal and opens in a tab of Notepad; marked text of Notepad goes into the line of the Terminal; a file from a Files window moves onto the desktop; Escape ends a drag without a drop |
 | `window-resize` | core | the Terminal's left edge and bottom-right corner dragged: the window grows that way; the pointer shows the resize arrows |
 | `window-menu` | core | a right click on a title bar opens the window menu (Escape closes it, Maximize maximizes); a middle click on a title bar sends the window back; a middle click on a program in the bar opens another window |
 | `text-select` | core | in Notepad a double click selects a word (replaced by typing) and a triple click a line; the saved file shows both |
+| `spelling` | core | Notepad marks English words that are wrong; its right-click menu puts another word in the place of one and adds one to `/home/.notepad/words.txt` (both files are checked), and the switch in the menu takes the marks away and is remembered |
 | `context-menu` | core | Notepad's right-click menu: Select all, Copy and Paste double the text (checked in the saved file); a menu at the screen's bottom-right corner opens above-left; the Browser's address field menu pastes |
 | `terminal-tools` | core | `top` fills the window and ends with `q`; `sed`, `xargs`, `printf`, `bc`, `paste` and `nc` over the loopback write what they should |
 | `basic-tools` | core | in the text mode: `dd`, `tac`, `expr`, `strings`, `hostname`, `nproc`, `groups`, `timeout`, `mount`, `free` and `sync` write what they should; `ss` and `lsof` show the user's own programs, those of root only with `sudo` |
@@ -144,12 +154,17 @@ the whole suite.
 | `home-owners` | core | a `/home` whose files belong to uid 1001 (as `mkfs.ext4 -d` leaves it on CI runners) is given to the desktop's account on first boot and the self-test's owner checks pass |
 | `system-folder` | core | in a `/home/.ochre` of root, foreign files for group names and the start mode are moved aside and have no effect; the account file beside them is used |
 | `system-folder-foreign` | core | a `/home/.ochre` of another user is moved aside as a whole and does not rename an account |
-| `libc` | core | the C library's test program passes (`ctest: PASS`, about 260 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a typed line and reports through `syslog` (`%m` included, filtered priorities dropped) |
+| `panic-restart` | incident | the kernel fails once: a restart after 10 s, the desktop, and the report in `/home/logs` |
+| `panic-stop` | incident | the kernel fails at every start: halted after three, with the reason on the screen (standard VGA; virtio-gpu cannot show it) |
+| `panic-hang` | incident | one processor hangs with interrupts off: another one notices, then as in `panic-restart` |
+| `libc` | core | the C library's test program passes (`ctest: PASS`, about 460 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a key with a time limit in raw mode and then a typed line, and reports through `syslog` (`%m` included, filtered priorities dropped) |
 | `symlinks` | core | `ln -s` in the Terminal on ext4 `/home` and reading through the link; a missing folder and an existing name are refused; `e2fsck` clean |
 | `services` | core | three boots in text mode: a service that crashes comes back, one that always crashes is given up, an ordinary user is refused every change (also by raw requests and with the places for clients taken), a stubborn one is killed, the killed manager comes back, `disable` and `enable` last over a boot; `httpd` serves the host (`tests/fixtures/web_client.py`: ranges, dates, keep-alive, ways out of the folder, wrong requests, 300 clients that vanish, 300 that say nothing, slow ones, 150 at once) |
-| `server-limits` | core | `selftest server`: 220 sockets in one program, 64 clients at once, clients that vanish before they are accepted, listeners until the memory for them is used up; logs what a socket costs |
+| `peer` | core | two machines on one network, in text mode (`selftest peer`): nothing listens before `peer on`; both show the same code when they pair; a folder is sent and compared, never overwritten, refused by the user, and goes on after it broke off; the shared folder without hidden files and links; commands with the right password only, not as root; noise and mute connections; an ended pairing and another key are refused |
+| `server-limits` | core | `selftest server`: 220 sockets in one program, 64 clients at once, clients that vanish before they are accepted, one that finds the queue full and gets in later, one that reads the end after the server has closed, one that finds the places of the web server taken, listeners until the memory for them is used up; logs what a socket costs |
 | `start-menu` | core | a right click on an app pins it to the bar and unpins it; the arrow keys choose an app, also when they are pressed faster than the screen is drawn, and Enter opens it |
 | `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; one appears on the screen and a click on it opens Notepad; Do not disturb keeps a post without showing it |
+| `permissions` | security | a program that is not of the system asks before a picture of the screen: refused with Enter, not asked again, also not for the `shot` that it starts, while a typed `shot` works; settings are allowed with Tab and Space; both answers are there after a restart; Settings changes one; a changed file is asked about again |
 | `lock-screen` | security | Win+L locks over the session; nothing of the windows shows and keys reach no window; three wrong passwords are refused (each delayed), the right one unlocks; the password is removed again |
 
 ### What the self-test covers
@@ -205,6 +220,12 @@ a file without execute permission (root too), removing or renaming root's file i
 wait) and over-long input, `PASSWD` refusals, programs started as another user (only by root, and only
 ones that this user may run), the names of the system's sockets, the account file unreadable; `/home` owners.
 It never sets a password: the `users` boot case does that on the test disk.
+What needs the user's agreement (`userland/system/selftest/src/asks.rs`): while it acts for a script the
+self-test is refused settings, pictures of the screen, notifications of others, ending and signalling
+programs that it did not start and taking a terminal away, and so are its threads, a program of the system that
+it starts, and one that claims to be typed; its own children and the volume stay free; it can neither read
+nor change answers; afterwards everything works again. A program in `/tmp` is refused in the background and allowed
+when typed. If the user has switched the questions off, only the refused changes of answers are checked.
 Disks for the installer (`userland/system/selftest/src/disks.rs`): the disk list; `DISK_OPEN` refuses
 an empty, over-long or non-UTF-8 name, bad flags, an unknown disk, the disk with `/home`
 and the boot disk (`EBUSY`), and every disk to an ordinary user (`EPERM`); on a free disk
@@ -226,7 +247,7 @@ unassigned (U+0378, U+10FFFF) and private-use characters have none, and drawing 
 empty text does no harm.
 
 The C library (`userland/system/ctest/ctest.c`, built when clang is installed; without it the
-self-test says `no C programs in this build`): about 260 checks in twelve groups, each
+self-test says `no C programs in this build`): about 460 checks in 23 groups, each
 reported (`ctest: memory ok`): strings and character classes (also outside `unsigned
 char`); `strtol`/`strtod` with overflow (`ERANGE`), bad bases (`EINVAL`) and no digits;
 `malloc` of impossible sizes and alignments (`ENOMEM`, `EINVAL`, the old block kept by a
@@ -242,7 +263,11 @@ arguments the compiler cannot fold); `setjmp`, `sigsetjmp` and signals (handlers
 and then delivered, `SIGKILL` and bad numbers refused); the environment, the "C" locale
 and `getopt`; and `posix_spawn` with exit statuses, a pipe as the child's stdout, children
 that crash (`SIGSEGV`), abort or fail an `assert` (`SIGABRT`), `ECHILD`, `ENOENT`, and
-`fork`/`exec`/`system` refused with `ENOSYS`.
+`fork`/`exec` refused with `ENOSYS`; locks (`locks`) seen from another program, given back at
+any close, a circle of two programs (`EDEADLK`), a wait that a signal ends (`EINTR`); `alarm`
+and `setitimer` (`timers`); two names of one file, file times, four threads that create the same
+files with `O_EXCL`, `F_SETFL` (`names`, in `/tmp` and `/home`); `system` and `popen` (`shell`);
+`termios.h`, `fenv.h` and `complex.h`.
 
 And the system-call edge cases (`userland/system/selftest/src/edge.rs`, also `selftest edge`):
 
@@ -259,6 +284,7 @@ And the system-call edge cases (`userland/system/selftest/src/edge.rs`, also `se
 | a file that somebody else makes between the look and the creation of `open(CREATE)` keeps its rights; a link that leads nowhere is `ENOENT` (`guard.rs`) | the second look without a permission check |
 | a futex wait with a timeout near 2^64 ms waits and is woken | deadline overflow (an immediate time-out) |
 | waiting for a process with a timeout near 2^64 ms waits until it ends | the same, in `WAIT` |
+| a process cannot take unlimited file locks (`ENOLCK`); ranges, kinds and commands that are none are `EINVAL` | the same, in `FILE_LOCK` |
 | a process cannot create unlimited timers | unbounded kernel memory per process |
 | a write at offset 2^62, 2^63−1 or 1 TiB in `/tmp` (and past ext4's limit in `/home`) gives `ENOSPC`; the file stays usable | the RAM file system resizing without checks: one write panicked the kernel |
 
@@ -274,6 +300,7 @@ machine: usb-hid, disk=nvme             # QEMU devices and boot entry
 markers: selftest: PASS | on /home      # serial text before the script starts
 after: expect: ok /home/x.txt           # serial text after the script
 forbidden: killed                       # serial text that must never appear
+panics: 1                               # the kernel fails this often, on purpose (default 0)
 timeout: 300                            # seconds (default 120)
 script:
 key meta_l
@@ -297,7 +324,8 @@ failed post check fails the case.
 |---|---|---|
 | `fresh-home` | a new ext4 `/home` | |
 | `http` | `tests/fixtures/http_server.py` on the host | `HTTP_PORT` |
-| `tls` | `tests/fixtures/tls_server.py` (makes a test CA and certificates); the CA is copied to `/home/certs` | `TLS13_PORT`, `TLS12_PORT`, `EXPIRED_PORT`, `WRONGNAME_PORT`, `SELFSIGNED_PORT` |
+| `ipv6-router` | `tests/fixtures/ipv6_router.py` is the network of the first card: two IPv6 routers, a DHCPv6 and a name server, a web server that checks where a request comes from; no IPv4 | `NETDEV` (used by the suite in place of QEMU's own network) |
+| `tls` | `tests/fixtures/tls_server.py` (makes a test CA, certificates and revocation lists); the CA and its list are copied to `/home/certs`, a client certificate with its key to `/home/client.pem` | `TLS13_PORT`, `TLS12_PORT`, `EXPIRED_PORT`, `WRONGNAME_PORT`, `SELFSIGNED_PORT`, `REVOKED_PORT`, `LISTED_PORT`, `UNLISTED_PORT`, `NOLIST_PORT`, `CLIENT_PORT` |
 | `usb-stick` | a FAT32 stick with `/hello.txt` (`hello-from-usb`) | |
 | `usb-stick-dirty` | the same, damaged by `tests/fixtures/damage_fat.py` | |
 | `sd-card` | a 64 MiB FAT32 SD card image with `/hello.txt` (`hello-from-sd`), used by the `sdcard` machine option | `SD_IMG_JSON` (its path, escaped for QMP JSON) |
@@ -310,7 +338,7 @@ failed post check fails the case.
 | `app-files` | a fresh `/home` with `/hello.oapp`, made from `userland/system/hello`, and `/broken.oapp`, half of it; neither has the permission to run | |
 
 **Machine options**: `usb-hid`, `usb-hub`, `wav` (record sound), `gic2`, `acpi-off`,
-`disk=virtio|ahci|nvme|ide`, `net=none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`,
+`disk=virtio|ahci|nvme|ide|scsi`, `net=none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`, `igb`,
 `usb` for QEMU's `usb-net`, `user` for the architecture's default PCI card; e.g. `net=user+usb`;
 each card has its own user network, the devices are `nic0`, `nic1`, ... and `usbnet<N>`),
 `gpu=std|virtio`, `smp=N`, `audio=hda|ac97|sb16|virtio|none`, `rng` (a virtio entropy device) or
@@ -320,7 +348,9 @@ the `sd-card` fixture's image in its slot as `sdcard0` when there is one),
 line of every boot entry; lower-case letters, digits and `=._-`), `disk2=<MiB>` (a blank
 extra virtio disk), `fwd=tcp:PORT` (a free host port reaches the guest's PORT on the first
 card; the script gets it as `${FWD_PORT}`, e.g. for a `host` step that connects to a server
-in the guest). The `http` fixture also runs a UDP echo service (`${UDP_PORT}`). Interactive
+in the guest), `second` (a second machine with a `/home` of its own on the same virtual network,
+without a way to the host; script steps that begin with `2 ` are for it, and its log is added to that
+of the case). The `http` fixture also runs a UDP echo service (`${UDP_PORT}`). Interactive
 runs can forward ports with `OCHRE_HOSTFWD=tcp:127.0.0.1:8080-:80` (several separated by `;`).
 
 **Script steps** (`tools/ochre/src/qmp.rs`): `key a` / `key ctrl+s` (QEMU qcodes), `type text`,
@@ -337,7 +367,7 @@ clicks needs `machine: usb-hid` (the USB tablet; x86_64's PS/2 mouse is relative
 with wrong arguments (`move 10`, `sleep soon`, `click 5`) fails the case instead of being
 skipped.
 
-**Post checks**: `e2fsck-clean`, `home-file PATH TEXT`, `usb-fsck-clean`, `sd-fsck-clean`,
+**Post checks**: `e2fsck-clean`, `home-file PATH TEXT` (one `*` in the name stands for anything), `usb-fsck-clean`, `sd-fsck-clean`,
 `sd-file PATH TEXT` (the file on the SD card image contains TEXT), `wav-sound`,
 `disk2-blank` (the extra disk is still all zeros), `installed-boots` (QEMU starts again from
 the extra disk alone, without the boot medium and the /home disk, and must reach the
@@ -378,6 +408,10 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   hostile tables: endless loops and recursion, 2000-deep nesting, huge buffers and
   packages, fields outside their region, every truncation and single-byte change of a
   table, 3000 random tables, looping aliases. None may panic.
+- `libs/system/basiclang`: every statement and function of BASIC, about 80 wrong scripts with the
+  line and the message they give, the limits (calls, texts, arrays, memory, nesting), 150,000 scripts
+  of random words, random characters and damaged examples, the scripts of `assets/basic`, and
+  `docs/BASIC.md` (its examples are right and it has every word).
 - `libs/system/sha256`: FIPS 180-4 vectors, HMAC (RFC 4231) and PBKDF2 (RFC 7914) vectors.
 - `libs/storage/ext4` also checks owners and modes against `debugfs` (ids above 65535, sticky
   bits, `chmod`/`chown` refusals).
@@ -393,6 +427,9 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
 - `libs/system/usbhid`: the reports of a mouse and a tablet; every change of one byte in their
   descriptors, sizes and counts that overflow, and random descriptors with random reports never
   panic, and the number of fields has a limit.
+- `libs/system/permit`: who needs whose yes, one no in a chain, no desktop, a console, everything allowed; the
+  file with the answers there and back, damaged lines, paths with odd characters, an older file with
+  fewer kinds; a changed file and its new answer; one question at a time.
 - `libs/net/usbnet`: CDC-ECM and RNDIS functions found in configuration descriptors (the three
   RNDIS class codes, a data interface without a union descriptor); ACM modems, mass
   storage, HID and vendor interfaces, missing or wrong-class data interfaces, interrupt

@@ -4,7 +4,7 @@
 //!
 //! What is there: `stdio.h` (buffered streams, the `printf` and `scanf`
 //! families), `stdlib.h`, `string.h`, `ctype.h`, `math.h`, `time.h`,
-//! `setjmp.h`, `signal.h`, `locale.h` (the "C" locale), `unistd.h`,
+//! `setjmp.h`, `signal.h`, `locale.h` ("C" and "C.UTF-8"), `unistd.h`,
 //! `fcntl.h`, `sys/stat.h`, `dirent.h`, `sys/wait.h`, `spawn.h`, `pthread.h`,
 //! `sys/socket.h`, `wchar.h`, windows (`ochre.h`) and more; see docs/C.md for
 //! the full list and for what is missing (`fork`/`exec`, `long double`
@@ -21,9 +21,11 @@
 
 extern crate alloc;
 
+pub mod complex;
 pub mod ctype;
 pub mod dirent;
 pub mod env;
+pub mod fenv;
 pub mod locale;
 pub mod math;
 pub mod printf;
@@ -34,6 +36,7 @@ pub mod socket;
 pub mod stdio;
 pub mod stdlib;
 pub mod string;
+pub mod termios;
 pub mod thread;
 pub mod time;
 pub mod unistd;

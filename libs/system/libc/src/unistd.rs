@@ -13,6 +13,8 @@ use crate::thread::LIB;
 use crate::{EBADF, EINVAL, ENOSYS, ERANGE, Global, cstr, errno, path, set_errno, socket, sysret};
 use rt::sys::{self, call1, call2, call3, call4, call5};
 
+const EOVERFLOW: c_int = 75;
+
 pub const PATH_MAX: usize = abi::MAX_PATH;
 
 // fcntl.h
@@ -36,6 +38,9 @@ const F_GETFD: c_int = 1;
 const F_SETFD: c_int = 2;
 const F_GETFL: c_int = 3;
 const F_SETFL: c_int = 4;
+const F_GETLK: c_int = 5;
+const F_SETLK: c_int = 6;
+const F_SETLKW: c_int = 7;
 const F_DUPFD_CLOEXEC: c_int = 1030;
 
 // sys/stat.h
@@ -45,6 +50,7 @@ pub const S_IFCHR: u32 = 0o020000;
 pub const S_IFREG: u32 = 0o100000;
 pub const S_IFIFO: u32 = 0o010000;
 pub const S_IFLNK: u32 = 0o120000;
+pub const S_IFSOCK: u32 = 0o140000;
 
 static UMASK: Global<u32> = Global::new(0o022);
 
@@ -74,12 +80,10 @@ fn open_flags(flags: c_int) -> Result<usize, c_int> {
     if flags & O_DIRECTORY != 0 {
         f |= DIRECTORY;
     }
+    if flags & O_NONBLOCK != 0 {
+        f |= NONBLOCK;
+    }
     Ok(f)
-}
-
-fn exists(p: &[u8]) -> bool {
-    let mut st = abi::Stat::default();
-    call3(sys::LSTAT, p.as_ptr() as usize, p.len(), &mut st as *mut _ as usize) >= 0
 }
 
 pub(crate) unsafe fn open_mode(p: *const c_char, flags: c_int, mode: c_uint) -> c_int {
@@ -97,11 +101,6 @@ pub(crate) unsafe fn open_mode(p: *const c_char, flags: c_int, mode: c_uint) -> 
             return -1;
         }
     };
-    let creating = flags & O_CREAT != 0 && !exists(p);
-    if flags & O_CREAT != 0 && flags & O_EXCL != 0 && !creating {
-        set_errno(abi::err::EEXIST as c_int);
-        return -1;
-    }
     if flags & O_NOFOLLOW != 0 {
         let mut st = abi::Stat::default();
         if call3(sys::LSTAT, p.as_ptr() as usize, p.len(), &mut st as *mut _ as usize) >= 0 && st.is_link != 0 {
@@ -109,13 +108,21 @@ pub(crate) unsafe fn open_mode(p: *const c_char, flags: c_int, mode: c_uint) -> 
             return -1;
         }
     }
-    let fd = sysret(call3(sys::OPEN, p.as_ptr() as usize, p.len(), f));
-    if fd >= 0 && creating {
-        // File systems without permissions (FAT) refuse; the file is there all the same.
-        let m = (mode & 0o7777) & !*UMASK.get();
-        call3(sys::CHMOD, p.as_ptr() as usize, p.len(), m as usize);
+    let open = |f: usize| call3(sys::OPEN, p.as_ptr() as usize, p.len(), f);
+    // As a new file first: only one of those who want to make it does, and that one gives it its
+    // permissions.
+    if flags & O_CREAT != 0 {
+        let fd = open(f | abi::open::EXCLUSIVE);
+        if fd >= 0 {
+            // File systems without permissions (FAT) refuse; the file is there all the same.
+            let m = (mode & 0o7777) & !*UMASK.get();
+            call3(sys::CHMOD, p.as_ptr() as usize, p.len(), m as usize);
+        }
+        if fd != -abi::err::EEXIST || flags & O_EXCL != 0 {
+            return sysret(fd) as c_int;
+        }
     }
-    fd as c_int
+    sysret(open(f)) as c_int
 }
 
 #[unsafe(no_mangle)]
@@ -153,6 +160,9 @@ pub unsafe extern "C" fn read(fd: c_int, buf: *mut c_void, n: usize) -> isize {
     }
     if socket::is_socket(fd) {
         return unsafe { socket::recv(fd, buf, n, 0) };
+    }
+    if !crate::termios::has_input(fd) {
+        return 0;
     }
     sysret(call3(sys::READ, fd as usize, buf as usize, n))
 }
@@ -331,15 +341,140 @@ fn fcntl_getfl(fd: c_int) -> c_int {
     if r & abi::open::APPEND != 0 {
         f |= O_APPEND;
     }
-    if socket::nonblock(fd) {
+    if r & abi::open::NONBLOCK != 0 {
         f |= O_NONBLOCK;
     }
     f
 }
 
+/// `struct flock` of `fcntl.h`.
+#[repr(C)]
+pub struct flock {
+    l_type: i16,
+    l_whence: i16,
+    l_start: i64,
+    l_len: i64,
+    l_pid: c_int,
+}
+
+/// The first byte of a lock and the one after its last (0: up to the end).
+fn lock_range(fd: c_int, whence: c_int, start: i64, len: i64) -> Result<(u64, u64), c_int> {
+    let base = match whence {
+        0 => 0,
+        1 => lseek(fd, 0, 1),
+        2 => fd_info(fd).map_or(-1, |i| i.size as i64),
+        _ => return Err(EINVAL),
+    };
+    if base < 0 {
+        return Err(errno());
+    }
+    let at = base.checked_add(start).ok_or(EOVERFLOW)?;
+    let other = at.checked_add(len).ok_or(EOVERFLOW)?;
+    // With a negative length the lock ends before its start.
+    let (from, to) = if len < 0 { (other, at) } else { (at, other) };
+    if from < 0 {
+        return Err(EINVAL);
+    }
+    Ok((from as u64, if len == 0 { 0 } else { to as u64 }))
+}
+
+fn file_lock(fd: c_int, command: usize, l: &mut abi::FileLock) -> c_int {
+    sysret(call3(sys::FILE_LOCK, fd as usize, command, l as *mut _ as usize)) as c_int
+}
+
+/// `F_GETLK`, `F_SETLK` and `F_SETLKW`.
+fn record_lock(fd: c_int, cmd: c_int, l: &mut flock) -> c_int {
+    let (start, end) = match lock_range(fd, l.l_whence as c_int, l.l_start, l.l_len) {
+        Ok(r) => r,
+        Err(e) => {
+            set_errno(e);
+            return -1;
+        }
+    };
+    // The kinds have the kernel's numbers.
+    let Ok(kind) = u32::try_from(l.l_type) else {
+        set_errno(EINVAL);
+        return -1;
+    };
+    let mut at = abi::FileLock { start, end, kind, pid: 0 };
+    let command = match cmd {
+        F_SETLK => abi::lock::SET,
+        F_SETLKW => abi::lock::SET_WAIT,
+        _ => abi::lock::GET,
+    };
+    let r = file_lock(fd, command, &mut at);
+    if r == 0 && cmd == F_GETLK {
+        if at.kind == abi::lock::UNLOCK {
+            // The rest stays as it was.
+            l.l_type = at.kind as i16;
+        } else {
+            let len = if at.end == 0 { 0 } else { at.end - at.start };
+            *l = flock { l_type: at.kind as i16, l_whence: 0, l_start: at.start as i64, l_len: len as i64, l_pid: at.pid as c_int };
+        }
+    }
+    r
+}
+
+const F_ULOCK: c_int = 0;
+const F_LOCK: c_int = 1;
+const F_TLOCK: c_int = 2;
+const F_TEST: c_int = 3;
+
+/// `lockf`: an exclusive record lock from the file position on.
+#[unsafe(no_mangle)]
+pub extern "C" fn lockf(fd: c_int, command: c_int, len: i64) -> c_int {
+    if !fd_ok(fd) {
+        return -1;
+    }
+    let mut l = flock { l_type: abi::lock::EXCLUSIVE as i16, l_whence: 1, l_start: 0, l_len: len, l_pid: 0 };
+    let cmd = match command {
+        F_ULOCK => {
+            l.l_type = abi::lock::UNLOCK as i16;
+            F_SETLK
+        }
+        F_LOCK => F_SETLKW,
+        F_TLOCK => F_SETLK,
+        F_TEST => F_GETLK,
+        _ => {
+            set_errno(EINVAL);
+            return -1;
+        }
+    };
+    let r = record_lock(fd, cmd, &mut l);
+    if r == 0 && command == F_TEST && l.l_type != abi::lock::UNLOCK as i16 {
+        set_errno(abi::err::EACCES as c_int);
+        return -1;
+    }
+    r
+}
+
+const LOCK_SH: c_int = 1;
+const LOCK_EX: c_int = 2;
+const LOCK_NB: c_int = 4;
+const LOCK_UN: c_int = 8;
+
+/// `sys/file.h`: a lock of the whole open file, which its copies share.
+#[unsafe(no_mangle)]
+pub extern "C" fn flock(fd: c_int, how: c_int) -> c_int {
+    if !fd_ok(fd) {
+        return -1;
+    }
+    let kind = match how & !LOCK_NB {
+        LOCK_SH => abi::lock::SHARED,
+        LOCK_EX => abi::lock::EXCLUSIVE,
+        LOCK_UN => abi::lock::UNLOCK,
+        _ => {
+            set_errno(EINVAL);
+            return -1;
+        }
+    };
+    let command = if how & LOCK_NB != 0 { abi::lock::SET } else { abi::lock::SET_WAIT };
+    file_lock(fd, command | abi::lock::WHOLE, &mut abi::FileLock { kind, ..Default::default() })
+}
+
 /// `F_DUPFD`, `F_GETFL`, and `F_GETFD`/`F_SETFD` (there is no `exec`, so
-/// close-on-exec has no effect). `F_SETFL` changes `O_NONBLOCK` of sockets and
-/// keeps the other flags as they are.
+/// close-on-exec has no effect), `F_SETFL` for `O_APPEND` and `O_NONBLOCK`, and
+/// record locks.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fcntl(fd: c_int, cmd: c_int, mut args: ...) -> c_int {
     if !fd_ok(fd) {
@@ -367,19 +502,25 @@ pub unsafe extern "C" fn fcntl(fd: c_int, cmd: c_int, mut args: ...) -> c_int {
         }
         F_SETFL => {
             let want = unsafe { args.next_arg::<c_int>() };
-            let have = fcntl_getfl(fd);
-            if have < 0 {
-                return -1;
-            }
-            if (want & (O_APPEND | O_NONBLOCK)) == (have & (O_APPEND | O_NONBLOCK)) {
-                return 0;
-            }
-            if want & O_APPEND == have & O_APPEND && socket::is_socket(fd) {
+            if socket::is_socket(fd) {
                 return if socket::set_nonblock(fd, want & O_NONBLOCK != 0) { 0 } else { -1 };
             }
-            set_errno(EINVAL);
-            -1
+            let mut f = 0;
+            if want & O_APPEND != 0 {
+                f |= abi::open::APPEND;
+            }
+            if want & O_NONBLOCK != 0 {
+                f |= abi::open::NONBLOCK;
+            }
+            sysret(call3(sys::FCNTL, fd as usize, abi::fcntl::SETFL, f)) as c_int
         }
+        F_GETLK | F_SETLK | F_SETLKW => match unsafe { args.next_arg::<*mut flock>().as_mut() } {
+            Some(l) => record_lock(fd, cmd, l),
+            None => {
+                set_errno(crate::EFAULT);
+                -1
+            }
+        },
         _ => {
             set_errno(EINVAL);
             -1
@@ -613,11 +754,17 @@ pub extern "C" fn fchmod(_fd: c_int, _mode: c_uint) -> c_int {
     -1
 }
 
-/// There are no hard links.
+/// `EPERM` on a file system without hard links (FAT) and for a directory.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn link(_a: *const c_char, _b: *const c_char) -> c_int {
-    set_errno(abi::err::EPERM as c_int);
-    -1
+pub unsafe extern "C" fn link(a: *const c_char, b: *const c_char) -> c_int {
+    let (a, b) = match unsafe { (path(a), path(b)) } {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(e), _) | (_, Err(e)) => {
+            set_errno(e);
+            return -1;
+        }
+    };
+    sysret(call4(sys::LINK, a.as_ptr() as usize, a.len(), b.as_ptr() as usize, b.len())) as c_int
 }
 
 #[unsafe(no_mangle)]
@@ -735,68 +882,59 @@ pub struct stat {
     st_ctim: timespec,
 }
 
-/// A number standing for the file (Ochre has no inode numbers to give out):
-/// a hash of its absolute path, so two names of one file compare equal
-/// after links are resolved.
-fn ino_of(p: &[u8], follow: bool) -> u64 {
-    let full = if follow { resolve(p).unwrap_or_else(|_| p.to_vec()) } else { p.to_vec() };
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in &full {
-        h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
-    }
-    h | 1
+fn fd_info(fd: c_int) -> Option<abi::FileInfo> {
+    let mut i = abi::FileInfo::default();
+    (sysret(call2(sys::FD_INFO, fd as usize, &mut i as *mut _ as usize)) >= 0).then_some(i)
 }
 
-fn fill(out: &mut stat, st: &abi::Stat, kind: u32) {
-    *out = stat {
-        st_dev: 1,
-        st_mode: kind | (st.mode as u32 & 0o7777),
-        st_nlink: 1,
-        st_uid: st.uid,
-        st_gid: st.gid,
-        st_size: st.size as i64,
-        st_blksize: 4096,
-        st_blocks: st.size.div_ceil(512) as i64,
-        st_atim: timespec { tv_sec: st.mtime as i64, tv_nsec: 0 },
-        st_mtim: timespec { tv_sec: st.mtime as i64, tv_nsec: 0 },
-        st_ctim: timespec { tv_sec: st.mtime as i64, tv_nsec: 0 },
-        ..Default::default()
+/// Times are kept in whole seconds.
+fn fill(i: &abi::FileInfo) -> stat {
+    use abi::kind::*;
+    let kind = match i.kind {
+        FILE => S_IFREG,
+        DIR => S_IFDIR,
+        LINK => S_IFLNK,
+        PIPE => S_IFIFO,
+        SOCKET => S_IFSOCK,
+        _ => S_IFCHR,
     };
-}
-
-fn kind(st: &abi::Stat) -> u32 {
-    if st.is_link != 0 {
-        S_IFLNK
-    } else if st.is_dir != 0 {
-        S_IFDIR
-    } else {
-        S_IFREG
+    let time = |tv_sec: i64| timespec { tv_sec, tv_nsec: 0 };
+    stat {
+        st_dev: i.dev,
+        st_ino: i.ino,
+        st_mode: kind | (i.mode as u32 & 0o7777),
+        st_nlink: i.links as u64,
+        st_uid: i.uid,
+        st_gid: i.gid,
+        st_rdev: if i.kind == DEVICE { i.ino } else { 0 },
+        st_size: i.size as i64,
+        st_blksize: 4096,
+        st_blocks: i.allocated.div_ceil(512) as i64,
+        st_atim: time(i.atime),
+        st_mtim: time(i.mtime),
+        st_ctim: time(i.ctime),
     }
 }
 
-unsafe fn stat_common(n: usize, p: *const c_char, out: *mut stat) -> c_int {
-    with_path!(p, |b| match stat_raw(n, b) {
-        Ok(st) => {
-            let o = unsafe { &mut *out };
-            fill(o, &st, kind(&st));
-            o.st_ino = ino_of(b, n == sys::STAT);
-            0
+unsafe fn stat_common(follow: bool, p: *const c_char, out: *mut stat) -> c_int {
+    with_path!(p, |b| {
+        let mut i = abi::FileInfo::default();
+        let r = sysret(call4(sys::FILE_INFO, b.as_ptr() as usize, b.len(), follow as usize, &mut i as *mut _ as usize));
+        if r >= 0 {
+            unsafe { *out = fill(&i) };
         }
-        Err(e) => {
-            set_errno(e);
-            -1
-        }
+        r as c_int
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn stat(p: *const c_char, out: *mut stat) -> c_int {
-    unsafe { stat_common(sys::STAT, p, out) }
+    unsafe { stat_common(true, p, out) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lstat(p: *const c_char, out: *mut stat) -> c_int {
-    unsafe { stat_common(sys::LSTAT, p, out) }
+    unsafe { stat_common(false, p, out) }
 }
 
 #[unsafe(no_mangle)]
@@ -804,22 +942,94 @@ pub unsafe extern "C" fn fstat(fd: c_int, out: *mut stat) -> c_int {
     if !fd_ok(fd) {
         return -1;
     }
-    let mut st = abi::Stat::default();
-    if sysret(call2(sys::FSTAT, fd as usize, &mut st as *mut _ as usize)) < 0 {
+    let Some(i) = fd_info(fd) else { return -1 };
+    unsafe { *out = fill(&i) };
+    0
+}
+
+const AT_FDCWD: c_int = -100;
+const AT_SYMLINK_NOFOLLOW: c_int = 0x100;
+const UTIME_NOW: c_long = (1 << 30) - 1;
+const UTIME_OMIT: c_long = (1 << 30) - 2;
+
+/// The kernel's form of two times, NULL for "now".
+unsafe fn file_times(t: *const timespec) -> Result<abi::FileTimes, c_int> {
+    use abi::times::{KEEP, NOW};
+    if t.is_null() {
+        return Ok(abi::FileTimes { atime: NOW, mtime: NOW });
+    }
+    let one = |t: timespec| match t.tv_nsec {
+        UTIME_NOW => Ok(NOW),
+        UTIME_OMIT => Ok(KEEP),
+        // No file system here has times before 1970 to give.
+        0..=999_999_999 if t.tv_sec >= 0 => Ok(t.tv_sec),
+        _ => Err(EINVAL),
+    };
+    Ok(abi::FileTimes { atime: one(unsafe { *t })?, mtime: one(unsafe { *t.add(1) })? })
+}
+
+/// `p` as a path from the root, seen from the directory `dir`.
+fn seen_from(dir: c_int, p: &[u8]) -> Result<Vec<u8>, c_int> {
+    if dir == AT_FDCWD || p.starts_with(b"/") {
+        return Ok(p.to_vec());
+    }
+    let at = fd_info(dir).ok_or(EBADF)?;
+    if at.kind != abi::kind::DIR {
+        return Err(abi::err::ENOTDIR as c_int);
+    }
+    let base = rt::fs::read_link(&alloc::format!("/proc/self/fd/{dir}")).map_err(|e| (-e) as c_int)?;
+    Ok([base.as_bytes(), b"/", p].concat())
+}
+
+/// `sys/stat.h`: the times are kept in whole seconds, and on FAT only that of the last change.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn utimensat(dir: c_int, p: *const c_char, t: *const timespec, flags: c_int) -> c_int {
+    let r = (|| {
+        if flags & !AT_SYMLINK_NOFOLLOW != 0 {
+            return Err(EINVAL);
+        }
+        let p = seen_from(dir, unsafe { path(p) }?)?;
+        let t = unsafe { file_times(t) }?;
+        let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
+        Ok(call4(sys::SET_TIMES, p.as_ptr() as usize, p.len(), follow as usize, &t as *const _ as usize))
+    })();
+    sysret(r.unwrap_or_else(|e| -(e as isize))) as c_int
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn futimens(fd: c_int, t: *const timespec) -> c_int {
+    if !fd_ok(fd) {
         return -1;
     }
-    // Pipes, terminals and sockets have no status of their own.
-    let k = if rt::pty::is_terminal(fd as usize) {
-        st.mode = 0o620;
-        S_IFCHR
-    } else if st.mode == 0 && st.mtime == 0 && st.size == 0 && st.uid == 0 {
-        st.mode = 0o600;
-        S_IFIFO
-    } else {
-        kind(&st)
-    };
-    fill(unsafe { &mut *out }, &st, k);
-    0
+    match unsafe { file_times(t) } {
+        Ok(t) => sysret(call2(sys::FD_SET_TIMES, fd as usize, &t as *const _ as usize)) as c_int,
+        Err(e) => {
+            set_errno(e);
+            -1
+        }
+    }
+}
+
+/// `utimes` of `sys/time.h`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn utimes(p: *const c_char, t: *const crate::time::timeval) -> c_int {
+    if t.is_null() {
+        return unsafe { utimensat(AT_FDCWD, p, core::ptr::null(), 0) };
+    }
+    let two = [0, 1].map(|i| unsafe { *t.add(i) });
+    if two.iter().any(|t| !(0..1_000_000).contains(&t.tv_usec)) {
+        set_errno(EINVAL);
+        return -1;
+    }
+    let two = two.map(|t| timespec { tv_sec: t.tv_sec, tv_nsec: t.tv_usec * 1000 });
+    unsafe { utimensat(AT_FDCWD, p, two.as_ptr(), 0) }
+}
+
+/// `struct utimbuf` of `utime.h`: the access and the change.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn utime(p: *const c_char, t: *const [i64; 2]) -> c_int {
+    let two = unsafe { t.as_ref() }.map(|t| t.map(|tv_sec| timespec { tv_sec, tv_nsec: 0 }));
+    unsafe { utimensat(AT_FDCWD, p, two.as_ref().map_or(core::ptr::null(), |t| t.as_ptr()), 0) }
 }
 
 #[unsafe(no_mangle)]

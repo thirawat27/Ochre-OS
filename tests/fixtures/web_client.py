@@ -134,10 +134,23 @@ def many():
     check("the slow one was let go after %.0f s" % took, status in (0, 408) and took < 20)
     for c in mute + greedy + [slow]:
         c.close()
-    at_once = [connect() for _ in range(150)]
-    for c in at_once:
-        c.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-    check("150 at once", all(answer(c)[2] == INDEX for c in at_once))
+    # Each asks as soon as it is connected: QEMU on Windows serves about 64 connections at a time and
+    # lets the others wait, longer than the server waits for a request.
+    at_once = []
+    for _ in range(150):
+        at_once.append(connect())
+        at_once[-1].sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    began = time.time()
+    wrong = []
+    for i, c in enumerate(at_once):
+        try:
+            got = answer(c)
+        except OSError as e:
+            got = e
+        if isinstance(got, OSError) or got[2] != INDEX:
+            wrong.append(f"  {i} from port {c.getsockname()[1]} after {time.time() - began:.1f} s: {got!r}")
+    print(*wrong[:5], sep="\n", end="\n" if wrong else "")
+    check(f"150 at once, {len(wrong)} wrong", not wrong)
     for c in at_once:
         c.close()
 

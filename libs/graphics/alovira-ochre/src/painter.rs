@@ -114,14 +114,13 @@ impl Painter {
                 }
             }
         }
-        let areas: Vec<Area> = self.soft.render(view, out, text).into_iter().filter_map(|a| to.part(a)).collect();
-        let from = self.soft.surface();
-        for a in &areas {
-            for y in a.y0 as usize..a.y1 as usize {
-                pack_row(&from.data[y * from.width..][a.x0 as usize..a.x1 as usize], to.row(*a, y));
+        let areas = self.soft.render(view, out, text, |a, rows| {
+            let Some(there) = to.part(a) else { return };
+            for (y, row) in (there.y0 as usize..there.y1 as usize).zip(rows) {
+                pack_row(&row[..there.width()], to.row(there, y));
             }
-        }
-        areas
+        });
+        areas.into_iter().filter_map(|a| to.part(a)).collect()
     }
 
     /// Tells the context what lies behind its glass. Returns whether that asks for another frame.

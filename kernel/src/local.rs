@@ -12,7 +12,7 @@
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use abi::{err, local};
 
@@ -22,14 +22,23 @@ use crate::proc::{self, FdObj};
 use crate::sched::WaitQueue;
 use crate::sync::SpinLock;
 
+/// A process, and the user that it ran as when it connected or accepted.
+struct Who(u64);
+
+impl Who {
+    fn new(p: &proc::Process) -> Who {
+        Who((p.cred().uid as u64) << 32 | p.pid as u64)
+    }
+}
+
 /// One end of a connection.
 pub struct Conn {
     rx: Arc<PipeEnd>,
     tx: Arc<PipeEnd>,
-    /// Process holding the other end (0 until a connection is accepted).
-    peer: Arc<AtomicU32>,
-    /// Process holding this end: the same cell as the other end's `peer`.
-    me: Arc<AtomicU32>,
+    /// Who holds the other end, see [`Who`] (0 until a connection is accepted).
+    peer: Arc<AtomicU64>,
+    /// Who holds this end: the same cell as the other end's `peer`.
+    me: Arc<AtomicU64>,
 }
 
 impl core::fmt::Debug for Conn {
@@ -39,7 +48,10 @@ impl core::fmt::Debug for Conn {
 }
 
 impl Conn {
-    fn set_nonblock(&self, on: bool) {
+    pub fn nonblock(&self) -> bool {
+        self.rx.nonblock()
+    }
+    pub fn set_nonblock(&self, on: bool) {
         self.rx.set_nonblock(on);
         self.tx.set_nonblock(on);
     }
@@ -55,15 +67,15 @@ impl Conn {
         (self.rx.poll_events() & (IN | HUP)) | (self.tx.poll_events() & (OUT | ERR))
     }
     pub fn peer(&self) -> u32 {
-        self.peer.load(Ordering::Acquire)
+        self.peer.load(Ordering::Acquire) as u32
     }
 }
 
-/// Two connected ends; `a` belongs to `pid_a`, `b` to `pid_b`.
-fn pair(pid_a: u32, pid_b: u32, nonblock_a: bool) -> (Arc<Conn>, Arc<Conn>) {
+/// Two connected ends; `a` belongs to `of_a`, `b` to `of_b`.
+fn pair(of_a: Who, of_b: Who, nonblock_a: bool) -> (Arc<Conn>, Arc<Conn>) {
     let (a_to_b_r, a_to_b_w) = pipe::new(false, nonblock_a);
     let (b_to_a_r, b_to_a_w) = pipe::new(nonblock_a, false);
-    let (pa, pb) = (Arc::new(AtomicU32::new(pid_a)), Arc::new(AtomicU32::new(pid_b)));
+    let (pa, pb) = (Arc::new(AtomicU64::new(of_a.0)), Arc::new(AtomicU64::new(of_b.0)));
     let a = Arc::new(Conn { rx: b_to_a_r, tx: a_to_b_w, peer: pb.clone(), me: pa.clone() });
     let b = Arc::new(Conn { rx: a_to_b_r, tx: b_to_a_w, peer: pa, me: pb });
     (a, b)
@@ -73,6 +85,8 @@ pub struct Listener {
     name: String,
     queue: SpinLock<VecDeque<Arc<Conn>>>,
     backlog: usize,
+    /// `accept` does not wait.
+    pub nonblock: AtomicBool,
     /// Woken when a connection arrives.
     wq: WaitQueue,
 }
@@ -134,7 +148,7 @@ pub fn sys_listen(name: usize, len: usize, backlog: usize) -> Result<isize, isiz
     if name.starts_with(local::SYSTEM) && !p.cred().is_root() {
         return Err(-err::EPERM);
     }
-    let l = Arc::new(Listener { name: name.clone(), queue: SpinLock::new(VecDeque::new()), backlog, wq: WaitQueue::new() });
+    let l = Arc::new(Listener { name: name.clone(), queue: SpinLock::new(VecDeque::new()), backlog, nonblock: AtomicBool::new(false), wq: WaitQueue::new() });
     {
         let mut names = NAMES.lock();
         if names.get(&name).is_some_and(|w| w.strong_count() > 0) {
@@ -155,7 +169,7 @@ pub fn sys_connect(name: usize, len: usize, flags: usize) -> Result<isize, isize
     let p = cur()?;
     let l = NAMES.lock().get(&name).and_then(|w| w.upgrade()).ok_or(-err::ECONNREFUSED)?;
     // The accepting process is not known yet; `accept` fills it in.
-    let (mine, theirs) = pair(p.pid, 0, flags & local::NONBLOCK != 0);
+    let (mine, theirs) = pair(Who::new(&p), Who(0), flags & local::NONBLOCK != 0);
     // Take the descriptor first, so a full table leaves nothing queued.
     let fd = p.alloc_fd(FdObj::Local(mine))?;
     {
@@ -188,7 +202,7 @@ pub fn sys_accept(fd: usize, flags: usize) -> Result<isize, isize> {
         got = l.queue.lock().pop_front();
         got.is_some()
     };
-    if flags & local::NONBLOCK != 0 {
+    if flags & local::NONBLOCK != 0 || l.nonblock.load(Ordering::Relaxed) {
         if !take() {
             return Err(-err::EAGAIN);
         }
@@ -203,7 +217,7 @@ pub fn sys_accept(fd: usize, flags: usize) -> Result<isize, isize> {
     // Tell the client who accepted.
     match p.alloc_fd(FdObj::Local(c.clone())) {
         Ok(n) => {
-            c.me.store(p.pid, Ordering::Release);
+            c.me.store(Who::new(&p).0, Ordering::Release);
             Ok(n as isize)
         }
         Err(e) => {
@@ -220,7 +234,7 @@ pub fn sys_socketpair(out: usize, flags: usize) -> Result<isize, isize> {
         return Err(-err::EINVAL);
     }
     let p = cur()?;
-    let (a, b) = pair(p.pid, p.pid, flags & local::NONBLOCK != 0);
+    let (a, b) = pair(Who::new(&p), Who::new(&p), flags & local::NONBLOCK != 0);
     b.set_nonblock(flags & local::NONBLOCK != 0);
     let fa = p.alloc_fd(FdObj::Local(a))?;
     let fb = match p.alloc_fd(FdObj::Local(b)) {
@@ -238,10 +252,15 @@ pub fn sys_socketpair(out: usize, flags: usize) -> Result<isize, isize> {
     Ok(0)
 }
 
-/// `LOCAL_PEER(fd)`.
-pub fn sys_peer(fd: usize) -> Result<isize, isize> {
+/// `LOCAL_PEER(fd, what)`.
+pub fn sys_peer(fd: usize, what: usize) -> Result<isize, isize> {
     match cur()?.get_fd(fd)? {
-        FdObj::Local(c) => Ok(c.peer() as isize),
+        FdObj::Local(c) => match (what, c.peer.load(Ordering::Acquire)) {
+            (local::PEER_PID, who) => Ok(who as u32 as isize),
+            (local::PEER_USER, 0) => Err(-err::ENOTCONN),
+            (local::PEER_USER, who) => Ok((who >> 32) as isize),
+            _ => Err(-err::EINVAL),
+        },
         FdObj::Listener(_) => Err(-err::ENOTCONN),
         _ => Err(-err::ENOTSOCK),
     }

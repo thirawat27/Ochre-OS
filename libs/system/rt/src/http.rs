@@ -10,7 +10,8 @@
 //! next request to the same server.
 //!
 //! HTTPS certificates are always verified (see [`crate::net::tls_config`]); a failure is
-//! reported as [`Error::Tls`].
+//! reported as [`Error::Tls`]. A request can have a certificate of its own for servers that want
+//! one, and it can have the authority asked whether the server's was revoked ([`Secrecy`]).
 
 mod cache;
 pub mod charset;
@@ -29,10 +30,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-pub use client::{CacheMode, Client, Method, Request};
+pub use client::{CacheMode, Client, Method, Request, shared};
 pub use cookie::{Initiator, Jar};
 pub use url::Url;
-pub use wire::{Link, System};
+pub use wire::{Link, Secrecy, System};
 
 use crate::net::{SessionInfo, TlsConnectError};
 

@@ -5,10 +5,11 @@ use alovira::input::Event;
 use alovira::prelude::*;
 use alovira::{Icon, Key, files, icons, kit, popup, program_icon, programs};
 
+use crate::drops;
 use crate::folder::Entry;
 use crate::look::{LARGE, Looks, Seen, fit};
 use crate::names::{self, count, kind, name_of, why};
-use crate::view::{Carried, Shown};
+use crate::view::Shown;
 use crate::work::{Answer, Work};
 use crate::{Act, Ask, Main, SORTS, find, side};
 
@@ -234,9 +235,7 @@ impl Main {
                         } else if r.clicked {
                             to = Some(i);
                         }
-                        if let Some(c) = ui.ctx.take_drop::<Carried>(r.rect) {
-                            drop = Some((c.0, t.path.clone()));
-                        }
+                        drop = drop.take().or_else(|| drops::take(ui.ctx, r.rect, &t.path));
                     });
                 }
             });
@@ -247,8 +246,8 @@ impl Main {
             self.now = i;
             self.tab().view.focus = true;
         }
-        if let Some((from, to)) = drop {
-            self.drop(ui.ctx, from, to);
+        if let Some(work) = drop {
+            self.start(work);
         }
         height + 8.0
     }
@@ -311,6 +310,7 @@ impl Main {
         let shown = Shown {
             entries: &tab.entries,
             key: (tab.id, &tab.path),
+            folder: tab.find.is_none().then_some(tab.path.as_str()),
             grid,
             sort,
             cut: &self.cut,
@@ -362,7 +362,7 @@ impl Main {
         let (n, in_trash) = (tab.choice.marked.len(), tab.is_trash());
         let bytes: u64 = tab.choice.of(&tab.entries).iter().map(|e| e.size).sum();
         let room = ui.area().width() > 520.0;
-        let frames = ui.ctx.dragged::<Carried>().is_some();
+        let frames = ui.ctx.dragged::<alovira::drag::Files>().is_some();
         let mut act = None;
         kit::shelf(ui, n > 0 && !frames, |ui| {
             let words = if n == 1 || !room { n.to_string() } else { format!("{} · {}", count(n), files::size(bytes)) };

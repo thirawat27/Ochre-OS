@@ -12,7 +12,8 @@
 //! `write_fd`, closed with `rt::fs::close_fd` and waited on with
 //! `rt::fs::poll`, like pipes.
 
-use crate::sys::{call1, call2, call3, check};
+use crate::sys::{call2, call3, check};
+use abi::local::{PEER_PID, PEER_USER};
 use abi::sys;
 
 pub use abi::local::{MAX_BACKLOG, MAX_NAME, NONBLOCK};
@@ -41,5 +42,10 @@ pub fn pair(flags: usize) -> Result<(usize, usize), isize> {
 
 /// Process id of the program at the other end of connected socket `fd`.
 pub fn peer(fd: usize) -> Result<u32, isize> {
-    check(call1(sys::LOCAL_PEER, fd)).map(|p| p as u32)
+    check(call2(sys::LOCAL_PEER, fd, PEER_PID)).map(|p| p as u32)
+}
+
+/// The user that the program at the other end ran as when it connected.
+pub fn peer_user(fd: usize) -> Result<u32, isize> {
+    check(call2(sys::LOCAL_PEER, fd, PEER_USER)).map(|u| u as u32)
 }

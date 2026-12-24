@@ -15,7 +15,7 @@ key ret
 sleep 1500
 shot install-text-agree
 key ret
-wait installer: installed on
+waitn 1 installer: installed on
 post:
 installed-runs desktop-stick
 installed-runs desktop-medium

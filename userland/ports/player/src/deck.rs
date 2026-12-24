@@ -1,5 +1,6 @@
 //! The thread that plays: it opens files, hands the sound to the system and hears what to do.
 
+use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
@@ -34,11 +35,45 @@ struct Shared {
     playing: AtomicBool,
     /// From 0 to 100.
     volume: AtomicU32,
+    /// The thread hears no more orders.
+    stopped: AtomicBool,
+}
+
+thread_local! {
+    static LAST_WORDS: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
+/// Decoders may panic at a damaged file, and a panic ends the whole program. A thread that called
+/// [`at_panic`] says its last words instead, and stops for ever.
+pub fn survive_panics() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        usual(info);
+        while last_words() {
+            std::thread::park();
+        }
+    }));
+}
+
+/// Says them once. Returns whether this thread had any.
+fn last_words() -> bool {
+    LAST_WORDS.with(|l| match &mut *l.borrow_mut() {
+        Some(say) => {
+            std::mem::replace(say, Box::new(|| {}))();
+            true
+        }
+        None => false,
+    })
+}
+
+pub fn at_panic(say: impl FnOnce() + 'static) {
+    LAST_WORDS.with(|l| *l.borrow_mut() = Some(Box::new(say)));
 }
 
 pub struct Deck {
     shared: Arc<Shared>,
     orders: Sender<Order>,
+    tell: Sender<News>,
     pub news: Receiver<News>,
     /// Of the file that was opened last.
     pub number: usize,
@@ -46,21 +81,29 @@ pub struct Deck {
 
 impl Deck {
     pub fn new() -> Self {
-        let shared = Arc::new(Shared { volume: AtomicU32::new(100), ..Shared::default() });
-        let (orders, hears) = channel();
         let (tell, news) = channel();
-        let own = shared.clone();
+        let (shared, orders) = Self::start(100, &tell);
+        Self { shared, orders, tell, news, number: 0 }
+    }
+
+    fn start(volume: u32, tell: &Sender<News>) -> (Arc<Shared>, Sender<Order>) {
+        let shared = Arc::new(Shared { volume: AtomicU32::new(volume), ..Shared::default() });
+        let (orders, hears) = channel();
+        let (own, tell) = (shared.clone(), tell.clone());
         // Decoders keep tables on the stack.
         let started = std::thread::Builder::new().stack_size(4 << 20).spawn(move || run(&own, &hears, &tell));
         if let Err(e) = started {
             eprintln!("player: {e}");
         }
-        Self { shared, orders, news, number: 0 }
+        (shared, orders)
     }
 
     /// Plays a file from its start.
     pub fn open(&mut self, path: &str) {
         self.number += 1;
+        if self.shared.stopped.load(Relaxed) {
+            (self.shared, self.orders) = Self::start(self.shared.volume.load(Relaxed), &self.tell);
+        }
         self.shared.at.store(0, Relaxed);
         self.shared.playing.store(true, Relaxed);
         _ = self.orders.send(Order::Open(self.number, path.to_owned()));
@@ -97,7 +140,7 @@ impl Drop for Deck {
     }
 }
 
-fn run(s: &Shared, orders: &Receiver<Order>, tell: &Sender<News>) {
+fn run(s: &Arc<Shared>, orders: &Receiver<Order>, tell: &Sender<News>) {
     let say = |n: News| {
         _ = tell.send(n);
         waker().wake();
@@ -109,6 +152,13 @@ fn run(s: &Shared, orders: &Receiver<Order>, tell: &Sender<News>) {
             Ok(Order::Close) | Err(_) => return,
             Ok(_) => continue,
         };
+        let (own, news) = (s.clone(), tell.clone());
+        at_panic(move || {
+            own.stopped.store(true, Relaxed);
+            own.playing.store(false, Relaxed);
+            _ = news.send(News::Failed(number, song::damaged().into()));
+            waker().wake();
+        });
         let done = song::open(&path, |about, source| {
             say(News::Opened(number, about.clone()));
             play(s, orders, &about, source, &say)
@@ -194,5 +244,23 @@ fn play(s: &Shared, orders: &Receiver<Order>, about: &About, source: &mut dyn So
         frames += (some.len() / about.channels) as u64;
         some = rest;
         s.at.store(now(from, frames), Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_words_are_said_once() {
+        let (tell, hears) = channel();
+        std::thread::spawn(move || {
+            assert!(!last_words());
+            at_panic(move || tell.send(1).unwrap());
+            assert!(last_words() && last_words());
+        })
+        .join()
+        .unwrap();
+        assert_eq!(hears.iter().collect::<Vec<_>>(), [1]);
     }
 }

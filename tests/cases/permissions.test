@@ -1,0 +1,132 @@
+about: Programs ask before they do what concerns the whole computer: a copy of the self-test in /home is refused a picture of the screen (Enter, the usual answer) and is not asked about again, not even when it starts the system's own shot, while a shot that the user starts works at once; settings are allowed with the keyboard (Tab, Space); both answers hold after a restart; Settings changes one; after a change of the file the question comes again
+arch: all
+fixture: fresh-home
+machine: usb-hid
+markers: selftest: PASS
+after: selftest: ask own: done | (pictures of the screen): the user said no | selftest: ask tool: EPERM | shot: saved | (settings): the user said yes | (pictures of the screen): yes from now on | selftest: ask screen: done | the user is asked, the program has changed | selftest: ask settings: EPERM | (power): the user said no | selftest: ask power: EPERM | selftest: ask programs: EPERM | selftest: ask notices: EPERM
+forbidden: panic | (desktop) killed | (terminal) killed | nobody answered | permission: /sys
+timeout: 600
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type cp /sys/apps/selftest /home/ask-me
+key ret
+sleep 2000
+type /home/ask-me ask own
+key ret
+wait selftest: ask own: done
+sleep 6000
+# The first question. Whoever just presses Enter refuses.
+shot before-question
+type /home/ask-me ask screen
+key ret
+wait (pictures of the screen): the user is asked
+sleep 2500
+shot question
+changed before-question question 600 300 400 250
+key ret
+wait (pictures of the screen): the user said no
+wait selftest: ask screen: EPERM
+sleep 1500
+# No other question, also not for a program of the system that it starts.
+type /home/ask-me ask screen
+key ret
+waitn 2 selftest: ask screen: EPERM
+type /home/ask-me ask tool
+key ret
+wait selftest: ask tool: EPERM
+sleep 1000
+# The user may do the same without a question.
+type run shot
+key ret
+wait shot: saved
+sleep 3000
+# Allowed with the keyboard, and then for good.
+type /home/ask-me ask settings
+key ret
+wait (settings): the user is asked
+sleep 2500
+key tab
+sleep 500
+shot allow
+changed question allow 600 300 400 250
+key spc
+wait (settings): the user said yes
+wait selftest: ask settings: done
+sleep 1500
+type reboot
+key ret
+
+waitn 2 desktop: ready
+sleep 2000
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+waitn 2 apps/terminal
+sleep 2500
+type /home/ask-me ask screen
+key ret
+waitn 3 selftest: ask screen: EPERM
+type /home/ask-me ask settings
+key ret
+waitn 2 selftest: ask settings: done
+sleep 1000
+# Settings, with a card for the only program that was asked about: Allow for pictures of the screen.
+type settings permissions
+key ret
+wait apps/settings
+sleep 5000
+shot permissions-page
+click 982 402
+wait (pictures of the screen): yes from now on
+sleep 1000
+key alt+f4
+sleep 2000
+type /home/ask-me ask screen
+key ret
+wait selftest: ask screen: done
+sleep 1000
+# Another file at the same place has no answers. Esc refuses.
+type echo x >> /home/ask-me
+key ret
+sleep 1500
+type /home/ask-me ask settings
+key ret
+wait (settings): the user is asked, the program has changed
+sleep 2500
+shot changed-program
+key esc
+wait selftest: ask settings: EPERM
+sleep 1500
+type /home/ask-me ask power
+key ret
+wait (power): the user is asked
+sleep 2500
+key ret
+wait selftest: ask power: EPERM
+sleep 1500
+# Ending the desktop.
+type /home/ask-me ask programs
+key ret
+wait (other programs): the user is asked
+sleep 2500
+key ret
+wait selftest: ask programs: EPERM
+sleep 1500
+type /home/ask-me ask notices
+key ret
+wait (notifications): the user is asked
+sleep 2500
+key ret
+wait selftest: ask notices: EPERM
+sleep 1000
+
+post:
+e2fsck-clean

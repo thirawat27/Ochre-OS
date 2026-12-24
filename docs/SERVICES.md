@@ -16,7 +16,7 @@ sudo service disable httpd    # stops it, and it stays off
 ```
 
 Everybody may use `list` and `status`. `log` is for root and the user that the service runs as,
-the rest for root only.
+the rest for root and the account that the service file names with `control`.
 
 ## Service files
 
@@ -41,6 +41,7 @@ restart = on-failure
 | `arguments` | separated by spaces; double quotes keep words together |
 | `boot` | `yes` or `no` (`no`): whether it starts with the computer, unless `enable` or `disable` said otherwise |
 | `restart` | `on-failure` (as it is without this line): after a crash or an exit code other than 0. `always`, `never` |
+| `control` | an account besides root that may start, stop, enable and disable the service |
 | `about` | a few words for `service status` |
 
 An unknown key or value is an error that `service status` shows; the service does not run then.

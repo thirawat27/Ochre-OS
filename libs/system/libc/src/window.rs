@@ -251,7 +251,7 @@ pub unsafe extern "C" fn ochre_event_wait(out: *mut ochre_event, ms: c_int) -> c
 fn fonts() -> &'static mut FontSet {
     static FONTS: Global<Option<FontSet>> = Global::new(None);
     fn file(name: &str) -> &'static [u8] {
-        rt::fs::read(&alloc::format!("/sys/fonts/{name}")).map_or(&[], |v| v.leak())
+        rt::shm::file(&alloc::format!("/sys/fonts/{name}")).unwrap_or_default()
     }
     FONTS.get().get_or_insert_with(|| {
         FontSet::new(&FontData {

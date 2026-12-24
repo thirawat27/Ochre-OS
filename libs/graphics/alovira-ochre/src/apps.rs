@@ -96,6 +96,33 @@ pub fn title_of(name: &str) -> Rc<str> {
     title
 }
 
+/// What the user knows the program in this file as. Show the path as well where it matters which
+/// one it is: a program chooses its title itself.
+pub fn name_at(path: &str) -> String {
+    const LONGEST: usize = 48;
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let is_app = path.strip_prefix(FOLDER).and_then(|p| p.strip_prefix('/')) == Some(file);
+    let title = is_app.then(|| title_of(archive::app::stem(file).unwrap_or(file)));
+    let title = in_one_line(title.as_deref().unwrap_or_default(), LONGEST);
+    if title.trim().is_empty() { in_one_line(file, LONGEST) } else { title }
+}
+
+/// A text of somebody else in one line: without characters that nobody sees or that turn the order
+/// around, and without its middle if it has more than `most`. The end of a path says the most.
+pub fn in_one_line(text: &str, most: usize) -> String {
+    let is_hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}')
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+    };
+    let all: Vec<char> = text.chars().filter(|c| !is_hidden(*c)).collect();
+    if all.len() <= most {
+        return all.into_iter().collect();
+    }
+    let (first, last) = (most / 3, most - most / 3 - 1);
+    all[..first].iter().chain(&['…']).chain(&all[all.len() - last..]).collect()
+}
+
 pub fn forget_titles() {
     TITLES.with_borrow_mut(HashMap::clear);
 }
@@ -166,6 +193,16 @@ pub fn can_remove(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_cannot_hide_what_it_is() {
+        assert_eq!(in_one_line("/home/a\u{202e}b\n\u{200b}.oapp", 50), "/home/ab.oapp");
+        assert_eq!(in_one_line("abcdefghij", 10), "abcdefghij");
+        assert_eq!(in_one_line("abcdefghijk", 10), "abc…fghijk");
+        assert_eq!(in_one_line("ไทย", 3), "ไทย");
+        assert_eq!(name_at("/home/tools/tidy.sh"), "tidy.sh");
+        assert_eq!(name_at("/tmp/files"), "files", "not the program of the system with this name");
+    }
 
     #[test]
     fn only_apps_of_the_user_can_go() {

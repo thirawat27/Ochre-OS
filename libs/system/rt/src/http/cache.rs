@@ -160,7 +160,7 @@ fn session(version: &str, suite: &str) -> Option<SessionInfo> {
         "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
         "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
     ];
-    Some(SessionInfo { version, suite: known.into_iter().find(|s| *s == suite).unwrap_or("?") })
+    Some(SessionInfo { version, suite: known.into_iter().find(|s| *s == suite).unwrap_or("?"), resumed: false })
 }
 
 fn value<'a>(sent: &'a [(String, String)], name: &str) -> &'a str {

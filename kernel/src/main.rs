@@ -18,16 +18,20 @@ mod drivers;
 #[cfg(target_arch = "aarch64")]
 mod dtb;
 mod elf;
+mod filelock;
 mod fs;
 mod futex;
 mod hal;
 mod input;
 mod irq;
+mod itimer;
+mod kept;
 mod local;
 mod mm;
 mod net;
 mod panic;
 mod percpu;
+mod permission;
 mod pipe;
 mod poll;
 mod power;
@@ -68,6 +72,7 @@ extern "C" fn kmain() -> ! {
     CMDLINE.lock().push_str(boot.cmdline);
     splash::configure(boot.cmdline);
     recovery::configure(boot.cmdline);
+    panic::configure(boot.cmdline);
     drivers::usb::net::configure(boot.cmdline);
     wm::configure(boot.cmdline);
     drivers::block::set_boot_files(boot.kernel_file, boot.initrd);
@@ -104,10 +109,12 @@ extern "C" fn kmain() -> ! {
     drivers::init();
     fs::fat::ensure_home();
     fs::private::prepare();
+    permission::load();
     smp::start(boot.cmdline);
 
     sched::spawn_kernel("reaper", proc::reaper_main);
     sched::spawn_kernel("flusher", fs::flusher_main);
+    sched::spawn_kernel("timers", itimer::main);
     net::start();
     textmode::configure(boot.cmdline);
     match find_display(boot.fb.as_ref()) {
@@ -140,6 +147,10 @@ fn find_display(fb: Option<&boot::Framebuffer>) -> Option<Box<dyn wm::display::D
 fn init_main() {
     klog!("init: scheduler running on {} CPUs", percpu::online_count());
     acpi_ns::init();
+    if let Some(p) = kept::take() {
+        recovery::panic_report(&p);
+    }
+    panic::test();
     if fs::stat("/sys/apps/selftest").is_ok()
         // The boot self-test runs as root, so it can also check what a normal user is refused.
         && let Ok(pid) = proc::spawn_ex("/sys/apps/selftest", &[], 0, proc::SpawnOpts { cred: Some(users::Cred::ROOT), ..Default::default() })
@@ -186,7 +197,8 @@ fn init_main() {
     }
     // The desktop is restarted if it ever exits or crashes.
     while fs::stat("/sys/apps/desktop").is_ok() {
-        match proc::spawn("/sys/apps/desktop", &[], 0) {
+        let opts = proc::SpawnOpts { who: Some(permission::Who::at_desktop()), ..Default::default() };
+        match proc::spawn_ex("/sys/apps/desktop", &[], 0, opts) {
             Ok(pid) => {
                 let code = proc::wait(pid, None);
                 klog!("init: desktop exited ({:?}), restarting", code);
