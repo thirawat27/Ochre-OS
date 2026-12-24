@@ -1092,3 +1092,14 @@ fn hostile_library_calls_are_stopped() {
         assert!(it.run("1").is_ok());
     }
 }
+
+#[test]
+fn functions_take_the_name_of_a_computed_key() {
+    check(&[
+        (
+            "const k = 'a b', s = Symbol('q'), o = { [k]: () => 1, [s]: class {}, [k + 1]: function own() {} }; [o[k].name, o[s].name, o[k + 1].name].join()",
+            "a b,[q],own",
+        ),
+        ("const k = 'x'; class C { [k] = () => 1; static [k + k] = class { static name = 'mine' } } [new C().x.name, C.xx.name].join()", "x,mine"),
+    ]);
+}

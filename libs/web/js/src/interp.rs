@@ -192,9 +192,13 @@ pub struct Interp {
     pub roots: Vec<Value>,
     /// Lines written by `console.*`.
     pub console: Vec<String>,
+    /// Errors that nobody caught are written with the calls that led to them.
+    pub show_stacks: bool,
     pub microtasks: VecDeque<Job>,
     /// Milliseconds since 1970 (set by the embedding program).
     pub now_ms: f64,
+    /// Asked for the time while a script runs. Without it time stands still until the next task.
+    pub clock: Option<fn() -> f64>,
     /// Local time minus UTC, in minutes (set by the embedding program).
     pub tz_minutes: i32,
     /// `setTimeout` / `setInterval`, run by the embedding program with [`Interp::run_timers`].
@@ -257,8 +261,10 @@ impl Interp {
             host: None,
             roots: Vec::new(),
             console: Vec::new(),
+            show_stacks: false,
             microtasks: VecDeque::new(),
             now_ms: 0.0,
+            clock: None,
             tz_minutes: 0,
             timers: Vec::new(),
             rng: 0x9e37_79b9_7f4a_7c15,
@@ -575,7 +581,8 @@ impl Interp {
         self.next_timer = self.next_timer.wrapping_add(1).max(1);
         let d = if delay.is_finite() { delay.clamp(0.0, 2_147_483_647.0) } else { 0.0 };
         let d = if every { d.max(4.0) } else { d };
-        self.timers.push(Timer { id, due: self.now_ms + d, every: every.then_some(d), f, args });
+        let due = self.now() + d;
+        self.timers.push(Timer { id, due, every: every.then_some(d), f, args });
         Ok(id)
     }
 
@@ -584,6 +591,13 @@ impl Interp {
         self.timers.iter().map(|t| t.due).fold(None, |a: Option<f64>, d| Some(a.map_or(d, |a| a.min(d))))
     }
 
+    /// The time in milliseconds since 1970. It never goes back.
+    pub fn now(&mut self) -> f64 {
+        if let Some(f) = self.clock {
+            self.now_ms = self.now_ms.max(f());
+        }
+        self.now_ms
+    }
     /// Run the timers due at `now_ms` (at most `max` callbacks); errors go to the console.
     pub fn run_timers(&mut self, now_ms: f64, max: usize) -> usize {
         self.now_ms = now_ms;
@@ -614,9 +628,18 @@ impl Interp {
         }
         ran
     }
+    fn trace(&mut self, e: &Value) -> String {
+        if self.show_stacks
+            && let Value::Obj(id) = e
+            && let Ok(Some(Value::Str(s))) = self.find(*id, PropKey::atom(names::STACK))
+        {
+            return s.to_string();
+        }
+        self.describe_error(e)
+    }
     /// Write an exception nobody caught to the console.
     pub fn report(&mut self, e: &Value) {
-        let m = self.describe_error(e);
+        let m = self.trace(e);
         self.console.push(format!("error: {m}"));
     }
 
@@ -645,7 +668,7 @@ impl Interp {
                 && let PromiseState::Rejected(e) = &d.state
             {
                 let e = e.clone();
-                let m = self.describe_error(&e);
+                let m = self.trace(&e);
                 self.console.push(format!("error: uncaught (in promise) {m}"));
             }
         }

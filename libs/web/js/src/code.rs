@@ -82,6 +82,8 @@ pub enum Op {
     DefField(u32),
     /// obj k v -> obj
     DefElem,
+    /// k f -> k f (an anonymous function gets the name of its key)
+    NameElem,
     /// obj k f -> obj (flags: 1 getter, 2 setter, 4 enumerable)
     DefMethod(u8),
     /// obj v -> obj (`__proto__: v`)

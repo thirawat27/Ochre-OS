@@ -2053,6 +2053,9 @@ impl Compiler<'_> {
                 Prop::KeyValue(k, v) => {
                     self.push_key(k)?;
                     self.expr(v)?;
+                    if is_anon(v) {
+                        self.emit(Op::NameElem);
+                    }
                     self.emit(Op::DefElem);
                 }
                 Prop::Method(k, f, kind) => {
@@ -2195,7 +2198,12 @@ impl Compiler<'_> {
                     }
                     match (v, &m.key) {
                         (Some(e), Key::Name(n) | Key::Private(n)) => self.expr_named(e, *n)?,
-                        (Some(e), _) => self.expr(e)?,
+                        (Some(e), _) => {
+                            self.expr(e)?;
+                            if is_anon(e) {
+                                self.emit(Op::NameElem);
+                            }
+                        }
                         (None, _) => {
                             self.emit(Op::Undef);
                         }

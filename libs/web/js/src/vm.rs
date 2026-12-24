@@ -994,6 +994,20 @@ impl Interp {
                             self.put_key(o, k, v)?;
                         }
                     }
+                    Op::NameElem => {
+                        save!();
+                        let k = self.peek(1).clone();
+                        let k = self.to_key(&k)?;
+                        if let Value::Obj(f) = *self.top() {
+                            self.unlazy(f);
+                            let name = PropKey::atom(names::NAME);
+                            // A class may have a static member with that name.
+                            if self.obj(f).props.get(name).is_none_or(|p| matches!(&p.v, Value::Str(s) if s.is_empty())) {
+                                let t = self.key_name(k);
+                                self.heap.get_mut(f).props.set(name, Value::Str(t), CONF);
+                            }
+                        }
+                    }
                     Op::DefMethod(flags) => {
                         save!();
                         let f = self.pop();
@@ -1919,6 +1933,14 @@ impl Interp {
         Ok(())
     }
 
+    /// The name that a key gives to a function.
+    fn key_name(&mut self, k: PropKey) -> JsStr {
+        match self.key_value(k) {
+            Value::Str(s) => s,
+            _ => JsStr::from_string(format!("[{}]", self.atoms.list[k.atom_id() as usize].text)),
+        }
+    }
+
     fn def_method(&mut self, o: ObjId, k: PropKey, f: ObjId, flags: u8) -> R {
         // The name of a computed key is only known now.
         let mut name = None;
@@ -1927,10 +1949,7 @@ impl Interp {
             name = Some(c.proto.name);
         }
         if name == Some(None) || flags & 3 != 0 {
-            let t = match self.key_value(k) {
-                Value::Str(s) => s,
-                _ => JsStr::from_string(format!("[{}]", self.atoms.list[k.atom_id() as usize].text)),
-            };
+            let t = self.key_name(k);
             let t = match flags & 3 {
                 1 => JsStr::from_string(format!("get {t}")),
                 2 => JsStr::from_string(format!("set {t}")),

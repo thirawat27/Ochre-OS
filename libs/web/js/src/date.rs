@@ -297,10 +297,10 @@ pub fn install(it: &mut Interp) {
         |it, _, a, nc| {
             let tz = it.tz_minutes as f64;
             if !nc.is_new {
-                return Ok(Value::str(&date_string(it.now_ms, it.tz_minutes, true, true)));
+                return Ok(Value::str(&date_string(it.now(), it.tz_minutes, true, true)));
             }
             let t = match a.as_slice() {
-                [] => it.now_ms,
+                [] => it.now(),
                 [Value::Obj(o)] if matches!(it.obj(*o).kind, Kind::Date(_)) => this_time(it, &a[0])?,
                 [v] => match it.to_primitive(v, "default")? {
                     Value::Str(s) => parse_date(&s, tz),
@@ -312,7 +312,7 @@ pub fn install(it: &mut Interp) {
         },
         dp,
     );
-    it.method(c, "now", 0, |it, _, _, _| Ok(Value::Num(trunc(it.now_ms))));
+    it.method(c, "now", 0, |it, _, _, _| Ok(Value::Num(trunc(it.now()))));
     it.method(c, "parse", 1, |it, _, mut a, _| {
         let s = it.to_string(&arg(&mut a, 0))?;
         Ok(Value::Num(parse_date(&s, it.tz_minutes as f64)))
