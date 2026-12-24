@@ -292,7 +292,8 @@ interface_branding_colour: 3
 ";
 
 /// Added to the menu of the boot medium (not of an installed disk): init
-/// starts the installer instead of the desktop.
+/// starts the installer instead of the desktop. The first entry of the medium does so too where no
+/// disk has a `/home`, for which it gets [`MEDIUM`].
 const INSTALL_ENTRY: &str = "
 /Install Ochre-OS on a disk
     protocol: limine
@@ -301,10 +302,21 @@ const INSTALL_ENTRY: &str = "
     module_path: boot():/boot/initrd.tar
     module_cmdline: initrd
     resolution: 1600x900x32
+
+/Try Ochre-OS without installing it
+    protocol: limine
+    path: boot():/boot/kernel
+    cmdline: try
+    module_path: boot():/boot/initrd.tar
+    module_cmdline: initrd
+    resolution: 1600x900x32
 ";
 
+/// The kernel of the first entry of the medium.
+const MEDIUM: &str = "    path: boot():/boot/kernel\n    cmdline: medium\n";
+
 /// Menu entries of the boot medium by name, in order (Limine numbers them from 1).
-const BOOT_ENTRIES: [&str; 6] = ["normal", "verbose", "safe", "recovery", "text", "install"];
+const BOOT_ENTRIES: [&str; 7] = ["normal", "verbose", "safe", "recovery", "text", "install", "try"];
 
 /// The default boot entry asked for with `OCHRE_BOOT_ENTRY=<name>` (one of
 /// [`BOOT_ENTRIES`]), e.g. to test the recovery boot headlessly.
@@ -315,7 +327,8 @@ pub fn boot_entry_from_env() -> Option<String> {
 /// The Limine configuration for the boot image, with `entry` (one of
 /// [`BOOT_ENTRIES`]) as the default entry. The text-only medium has no installer with windows.
 fn limine_conf(entry: Option<&str>, args: Option<&str>, text_only: bool) -> String {
-    let mut conf = with_cmdline(&(String::from(LIMINE_CONF) + if text_only { "" } else { INSTALL_ENTRY }), args);
+    let medium = LIMINE_CONF.replacen("    path: boot():/boot/kernel\n", MEDIUM, 1) + INSTALL_ENTRY;
+    let mut conf = with_cmdline(if text_only { LIMINE_CONF } else { &medium }, args);
     let Some(want) = entry.filter(|e| *e != "normal") else { return conf };
     match BOOT_ENTRIES.iter().position(|e| *e == want) {
         Some(i) => {
@@ -921,12 +934,13 @@ mod tests {
     #[test]
     fn extra_kernel_arguments_reach_every_entry() {
         let plain = limine_conf(None, None, false);
-        assert_eq!(plain, String::from(LIMINE_CONF) + INSTALL_ENTRY);
+        assert_eq!(plain.replacen("    cmdline: medium\n", "", 1), String::from(LIMINE_CONF) + INSTALL_ENTRY);
+        assert_eq!(plain.matches("medium").count(), 1);
         let c = limine_conf(None, Some("usbnet=rndis"), false);
         let entries = plain.matches("    path: boot():/boot/kernel").count();
         assert_eq!(c.matches("usbnet=rndis").count(), entries);
         // The normal entry gets a command line, the others keep theirs.
-        assert!(c.contains("/Ochre-OS\n    protocol: limine\n    path: boot():/boot/kernel\n    cmdline: usbnet=rndis\n"));
+        assert!(c.contains("/Ochre-OS\n    protocol: limine\n    path: boot():/boot/kernel\n    cmdline: usbnet=rndis medium\n"));
         assert!(c.contains("    cmdline: usbnet=rndis verbose\n"));
         assert!(c.contains("    cmdline: usbnet=rndis recovery\n"));
         assert!(c.contains("    cmdline: usbnet=rndis install\n"));

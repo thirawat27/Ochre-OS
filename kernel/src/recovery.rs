@@ -13,6 +13,7 @@ use crate::fs;
 
 static RECOVERY: AtomicBool = AtomicBool::new(false);
 static INSTALL: AtomicBool = AtomicBool::new(false);
+static SETUP: AtomicBool = AtomicBool::new(false);
 
 /// Folder of the crash reports.
 pub const LOG_DIR: &str = "/home/logs";
@@ -27,8 +28,35 @@ pub fn configure(cmdline: &str) {
     INSTALL.store(cmdline.split_whitespace().any(|w| w == "install"), Ordering::Relaxed);
 }
 
+/// The medium was started without choosing anything (`medium`), and no disk has a `/home`: the system
+/// is not installed, so that comes first. Closing the installer goes on to the desktop.
+pub fn offer_install(cmdline: &str) {
+    let has_home = fs::mounts().iter().any(|m| m.0 == "/home" && m.1 != "ramfs");
+    if cmdline.split_whitespace().any(|w| w == "medium") && !has_home {
+        INSTALL.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Whether the questions of the first start come before the desktop. They do so once after an
+/// installation or a reset, which write `setup=1`; the program for them changes that.
+pub fn wants_setup() -> bool {
+    let settings = fs::read_file("/home/settings.ini").unwrap_or_default();
+    let wants = String::from_utf8_lossy(&settings).lines().any(|l| l.trim() == "setup=1") && fs::stat("/sys/apps/setup").is_ok();
+    SETUP.store(wants, Ordering::Relaxed);
+    wants
+}
+
+pub fn setup_over() {
+    SETUP.store(false, Ordering::Relaxed);
+}
+
+/// Whether a program has the screen without a desktop.
+pub fn is_alone() -> bool {
+    active() || install_mode() || SETUP.load(Ordering::Relaxed)
+}
+
 /// Whether the system was started to install itself (boot menu entry
-/// "Install Ochre-OS").
+/// "Install Ochre-OS", or a medium without an installed system).
 pub fn install_mode() -> bool {
     INSTALL.load(Ordering::Relaxed)
 }

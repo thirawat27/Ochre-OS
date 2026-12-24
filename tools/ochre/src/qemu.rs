@@ -684,6 +684,8 @@ pub struct Check {
     pub recovery_boot: bool,
     /// Expect the consoles of the text mode instead of the desktop.
     pub text_mode: bool,
+    /// Expect this program instead of the desktop.
+    pub starts: Option<String>,
     /// Expect the installer instead of the desktop.
     pub install_boot: bool,
     /// Screenshots during boot: milliseconds after start, `serial text@delay`,
@@ -820,6 +822,8 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
         markers.push("recovery: ready".into());
     } else if check.text_mode {
         markers.push("console: ready".into());
+    } else if let Some(program) = &check.starts {
+        markers.push(format!("{program}: ready"));
     } else if check.install_boot {
         markers.push("installer: ready".into());
     } else if check.panics < STOP_AFTER && crate::stdport::links_to(crate::stdport::SYSTEM).iter().any(|a| a == "desktop") {

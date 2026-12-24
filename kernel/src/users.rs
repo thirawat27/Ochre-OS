@@ -231,7 +231,7 @@ pub fn sys_reset(ptr: usize, len: usize) -> Result<isize, isize> {
         }
     }
     let language = crate::config::get(abi::config::LANGUAGE);
-    crate::fs::private::write(crate::fs::private::RESET, alloc::format!("language={language}\n").as_bytes())?;
+    crate::fs::private::write(crate::fs::private::RESET, alloc::format!("language={language}\nsetup=1\n").as_bytes())?;
     crate::fs::sync_all();
     klog!("system: pid {} ({}) asked for a reset with the next start", p.pid, p.name);
     Ok(0)

@@ -444,6 +444,7 @@ pub fn post_check(arch: Arch, check: &str, wav: Option<&Path>) -> Result<(), Str
             let check = crate::qemu::Check {
                 markers: ["selftest: PASS", "holds the running system", "'OCHRE HOME' (ext4) on /home"].map(String::from).to_vec(),
                 forbidden: ["selftest: FAIL", "BUG: sleeping lock", "range checks FAILED"].map(String::from).to_vec(),
+                starts: Some("setup".into()),
                 ..crate::qemu::Check::default()
             };
             let out = crate::qemu::boot_test(arch, &o, &m, &check);

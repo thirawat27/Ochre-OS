@@ -180,6 +180,8 @@ fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Opt
                 let n: usize = v.parse().ok().filter(|n| (2..=4).contains(n)).ok_or(format!("bad screens '{v}' (2 to 4)"))?;
                 m.monitors = (0..n).map(|_| crate::qmp::free_vnc_port()).collect();
             }
+            // Which program comes first where that is not the desktop, see `check_of`.
+            Some(("starts", _)) => {}
             Some(("smp", v)) => o.smp = v.parse().map_err(|_| format!("bad smp '{v}'"))?,
             Some(("boot", v)) => boot = Some(v.to_string()),
             Some(("audio", v)) => m.audio_dev = Some(v.into()),
@@ -266,6 +268,7 @@ fn check_of(case: &Case, fx: &fixtures::Active, boot: Option<&str>) -> Check {
         recovery_boot: boot == Some("recovery"),
         text_mode: boot == Some("text"),
         install_boot: boot == Some("install"),
+        starts: case.machine.iter().find_map(|m| m.strip_prefix("starts=").map(String::from)),
         ..Check::default()
     }
 }

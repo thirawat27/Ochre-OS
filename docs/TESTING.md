@@ -113,6 +113,7 @@ the whole suite.
 | `audio-capture` | core | the self-test's tone reaches the sound card (recorded to a WAV file) |
 | `disk-ide` | compatibility | `/home` on a parallel ATA disk (PIIX3, x86_64); reads past the end, with an overflowing LBA or of a partial sector are refused (every boot checks this on each disk: `range checks FAILED` fails a case) |
 | `install` | core | the installer (boot entry *install*) on a blank 512 MiB disk; that disk then starts by itself through UEFI and passes the self-test |
+| `first-start` | core | the medium starts with the installer where no disk has a `/home`; the installed disk asks for language, name, password and look before the first desktop, refuses passwords that differ, and does not ask again (`tests/cases/installed/first-setup.test`) |
 | `desktop-install` | core | the installer with *Text only*; the installed disk starts in the text mode and passes the self-test there; `desktop install` is refused for an ordinary user, a changed description, another kernel, a damaged image and a full boot partition; a reset in the middle of copying leaves the text mode; then it is installed from a stick and the next start has the desktop; `desktop remove` goes back; it is installed again from the install medium and from a web server (`tests/cases/installed`) |
 | `install-refusals` | core | a 64 MiB disk is too small and the /home disk is in use, so nothing can be chosen; Esc goes on to the desktop; the small disk is untouched |
 | `install-cancel` | core | answering No to "Erase everything" writes nothing |

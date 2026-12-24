@@ -108,6 +108,7 @@ extern "C" fn kmain() -> ! {
 
     drivers::init();
     fs::fat::ensure_home();
+    recovery::offer_install(boot.cmdline);
     fs::private::prepare();
     permission::load();
     smp::start(boot.cmdline);
@@ -198,6 +199,14 @@ fn init_main() {
             }
             sched::sleep_ms(500);
         }
+    }
+    if recovery::wants_setup() {
+        klog!("init: first start, asking what the user wants");
+        let opts = proc::SpawnOpts { who: Some(permission::Who::at_desktop()), ..Default::default() };
+        if let Ok(pid) = proc::spawn_ex("/sys/apps/setup", &[], 0, opts) {
+            klog!("init: setup exited ({:?})", proc::wait(pid, None));
+        }
+        recovery::setup_over();
     }
     // The desktop is restarted if it ever exits or crashes.
     while fs::stat("/sys/apps/desktop").is_ok() {

@@ -1,0 +1,16 @@
+about: The medium starts with the installer where no disk has a /home; the installed disk then asks on its first start for language, name, password and look, and the desktop comes after that
+machine: disk=none, disk2=512, starts=installer
+markers: init: install mode | ): ready
+forbidden: panic | installer: failed
+after: installer: 100% Done
+timeout: 300
+script:
+wait installer: ready
+sleep 1500
+shot medium-installer
+key ret
+sleep 1500
+key ret
+wait installer: installed on
+post:
+installed-runs first-setup

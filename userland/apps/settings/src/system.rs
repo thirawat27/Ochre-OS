@@ -444,13 +444,7 @@ fn time(ui: &mut Ui) {
         }
     });
     ui.section(tr("Time"), |ui| {
-        let names = TIMEZONES.map(|(o, city)| format!("UTC{}{:02}:{:02}  {}", if o < 0 { '−' } else { '+' }, o.abs() / 60, o.abs() % 60, tr(city)));
-        let mut now = TIMEZONES.iter().position(|t| t.0 == get(config::TZ_OFFSET)).unwrap_or(15);
-        wide_row(ui, tr("Time zone"), 300.0, |ui| {
-            if ui.combo_sized(tr("Time zone"), &mut now, &names, 290.0) {
-                set("timezone", TIMEZONES[now].0);
-            }
-        });
+        time_zone(ui);
         switch(ui, tr("12-hour clock"), "clock_12h", config::CLOCK_12H);
         choose(ui, tr("Years in Thai"), "era_ce", config::ERA_CE, &[tr("Buddhist era"), tr("Common era")]);
     });
@@ -461,6 +455,16 @@ fn time(ui: &mut Ui) {
                 set("language", thai as i64);
             }
         });
+    });
+}
+
+pub fn time_zone(ui: &mut Ui) {
+    let names = TIMEZONES.map(|(o, city)| format!("UTC{}{:02}:{:02}  {}", if o < 0 { '−' } else { '+' }, o.abs() / 60, o.abs() % 60, tr(city)));
+    let mut now = TIMEZONES.iter().position(|t| t.0 == get(config::TZ_OFFSET)).unwrap_or(15);
+    wide_row(ui, tr("Time zone"), 300.0, |ui| {
+        if ui.combo_sized(tr("Time zone"), &mut now, &names, 290.0) {
+            set("timezone", TIMEZONES[now].0);
+        }
     });
 }
 
