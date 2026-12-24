@@ -186,7 +186,7 @@ impl Side {
             let fill = if takes {
                 accent.alpha(0.34)
             } else if on {
-                accent.alpha(0.18)
+                ui.surface.strong_fill()
             } else if r.hovered {
                 ui.surface.fill()
             } else {

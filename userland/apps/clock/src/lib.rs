@@ -194,8 +194,9 @@ impl Clock {
             let a = part as f32 * std::f32::consts::TAU;
             c + vec2(a.sin(), -a.cos()) * (far * r)
         };
+        let paper = if ui.ctx.theme.dark { Color::WHITE.alpha(0.06) } else { Color::WHITE };
         let mut p = ui.painter();
-        p.fill(face, Corners::Capsule, s.fill());
+        p.fill(face, Corners::Capsule, paper);
         for i in 0..60 {
             let hour = i % 5 == 0;
             let t = f64::from(i) / 60.0;
