@@ -595,10 +595,11 @@ impl<D: BlockDev> Ext4Fs<D> {
         let written = match r {
             Ok(()) => data.len(),
             Err(e) => {
-                // Blocks past the end of the file would be an error.
+                // What was written past the end of the file must not show up
+                // when the file grows.
                 if ind.has_extents() {
-                    let from = ind.size().div_ceil(bs) as u32;
-                    self.extent_truncate(&mut ind, from)?;
+                    let size = ind.size();
+                    self.cut(&mut ind, size)?;
                 }
                 self.write_inode(&mut ind)?;
                 return Err(e);
@@ -715,6 +716,20 @@ impl<D: BlockDev> Ext4Fs<D> {
         self.extent_mark_written(ind, lblk)
     }
 
+    /// Drop what a file has in blocks past `size`.
+    fn cut(&mut self, ind: &mut Inode, size: u64) -> Result<(), Error> {
+        let bs = self.bs as u64;
+        // Zero the tail of the last block.
+        if !size.is_multiple_of(bs)
+            && let Map::Mapped { pblk, unwritten: false, .. } = self.map_block(ind, (size / bs) as u32)?
+        {
+            let b = self.cache.get_mut(&self.dev, pblk, Kind::Data)?;
+            b[(size % bs) as usize..].fill(0);
+        }
+        let from = size.div_ceil(bs) as u32;
+        if ind.has_extents() { self.extent_truncate(ind, from) } else { self.indirect_truncate(ind, from) }
+    }
+
     /// Set the size of a file (growing makes a sparse tail).
     pub fn truncate(&mut self, n: Node, size: u64) -> Result<(), Error> {
         self.check_writable()?;
@@ -734,19 +749,7 @@ impl<D: BlockDev> Ext4Fs<D> {
                 self.inline_to_blocks(&mut ind)?;
             }
         } else if size < cur {
-            // Zero the tail of the new last block.
-            if !size.is_multiple_of(bs)
-                && let Map::Mapped { pblk, unwritten: false, .. } = self.map_block(&ind, (size / bs) as u32)?
-            {
-                let b = self.cache.get_mut(&self.dev, pblk, Kind::Data)?;
-                b[(size % bs) as usize..].fill(0);
-            }
-            let from = size.div_ceil(bs) as u32;
-            if ind.has_extents() {
-                self.extent_truncate(&mut ind, from)?;
-            } else {
-                self.indirect_truncate(&mut ind, from)?;
-            }
+            self.cut(&mut ind, size)?;
         }
         if size != cur {
             ind.set_size(size);

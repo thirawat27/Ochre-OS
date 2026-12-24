@@ -64,6 +64,8 @@ use crate::{BlockDev, Error, ReplayStats, SECTOR_SIZE};
 const MAX_CHECK_BLOCKS: u64 = 1 << 26;
 /// Largest number of inodes the checker accepts.
 const MAX_CHECK_INODES: u32 = 1 << 23;
+/// The inode listing bad blocks.
+const BAD_BLOCKS_INO: u32 = 1;
 /// The resize inode (reserved GDT blocks for online resizing).
 const RESIZE_INO: u32 = 7;
 /// `dir_index` compat feature.
@@ -1019,7 +1021,9 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             ck.push(IssueKind::Quota, q.ino, d, fixed);
         }
         self.ck_names(ck)?;
-        let copies = self.ck_backups()?;
+        // With damage left here the copies may be the better ones.
+        let sound = ck.issues.iter().all(|i| i.fixable);
+        let copies = if sound { self.ck_backups()? } else { Vec::new() };
         if !copies.is_empty() {
             let groups: Vec<String> = copies.iter().take(8).map(|g| g.to_string()).collect();
             ck.fix(
@@ -1296,6 +1300,12 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                 self.ck_put_inode(&mut ind)?;
             }
             return Ok(());
+        }
+        if ino == BAD_BLOCKS_INO && (ind.mode() != 0 || ind.links() != 0 || ind.uid() != 0 || ind.gid() != 0 || ind.file_acl() != 0) {
+            ck.fix(IssueKind::BadInode, 0, "the inode for bad blocks is damaged; cleared".into());
+            ck.iused.set(ino as u64);
+            ind.raw.fill(0);
+            return self.ck_put_inode(&mut ind);
         }
         ck.iused.set(ino as u64);
         if !special && !valid_mode(ind.mode()) {

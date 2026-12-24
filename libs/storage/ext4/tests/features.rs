@@ -80,6 +80,9 @@ impl Model {
         if std::env::var_os("EXT4_TEST_MOUNT").is_none() {
             return;
         }
+        // On a full volume it may find out only after a write that it has no
+        // room, and lose the data.
+        let room = mount(img).free_bytes() > 2 << 20;
         let at = t.path("mnt");
         std::fs::create_dir_all(&at).unwrap();
         let run = |c: &str, args: &[&str]| {
@@ -91,7 +94,7 @@ impl Model {
             for (i, (p, d)) in self.files.iter_mut().enumerate() {
                 let f = at.join(p.as_str());
                 assert!(std::fs::read(&f).unwrap() == *d, "the host reads {p} differently");
-                if i % 5 == 0 {
+                if room && i % 5 == 0 {
                     let more = vec![i as u8; 1 + i * 37 % 6000];
                     if std::fs::OpenOptions::new().append(true).open(&f).and_then(|mut f| std::io::Write::write_all(&mut f, &more)).is_ok() {
                         d.extend_from_slice(&more);
@@ -100,7 +103,7 @@ impl Model {
                     }
                 }
             }
-            for d in self.dirs.clone() {
+            for d in self.dirs.clone().into_iter().filter(|_| room) {
                 let p = if d.is_empty() { "by-host".to_string() } else { format!("{d}/by-host") };
                 if std::fs::write(at.join(&p), b"made by the host").is_ok() {
                     self.files.insert(p, b"made by the host".to_vec());
@@ -260,6 +263,14 @@ fn churn(name: &str, mb: usize, args: &[&str], steps: u32) {
     let mut m = Model { dirs: vec![String::new()], ..Default::default() };
     let mut fs = mount(&img);
     for i in 0..steps {
+        if name.ends_with("-full") && i % 50 == 0 && fs.free_bytes() > 600_000 {
+            let root = fs.root();
+            let p = format!("fill{i}");
+            fs.create(root, &p, false).unwrap();
+            m.files.insert(p.clone(), Vec::new());
+            let d = rng.bytes(fs.free_bytes() as usize - 400_000);
+            m.write(&mut fs, &p, 0, &d);
+        }
         m.step(&mut fs, &mut rng, i);
         if i % 40 == 39 {
             fs.flush().unwrap();
@@ -271,7 +282,19 @@ fn churn(name: &str, mb: usize, args: &[&str], steps: u32) {
             m.verify(&mut fs);
         }
     }
-    drop(fs);
+    if fs.has_journal() {
+        // The machine stops right after a commit: the journal has it all.
+        for i in steps..steps + 30 {
+            m.step(&mut fs, &mut rng, i);
+        }
+        fs.set_crash_after_commit(true);
+        fs.flush().unwrap();
+        fs = Ext4Fs::mount(fs.abandon()).unwrap();
+        fs.set_clock(clock);
+        assert_eq!(fs.replay_stats().transactions, 1);
+        m.verify(&mut fs);
+        unmount(fs, &img);
+    }
     assert!(m.full > 0 || !name.ends_with("-full"), "the volume never ran full");
     for (p, d) in m.files.iter().step_by(1 + m.files.len() / 25) {
         debugfs_same(&img, p, d);

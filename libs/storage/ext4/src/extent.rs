@@ -268,8 +268,22 @@ impl<D: BlockDev> Ext4Fs<D> {
         while rem > 0 {
             let n = rem.min(MAX_INIT_LEN);
             let e = Ent { lblk: l, raw_len: n as u16, pblk: p };
+            // Room for the nodes that will be split is taken first: a tree
+            // half split when the volume is full would lose blocks.
+            let mut spare = Vec::new();
+            for _ in 0..self.splits(ind, l)? {
+                match self.alloc_blocks(p, 1) {
+                    Ok((b, _)) => spare.push(b),
+                    Err(e) => {
+                        self.free_spare(spare)?;
+                        return Err(e);
+                    }
+                }
+            }
             let root = self.load_node(ind, Loc::Root, None)?;
-            self.insert_rec(ind, Loc::Root, root, e)?;
+            let r = self.insert_rec(ind, Loc::Root, root, e, &mut spare);
+            self.free_spare(spare)?;
+            r?;
             l += n;
             p += n as u64;
             rem -= n;
@@ -277,7 +291,26 @@ impl<D: BlockDev> Ext4Fs<D> {
         Ok(())
     }
 
-    fn insert_rec(&mut self, ind: &mut Inode, loc: Loc, mut node: NodeBuf, e: Ent) -> Result<InsRes, Error> {
+    fn free_spare(&mut self, spare: Vec<u64>) -> Result<(), Error> {
+        spare.into_iter().try_for_each(|b| self.free_blocks(b, 1))
+    }
+
+    /// How many new blocks the tree needs at most to take another extent at
+    /// `lblk`: one for each full node from the leaf up.
+    fn splits(&mut self, ind: &Inode, lblk: u32) -> Result<u32, Error> {
+        let mut node = self.load_node(ind, Loc::Root, None)?;
+        let mut n = 0;
+        loop {
+            n = if node.ents.len() >= node.max as usize { n + 1 } else { 0 };
+            if node.depth == 0 {
+                return Ok(n);
+            }
+            let child = node.ents.get(node.ents.partition_point(|x| x.lblk <= lblk).saturating_sub(1)).ok_or(Error::Corrupt)?.pblk;
+            node = self.load_node(ind, Loc::Block(child), Some(node.depth - 1))?;
+        }
+    }
+
+    fn insert_rec(&mut self, ind: &mut Inode, loc: Loc, mut node: NodeBuf, e: Ent, spare: &mut Vec<u64>) -> Result<InsRes, Error> {
         let pos;
         if node.depth == 0 {
             pos = node.ents.partition_point(|x| x.lblk < e.lblk);
@@ -307,7 +340,7 @@ impl<D: BlockDev> Ext4Fs<D> {
             let ci = node.ents.partition_point(|x| x.lblk <= e.lblk).saturating_sub(1);
             let child_blk = node.ents[ci].pblk;
             let child = self.load_node(ind, Loc::Block(child_blk), Some(node.depth - 1))?;
-            let r = self.insert_rec(ind, Loc::Block(child_blk), child, e)?;
+            let r = self.insert_rec(ind, Loc::Block(child_blk), child, e, spare)?;
             node.ents[ci].lblk = r.first;
             match r.split {
                 None => {
@@ -325,9 +358,8 @@ impl<D: BlockDev> Ext4Fs<D> {
             return Ok(InsRes { first: node.ents[0].lblk, split: None });
         }
         // Overflow.
-        let goal = e.pblk;
-        let (nb, got) = self.alloc_blocks(goal, 1)?;
-        self.add_inode_blocks(ind, got as i64);
+        let nb = spare.pop().ok_or(Error::Corrupt)?;
+        self.add_inode_blocks(ind, self.ratio as i64);
         let bmax = self.block_node_max();
         if loc == Loc::Root {
             // Grow the tree: move the root's entries into a new block.
