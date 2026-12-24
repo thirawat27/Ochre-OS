@@ -432,6 +432,23 @@ fn stress(seconds: u64) -> i32 {
     }
 }
 
+/// A stream stays open until its last descriptor is closed.
+fn audio_twin() -> bool {
+    use rt::abi::{err, sys};
+    use rt::sys::{call1, call2, call3};
+    let a = call2(sys::AUDIO_OPEN, 48_000, 1);
+    if a < 0 {
+        return false;
+    }
+    let b = call1(sys::DUP, a as usize);
+    let quiet = [0_i16; 480];
+    let write = |fd: isize| call3(sys::WRITE, fd as usize, quiet.as_ptr() as usize, 960);
+    rt::fs::close_fd(a as usize);
+    let ok = b >= 0 && write(b) == 960;
+    rt::fs::close_fd(b as usize);
+    ok && write(b) == -err::EBADF
+}
+
 /// Play 0.5 s of a 440 Hz sine as 44.1 kHz mono (so the kernel has to
 /// resample and upmix). With a 250 ms stream buffer the writes can only
 /// finish if the device really consumes samples in real time.
@@ -556,6 +573,7 @@ fn orchestrate() -> i32 {
     }
     check("ACPI power info consistent", power_info_consistent());
     if rt::audio::info().present != 0 {
+        check("audio stream with two descriptors", audio_twin());
         check("audio stream plays", audio_tone());
     }
     if fails == 0 {

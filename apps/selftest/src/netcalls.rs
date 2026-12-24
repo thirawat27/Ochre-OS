@@ -4,7 +4,7 @@
 //! on a machine without a network card.
 
 use rt::abi::{SockAddr, err, sock, sys};
-use rt::sys::{call2, call3, call5};
+use rt::sys::{call1, call2, call3, call5};
 
 fn socket(kind: usize) -> Option<usize> {
     // The network thread may still be starting.
@@ -82,6 +82,10 @@ fn itself() -> Option<()> {
         let a = call3(sys::NET_ACCEPT, s, out_ptr(&mut peer), 5000);
         step("accept", a >= 0 && peer.ip[..4] == ME)?;
         let a = a as usize;
+        // A second descriptor of the connection may go without ending it.
+        let twin = call1(sys::DUP, a);
+        step("second descriptor", twin >= 0)?;
+        close(twin as usize);
         let (mut sent, mut got) = (0, 0);
         let mut buf = [0; 4096];
         while got < data.len() {

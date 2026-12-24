@@ -387,7 +387,12 @@ fn sys_read(fd: usize, buf: usize, len: usize) -> SysResult {
             user::copy_to_user(buf, &tmp[..n])?;
             Ok(n as isize)
         }
-        FdObj::Socket(id) => crate::net::recv(id, buf, len, None),
+        // By its number: a wait does not hold it open against a close in another thread.
+        FdObj::Socket(s) => {
+            let id = s.id();
+            drop(s);
+            crate::net::recv(id, buf, len, None)
+        }
         FdObj::Audio(_) | FdObj::Shm(_) | FdObj::Gpu(_) => Err(-err::EINVAL),
         // A listener carries no data: LOCAL_ACCEPT gives the connections.
         FdObj::Listener(_) => Err(-err::ENOTCONN),
@@ -418,8 +423,16 @@ fn sys_write(fd: usize, buf: usize, len: usize) -> SysResult {
             }
             Ok(done as isize)
         }
-        FdObj::Socket(id) => crate::net::send(id, buf, len),
-        FdObj::Audio(id) => crate::audio::write(id, buf, len),
+        FdObj::Socket(s) => {
+            let id = s.id();
+            drop(s);
+            crate::net::send(id, buf, len)
+        }
+        FdObj::Audio(s) => {
+            let id = s.id();
+            drop(s);
+            crate::audio::write(id, buf, len)
+        }
         FdObj::Pipe(e) => e.write_user(buf, len),
         FdObj::Local(c) => c.write_user(buf, len),
         FdObj::Pty(e) => e.write_user(buf, len),
@@ -430,15 +443,14 @@ fn sys_write(fd: usize, buf: usize, len: usize) -> SysResult {
 }
 
 fn sys_close(fd: usize) -> SysResult {
-    let p = cur();
-    let o = p.take_fd(fd)?;
+    let o = cur().take_fd(fd)?;
     if let FdObj::File(f) = &o
         && f.flags & abi::open::WRITE != 0
     {
         let _ = f.inode.sync();
     }
     let gpu = matches!(o, FdObj::Gpu(_));
-    proc::close_obj(p.pid, o);
+    drop(o);
     if gpu {
         crate::drivers::virtio::gpu3d::tidy();
     }

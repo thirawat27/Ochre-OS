@@ -17,8 +17,10 @@ use abi::{Event, err, layout};
 #[derive(Clone)]
 pub enum FdObj {
     File(Arc<OpenFile>),
-    Socket(u32),
-    Audio(u32),
+    /// A socket, closed with the last descriptor that refers to it.
+    Socket(Arc<crate::net::Open>),
+    /// A sound stream, closed with the last descriptor that refers to it.
+    Audio(Arc<crate::audio::Open>),
     /// One end of a pipe (shared by every descriptor that refers to it).
     Pipe(Arc<crate::pipe::PipeEnd>),
     /// A shared memory object.
@@ -161,9 +163,8 @@ impl Process {
             }
             f[fd].replace(obj)
         };
-        if let Some(o) = old {
-            close_obj(self.pid, o);
-        }
+        // With the table unlocked: this may be the last reference.
+        drop(old);
         Ok(())
     }
 }
@@ -341,11 +342,9 @@ pub fn reaper_main() {
 
 fn finalize(p: Arc<Process>) {
     let code = p.exit_code.load(Ordering::Relaxed);
-    // Close descriptors.
+    // Close descriptors (with the table unlocked).
     let fds: Vec<Option<FdObj>> = core::mem::take(&mut *p.fds.lock());
-    for f in fds.into_iter().flatten() {
-        close_obj(p.pid, f);
-    }
+    drop(fds);
     crate::wm::process_exited(p.pid);
     crate::audio::process_exited(p.pid);
     crate::futex::process_exited(p.pid);
@@ -372,17 +371,6 @@ fn finalize(p: Arc<Process>) {
     }
     EXIT_WQ.wake_all();
     // `p` (and with it the address space) is dropped here.
-}
-
-pub fn close_obj(pid: u32, f: FdObj) {
-    match f {
-        FdObj::File(_) => {}
-        FdObj::Socket(id) => crate::net::close(id),
-        FdObj::Audio(id) => crate::audio::close(pid, id),
-        // The pipe end closes when its last reference is dropped; a shared
-        // memory object when no descriptor or mapping refers to it any more.
-        FdObj::Pipe(_) | FdObj::Shm(_) | FdObj::Local(_) | FdObj::Listener(_) | FdObj::Pty(_) | FdObj::Gpu(_) => {}
-    }
 }
 
 /// Exit the current process.

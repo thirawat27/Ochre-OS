@@ -3,7 +3,7 @@ arch: all
 machine: usb-hid
 fixture: fresh-home, pkg-repo
 markers: selftest: PASS
-after: pkg: 15 packages available from 1 sources | pkg: installed units 1.0.0 from builtin | units: 10 km = 6.2137119224 mi | units: refused "5 kg km": cannot convert mass to length | units: refused "abc m km": not a number | units: refused "-500 C K": below absolute zero | pkg: refused: no source offers nosuch | pkg: refused: ../evil: no such file | pkg: refused: "Evil_App" is not a valid package name | pkg: refused: terminal is not installed from the App Store | pkg: refused: only http:// and https:// sources are supported | badsig refused: the index is not signed by a trusted key | otherkey refused: the index is not signed by a trusted key | pkg: refused: the package is not the one the index lists | pkg: installed sudoku 1.0.0 from builtin | sudoku: solved: one solution | sudoku: refused: the givens break a rule | sudoku: refused: a grid has 81 cells, not 80 | unique solution: true | pkg: installed units 1.1.0 from http://${HOST_IP}:${HTTP_PORT}/good | pkg: removed units | pkg: refused: units is not installed from the App Store | store: 15 apps available | store: Unit Converter 1.1.0 is installed. | sudoku: new easy game
+after: packages available from 2 sources | pkg: installed units 1.0.0 from builtin | units: 10 km = 6.2137119224 mi | units: refused "5 kg km": cannot convert mass to length | units: refused "abc m km": not a number | units: refused "-500 C K": below absolute zero | pkg: refused: no source offers nosuch | pkg: refused: ../evil: no such file | pkg: refused: "Evil_App" is not a valid package name | pkg: refused: terminal is not installed from the App Store | pkg: refused: only http:// and https:// sources are supported | badsig refused: the index is not signed by a trusted key | otherkey refused: the index is not signed by a trusted key | pkg: refused: the package is not the one the index lists | pkg: installed sudoku 1.0.0 from builtin | sudoku: solved: one solution | sudoku: refused: the givens break a rule | sudoku: refused: a grid has 81 cells, not 80 | unique solution: true | pkg: installed units 1.1.0 from http://${HOST_IP}:${HTTP_PORT}/good | pkg: removed units | pkg: refused: units is not installed from the App Store | store: 15 apps available | store: Unit Converter 1.1.0 is installed. | sudoku: new easy game
 forbidden: panic | recovery: crash report | (pkg) killed | (store) killed | (units) killed | (sudoku) killed | pkg: installed sudoku 2.0.0 | pkg: installed units 1.1.0 from builtin
 timeout: 420
 script:
@@ -117,6 +117,9 @@ click 637 232
 sleep 5000
 shot store-installed
 changed store store-installed 250 10 960 684
+# Away with the message, which would push the apps down.
+click 1090 285
+sleep 500
 click 980 32
 sleep 500
 key ctrl+a

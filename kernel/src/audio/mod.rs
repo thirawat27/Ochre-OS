@@ -16,6 +16,7 @@
 pub mod mixer;
 
 use alloc::boxed::Box;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -161,7 +162,11 @@ pub fn syscall(n: usize, a: [usize; 6]) -> Result<isize, isize> {
         sys::AUDIO_WRITE => {
             let p = proc::current_process().ok_or(-err::ESRCH)?;
             match p.get_fd(a[0])? {
-                FdObj::Audio(id) => write(id, a[1], a[2]),
+                FdObj::Audio(s) => {
+                    let id = s.id();
+                    drop(s);
+                    write(id, a[1], a[2])
+                }
                 _ => Err(-err::EBADF),
             }
         }
@@ -197,23 +202,30 @@ fn open(rate: usize, channels: usize) -> Result<isize, isize> {
         }
         m.streams.push(s);
     }
-    match p.alloc_fd(FdObj::Audio(id)) {
-        Ok(fd) => Ok(fd as isize),
-        Err(e) => {
-            MIXER.lock().streams.retain(|s| s.id != id);
-            Err(e)
-        }
+    p.alloc_fd(FdObj::Audio(Arc::new(Open(id)))).map(|fd| fd as isize)
+}
+
+/// What the descriptors of a stream share: the last one to go closes it.
+pub struct Open(u32);
+
+impl Open {
+    pub fn id(&self) -> u32 {
+        self.0
     }
 }
 
-/// The descriptor was closed: the stream plays out what it has buffered and
-/// is then freed by the mixer.
-pub fn close(pid: u32, id: u32) {
+impl Drop for Open {
+    fn drop(&mut self) {
+        close(self.0);
+    }
+}
+
+/// The last descriptor was closed: the stream plays out what it has buffered
+/// and is then freed by the mixer.
+fn close(id: u32) {
     {
         let mut m = MIXER.lock();
-        if let Some(s) = m.get(id)
-            && s.pid == pid
-        {
+        if let Some(s) = m.get(id) {
             s.pid = 0;
         }
         m.streams.retain(|s| !(s.is_draining() && s.queued() == 0));

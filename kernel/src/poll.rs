@@ -35,7 +35,7 @@ fn events_of(fd: i32) -> u16 {
         FdObj::File(_) => abi::poll::IN | OUT,
         FdObj::Audio(_) => OUT,
         FdObj::Pipe(end) => end.poll_events(),
-        FdObj::Socket(id) => crate::net::poll_events(id),
+        FdObj::Socket(s) => crate::net::poll_events(s.id()),
         FdObj::Shm(_) | FdObj::Gpu(_) => abi::poll::IN | OUT,
         FdObj::Local(c) => c.poll_events(),
         FdObj::Listener(l) => l.poll_events(),

@@ -27,7 +27,8 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   with a search, what is going on now (notifications, month, volume, switches), and the open
   windows. Light and dark, seven materials, any accent colour, whole looks to choose from or
   to make; see [docs/DESIGN.md](docs/DESIGN.md). The desktop and the programs are drawn with
-  [Alovira](https://github.com/thirawat27/Alovira).
+  [Alovira](https://github.com/thirawat27/Alovira): by the CPU, or on a 3D graphics card in QEMU
+  (virtio-gpu with virgl) if that is switched on in Settings.
 - **Thai**: Noto Sans Thai with correct mark placement, word break by a dictionary (Notepad,
   Browser), the Kedmanee layout (<kbd>~</kbd> switches), Thai UI, Buddhist-era dates.
 - **Other scripts**: Latin, Greek, Cyrillic and Vietnamese (Noto Sans), Chinese,
@@ -36,7 +37,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   after a crash), USB sticks on **FAT32** or ext4, a read-only system image, RAM `/tmp`.
   Damaged volumes are checked and repaired at mount.
 - **Network**: DHCP, DNS, TCP, UDP, ping, NTP, IPv6 (SLAAC), and **HTTPS** (TLS 1.3 / 1.2
-  with certificate verification).
+  with certificate verification). Programs reach each other over 127.0.0.1.
 - **Drivers**: virtio (block, GPU, net, input, sound, entropy), AHCI, NVMe, parallel ATA (IDE),
   SD card readers (SDHCI),
   xHCI USB (keyboard, mouse, tablet, storage, network adapters and phone tethering
@@ -58,7 +59,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Notepad | tabs, undo / redo, find and replace, line numbers, zoom, word wrap |
 | Terminal | shell with tabs, pipes, redirection, variables, aliases and completion (`help` lists the commands; `sudo`, `passwd`, `chmod`, `chown`, `ls -l` for users and permissions); a program typed by name runs in the foreground with live output and input (<kbd>Ctrl</kbd>+<kbd>D</kbd> ends input, <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it) |
 | Command-line tools | `grep`, `sed`, `find`, `sort`, `xargs`, `tar`, `zip`, `gzip`, `curl`, `wget`, `nc`, `less`, `top`, `diff` and more, in `stdapps/tools` |
-| Browser | pages laid out and drawn by [Blitz](https://github.com/DioxusLabs/blitz) (grid, flexbox, floats, sticky, gradients, shadows, transforms, web fonts, SVG), forms, cookies, a cache and our own JavaScript, over HTTP and HTTPS; tabs, pages that load in the background, select and copy text, find in page, zoom, back / forward, history, bookmarks, suggestions while typing an address, downloads to `/home/Downloads` |
+| Browser | pages laid out and drawn by [Blitz](https://github.com/DioxusLabs/blitz) (grid, flexbox, floats, sticky, gradients, shadows, transforms, web fonts, SVG), forms, cookies, a cache and our own JavaScript (modules, `fetch`, custom elements, storage), over HTTP and HTTPS; tabs, pages that load in the background, select and copy text, find in page, zoom, back / forward, history, bookmarks, suggestions while typing an address, downloads to `/home/Downloads` |
 | Photos, Paint, Music | PNG, JPEG, GIF and BMP viewer, paint with PNG save, WAV player |
 | Piano, 3D Studio | keys for the pointer and the keyboard with a recorder; 3D shapes drawn by the CPU |
 | Settings, Task Manager | looks, desktop, display, sound, network, time, language, startup, default apps; CPU and memory of each process |

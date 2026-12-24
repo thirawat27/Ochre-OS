@@ -32,6 +32,7 @@ pub mod device;
 
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
@@ -1228,13 +1229,7 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
         sys::SOCKET => {
             let id = open(a[0], pid)?;
             let p = proc::current_process().ok_or(-err::ESRCH)?;
-            match p.alloc_fd(FdObj::Socket(id)) {
-                Ok(fd) => Ok(fd as isize),
-                Err(e) => {
-                    release(id);
-                    Err(e)
-                }
-            }
+            p.alloc_fd(FdObj::Socket(Open::new(id))).map(|fd| fd as isize)
         }
         sys::CONNECT => {
             let id = socket_fd(a[0])?;
@@ -1296,19 +1291,11 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
         sys::NET_ACCEPT => {
             let p = proc::current_process().ok_or(-err::ESRCH)?;
             let (nid, peer) = accept(socket_fd(a[0])?, pid, a[2])?;
-            if a[1] != 0
-                && let Err(e) = user::write_val(a[1], &to_sockaddr(peer))
-            {
-                release(nid);
-                return Err(e.into());
+            let new = Open::new(nid);
+            if a[1] != 0 {
+                user::write_val(a[1], &to_sockaddr(peer))?;
             }
-            match p.alloc_fd(FdObj::Socket(nid)) {
-                Ok(fd) => Ok(fd as isize),
-                Err(e) => {
-                    release(nid);
-                    Err(e)
-                }
-            }
+            p.alloc_fd(FdObj::Socket(new)).map(|fd| fd as isize)
         }
         sys::NET_SENDTO => {
             let id = socket_fd(a[0])?;
@@ -1342,7 +1329,7 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
 
 fn socket_fd(fd: usize) -> Result<u32, isize> {
     match proc::current_process().ok_or(-err::ESRCH)?.get_fd(fd)? {
-        FdObj::Socket(id) => Ok(id),
+        FdObj::Socket(s) => Ok(s.id()),
         _ => Err(-err::EBADF),
     }
 }
@@ -1427,9 +1414,23 @@ pub fn poll_events(id: u32) -> u16 {
     .unwrap_or(NVAL)
 }
 
-/// The fd referring to socket `id` was closed (or its process exited).
-pub fn close(id: u32) {
-    release(id);
+/// What the descriptors of a socket share: the last one to go closes it.
+pub struct Open(u32);
+
+impl Open {
+    fn new(id: u32) -> Arc<Open> {
+        Arc::new(Open(id))
+    }
+
+    pub fn id(&self) -> u32 {
+        self.0
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        release(self.0);
+    }
 }
 
 /// A socket's read and send time limits (0 when it does not wait).
