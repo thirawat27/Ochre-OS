@@ -290,6 +290,8 @@ enum Want {
     Window(usize, u32),
     /// Keeps a program in the bar, or not any more.
     Pin(String, bool),
+    /// Copies or moves files that were dropped.
+    Put(files::work::Work),
     /// Makes a folder on the desktop.
     NewFolder,
     Close(&'static str),
@@ -315,6 +317,7 @@ impl Desktop {
                 self.ground.new_folder();
                 redraw("");
             }
+            Want::Put(work) => ground::put(work),
             Want::Close(name) => close_window(name),
         }
     }
