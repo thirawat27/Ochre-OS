@@ -257,6 +257,7 @@ Apps for Ochre are written in Rust or C, on another computer, with the tools in 
 |---|---|
 | A program does not answer | Ctrl+Alt+Delete, choose it, *End task* |
 | A program closed by itself | The rest goes on. The report is in Repair & Recovery, Crash reports |
+| The whole system stopped and started again | The report is in the same place, for "the kernel". After three times in a row it stays stopped: start it with *safe mode* or *recovery* from the boot menu |
 | No sound | Look at the volume in *Now*, and in Settings, Sound |
 | No network | See the page *Network* |
 | The disk is full | `du -sh /home/*` shows what takes the space. Empty the Trash in Files |

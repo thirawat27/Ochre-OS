@@ -643,6 +643,8 @@ pub struct Check {
     pub markers_after: Vec<String>,
     /// Serial text that must never appear.
     pub forbidden: Vec<String>,
+    /// How many times the kernel panics, with a restart in between. Any other number is a failure.
+    pub panics: usize,
     /// UI script (see [`qmp::run_script`]).
     pub script: Option<String>,
     /// Expect the Repair & Recovery app instead of the desktop.
@@ -667,6 +669,7 @@ impl Check {
             markers: list("OCHRE_TEST_MARKERS"),
             markers_after: list("OCHRE_TEST_MARKERS_AFTER"),
             forbidden: Vec::new(),
+            panics: 0,
             script: std::env::var("OCHRE_TEST_SCRIPT").ok().map(|p| fs::read_to_string(&p).unwrap_or_else(|_| p.replace(';', "\n"))),
             recovery_boot: std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "recovery"),
             text_mode: text_only || std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "text"),
@@ -688,14 +691,16 @@ pub struct Outcome {
 
 /// Text on the serial log when the kernel panics.
 const PANIC_TEXT: &str = "KERNEL PANIC";
+/// After so many in a row the kernel stays halted.
+const STOP_AFTER: usize = 3;
 /// Marker of a finished kernel boot.
 const BOOT_MARKER: &str = "Ochre boot OK";
 
-fn wait_markers(log: &Path, markers: &[String], child: &mut Child, timeout: Duration) -> bool {
+fn wait_markers(log: &Path, markers: &[String], panics: usize, child: &mut Child, timeout: Duration) -> bool {
     let start = Instant::now();
     loop {
         let s = fs::read_to_string(log).unwrap_or_default();
-        if s.contains(PANIC_TEXT) {
+        if s.matches(PANIC_TEXT).count() > panics {
             return false;
         }
         if markers.iter().all(|m| s.contains(m.as_str())) {
@@ -769,7 +774,7 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
         markers.push("console: ready".into());
     } else if check.install_boot {
         markers.push("installer: ready".into());
-    } else if crate::stdport::links_to(crate::stdport::SYSTEM).iter().any(|a| a == "desktop") {
+    } else if check.panics < STOP_AFTER && crate::stdport::links_to(crate::stdport::SYSTEM).iter().any(|a| a == "desktop") {
         markers.push("desktop: ready".into());
     }
     markers.extend(check.markers.iter().cloned());
@@ -779,7 +784,7 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
         let log = log.clone();
         std::thread::spawn(move || boot_shots(port, &items, &log))
     });
-    let booted = wait_markers(&log, &markers, &mut child, timeout);
+    let booted = wait_markers(&log, &markers, check.panics, &mut child, timeout);
     if let Some(h) = boot_shots {
         let _ = h.join();
     }
@@ -794,7 +799,7 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
                 let after_deadline = Instant::now() + timeout;
                 while Instant::now() < after_deadline {
                     let t = fs::read_to_string(&log).unwrap_or_default();
-                    if check.markers_after.iter().all(|m| t.contains(m.as_str())) || t.contains(PANIC_TEXT) {
+                    if check.markers_after.iter().all(|m| t.contains(m.as_str())) || t.matches(PANIC_TEXT).count() > check.panics {
                         break;
                     }
                     std::thread::sleep(Duration::from_secs(1));
@@ -833,8 +838,11 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
     let _ = child.wait();
 
     let text = fs::read_to_string(&log).unwrap_or_default();
-    if text.contains(PANIC_TEXT) {
+    let panics = text.matches(PANIC_TEXT).count();
+    if panics > check.panics {
         failures.push("kernel panic".into());
+    } else if panics < check.panics {
+        failures.push(format!("{panics} kernel panics instead of {}", check.panics));
     }
     for m in &markers {
         let found = text.contains(m.as_str());
