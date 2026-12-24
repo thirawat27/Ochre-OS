@@ -78,7 +78,8 @@ pub fn fresh(dir: &str, name: &str, ending: &str) -> String {
 pub fn stem(path: &str) -> String {
     let base = path.rsplit('/').next().unwrap_or(path);
     let lower = base.to_ascii_lowercase();
-    let ending = [".tar.gz", ".tgz", ".zip", ".tar", ".gz"].into_iter().find(|e| lower.ends_with(e) && base.len() > e.len());
+    let all = [".tar.gz", ".tar.xz", ".tar.zst", ".tgz", ".txz", ".tzst", ".zip", ".tar", ".gz", ".xz", ".zst", ".7z"];
+    let ending = all.into_iter().find(|e| lower.ends_with(e) && base.len() > e.len());
     ending.map_or_else(|| format!("{base} contents"), |e| base[..base.len() - e.len()].to_string())
 }
 
@@ -268,6 +269,22 @@ mod tests {
         let some = extract(&format!("{f}/x.zip"), Some(&format!("{f}/some")), &["in/sub".into()], &Watch::default()).unwrap();
         assert_eq!(some.files, 1);
         assert!(!fs::exists(&format!("{f}/some/in/a.txt")));
+        _ = std::fs::remove_dir_all(f);
+    }
+
+    #[test]
+    fn other_kinds_are_read_and_not_made() {
+        let f = folder("kinds");
+        for name in ["t.tar.zst", "t.7z"] {
+            let from = format!("{}/../../../libs/storage/archive/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));
+            let at = format!("{f}/{name}");
+            std::fs::copy(from, &at).unwrap();
+            let x = extract(&at, None, &["t/docs".into()], &Watch::default()).unwrap();
+            assert_eq!(x.files, 2);
+            assert_eq!(std::fs::read_to_string(format!("{}/t/docs/ไทย.txt", x.dir)).unwrap(), "สวัสดี");
+            assert!(create(&format!("{f}/in"), &format!("{f}/new-{name}")).unwrap_err().starts_with("the name must end in"));
+            _ = std::fs::remove_dir_all(&x.dir);
+        }
         _ = std::fs::remove_dir_all(f);
     }
 
