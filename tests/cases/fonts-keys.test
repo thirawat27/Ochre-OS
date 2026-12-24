@@ -20,7 +20,8 @@ type fonts --info /sys/help/en.txt
 key ret
 wait fonts: refused /sys/help/en.txt
 sleep 1500
-type keys --type 'fonts --info /typed\n'
+# In the background: the Enter of what is typed for a program that runs is left out at the prompt.
+type keys --type 'fonts --info /typed\n' &
 key ret
 wait fonts: refused /typed
 sleep 1500
@@ -31,7 +32,7 @@ sleep 800
 key ret
 wait keys: 890 x 294
 sleep 3000
-# The keys f o n t s and so on, where they are on a screen of 1280 x 800.
+# The keys f o n t s and so on, where they are on a screen of 1600 x 900.
 click 669 697
 sleep 250
 click 946 646
