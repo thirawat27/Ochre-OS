@@ -93,9 +93,9 @@ impl Process {
         {
             let mut q = self.events.lock();
             // Coalesce consecutive mouse moves for the same window.
-            if e.kind == abi::ev::MOUSE_MOVE
+            if matches!(e.kind, abi::ev::MOUSE_MOVE | abi::ev::DRAG_OVER)
                 && let Some(last) = q.back_mut()
-                && last.kind == abi::ev::MOUSE_MOVE
+                && last.kind == e.kind
                 && last.window == e.window
             {
                 *last = e;
