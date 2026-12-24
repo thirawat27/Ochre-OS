@@ -351,8 +351,7 @@ impl Shown {
         let shell = frame::Bar { color: program.bar_color(&self.ctx.theme), ..shell };
         let ground = self.ground;
         self.ctx.clear = ground.color(&self.ctx.theme);
-        let held = self.ctx.input.modifiers;
-        let mut parts = frames(self.events.drain(..), held.command || held.alt);
+        let mut parts = frames(self.events.drain(..), &self.ctx.input);
         let last = parts.pop().unwrap_or_default();
         let (menu, drags, chosen) = (&mut self.field_menu, &mut self.drags, &mut self.events);
         let mut describe = |ctx: &mut Context| {
