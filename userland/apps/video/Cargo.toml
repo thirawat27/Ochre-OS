@@ -20,5 +20,5 @@ rusty_h264-decoder = "1"
 vp8-decoder = "0.1"
 zune-jpeg = "0.5"
 # Sound
-opus-decoder = "0.1"
+opuscule = "0.2.2"
 symphonia = { version = "0.6", default-features = false, features = ["aac", "flac", "mp2", "mp3", "opt-simd-sse", "vorbis"] }

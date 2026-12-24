@@ -2,7 +2,7 @@
 
 use std::fs::File;
 
-use opus_decoder::OpusDecoder;
+use opuscule::{Channels, Decoder, SampleRate};
 use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error;
@@ -25,7 +25,7 @@ const DAMAGED: &str = "The file is damaged, or of a kind that cannot be played."
 
 enum Engine {
     Symphonia(Box<dyn AudioDecoder>),
-    Opus(Box<OpusDecoder>),
+    Opus(Box<Decoder>),
 }
 
 /// A file that is open and gives its sound piece by piece.
@@ -59,6 +59,11 @@ fn read(path: &str) -> Result<Box<dyn FormatReader>, &'static str> {
     symphonia::default::get_probe().probe(&hint, stream, FormatOptions::default(), MetadataOptions::default()).map_err(|_| DAMAGED)
 }
 
+/// A new decoder is also how one begins again.
+fn opus(channels: usize) -> Box<Decoder> {
+    Box::new(Decoder::new(SampleRate::Hz48000, if channels == 1 { Channels::Mono } else { Channels::Stereo }))
+}
+
 /// Opus has its own head in front: the samples to leave out are in it.
 fn opus_skip(p: &AudioCodecParameters) -> i64 {
     p.extra_data.as_deref().and_then(|d| d.get(10..12)).map_or(0, |b| i64::from(u16::from_le_bytes([b[0], b[1]])))
@@ -70,8 +75,8 @@ fn choose(format: &dyn FormatReader) -> Result<(&Track, Engine, u32, usize), &'s
         let Some(p) = t.codec_params.as_ref().and_then(|p| p.audio()) else { continue };
         let channels = p.channels.as_ref().map_or(2, |c| c.count());
         if p.codec == CODEC_ID_OPUS {
-            if let (1..=2, Ok(d)) = (channels, OpusDecoder::new(48_000, channels)) {
-                return Ok((t, Engine::Opus(Box::new(d)), 48_000, channels));
+            if let 1..=2 = channels {
+                return Ok((t, Engine::Opus(opus(channels)), 48_000, channels));
             }
         } else if let Ok(d) = symphonia::default::get_codecs().make_audio_decoder(p, &AudioDecoderOptions::default()) {
             let rate = p.sample_rate.unwrap_or(44_100);
@@ -147,7 +152,7 @@ impl Song {
                 },
                 Engine::Opus(d) => {
                     self.raw.resize(OPUS * self.channels, 0.0);
-                    let n = if packet.data.is_empty() { 0 } else { d.decode_float(&packet.data, &mut self.raw, false).unwrap_or(0) };
+                    let n = if packet.data.is_empty() { 0 } else { d.decode(Some(&packet.data), &mut self.raw, false).unwrap_or(0) };
                     self.raw.truncate(n * self.channels);
                     self.channels
                 }
@@ -208,7 +213,7 @@ impl Song {
         }
         match &mut self.engine {
             Engine::Symphonia(d) => d.reset(),
-            Engine::Opus(d) => d.reset(),
+            Engine::Opus(d) => *d = opus(self.channels),
         }
         self.wanted = Some(frame);
         true
@@ -303,7 +308,10 @@ mod tests {
             assert_eq!(s.channels, 2, "{f}");
             let told = s.seconds().unwrap();
             assert!((told - 2.0).abs() < 0.1, "{f}: {told}");
+            let began = std::time::Instant::now();
             let sound = all(&mut s);
+            // A slower computer has to keep up as well, and to do other things meanwhile.
+            assert!(began.elapsed().as_secs_f64() < 0.5, "{f}: {:?}", began.elapsed());
             let long = sound.len() as f64 / 2.0 / f64::from(s.rate);
             assert!((long - 2.0).abs() < 0.1, "{f}: {long}");
             assert!((height(&s, &sound) - 440.0).abs() < 5.0, "{f}: {}", height(&s, &sound));

@@ -1,6 +1,6 @@
 //! From the pieces of a file to sound, at any speed and always as high as it was.
 
-use opus_decoder::OpusDecoder;
+use opuscule::{Channels, SampleRate};
 use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_FLAC, CODEC_ID_MP2, CODEC_ID_MP3, CODEC_ID_VORBIS};
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::packet::Packet;
@@ -10,10 +10,15 @@ use crate::file::{Codec, Track};
 /// The most that a packet of Opus holds in one channel: 120 ms.
 const OPUS: usize = 5760;
 
+/// A new decoder is also how one begins again.
+fn opus(channels: usize) -> Box<opuscule::Decoder> {
+    Box::new(opuscule::Decoder::new(SampleRate::Hz48000, if channels == 1 { Channels::Mono } else { Channels::Stereo }))
+}
+
 enum Engine {
     /// `true`: the pieces are cut at any place and have to be put together first.
     Packets(Box<dyn AudioDecoder>, bool),
-    Opus(Box<OpusDecoder>, usize),
+    Opus(Box<opuscule::Decoder>, usize),
     Pcm(u32),
 }
 
@@ -75,7 +80,7 @@ impl Decoder {
                 let d = symphonia::default::get_codecs().make_audio_decoder(&p, &AudioDecoderOptions::default()).ok()?;
                 Engine::Packets(d, matches!(codec, Codec::Mp2 | Codec::Mp3))
             }
-            (Codec::Opus, _) if channels <= 2 => Engine::Opus(Box::new(OpusDecoder::new(48_000, channels).ok()?), channels),
+            (Codec::Opus, _) if channels <= 2 => Engine::Opus(opus(channels), channels),
             (Codec::Pcm, _) if matches!(t.bits, 8 | 16 | 24 | 32) => Engine::Pcm(t.bits),
             _ => return None,
         };
@@ -92,7 +97,7 @@ impl Decoder {
         self.rest.clear();
         match &mut self.engine {
             Engine::Packets(d, _) => d.reset(),
-            Engine::Opus(d, _) => d.reset(),
+            Engine::Opus(d, channels) => *d = opus(*channels),
             Engine::Pcm(_) => {}
         }
     }
@@ -123,7 +128,7 @@ impl Decoder {
             }
             Engine::Opus(d, channels) => {
                 self.raw.resize(OPUS * *channels, 0.0);
-                if let (false, Ok(n)) = (data.is_empty(), d.decode_float(data, &mut self.raw, false)) {
+                if let (false, Ok(n)) = (data.is_empty(), d.decode(Some(data), &mut self.raw, false)) {
                     two(&self.raw[..n * *channels], *channels, out);
                 }
             }
