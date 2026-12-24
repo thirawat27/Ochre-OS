@@ -254,12 +254,17 @@ fn names_in(dir: &Path, ending: &str) -> Vec<String> {
 /// A file of the registry, or `None` where there is none. Never through a link: a pull request may
 /// bring one that leads out of the registry.
 fn read_plain(path: &Path, limit: u64) -> Result<Option<String>, String> {
+    let file = read_plain_bytes(path, limit)?;
+    file.map(|f| String::from_utf8(f).map_err(|e| e.to_string())).transpose()
+}
+
+fn read_plain_bytes(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
     match fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.to_string()),
         Ok(m) if !m.is_file() => Err("it is a link or a folder, not a plain file".into()),
         Ok(m) if m.len() > limit => Err(format!("it is larger than {} KB", limit >> 10)),
-        Ok(_) => fs::read_to_string(path).map(Some).map_err(|e| e.to_string()),
+        Ok(_) => fs::read(path).map(Some).map_err(|e| e.to_string()),
     }
 }
 
@@ -540,9 +545,18 @@ pub fn review(web: &dyn Web, old: &Path, new: &Path) -> Review {
             _ => {}
         }
     }
-    for name in names_in(&new.join("index"), ".png") {
-        let of = |dir: &Path| fs::read(dir.join(format!("index/{name}.png"))).ok();
-        if of(old) != of(new) {
+    let mut pictures = names_in(&old.join("index"), ".png");
+    pictures.extend(names_in(&new.join("index"), ".png"));
+    pictures.sort();
+    pictures.dedup();
+    for name in pictures {
+        let of = |dir: &Path| read_plain_bytes(&dir.join(format!("index/{name}.png")), pkg::MAX_ICON);
+        let now = of(new);
+        // It goes only together with its app.
+        let gone = now == Ok(None) && fs::symlink_metadata(new.join(format!("index/{name}.json"))).is_err();
+        if let Err(e) = &now {
+            wrong.push(format!("index/{name}.png: {e}"));
+        } else if !gone && of(old) != now {
             wrong.push(format!("index/{name}.png: the bot takes this picture out of the app, leave it as it was"));
         }
     }
@@ -898,6 +912,14 @@ mod tests {
         let icon = fs::read(new.0.join("index/stars.png")).unwrap();
         fs::write(new.0.join("index/stars.png"), b"another").unwrap();
         assert!(after(&index, &list).1.contains("index/stars.png: the bot"));
+        fs::remove_file(new.0.join("index/stars.png")).unwrap();
+        assert!(after(&index, &list).1.contains("index/stars.png: the bot"), "taken out without its app");
+        fs::write(new.0.join("index/stars.png"), vec![0; pkg::MAX_ICON as usize + 1]).unwrap();
+        assert!(after(&index, &list).1.contains("index/stars.png: it is larger"));
+        fs::remove_file(new.0.join("index/stars.png")).unwrap();
+        fs::create_dir(new.0.join("index/stars.png")).unwrap();
+        assert!(after(&index, &list).1.contains("index/stars.png: it is a link or a folder"));
+        fs::remove_dir(new.0.join("index/stars.png")).unwrap();
         fs::write(new.0.join("index/stars.png"), icon).unwrap();
 
         // An app goes with all of its files.
@@ -936,6 +958,12 @@ mod tests {
         let r = review(&web, &old.0, &new.0);
         assert!(!r.good && r.report.contains("it is a link"), "{}", r.report);
         assert!(refresh(&web, &new.0, None).unwrap().problems[0].contains("it is a link"));
+        // A picture that leads to the same bytes is still a link.
+        fs::remove_file(new.0.join("sources/other.txt")).unwrap();
+        fs::remove_file(new.0.join("index/stars.png")).unwrap();
+        std::os::unix::fs::symlink(old.0.join("index/stars.png"), new.0.join("index/stars.png")).unwrap();
+        let r = review(&web, &old.0, &new.0);
+        assert!(!r.good && r.report.contains("index/stars.png: it is a link"), "{}", r.report);
     }
 
     #[test]
