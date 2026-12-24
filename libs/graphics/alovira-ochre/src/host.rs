@@ -20,6 +20,8 @@ use crate::{Program, frame, pictures, theme_of};
 
 /// Time between two frames while something moves.
 const FRAME_NS: u64 = 16_000_000;
+/// After so long without a frame, the memory for painting goes back. Less than a cursor takes to blink.
+const REST_MS: u64 = 300;
 
 /// The timer that wakes the loop for another thread.
 const WAKE_TIMER: u32 = 0x414c_4f56;
@@ -445,6 +447,18 @@ impl<P: Program> Host<P> {
             let now = rt::time::uptime_ns();
             let next = self.windows.iter().filter_map(Shown::next).min();
             let mut wait = next.map(|t| Duration::from_nanos(t.saturating_sub(now)).as_micros().div_ceil(1000) as u64);
+            if alovira_soft::holds_memory() && wait.is_none_or(|w| w > REST_MS) {
+                match rt::win::event_wait(Some(REST_MS)) {
+                    Some(e) => {
+                        self.event(&e);
+                        wait = Some(0);
+                    }
+                    None => {
+                        alovira_soft::rest();
+                        continue;
+                    }
+                }
+            }
             // Everything that is there already belongs to the same frame.
             while let Some(e) = rt::win::event_wait(wait) {
                 self.event(&e);
@@ -670,8 +684,27 @@ mod fonts {
 
     pub fn engine() -> TextEngine {
         let names = ["NotoSans-Regular", "NotoSans-Bold", "NotoSansThai-Regular", "NotoSansThai-Bold", "NotoSansMono-Regular"];
-        TextEngine::from_fonts(names.iter().filter_map(|n| std::fs::read(format!("/sys/fonts/{n}.ttf")).ok()))
+        TextEngine::from_fonts(names.iter().filter_map(|n| of_system(&format!("/sys/fonts/{n}.ttf"))))
     }
+
+    /// A font file of the system. The memory that it lies in is the same for all programs.
+    fn of_system(path: &str) -> Option<Vec<u8>> {
+        #[cfg(target_os = "ochre")]
+        if let Ok(file) = rt::shm::file(path)
+            && file.len() >= LARGE
+        {
+            // SAFETY: the engine takes only a `Vec`, and never writes to it. The heap of a program
+            // maps every block of this size for itself and gives it back with `MUNMAP` for its
+            // address and size (`libs/system/std-ochre/sys/alloc/ochre.rs`), which is right for a
+            // mapped file as well.
+            return Some(unsafe { Vec::from_raw_parts(file.as_ptr().cast_mut(), file.len(), file.len()) });
+        }
+        std::fs::read(path).ok()
+    }
+
+    /// More than what the heap of a program cuts from larger pieces.
+    #[cfg(target_os = "ochre")]
+    const LARGE: usize = 16 << 10;
 
     /// The theme for the settings, with the font of the user if there is one.
     pub fn theme(text: &mut TextEngine) -> Theme {
@@ -694,7 +727,7 @@ mod fonts {
 
     pub fn load_rest(text: &mut TextEngine) {
         LOADED.store(true, Ordering::Relaxed);
-        if let Ok(file) = std::fs::read("/sys/fonts/NotoSansCJK-Regular.otf") {
+        if let Some(file) = of_system("/sys/fonts/NotoSansCJK-Regular.otf") {
             text.add_font(file);
         }
     }

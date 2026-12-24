@@ -34,6 +34,9 @@ wait expect: ok /home/r3
 type sh -c t > r4 2>&1; echo code $? >> r4; run selftest expect /home/r4 t: not found. Did you mean t.bas?; run selftest expect /home/r4 code 127
 key ret
 waitn 2 expect: ok /home/r4
+type sh -c 'exit 3'; echo code $? > r7; run selftest expect /home/r7 code 3
+key ret
+wait expect: ok /home/r7
 type echo 'PRINT 1' > bad.bas; echo 'PRINT 5 / x' >> bad.bas; bad.bas 2> r5; echo code $? >> r5; cat r5 | tr '\n' ' ' > r6
 key ret
 sleep 1500

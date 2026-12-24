@@ -57,6 +57,15 @@ fn on_part<R>(ui: &mut Ui, all: Rect, round: f32, f: impl FnOnce(&mut Ui) -> R) 
     ui.on_surface(surface, f)
 }
 
+/// Something that nothing shows through, on a part of the window.
+pub fn solid<R>(ui: &mut Ui, place: Rect, round: f32, f: impl FnOnce(&mut Ui) -> R) -> R {
+    let (fill, line) = ground(ui);
+    ui.painter().fill(place, Corners::Round(round), fill);
+    ui.painter().stroke(place.shrink(0.5), Corners::Round(round), 1.0, line.alpha(0.12));
+    let surface = on(ui);
+    ui.on_surface(surface, f)
+}
+
 /// Text in one line, which ends in dots where it is too long.
 pub fn one_line(ui: &mut Ui, text: &str, style: TextStyle, room: f32) -> Arc<TextLayout> {
     ui.layout_text(text, &style.max_lines(1), Some(room.max(8.0)))

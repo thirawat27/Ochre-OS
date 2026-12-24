@@ -390,8 +390,8 @@ impl PtyEnd {
                         return Err(-err::EINVAL);
                     }
                     drop(s);
-                    if arg != 0 && proc::get(arg as u32).is_none() {
-                        return Err(-err::ESRCH);
+                    if arg != 0 {
+                        proc::may_put_in_front(arg as u32)?;
                     }
                     p.st.lock().fg = arg as u32;
                     Ok(0)

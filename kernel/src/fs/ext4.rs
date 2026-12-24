@@ -95,6 +95,9 @@ impl Ext4Inode {
 }
 
 impl Inode for Ext4Inode {
+    fn keeps_time(&self) -> bool {
+        true
+    }
     fn stat(&self) -> Stat {
         match self.vol.op(|fs| fs.meta(self.node)) {
             Ok(m) => Stat {

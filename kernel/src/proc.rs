@@ -10,6 +10,7 @@ use crate::fs::OpenFile;
 use crate::hal::{Arch, Context};
 use crate::mm::paging::flags;
 use crate::mm::vmm::{AddressSpace, VmaKind};
+use crate::permission::{self, Content, Unread, Who};
 use crate::sched::{self, Thread, WaitQueue};
 use crate::sync::SpinLock;
 use abi::{Event, err, layout};
@@ -47,6 +48,10 @@ pub struct SpawnOpts {
     /// Who it runs as (default: the parent's credentials, or the desktop's
     /// account for programs the kernel starts).
     pub cred: Option<crate::users::Cred>,
+    /// For whom it acts (default: as whoever starts it).
+    pub who: Option<Who>,
+    /// The user typed the command.
+    pub typed: bool,
 }
 
 pub const MAX_FDS: usize = abi::MAX_OPEN;
@@ -79,6 +84,8 @@ pub struct Process {
     cred: AtomicU64,
     /// What it may see and do, if not everything.
     pub sandbox: SpinLock<Option<Arc<crate::sandbox::Sandbox>>>,
+    /// For whom it was started.
+    pub who: Who,
 }
 
 impl Process {
@@ -223,26 +230,47 @@ impl archive::app::Source for Parts {
     }
 }
 
-/// The ELF image in a file: all of it, or the one for this processor in an app file.
-fn read_program(path: &str) -> Result<crate::elf::Image, isize> {
+/// The ELF image in a file, all of it or the one for this processor in an app file, and for one that
+/// is not of the system where it is and what is in it.
+fn read_program(path: &str) -> Result<(crate::elf::Image, Option<(String, Content)>), isize> {
     use crate::elf::Image;
-    use archive::app::{App, MAGIC, MAX_PROGRAM, PROGRAMS, Source};
-    let file = Parts(crate::fs::lookup(path)?);
+    use archive::app::{MAGIC, Source};
+    let (inode, real) = crate::fs::locate(path)?;
+    let mut content = None;
+    if !permission::is_system(&real) {
+        let Some(later) = Unread::later(&inode) else {
+            // It can be changed without a trace: what runs has to come from the same reading.
+            let all = crate::fs::read_all(&inode)?;
+            let content = Some((real, Content::Read(sha256::digest(&all))));
+            let image = if all.starts_with(&MAGIC) { program_in(path, &all[..])? } else { Image::Read(all) };
+            return Ok((image, content));
+        };
+        content = Some((real, Content::Unread(later)));
+    }
+    let file = Parts(inode);
     if let Some(b) = file.0.bytes().filter(|b| !b.starts_with(&MAGIC)) {
-        return Ok(Image::Kept(b));
+        return Ok((Image::Kept(b), content));
     }
     let mut first = [0u8; 4];
-    if file.0.stat().is_dir != 0 || !file.read(0, &mut first) || first != MAGIC {
-        return crate::fs::read_file(path).map(Image::Read);
-    }
+    let image = if file.0.stat().is_dir != 0 || !file.read(0, &mut first) || first != MAGIC {
+        Image::Read(crate::fs::read_all(&file.0)?)
+    } else {
+        program_in(path, &file)?
+    };
+    Ok((image, content))
+}
+
+/// The program for this processor in an app file.
+fn program_in(path: &str, file: &(impl archive::app::Source + ?Sized)) -> Result<crate::elf::Image, isize> {
+    use archive::app::{App, MAX_PROGRAM, PROGRAMS};
     let refuse = |why: &dyn core::fmt::Display| {
         klog!("proc: cannot start {}: {}", path, why);
         -err::ENOEXEC
     };
-    let app = App::open(&file).map_err(|e| refuse(&e))?;
+    let app = App::open(file).map_err(|e| refuse(&e))?;
     let wanted = alloc::format!("{}{}", PROGRAMS, crate::arch::NAME);
     let program = app.part(&wanted).ok_or_else(|| refuse(&"it has no program for this processor"))?;
-    app.read(&file, program, MAX_PROGRAM).map(Image::Read).map_err(|e| refuse(&e))
+    app.read(file, program, MAX_PROGRAM).map(crate::elf::Image::Read).map_err(|e| refuse(&e))
 }
 
 /// Load a program from the VFS and start it.
@@ -252,7 +280,7 @@ pub fn spawn(path: &str, args: &[String], ppid: u32) -> Result<u32, isize> {
 
 /// Like [`spawn`] with stdio descriptors and a working directory.
 pub fn spawn_ex(path: &str, args: &[String], ppid: u32, opts: SpawnOpts) -> Result<u32, isize> {
-    let image = read_program(path)?;
+    let (image, program) = read_program(path)?;
     let mut aspace = AddressSpace::new().ok_or(-err::ENOMEM)?;
     let cwd = opts.cwd.unwrap_or_else(|| if path.starts_with("/home") { String::from("/home") } else { String::from("/") });
     let entry = crate::elf::load(&image, &mut aspace)?;
@@ -266,6 +294,8 @@ pub fn spawn_ex(path: &str, args: &[String], ppid: u32, opts: SpawnOpts) -> Resu
     let cred = opts.cred.or_else(|| get(ppid).map(|pp| pp.cred())).unwrap_or(crate::users::Cred::USER);
     let sandbox = get(ppid).and_then(|pp| pp.sandbox.lock().clone());
     let pid = NEXT_PID.fetch_add(1, Ordering::Relaxed);
+    let parent = opts.who.unwrap_or_else(|| if ppid != 0 { permission::who() } else { Who::default() });
+    let who = parent.starting(pid, opts.typed, program)?;
     let file = path.rsplit('/').next().unwrap_or(path);
     let name = String::from(archive::app::stem(file).unwrap_or(file));
     let p = Arc::new(Process {
@@ -290,8 +320,9 @@ pub fn spawn_ex(path: &str, args: &[String], ppid: u32, opts: SpawnOpts) -> Resu
         sig: crate::signal::ProcSignals::new(),
         cred: AtomicU64::new(cred.pack()),
         sandbox: SpinLock::new(sandbox),
+        who: who.clone(),
     });
-    let t = sched::spawn_user(p.clone(), &name, frame).ok_or(-err::ENOMEM)?;
+    let t = sched::spawn_user(p.clone(), who, &name, frame).ok_or(-err::ENOMEM)?;
     p.threads.lock().push(t.clone());
     PROCS.lock().insert(pid, p);
     klog!("proc: started pid {} {}", pid, path);
@@ -312,7 +343,7 @@ pub fn thread_create(entry: usize, stack_top: usize, arg: usize) -> Result<u32, 
     }
     let frame = <Arch as Context>::new_user_frame(entry, stack, arg, 0);
     p.live_threads.fetch_add(1, Ordering::AcqRel);
-    let t = match sched::spawn_user(p.clone(), &p.name, frame) {
+    let t = match sched::spawn_user(p.clone(), permission::who(), &p.name, frame) {
         Some(t) => t,
         None => {
             p.live_threads.fetch_sub(1, Ordering::AcqRel);
@@ -429,6 +460,21 @@ pub fn may_signal(pid: u32) -> Result<(), isize> {
     let me = current_process().map(|p| p.cred()).unwrap_or(crate::users::Cred::ROOT);
     let target = get(pid).filter(|p| crate::sandbox::sees(p)).ok_or(-err::ESRCH)?;
     if me.is_root() || me.uid == target.cred().uid { Ok(()) } else { Err(-err::EPERM) }
+}
+
+/// Like [`may_signal`], and a program asks the user about one that it did not start.
+pub fn may_end(pid: u32) -> Result<(), isize> {
+    may_signal(pid)?;
+    permission::check_process(&*get(pid).ok_or(-err::ESRCH)?)
+}
+
+/// Whether the caller may make `pid` the foreground process of a terminal, which gets the signals of
+/// its keys: one that it may signal, or that it started and that runs as somebody else now (`sudo`).
+pub fn may_put_in_front(pid: u32) -> Result<(), isize> {
+    let me = current_pid();
+    let p = get(pid).ok_or(-err::ESRCH)?;
+    let is_child = core::iter::successors(Some(p.clone()), |p| get(p.ppid)).take(64).any(|p| p.pid == me);
+    if (is_child || may_signal(pid).is_ok()) && permission::is_own_process(&p) { Ok(()) } else { Err(-err::EPERM) }
 }
 
 pub fn kill(pid: u32) -> Result<(), isize> {

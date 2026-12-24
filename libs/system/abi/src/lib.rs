@@ -224,6 +224,15 @@ pub mod sys {
     /// `SCREEN_PART(*const Rect, *mut u64, n)` -> pixels: a picture of a part of the desktop, over
     /// several screens if it is so large. What no screen shows is 0.
     pub const SCREEN_PART: usize = 171;
+    /// `ACT_FOR(path, path_len, text, text_len, flags)`: from now on this thread, and the threads and
+    /// programs that it starts, act for the script `path`, whose content is `text`: the user is asked
+    /// about the script and not about the program that reads it ([`permission`](crate::permission)).
+    /// This only ever takes rights away. With `path_len` 0 the last one ends (`EINVAL`: there is none).
+    /// `EAGAIN` for more than [`permission::DEPTH`](crate::permission::DEPTH) in each other. `flags`:
+    /// [`permission::TYPED`](crate::permission::TYPED).
+    pub const ACT_FOR: usize = 180;
+    /// `PERMISSION(op, …)`: what programs may do, `op` from [`permission::op`](crate::permission::op).
+    pub const PERMISSION: usize = 181;
     /// `(uid, *mut u8, len)` -> length of the account name of `uid`
     /// (`ENOENT` for an unknown id).
     pub const USER_NAME: usize = 126;
@@ -718,6 +727,9 @@ pub mod spawn {
     /// The block is a [`SpawnAs`](crate::SpawnAs): the new process runs as another user. Only for
     /// root (`EPERM`).
     pub const AS: u32 = 2;
+    /// The user typed this command and waits for its end. It says something only where there is no
+    /// desktop ([`permission`](crate::permission)), and only from a program that acts for nobody.
+    pub const TYPED: u32 = 4;
 }
 
 /// Parameters of `SPAWN_EX` with [`spawn::ENV`]. What stands behind [`SpawnEx`] is only read with
@@ -801,6 +813,56 @@ pub mod layout {
     pub const USER_MAX: usize = 0x0000_8000_0000_0000;
 }
 
+/// What a program does only if the user allows it. Programs of the system (`/sys`) are not asked
+/// about, unless another program started them.
+pub mod permission {
+    /// Pictures of the screen, and so of the windows of others.
+    pub const SCREEN: usize = 0;
+    /// The settings of the system, and its clock.
+    pub const SETTINGS: usize = 1;
+    /// Turning the computer off or starting it again.
+    pub const POWER: usize = 2;
+    /// Ending programs that it did not start, or sending signals to them.
+    pub const PROGRAMS: usize = 3;
+    /// Reading and removing the notifications of others.
+    pub const NOTICES: usize = 4;
+    /// How many kinds there are.
+    pub const COUNT: usize = 5;
+
+    /// The answers: none yet, yes, no.
+    pub const ASK: usize = 0;
+    pub const ALLOW: usize = 1;
+    pub const REFUSE: usize = 2;
+
+    /// Most scripts and programs in each other that a thread acts for.
+    pub const DEPTH: usize = 32;
+
+    /// `ACT_FOR`: the user typed the name of the script. It says something only where there is no
+    /// desktop, and only from a program that acts for nobody.
+    pub const TYPED: usize = 1;
+
+    /// What `PERMISSION` does. All but `ASKED` and `ANSWER` are for programs that act for nobody
+    /// (`EPERM`), and are about the answers of the caller's user.
+    pub mod op {
+        /// `(LIST, buf, len)` -> full length of the list: the word `ask` or `allow` (everything), then
+        /// a line for each program with a sign for each kind (`?`, `+`, `-`) and the path, in which
+        /// `%XX` stands for a byte.
+        pub const LIST: usize = 0;
+        /// `(SET, path, path_len, kind, answer)`. `ENOENT` for a program without answers.
+        pub const SET: usize = 1;
+        /// `(FORGET, path, path_len)`: it is asked about again.
+        pub const FORGET: usize = 2;
+        /// `(SWITCH, on)`: whether the user is asked (1) or everything is allowed (0).
+        pub const SWITCH: usize = 3;
+        /// `(ASKED, buf, len)` -> length of `ID KIND CHANGED PATH`, what the user is asked now
+        /// (desktop only). `CHANGED` is 1 if the last answers were about another file at that path.
+        /// `ENOENT` if there is no question.
+        pub const ASKED: usize = 4;
+        /// `(ANSWER, id, answer)`: what the user said (desktop only). `ENOENT` for an old question.
+        pub const ANSWER: usize = 5;
+    }
+}
+
 /// Window flags for `win_create`.
 pub mod win {
     /// No frame: the window's buffer has no title bar above the client area.
@@ -828,6 +890,9 @@ pub mod win {
     pub const DOCK: u32 = 1024;
     /// Shown while the screen is locked, and the only thing that is (desktop only).
     pub const LOCK: u32 = 2048;
+    /// Over everything but a locked screen, and the only one that gets keys and the mouse: a question
+    /// of the system ([`super::permission`]). For the desktop only, and while there is a question.
+    pub const ASK: u32 = 4096;
 
     /// Height of the title bar. It is the top of the window's buffer: the
     /// program draws it, and the window server moves the window by it and
@@ -990,6 +1055,9 @@ pub mod ev {
     /// (desktop only) `code` 1 = the screen was locked (`x` 1: the account has
     /// a password), 0 = unlocked, 2 = the password was wrong.
     pub const LOCKED: u16 = 25;
+    /// (desktop only) There is a question for the user about a program: `code` is its number
+    /// (`PERMISSION` with `ASKED` tells the rest), or 0 when there is none any more.
+    pub const PERMISSION: u16 = 26;
 }
 
 /// Modifier bits in `Event::mods`.

@@ -16,6 +16,7 @@ pub mod pixel;
 mod shadow;
 mod shape;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -31,17 +32,24 @@ use crate::picture::{Picture, Stamps};
 use crate::pixel::color;
 use crate::shape::{Corners, Cut, Shape};
 
-/// What is on the screen, as `0xAARRGGBB` with colors multiplied with their opacity.
-#[derive(Default)]
-pub struct Surface {
-    pub width: usize,
-    pub height: usize,
-    pub data: Vec<u32>,
+thread_local! {
+    /// Where the parts of a frame are painted before they are shown. All windows use the same.
+    static SHEET: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
 }
 
-impl Surface {
-    fn area(&self) -> Area {
-        Area::new(0, 0, self.width as i32, self.height as i32)
+/// Pixels that are kept while nothing is painted.
+const KEPT: usize = 128 * 128;
+
+/// Whether there is memory from painting that [`rest`] would give back.
+pub fn holds_memory() -> bool {
+    SHEET.with_borrow(|s| s.capacity() > KEPT)
+}
+
+/// Gives the memory back that is only needed while something is painted. To do so after every
+/// frame would take longer than to paint a small one.
+pub fn rest() {
+    if holds_memory() {
+        SHEET.take();
     }
 }
 
@@ -53,7 +61,7 @@ struct Kit {
     images: HashMap<u64, Picture>,
 }
 
-/// The frame that is in the surface.
+/// The frame that was painted last.
 struct Shown {
     draws: DrawList,
     look: Look,
@@ -62,23 +70,17 @@ struct Shown {
 
 #[derive(Default)]
 pub struct Renderer {
-    surface: Surface,
+    size: (usize, usize),
     last: Option<Shown>,
     kit: Kit,
     /// Images that look different now.
     renewed: HashSet<u64>,
     measured: Vec<(Id, Measurement)>,
-    /// Memory for parts of which more is painted than shown.
-    spare: Vec<u32>,
 }
 
 impl Renderer {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn surface(&self) -> &Surface {
-        &self.surface
     }
 
     /// Takes images. Returns whether the command was for the renderer.
@@ -107,16 +109,23 @@ impl Renderer {
         self.last = None;
     }
 
-    /// Paints a frame. Returns the parts of the surface that may have changed.
-    pub fn render(&mut self, view: Viewport, out: &FrameOutput, text: &mut TextEngine) -> Vec<Area> {
+    /// Paints what may have changed since the last frame. `show` gets each of these areas and its
+    /// rows from the top, each with as many pixels as the area is wide, as `0xAARRGGBB` with colors
+    /// multiplied with their opacity. Returns the areas.
+    pub fn render(
+        &mut self,
+        view: Viewport,
+        out: &FrameOutput,
+        text: &mut TextEngine,
+        mut show: impl FnMut(Area, &mut dyn Iterator<Item = &[u32]>),
+    ) -> Vec<Area> {
         let k = view.pixels_per_point;
         let side = |v: f32| (v * k).round().clamp(0.0, 16384.0) as usize;
-        let (width, height) = (side(view.size.x), side(view.size.y));
-        if (width, height) != (self.surface.width, self.surface.height) {
-            self.surface = Surface { width, height, data: vec![0; width * height] };
-            self.last = None;
+        let size = (side(view.size.x), side(view.size.y));
+        if size != self.size {
+            (self.size, self.last) = (size, None);
         }
-        let whole = self.surface.area();
+        let whole = Area::new(0, 0, size.0 as i32, size.1 as i32);
         if whole.is_empty() {
             return Vec::new();
         }
@@ -132,7 +141,7 @@ impl Renderer {
         let mut changed = self.look_behind(&out.draws, changed, &whole, k);
         changed.0.iter_mut().for_each(|a| *a = a.intersect(&whole));
         for a in &changed.0 {
-            self.paint(out, a, &whole, k, text);
+            self.paint(out, a, &whole, k, text, &mut show);
         }
         let draws = match last {
             Some(l) if changed.0.is_empty() => l.draws,
@@ -171,34 +180,34 @@ impl Renderer {
     }
 
     /// Paints everything in an area.
-    fn paint(&mut self, out: &FrameOutput, a: &Area, whole: &Area, k: f32, text: &mut TextEngine) {
+    fn paint(
+        &mut self,
+        out: &FrameOutput,
+        a: &Area,
+        whole: &Area,
+        k: f32,
+        text: &mut TextEngine,
+        show: &mut impl FnMut(Area, &mut dyn Iterator<Item = &[u32]>),
+    ) {
         // From the front to the back: what glass reads has to be right as well.
         let mut need = *a;
         for d in out.draws.draws.iter().rev().filter(|d| d.op.reads_backdrop()) {
             let own = reach(d, k).intersect(&need);
             need = need.union(&reads(&d.op, &own, k).intersect(whole));
         }
-        let stride = self.surface.width;
-        if need == *a {
-            let at = a.y0 as usize * stride + a.x0 as usize;
-            let mut c = Canvas { data: &mut self.surface.data[at..], stride, area: *a, covers: Vec::new() };
+        let (stride, pixels) = (need.width(), need.width() * need.height());
+        SHEET.with_borrow_mut(|sheet| {
+            // Every pixel is painted over, so what is there from before does no harm.
+            if sheet.len() < pixels {
+                sheet.clear();
+                sheet.resize(pixels, 0);
+            }
+            let mut c = Canvas { data: &mut sheet[..pixels], stride, area: need, covers: Vec::new() };
             draw(&mut c, out, k, &mut self.kit, text, &mut self.measured);
-            return;
-        }
-        let mut spare = std::mem::take(&mut self.spare);
-        spare.clear();
-        spare.resize(need.width() * need.height(), 0);
-        let mut c = Canvas { data: &mut spare, stride: need.width(), area: need, covers: Vec::new() };
-        draw(&mut c, out, k, &mut self.kit, text, &mut self.measured);
-        for y in a.y0..a.y1 {
-            let from = (y - need.y0) as usize * need.width() + (a.x0 - need.x0) as usize;
-            let to = y as usize * stride + a.x0 as usize;
-            self.surface.data[to..to + a.width()].copy_from_slice(&spare[from..from + a.width()]);
-        }
-        // A window at rest does not need it.
-        if spare.capacity() <= 256 * 256 {
-            self.spare = spare;
-        }
+            let rows = sheet[..pixels].chunks_exact(stride).skip((a.y0 - need.y0) as usize).take(a.height());
+            let from = (a.x0 - need.x0) as usize;
+            show(*a, &mut rows.map(|r| &r[from..from + a.width()]));
+        });
     }
 }
 

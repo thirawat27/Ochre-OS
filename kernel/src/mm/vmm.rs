@@ -20,8 +20,9 @@ pub enum VmaKind {
     Anon,
     /// Frames supplied by someone else (window buffers, system programs); not freed on unmap.
     Shared,
-    /// Frames of a shared memory object, kept alive by `Vma::owner`; mapped
-    /// eagerly, never freed by the area itself.
+    /// Frames of a shared memory object, kept alive by `Vma::owner`, or of a
+    /// file that stays in memory for good; mapped eagerly, never freed by the
+    /// area itself.
     Object,
 }
 
@@ -187,6 +188,32 @@ impl AddressSpace {
         Ok(())
     }
 
+    /// Map frames that stay in memory for good, for reading.
+    pub fn map_kept(&mut self, frames: &[usize]) -> Result<usize, VmError> {
+        let len = frames.len() * PAGE_SIZE;
+        let addr = self.find_gap(len).ok_or(VmError::NoMemory)?;
+        self.add_vma(addr, len, 0, VmaKind::Object)?;
+        for (i, &pa) in frames.iter().enumerate() {
+            if self.pt.map(addr + i * PAGE_SIZE, pa, flags::USER).is_err() {
+                let _ = self.unmap(addr, len);
+                return Err(VmError::NoMemory);
+            }
+        }
+        Ok(addr)
+    }
+
+    /// Put other frames, each given with its page, into the area at `addr` that
+    /// [`map_shared`](Self::map_shared) has made.
+    pub fn change_shared(&mut self, addr: usize, new: &[(usize, usize)]) {
+        let Some(fl) = self.find(addr).filter(|v| v.start == addr && v.kind == VmaKind::Shared).map(|v| v.flags) else { return };
+        // A thread that comes here in between waits for this in `handle_fault`.
+        new.iter().for_each(|(page, _)| _ = self.pt.unmap(addr + page * PAGE_SIZE));
+        // Without an answer a processor may see the old frames for longer: they stay as they are.
+        let _ = crate::arch::tlb_shootdown_user(self.pt.root);
+        // The tables are there, so mapping needs no memory and cannot fail.
+        new.iter().for_each(|(page, pa)| _ = self.pt.map(addr + page * PAGE_SIZE, *pa, fl));
+    }
+
     /// Change the permissions of [start, start+len) inside one anonymous area
     /// (splitting it as needed). Still enforces W^X. Pages made executable
     /// get their instruction cache synchronised.
@@ -300,14 +327,14 @@ impl AddressSpace {
         if (write && v.flags & flags::WRITE == 0) || (exec && v.flags & flags::EXEC == 0) {
             return false;
         }
-        if v.kind != VmaKind::Anon {
-            return false;
-        }
         let page = va & !(PAGE_SIZE - 1);
         if self.pt.translate(page).is_some() {
             // Already present: spurious (another CPU raced us) or a real
             // permission problem already checked above.
             return true;
+        }
+        if v.kind != VmaKind::Anon {
+            return false;
         }
         let fl = v.flags;
         let Some(pa) = frame::alloc_for_program() else { return false };

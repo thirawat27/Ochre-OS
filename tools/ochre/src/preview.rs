@@ -29,7 +29,8 @@ Builds a program for this computer, runs it without Ochre and takes pictures of 
   -o FOLDER         where the pictures go (build/preview)
 
 Steps: sleep MS, real MS (for work in threads), move X Y, click X Y, rclick, mclick, dclick, down, up,
-wheel N, hwheel N, key ctrl+f, type TEXT, size W H, set NAME N, shot NAME";
+wheel N, hwheel N, key ctrl+f, type TEXT, size W H, set NAME N, shot NAME,
+ask KIND CHANGED PATH (only for the desktop: what a program wants, a number of abi::permission; 0 or 1)";
 
 const SCREEN: (u32, u32) = (1280, 800);
 

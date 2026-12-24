@@ -8,7 +8,8 @@ use crate::mm::user::{self, Fault};
 use crate::mm::vmm::VmError;
 use crate::proc::{self, FdObj};
 use crate::users::Cred;
-use crate::{fs, sched};
+use crate::{fs, permission, sched};
+use abi::permission::{POWER, SETTINGS};
 use abi::{err, sys};
 
 pub type SysResult = Result<isize, isize>;
@@ -67,15 +68,20 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::USER_NAME => crate::users::sys_user_name(a[0], a[1], a[2]),
         sys::GROUP_NAME => crate::users::sys_group_name(a[0], a[1], a[2]),
         sys::SANDBOX => crate::sandbox::sys_sandbox(a[0], a[1], a[2]),
+        sys::ACT_FOR => permission::sys_act_for(a),
+        sys::PERMISSION => permission::syscall(a),
         sys::POWER_INFO => user::write_val(a[0], &crate::acpi_ns::power_info()).map(|_| 0).map_err(|f| f.into()),
         sys::LSTAT => path_arg(a[0], a[1]).and_then(|p| fs::lookup_nofollow_as(cred(), &p)).and_then(|i| {
             user::write_val(a[2], &i.stat())?;
             Ok(0)
         }),
-        sys::KILL => proc::may_signal(a[0] as u32).and_then(|_| proc::kill(a[0] as u32)).map(|_| 0),
+        sys::KILL => proc::may_end(a[0] as u32).and_then(|_| proc::kill(a[0] as u32)).map(|_| 0),
         sys::SIG_ACTION => crate::signal::action(a[0] as u32, a[1], a[2]).map(|h| h as isize),
         sys::SIG_MASK => crate::signal::mask(a[0], a[1] as u64).map(|m| m as isize),
-        sys::SIG_SEND => proc::may_signal(a[0] as u32).and_then(|_| crate::signal::send(a[0] as u32, a[1] as u32)).map(|_| 0),
+        // Signal 0 only looks whether there is such a process.
+        sys::SIG_SEND => if a[1] == 0 { proc::may_signal(a[0] as u32) } else { proc::may_end(a[0] as u32) }
+            .and_then(|_| crate::signal::send(a[0] as u32, a[1] as u32))
+            .map(|_| 0),
         sys::SIG_RETURN => match crate::signal::sigreturn(f) {
             Ok(v) => Ok(v as isize),
             Err(code) => proc::exit_current(code),
@@ -152,6 +158,7 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::DISK_LIST => sys_disk_list(a[0], a[1]),
         sys::DISK_OPEN => sys_disk_open(a[0], a[1], a[2]),
         sys::BOOT_FILE => sys_boot_file(a[0], a[1], a[2], a[3]),
+        sys::SHUTDOWN | sys::REBOOT if let Err(e) = permission::check(POWER) => Err(e),
         sys::SHUTDOWN => {
             klog!("system: shutdown requested by pid {}", proc::current_pid());
             crate::services::stop();
@@ -168,11 +175,19 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         }
         sys::DMESG => sys_dmesg(a[0], a[1]),
         sys::LOG => sys_log(a[0], a[1]),
-        sys::SET_TIME => {
+        sys::SET_TIME => permission::check(SETTINGS).map(|()| {
+            permission::clock_moves(a[0] as i64);
             crate::time::set_unix(a[0] as i64);
-            Ok(0)
-        }
+            0
+        }),
         sys::CONFIG_GET => Ok(crate::config::get(a[0]) as isize),
+        // How loud the sound is belongs to what every program may do that makes some.
+        sys::CONFIG_SET
+            if a[0] != abi::config::VOLUME
+                && let Err(e) = permission::check(SETTINGS) =>
+        {
+            Err(e)
+        }
         sys::CONFIG_SET => crate::config::set(a[0], a[1] as i64).map(|_| 0),
         _ => Err(-err::ENOSYS),
     };
@@ -252,9 +267,10 @@ fn sys_spawn_ex(path: usize, plen: usize, args: usize, alen: usize, exp: usize) 
     let ex: abi::SpawnEx = user::read_val(exp)?;
     let p = cur();
     let mut opts = proc::SpawnOpts::default();
-    if ex.flags & !(abi::spawn::ENV | abi::spawn::AS) != 0 {
+    if ex.flags & !(abi::spawn::ENV | abi::spawn::AS | abi::spawn::TYPED) != 0 {
         return Err(-err::EINVAL);
     }
+    opts.typed = ex.flags & abi::spawn::TYPED != 0;
     if ex.flags & abi::spawn::AS != 0 {
         opts.cred = Some(other_user(&user::read_val(exp)?)?);
     }

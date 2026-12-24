@@ -55,11 +55,13 @@ fn grow(d: &mut Vec<u8>, len: u64) -> FsResult<()> {
         return Ok(());
     }
     let more = len - d.len();
-    if more > crate::mm::frame::free_for_programs() / 2 {
+    let free = crate::mm::frame::free_for_programs();
+    if more > free / 2 {
         return Err(-err::ENOSPC);
     }
     // Room for half as much again: a file that is written piece by piece is not copied each time.
-    if len > d.capacity() && d.try_reserve_exact(more.max(d.len() / 2)).is_err() {
+    let room = more.max(d.len() / 2);
+    if len > d.capacity() && (room > free / 2 || d.try_reserve_exact(room).is_err()) {
         d.try_reserve_exact(more).map_err(|_| -err::ENOSPC)?;
     }
     d.resize(len, 0);
