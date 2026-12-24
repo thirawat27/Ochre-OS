@@ -72,7 +72,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Settings, Task Manager | looks, desktop, display, sound, network, time, language, startup, default apps; CPU and memory of each process |
 | Screenshot | <kbd>PrintScreen</kbd> saves a 16-bit PNG to `/home/Pictures` |
 | Disks, Repair & Recovery | disks and volumes with a check; see above |
-| Help | help pages with search (English and Thai) |
+| Help | 22 pages with search (English and Thai): <kbd>F1</kbd> opens the one about the program in front, the search for apps finds them, `help NAME` prints them in Terminal |
 | App Store, `pkg` | install, update and remove apps from the [registry](https://github.com/thirawat27/ochre-registry) and from signed repositories (`http://` / `https://`) |
 
 The system comes with these only. Everything else is in the App Store: Photos, Paint, Music,

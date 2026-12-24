@@ -11,9 +11,9 @@ use crate::screen::Style;
 use crate::shell::{DIM, ERROR, FOLDER, GOOD, PLAIN, Session, Shell, Stream, TITLE, lock, spawn, why};
 
 /// Every command of the terminal itself, for completing and for `type`.
-pub const NAMES: [&str; 49] = [
+pub const NAMES: [&str; 50] = [
     ".", "alias", "cat", "cd", "clear", "cp", "date", "df", "dmesg", "echo", "env", "exit", "export", "help", "history", "http", "ip", "kill", "lang", "ln",
-    "ls", "mem", "mkdir", "mv", "open", "ping", "ping6", "power", "ps", "pwd", "readlink", "reboot", "res", "rm", "run", "shutdown", "source", "theme",
+    "ls", "man", "mem", "mkdir", "mv", "open", "ping", "ping6", "power", "ps", "pwd", "readlink", "reboot", "res", "rm", "run", "shutdown", "source", "theme",
     "touch", "type", "tz", "unalias", "uname", "unset", "uptime", "write", "[", "logout", ":",
 ];
 
@@ -164,7 +164,7 @@ pub fn run(args: &[String], c: &mut Context) -> i32 {
     let first = rest.first().map(String::as_str);
     match name {
         ":" => 0,
-        "help" => help(c),
+        "help" | "man" => help(first, c),
         "clear" => {
             c.session.clear();
             0
@@ -255,62 +255,100 @@ fn set(key: usize, name: &str, value: i64, c: &mut Context) -> i32 {
     0
 }
 
-fn help(c: &mut Context) -> i32 {
-    c.out.styled("Commands:", TITLE);
-    for (name, does) in [
-        ("help", "show this help"),
-        ("ls [-l] [-a] [dir]", "list files (-l: permissions and owners, -a: hidden ones)"),
-        ("cd <dir> / cd - / pwd", "change / go back / show directory"),
-        ("cat <file>", "print a file"),
-        ("write <file> <text>", "write text to a file"),
-        ("mkdir [-p], rm [-r], mv, cp, touch", "manage files"),
-        ("ln -s <target> <link>, readlink", "symbolic links"),
-        ("chmod <mode> <file>, chown <user> <file>", "permissions and owners"),
-        ("whoami, id, passwd", "your account; set your password"),
-        ("sudo <program> [args]", "run a program as root (asks your password)"),
-        ("ps", "list processes"),
-        ("kill [-SIG] <pid>", "send a signal (default TERM; -9 ends at once)"),
-        ("run <app> [args]", "start an app in the background (e.g. run notepad)"),
-        ("<program> [args]", "run a program here and show its output"),
-        ("open <file>", "open a file with its app"),
-        ("mem, df, uptime, uname, power", "system information"),
-        ("dmesg", "kernel log"),
-        ("date, tz <+7>", "date and time zone"),
-        ("ip, ping|ping6 <host>, http get <http(s)://url>", "networking"),
-        ("lang en|th, theme light|dark", "appearance"),
-        ("res [WxH]", "show or set the screen resolution"),
-        ("alias ll='ls -l', unalias, type", "short names; what a name stands for"),
-        ("NAME=value, export, unset, $NAME", "variables of the terminal"),
-        ("source <file>", "run the lines of a file"),
-        ("echo, clear, history [-c]", ""),
-        ("shutdown, reboot, exit", ""),
-    ] {
-        c.out.line(&format!("  {name:<34} {does}"));
+/// What the terminal can do itself, and how it is written.
+const COMMANDS: [(&str, &str); 26] = [
+    ("help [name]", "show this help, or explain one command"),
+    ("ls [-l] [-a] [dir]", "list files (-l: permissions and owners, -a: hidden ones)"),
+    ("cd <dir> / cd - / pwd", "change / go back / show directory"),
+    ("cat <file>", "print a file"),
+    ("write <file> <text>", "write text to a file"),
+    ("mkdir [-p], rm [-r], mv, cp, touch", "manage files"),
+    ("ln -s <target> <link>, readlink", "symbolic links"),
+    ("chmod <mode> <file>, chown <user> <file>", "permissions and owners"),
+    ("whoami, id, passwd", "your account; set your password"),
+    ("sudo <program> [args]", "run a program as root (asks your password)"),
+    ("ps", "list processes"),
+    ("kill [-SIG] <pid>", "send a signal (default TERM; -9 ends at once)"),
+    ("run <app> [args]", "start an app in the background (e.g. run notepad)"),
+    ("<program> [args]", "run a program here and show its output"),
+    ("open <file>", "open a file with its app"),
+    ("mem, df, uptime, uname, power", "system information"),
+    ("dmesg", "kernel log"),
+    ("date, tz <+7>", "date and time zone"),
+    ("ip, ping|ping6 <host>, http get <http(s)://url>", "networking"),
+    ("lang en|th, theme light|dark", "appearance"),
+    ("res [WxH]", "show or set the screen resolution"),
+    ("alias ll='ls -l', unalias, type", "short names; what a name stands for"),
+    ("NAME=value, export, unset, $NAME", "variables of the terminal"),
+    ("source <file>", "run the lines of a file"),
+    ("echo, clear, history [-c]", ""),
+    ("shutdown, reboot, exit", ""),
+];
+
+/// How commands go together.
+const JOINING: [(&str, &str); 6] = [
+    ("a | b", "b reads what a writes"),
+    ("a > file, a >> file, a < file", "write to, add to, read from a file"),
+    ("a 2> file, a 2>&1", "errors to a file, or to where the rest goes"),
+    ("a && b, a || b, a ; b", "b if a worked, if it failed, in any case"),
+    ("*.txt, ?, [a-z], ~", "names that fit; your home folder"),
+    ("'text', \"$NAME text\", \\", "signs that mean themselves"),
+];
+
+/// Keys of the terminal.
+const KEYS: [(&str, &str); 6] = [
+    ("Tab", "complete a command or a name"),
+    ("Up, Down, Ctrl+R", "lines typed before; find one of them"),
+    ("Ctrl+F", "find in the output"),
+    ("Ctrl+C / Ctrl+D", "stop the program / end its input"),
+    ("Ctrl+T, Ctrl+Shift+W, Ctrl+Tab", "new tab, close it, the next one"),
+    ("Ctrl+plus, Ctrl+minus, Ctrl+0", "size of the text"),
+];
+
+fn help(topic: Option<&str>, c: &mut Context) -> i32 {
+    if let Some(name) = topic {
+        let status = explain(name, c);
+        rt::log(&format!("terminal: help {name}: {}", if status == 0 { "ok" } else { "nothing" }));
+        return status;
     }
-    c.out.styled("Joining commands:", TITLE);
-    for (name, does) in [
-        ("a | b", "b reads what a writes"),
-        ("a > file, a >> file, a < file", "write to, add to, read from a file"),
-        ("a 2> file, a 2>&1", "errors to a file, or to where the rest goes"),
-        ("a && b, a || b, a ; b", "b if a worked, if it failed, in any case"),
-        ("*.txt, ?, [a-z], ~", "names that fit; your home folder"),
-        ("'text', \"$NAME text\", \\", "signs that mean themselves"),
-    ] {
-        c.out.line(&format!("  {name:<34} {does}"));
+    for (title, all) in [("Commands:", &COMMANDS[..]), ("Joining commands:", &JOINING), ("Keys:", &KEYS)] {
+        c.out.styled(title, TITLE);
+        for (name, does) in all {
+            c.out.line(&format!("  {name:<34} {does}"));
+        }
     }
-    c.out.styled("Keys:", TITLE);
-    for (name, does) in [
-        ("Tab", "complete a command or a name"),
-        ("Up, Down, Ctrl+R", "lines typed before; find one of them"),
-        ("Ctrl+F", "find in the output"),
-        ("Ctrl+C / Ctrl+D", "stop the program / end its input"),
-        ("Ctrl+T, Ctrl+Shift+W, Ctrl+Tab", "new tab, close it, the next one"),
-        ("Ctrl+plus, Ctrl+minus, Ctrl+0", "size of the text"),
-    ] {
-        c.out.line(&format!("  {name:<34} {does}"));
-    }
-    c.out.styled("More: grep, find, sort, less, tar, wget and others. Each shows its options with --help.", DIM);
+    c.out.styled("More: grep, find, sort, less, tar, wget and others. 'help NAME' explains one, F1 opens the pages of Help.", DIM);
     0
+}
+
+/// The lines of [`COMMANDS`] about a command. `chmod <mode> <file>, chown <user> <file>` is about two.
+fn lines_about(name: &str) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    COMMANDS.iter().filter(move |(how, _)| how.split([',', '/', '|']).any(|part| part.split_whitespace().next() == Some(name)))
+}
+
+/// `help NAME`: a command of the terminal, a page of Help, or what a program says itself.
+fn explain(name: &str, c: &mut Context) -> i32 {
+    let mut found = false;
+    for (how, does) in lines_about(name) {
+        found = true;
+        c.out.styled(how, TITLE);
+        c.out.line(&format!("  {does}"));
+    }
+    if found {
+        return 0;
+    }
+    let page = manual::page_for_terminal(name);
+    if let Some(text) = &page {
+        text.lines().for_each(|l| c.out.line(l));
+        return 0;
+    }
+    match program_path(name) {
+        Some(_) => {
+            c.out.line(&format!("{name} is a program. '{name} --help' shows its options."));
+            0
+        }
+        None => c.fail(&format!("help: nothing about {name} ('help' lists the commands, 'manual --list' the pages)")),
+    }
 }
 
 fn history(first: Option<&str>, c: &mut Context) -> i32 {
@@ -973,6 +1011,15 @@ fn resolution(first: Option<&str>, c: &mut Context) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_finds_every_name_of_a_line() {
+        let how = |name: &str| lines_about(name).map(|l| l.0).collect::<Vec<_>>();
+        assert_eq!(how("chown"), how("chmod"));
+        assert_eq!(how("ping6"), how("ip"));
+        assert!(how("dir").is_empty() && how("").is_empty());
+        assert!(["cd", "pwd", "whoami", "mem", "unset", "reboot"].iter().all(|n| how(n).len() == 1));
+    }
 
     fn words(s: &str) -> Vec<String> {
         s.split(' ').map(str::to_owned).collect()

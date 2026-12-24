@@ -134,6 +134,7 @@ sign of something.
 | Print Screen | a picture of the screen |
 | Ctrl+Alt+Del | Task Manager |
 | ~ | Thai or English |
+| F1 | the page of Help about the program in front |
 
 Escape closes what opened last. `Ctrl+F` finds in most programs that have a list or
 text.

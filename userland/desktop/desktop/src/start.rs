@@ -16,6 +16,8 @@ const HEAD: f32 = 68.0;
 const FOOT: f32 = 14.0;
 /// Columns where there is enough room.
 const MOST: usize = 5;
+/// Pages of Help that a search shows.
+const PAGES: usize = 10;
 
 #[derive(Default)]
 pub struct Start {
@@ -27,10 +29,12 @@ pub struct Start {
     fresh: bool,
 }
 
-/// A program and its place, or the title of a group.
+/// A program or a page of Help and its place, or the title of a group.
 struct Place<'a> {
     at: Rect,
     app: Option<&'a App>,
+    /// The name of a page of Help.
+    page: Option<&'static str>,
     title: &'static str,
 }
 
@@ -55,9 +59,19 @@ impl Start {
             found.sort_by_key(|f| f.0);
             for (i, (_, app)) in found.iter().enumerate() {
                 let at = rect(EDGE + (i % columns) as f32 * COLUMN, (i / columns) as f32 * LINE, COLUMN, LINE);
-                places.push(Place { at, app: Some(*app), title: "" });
+                places.push(Place { at, app: Some(*app), page: None, title: "" });
             }
-            return (places, found.len().div_ceil(columns) as f32 * LINE);
+            let mut end = found.len().div_ceil(columns) as f32 * LINE;
+            let pages = if search.chars().count() < 3 { Vec::new() } else { manual::about(&search) };
+            if !pages.is_empty() {
+                places.push(Place { at: rect(EDGE, end, COLUMN, TITLE), app: None, page: None, title: "Help" });
+                end += TITLE;
+            }
+            for (i, (name, title)) in pages.iter().take(PAGES).enumerate() {
+                let at = rect(EDGE + (i % columns) as f32 * COLUMN, end + (i / columns) as f32 * LINE, COLUMN, LINE);
+                places.push(Place { at, app: None, page: Some(name), title });
+            }
+            return (places, end + pages.len().min(PAGES).div_ceil(columns) as f32 * LINE);
         }
         // Each group goes to the column that is the shortest so far.
         let mut heights = vec![0.0f32; columns];
@@ -68,10 +82,10 @@ impl Start {
             }
             let c = (0..columns).min_by(|a, b| heights[*a].total_cmp(&heights[*b])).unwrap_or(0);
             let (x, y) = (EDGE + c as f32 * COLUMN, &mut heights[c]);
-            places.push(Place { at: rect(x, *y, COLUMN, TITLE), app: None, title });
+            places.push(Place { at: rect(x, *y, COLUMN, TITLE), app: None, page: None, title });
             *y += TITLE;
             for app in apps {
-                places.push(Place { at: rect(x, *y, COLUMN, LINE), app: Some(app), title: "" });
+                places.push(Place { at: rect(x, *y, COLUMN, LINE), app: Some(app), page: None, title: "" });
                 *y += LINE;
             }
         }
@@ -86,7 +100,7 @@ impl Start {
                 close_window(START);
             }
             let (places, height) = self.lay_out(state, all.width());
-            let apps: Vec<&Place> = places.iter().filter(|p| p.app.is_some()).collect();
+            let apps: Vec<&Place> = places.iter().filter(|p| p.app.is_some() || p.page.is_some()).collect();
             self.keys(ui, &apps, &mut wants);
 
             let field = rect(16.0, 16.0, (all.width() - 32.0 - 200.0).min(420.0), 36.0);
@@ -125,12 +139,16 @@ impl Start {
                     let mut index = 0;
                     for p in &places {
                         let at = p.at.translate(origin);
-                        match p.app {
-                            None => {
+                        match (p.app, p.page) {
+                            (None, Some(page)) => {
+                                self.page(ui, at, index, page, p.title, &mut wants);
+                                index += 1;
+                            }
+                            (None, None) => {
                                 let faint = ui.surface.secondary();
                                 text_at(ui, at.min.x + 10.0, at.max.y - 14.0, at.width(), tr(p.title), STRONG, faint);
                             }
-                            Some(app) => {
+                            (Some(app), _) => {
                                 self.app(ui, at, index, app, &state.pins, &mut wants);
                                 index += 1;
                             }
@@ -172,6 +190,22 @@ impl Start {
         });
     }
 
+    /// A page of Help.
+    fn page(&mut self, ui: &mut Ui, at: Rect, index: usize, name: &'static str, title: &str, wants: &mut Vec<Want>) {
+        let id = ui.id().with(("page", name));
+        let r = ui.interact(id, at, Sense::Click);
+        chosen(ui, at.shrink(1.0), r.hovered, self.selected == Some(index));
+        if let Some(icon) = program_icon(ui.ctx, "manual", 32.0) {
+            ui.painter().image(rect(at.min.x + 8.0, at.center().y - 15.0, 30.0, 30.0), 0.0, icon);
+        }
+        let ink = ui.surface.text();
+        text_at(ui, at.min.x + 48.0, at.center().y, at.width() - 54.0, title, BODY, ink);
+        ui.describe(|| alovira::access::AccessNode::new(id, alovira::access::Role::Button, at, title));
+        if r.clicked {
+            read(name, wants);
+        }
+    }
+
     /// Arrows choose a program, and Enter starts it, or the first one that was found.
     fn keys(&mut self, ui: &mut Ui, apps: &[&Place], wants: &mut Vec<Want>) {
         if apps.is_empty() {
@@ -191,9 +225,13 @@ impl Start {
             }
         }
         if ui.ctx.input.take_key(Key::Enter)
-            && let Some(app) = self.selected.or((!self.search.is_empty()).then_some(0)).and_then(|s| apps.get(s)).and_then(|p| p.app)
+            && let Some(p) = self.selected.or((!self.search.is_empty()).then_some(0)).and_then(|s| apps.get(s))
         {
-            go(app, wants);
+            match (p.app, p.page) {
+                (Some(app), _) => go(app, wants),
+                (None, Some(name)) => read(name, wants),
+                _ => {}
+            }
         }
     }
 }
@@ -225,6 +263,12 @@ fn next(apps: &[&Place], from: usize, way: Vec2) -> usize {
 fn go(app: &App, wants: &mut Vec<Want>) {
     wants.push(Want::Close(START));
     wants.push(Want::Launch(app.path.clone(), Vec::new()));
+}
+
+/// Opens a page of Help.
+fn read(name: &str, wants: &mut Vec<Want>) {
+    wants.push(Want::Close(START));
+    wants.push(Want::Launch("/sys/apps/manual".into(), vec![name.into()]));
 }
 
 /// Who is here, and how to leave.
