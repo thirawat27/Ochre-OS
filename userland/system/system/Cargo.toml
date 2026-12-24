@@ -14,6 +14,7 @@ installer = { path = "../../desktop/installer" }
 manual = { path = "../../apps/manual" }
 notepad = { path = "../../apps/notepad" }
 opener = { path = "../../desktop/opener" }
+peer = { path = "../peer" }
 recovery = { path = "../../desktop/recovery" }
 rt = { workspace = true }
 services = { path = "../services" }
