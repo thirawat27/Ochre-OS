@@ -333,7 +333,7 @@ failed post check fails the case.
 
 | Fixture | Effect | Variables |
 |---|---|---|
-| `fresh-home` | a new ext4 `/home` | |
+| `fresh-home` | a new ext4 `/home`, which is thrown away after the case | |
 | `http` | `tests/fixtures/http_server.py` on the host | `HTTP_PORT` |
 | `ipv6-router` | `tests/fixtures/ipv6_router.py` is the network of the first card: two IPv6 routers, a DHCPv6 and a name server, a web server that checks where a request comes from; no IPv4 | `NETDEV` (used by the suite in place of QEMU's own network) |
 | `burst` | `tests/fixtures/burst.py` is the network of the first card: it answers a ping of the guest with 200 at once, and itself only when all of them have been answered | `NETDEV` |

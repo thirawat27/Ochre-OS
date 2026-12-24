@@ -324,6 +324,11 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
                 why.push(format!("post check `{p}`: {e}"));
             }
         }
+        if case.fixtures.iter().any(|f| f == "fresh-home") {
+            // What the case did to its own disk (passwords, an emptied /home) must not reach the next
+            // one, which gets a new disk where this one is gone.
+            let _ = fs::remove_file(image::data_disk_path(arch));
+        }
         Ok(())
     })();
     if let Err(e) = result {
