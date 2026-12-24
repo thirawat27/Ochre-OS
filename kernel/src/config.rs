@@ -37,6 +37,9 @@ pub fn set(key: usize, v: i64) -> Result<(), isize> {
         config::RESOLUTION => {
             crate::wm::set_resolution((v >> 16) as u32, (v & 0xffff) as u32)?;
         }
+        config::SCREEN_SIZE => {
+            crate::wm::set_screen_size((v >> 32) as u32, (v >> 16 & 0xffff) as u32, (v & 0xffff) as u32)?;
+        }
         config::VOLUME => crate::audio::set_volume(v.clamp(0, 100) as u32),
         _ => {}
     }
