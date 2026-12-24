@@ -9,17 +9,17 @@ the desktop in [DESIGN.md](DESIGN.md), writing a program in [APPS.md](APPS.md).
 ```mermaid
 flowchart LR
     subgraph Host["Build host (Linux, macOS or Windows)"]
-        gom["gom (cargo gom)"] -->|cargo| bins["kernel + apps (ELF)"]
-        gom -->|hostcmd| tools["mtools · xorriso · e2fsprogs · cc<br/>(through WSL on Windows)"]
-        gom --> qemu["QEMU + UEFI firmware"]
-        gom --> fixtures["test fixtures<br/>(Python servers, disk images)"]
+        ochre["ochre (ochre)"] -->|cargo| bins["kernel + apps (ELF)"]
+        ochre -->|hostcmd| tools["mtools · xorriso · e2fsprogs · cc<br/>(through WSL on Windows)"]
+        ochre --> qemu["QEMU + UEFI firmware"]
+        ochre --> fixtures["test fixtures<br/>(Python servers, disk images)"]
     end
     subgraph Guest["Ochre (in QEMU or on a PC)"]
         limine["Limine"] --> kernel["kernel"]
         kernel --> apps["apps (user processes)"]
     end
     bins --> img["boot image + initrd"] --> limine
-    qemu -->|serial log, QMP| gom
+    qemu -->|serial log, QMP| ochre
 ```
 
 Everything inside the guest is this repository. Outside it: Limine (vendored in
@@ -32,7 +32,7 @@ listed in `Cargo.lock`.
 |---|---|
 | `kernel/` | Monolithic kernel: architecture code, memory, scheduler, VFS, drivers, network, audio, window server |
 | `libs/abi` | System call numbers and the `#[repr(C)]` structures shared by kernel and apps |
-| `libs/rt` | App runtime: entry point, heap, threads, files, windows, sockets, HTTP(S), audio, settings; `host.rs` stands in for the kernel in `cargo gom preview` |
+| `libs/rt` | App runtime: entry point, heap, threads, files, windows, sockets, HTTP(S), audio, settings; `host.rs` stands in for the kernel in `ochre preview` |
 | `libs/std-ochre` | Ochre's platform in Rust's standard library, and its targets `<arch>-unknown-ochre` |
 | `libs/alovira-ochre` | Windows, widgets, dialogs, title bars, themes and sounds for programs: connects [Alovira](https://github.com/thirawat27/Alovira) (from crates.io) to the window server. Programs use it under the name `alovira` |
 | `libs/alovira-soft` | Alovira's renderer for the CPU: paints what changed since the last frame |
@@ -55,7 +55,7 @@ listed in `Cargo.lock`.
 | `stdapps/` | The programs, one crate each, on Rust's standard library (a workspace of its own): the desktop, Files, Terminal, Browser, ... `stdapps/system` links those of the system into one file, `stdapps/tools` has the command-line tools |
 | `apps/` | Programs on `rt` alone: `selftest`, and `usertools` (`sudo`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
 | `capps/` | Programs written in C, one folder each (`ctest`: the C library's test) |
-| `gom/` | Build, run and test tool (`cargo gom`) |
+| `ochre/` | Build, run and test tool (`ochre`) |
 | `tools/hostcmd` | Runs the Linux image tools natively, or through WSL on Windows |
 | `tools/boot`, `tools/icons`, `tools/wallpapers`, `tools/sounds` | Generators for the boot artwork, the icon PNGs, the wallpapers and the sounds (Python) |
 | `tests/` | Boot test cases and their fixtures |
@@ -83,8 +83,8 @@ the other CPUs, the window server, and finally `init`: the self-test, then the d
 (or, with the `recovery` boot entry, the Repair & Recovery app; with `install`, the installer).
 
 The boot menu (press a key within 2 s) offers verbose, safe mode (one CPU),
-recovery and, on the boot medium only, install. `gom` writes the Limine configuration
-(`gom/src/image.rs`).
+recovery and, on the boot medium only, install. `ochre` writes the Limine configuration
+(`ochre/src/image.rs`).
 
 **Installing** (`stdapps/installer`): the kernel lists whole disks (`DISK_LIST`: size,
 removable, *boot* = the disk Limine loaded the kernel from by its GPT disk GUID or MBR
@@ -93,7 +93,7 @@ that is neither (`DISK_OPEN`, one writer at a time, whole sectors). The installe
 the kernel and the initrd exactly as Limine loaded them (`BOOT_FILE`) and the boot
 loader, its menu (without the install entry) and artwork from `/sys/boot`, checks
 everything it can before the first write, then writes a GPT (`libs/gpt`), formats a
-128 MiB FAT32 EFI system partition (`OCHRE BOOT`), copies and reads back the files, and
+256 MiB FAT32 EFI system partition (`OCHRE BOOT`), copies and reads back the files, and
 formats the rest as ext4 (`OCHRE HOME`, `ext4::format`). At the next start the boot volume
 is recognised and not mounted, and the ext4 volume becomes `/home`. Only UEFI starts an
 installed disk; there is no legacy BIOS boot code on it.
@@ -234,7 +234,17 @@ go only to one's own processes unless root. `CHOWN` is root-only, `CHMOD` owner-
 Passwords (PBKDF2-HMAC-SHA256, root-only `/home/.ochre/passwd`) are needed only to become
 root (`ELEVATE`, used by `sudo`); a wrong one costs a second. The kernel's own file calls are
 unchecked; what it creates in `/home` belongs to the desktop's account. Shutting down,
-settings and screen capture remain open to every process.
+settings and screen capture remain open to every process that is not in a sandbox.
+
+Sandboxes (`kernel/src/sandbox.rs`): with `SANDBOX` a process gives up everything but a list of
+folders and files (to read, or to change too) and, if allowed, the network and windows with
+sound. What it starts inherits that, and a second call can only take more away. Paths are
+compared where a path has been followed to its end, so symbolic links do not lead out, and
+outside a missing file is refused like an existing one. In a sandbox a process sees and signals only processes of
+the same one; accounts, disks, settings, power and pictures of the screen are refused by the
+number of the system call. `contain` starts any program in one, `wasm` puts itself in one.
+What a sandbox does not limit: memory, processor time and space on the disk, and descriptors
+that were open before.
 
 ## File systems
 
@@ -248,6 +258,8 @@ never calls into a file system while holding its mount-table spin lock.
 | `/home` | ext4 volume labelled `OCHRE HOME` on a fixed disk (RAM-backed if there is none) |
 | `/usb` | FAT32 or ext4 on removable USB storage, mounted and unmounted on hot-plug |
 | `/tmp` | RAM file system |
+| `/proc` | what the kernel knows, as text in the form of Linux (`fs/procfs.rs`): `version`, `cmdline`, `uptime`, `meminfo`, `cpuinfo`, `loadavg` (what is ready to run now, not an average), `stat`, `mounts`, `filesystems`, and for each process `cmdline`, `comm`, `status`, `environ`, `maps`, `cwd`, `exe`, `fd` |
+| `/dev` | `null`, `zero`, `full`, `random`, `urandom`, and `speaker` on x86_64 (`fs/devfs.rs`) |
 
 Partitions (MBR or GPT) are probed by content: an ext4 superblock first, then a FAT boot
 sector.
@@ -276,7 +288,7 @@ A device whose interrupt cannot be set up is polled.
 | Input | PS/2, virtio-input, USB HID |
 | Display | virtio-gpu (2D, hardware cursor, mode setting; 3D for programs where the host offers virgl, `virtio/gpu3d.rs`), Bochs/QEMU standard VGA (mode setting), or the firmware framebuffer |
 | Network | e1000, Realtek RTL8139 and RTL8168/8111, virtio-net, USB (CDC-ECM, RNDIS); TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP, IPv6 SLAAC). One card is in use: the first with a link; the others are spares that take over when it is unplugged or has had no link for 3 s (`net/device.rs`); a change of card starts a new interface (sockets closed, DHCP again) |
-| Audio | Intel HDA, AC'97 (x86), virtio-sound; a mixer thread resamples and mixes up to 16 streams |
+| Audio | Intel HDA, AC'97 and Sound Blaster 16 (x86), virtio-sound; a mixer thread resamples and mixes up to 16 streams. The PC speaker (x86) sounds single tones through `/dev/speaker` |
 | Entropy | virtio-rng: 64 bytes at start-up, 32 more every minute, mixed into the ChaCha20 generator's key (`random::add_seed`: combined with the secret key and run through ChaCha20, so a device's bytes can add but never weaken); besides it the generator uses RDSEED/RDRAND or RNDR, timer jitter and interrupt timestamps |
 | Guest integration | VirtualBox VMMDev (`vbox.rs`): absolute mouse and display-size hints from the host; QEMU has no VMMDev, so it is untested |
 
@@ -340,7 +352,7 @@ verified against Mozilla's roots plus `*.pem` / `*.crt` in `/sys/certs` and
 
 ## Build tool
 
-`gom` (`cargo gom ...`, see `gom/src/main.rs` for every command and variable):
+`ochre` (`ochre ...`, see `ochre/src/main.rs` for every command and variable):
 
 | Module | Role |
 |---|---|
@@ -353,7 +365,7 @@ verified against Mozilla's roots plus `*.pem` / `*.crt` in `/sys/certs` and
 | `repo.rs` | the signed package repository in the image |
 | `newapp.rs`, `preview.rs`, `appfile.rs`, `registry.rs` | for authors of apps: a new project, pictures without booting, `.oapp` files, the registry ([APPS.md](APPS.md)) |
 | `fixtures.rs` | test servers, prepared and damaged disks, checks after a run |
-| `cc.rs` | C programs: clang and ld.lld against `libc.a` (`capps/`, `cargo gom cc`) |
+| `cc.rs` | C programs: clang and ld.lld against `libc.a` (`capps/`, `ochre cc`) |
 | `tar.rs` | ustar writer |
 
 Image tools go through `tools/hostcmd`: on Linux and macOS they run directly, on

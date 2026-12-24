@@ -49,4 +49,4 @@
 
 ### Task 5: Suite, docs, review
 
-- [ ] `cargo gom suite --arch all`; README / ROADMAP / TESTING / Help (English and Thai); final review; push.
+- [ ] `ochre suite --arch all`; README / ROADMAP / TESTING / Help (English and Thai); final review; push.

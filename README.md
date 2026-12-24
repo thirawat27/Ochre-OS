@@ -42,12 +42,18 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   SD card readers (SDHCI),
   xHCI USB (keyboard, mouse, tablet, storage, network adapters and phone tethering
   through CDC-ECM / RNDIS, nested hubs, hot-plug), e1000, Realtek
-  RTL8139 and RTL8168, Bochs/QEMU VGA mode setting, Intel HDA, AC'97, PS/2, VirtualBox
+  RTL8139 and RTL8168, Bochs/QEMU VGA mode setting, Intel HDA, AC'97, Sound Blaster 16, the PC speaker, PS/2, VirtualBox
   guest integration (mouse, display size).
 - **C programs**: a C library written from the C standard and POSIX (`stdio`,
   `stdlib`, `string`, `math`, `time`, `setjmp`, `signal`, files, directories,
-  `posix_spawn`, ...); C programs build with clang (`cargo gom cc`). See
+  `posix_spawn`, threads, sockets, wide characters, windows); C programs build with clang (`ochre cc`). See
   [docs/C.md](docs/C.md).
+- **WebAssembly**: `wasm program.wasm` runs what a compiler made for `wasm32-wasip1`, in
+  [wasmi](https://github.com/wasmi-labs/wasmi); it uses only the folders named with `-d`.
+- **At a glance**: `info` shows the computer and its system beside the logo, `beep` sounds the
+  speaker of a PC.
+- **Sandboxes**: `contain` starts a program that reaches only the files, and the network or
+  windows, that it is given; `/proc` and `/dev` are there for scripts and ports.
 - **Self-repair**: a Repair & Recovery app (disk check and repair, system file
   verification, settings reset, crash reports) and a recovery boot entry.
 
@@ -94,14 +100,22 @@ window of it.
 ## Build and run
 
 Rust is installed by `rustup` from `rust-toolchain.toml` (stable 1.100.0 with the
-bare-metal targets). Everything else is driven by `cargo gom`.
+bare-metal targets). Everything else is driven by one command, `ochre`. Put it where cargo
+keeps its programs, once, in the folder of this repository:
+
+```sh
+cargo install --path ochre --debug --locked
+```
+
+It always runs the tool from the source of the folder it is started in, so there is nothing
+to update later. Without installing, `cargo run -q -p ochre --` in front of a command does the same.
 
 ### Linux
 
 ```sh
 sudo apt-get install qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 \
                      xorriso mtools dosfstools e2fsprogs clang lld python3-cryptography
-cargo gom run --arch x86_64        # build, then start QEMU with a window
+ochre run --arch x86_64        # build, then start QEMU with a window
 ```
 
 ### Windows
@@ -113,36 +127,37 @@ Cargo and QEMU run natively; the Linux disk-image tools run inside WSL.
 2. Install WSL with Debian or Ubuntu, and in it the image tools:
 
    ```powershell
-   wsl -e sudo apt-get install -y mtools dosfstools xorriso e2fsprogs gcc clang lld
+   wsl -e sudo apt-get install -y mtools dosfstools xorriso e2fsprogs gcc
    ```
 
 3. For the TLS tests: `python -m pip install cryptography`.
 
 ```powershell
-cargo gom run --arch aarch64
+ochre run --arch aarch64
 ```
 
 ### Commands
 
 ```sh
-cargo gom build  --arch all              # kernel + programs + initrd + boot images
-cargo gom run    --arch x86_64 --smp 4 --mem 1G
-cargo gom test   --arch all              # one headless boot test
-cargo gom suite  --arch all              # the whole test suite (see docs/TESTING.md)
-cargo gom lint                           # rustfmt and kernel clippy, as CI checks them
-cargo gom debug  --arch x86_64           # QEMU waits for GDB on :1234
-cargo gom disk   --arch x86_64 --force   # recreate the ext4 /home disk
-cargo gom put    --arch x86_64 a.txt /Documents/   # copy files into /home
-cargo gom cat    --arch x86_64 /Documents/a.txt
-cargo gom image  --board rpi4            # Raspberry Pi 4 SD image (experimental)
-cargo gom new-app ../hello               # a new app; then preview, app (docs/APPS.md)
-cargo gom cc     --arch x86_64 hello.c   # compile a C program (docs/C.md)
+ochre build  --arch all              # kernel + programs + initrd + boot images
+ochre run    --arch x86_64 --smp 4 --mem 1G
+ochre test   --arch all              # one headless boot test
+ochre suite  --arch all              # the whole test suite (see docs/TESTING.md)
+ochre lint                           # rustfmt and kernel clippy, as CI checks them
+ochre debug  --arch x86_64           # QEMU waits for GDB on :1234
+ochre trace  serial.log              # the functions and lines in a kernel crash report
+ochre disk   --arch x86_64 --force   # recreate the ext4 /home disk
+ochre put    --arch x86_64 a.txt /Documents/   # copy files into /home
+ochre cat    --arch x86_64 /Documents/a.txt
+ochre image  --board rpi4            # Raspberry Pi 4 SD image (experimental)
+ochre new-app ../hello               # a new app; then preview, app (docs/APPS.md)
+ochre cc     --arch x86_64 hello.c   # compile a C program (docs/C.md)
 ```
 
 Options for `run` / `test`: `--gpu std|virtio`, `--disk virtio|ahci|nvme|ide`,
-`--net none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`, `usb`; e.g. `--net usb`), `--audio hda|ac97|virtio|none`, `--headless`, `--timeout <s>`. Environment variables such as
+`--net none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`, `usb`; e.g. `--net usb`), `--audio hda|ac97|sb16|virtio|none`, `--headless`, `--timeout <s>`. Environment variables such as
 `OCHRE_USB_HID=1`, `OCHRE_ACCEL=auto|kvm|whpx|hvf|tcg` and the boot-test variables are listed in
-`gom/src/main.rs`.
+`ochre/src/main.rs`.
 
 Hardware acceleration is used by default when the guest has the host's
 architecture: KVM on Linux (if `/dev/kvm` can be opened) and HVF on macOS, falling
@@ -162,28 +177,28 @@ the desktop) or *Install Ochre OS on a disk*.
 ### Installing
 
 The *Install* entry starts the installer instead of the desktop. It lists the disks
-(the one the system started from, disks in use and disks under 258 MiB cannot be
+(the one the system started from, disks in use and disks under 386 MiB cannot be
 chosen), asks before erasing the chosen one, and then writes a GUID partition table
-with a 128 MiB EFI system partition (Limine, the kernel and the system image) and
+with a 256 MiB EFI system partition (Limine, the kernel and the system image) and
 an ext4 `/home` on the rest. The installed disk starts with **UEFI** firmware (not
 legacy BIOS). Cancel or <kbd>Esc</kbd> goes on to the live desktop without touching any
 disk. From a terminal as root: `installer --list`, `installer --install <disk> --yes`.
 
-Try it in QEMU: `cargo gom suite --only install` installs on a blank disk and then
+Try it in QEMU: `ochre suite --only install` installs on a blank disk and then
 starts that disk on its own.
 
 ### Real hardware
 
-`cargo gom build --arch x86_64` produces `build/ochre-x86_64.iso`, a hybrid BIOS/UEFI
+`ochre build --arch x86_64` produces `build/ochre-x86_64.iso`, a hybrid BIOS/UEFI
 image that can be written to a USB stick. Use a spare machine and back up your data:
 this has not been tried on real PCs.
 
 ## Writing an app
 
 ```sh
-cargo gom new-app ../stars     # a project of its own
-cargo gom preview ../stars     # a picture of its window, without booting
-cargo gom app ../stars         # one file (.oapp) for both processors
+ochre new-app ../stars     # a project of its own
+ochre preview ../stars     # a picture of its window, without booting
+ochre app ../stars         # one file (.oapp) for both processors
 ```
 
 Apps are written in Rust with [Alovira](https://crates.io/crates/alovira) and Rust's standard
@@ -214,7 +229,7 @@ device: `pkg list | install NAME | remove NAME | upgrade | source add URL`.
 
 ## Testing
 
-`cargo gom suite --arch all` runs the host unit tests and 84 boot cases (83 on x86_64, 80 on
+`ochre suite --arch all` runs the host unit tests and 84 boot cases (83 on x86_64, 80 on
 AArch64): boot and self-test (including system-call edge cases), stress, file persistence
 across reboot, power cut during writes, repair of damaged ext4 and FAT volumes, USB storage
 and hubs, HTTP, HTTPS with bad certificates, a hostile HTTP server, app crashes, recovery and
@@ -232,7 +247,7 @@ stdapps/      the programs; stdapps/system links most of them into one file
 apps/         selftest, and usertools (sudo, passwd, chmod, ...)
 capps/        programs written in C
 ports/        programs from elsewhere as app files: Player, SVG Viewer, SQLite
-gom/          the build / run / test tool (cargo gom)
+ochre/        the build / run / test tool
 tools/        hostcmd (Linux tools natively or through WSL), generators for icons, boot art,
               wallpapers and sounds
 tests/        boot test cases and their fixtures

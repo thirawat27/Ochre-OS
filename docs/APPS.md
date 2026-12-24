@@ -4,43 +4,43 @@ An app is a program in Rust that draws its window with [Alovira](https://crates.
 through the bridge `libs/alovira-ochre`. It may use Rust's standard library. Programs in C work too,
 without windows: see [below](#programs-in-c). How apps should look: [DESIGN.md](DESIGN.md).
 
-You need the source of Ochre and Rust. `cargo gom` runs in the folder of Ochre.
+You need the source of Ochre and Rust. `ochre` runs in the folder of Ochre.
 
 ## From nothing to an app
 
 ```sh
-cargo gom new-app ../stars                 # a project of its own, next to Ochre
-cargo gom preview ../stars                 # a picture of it: build/preview/stars.png
-cargo gom app ../stars                     # build/apps/stars-0.1.0.oapp, for both processors
-cargo gom put build/apps/stars-0.1.0.oapp /    # into /home of the virtual machine
-cargo gom run
+ochre new-app ../stars                 # a project of its own, next to Ochre
+ochre preview ../stars                 # a picture of it: build/preview/stars.png
+ochre app ../stars                     # build/apps/stars-0.1.0.oapp, for both processors
+ochre put build/apps/stars-0.1.0.oapp /    # into /home of the virtual machine
+ochre run
 ```
 
 In Ochre, open the file in Files. The virtual machine has to be off while you `put` files.
 
-`cargo gom new-app stars`, with a name and no folder, makes a program of the system in `stdapps/`
-instead. `cargo gom build` puts it into `/sys/apps`. Names have up to 32 lower-case letters, digits
+`ochre new-app stars`, with a name and no folder, makes a program of the system in `stdapps/`
+instead. `ochre build` puts it into `/sys/apps`. Names have up to 32 lower-case letters, digits
 and `-`, and start with a letter.
 
 ## Preview
 
-`cargo gom preview` builds the app for your computer and runs it without Ochre. It opens no window:
+`ochre preview` builds the app for your computer and runs it without Ochre. It opens no window:
 it plays your steps and writes pictures.
 
 ```sh
-cargo gom preview ../stars --lang th --dark --size 420x400
-cargo gom preview ../stars --script "click 100 110; type milk; key ret; shot added" -o pictures
-cargo gom preview calc --script "key 7; key 8"
+ochre preview ../stars --lang th --dark --size 420x400
+ochre preview ../stars --script "click 100 110; type milk; key ret; shot added" -o pictures
+ochre preview calc --script "key 7; key 8"
 ```
 
-`cargo gom preview --help` lists the options and steps. Positions are pixels of the picture, where
+`ochre preview --help` lists the options and steps. Positions are pixels of the picture, where
 the title bar is the upper 44. Arguments of the program go behind `--`; Git Bash on Windows changes
 those that begin with `/`, unless `MSYS_NO_PATHCONV=1` is set. Use `real MS` to wait for work in threads. `/home` is
 `build/preview/root/home` and stays between runs, so you can put test files there.
 
 It is a stand-in, not Ochre: no network and no sound, other programs do not start, and what it says
 about disks, memory and processes is made up. Programs in C and programs that use `std::os::ochre`
-have no preview. On Windows it takes a free drive letter while it runs. If gom itself is stopped by
+have no preview. On Windows it takes a free drive letter while it runs. If ochre itself is stopped by
 force the letter stays: `subst` lists it and `subst Z: /D` removes it. On Linux it needs
 `unshare -Urm`.
 
@@ -112,7 +112,7 @@ as the system sent them). A closure is a program too: `App::new("Hi").run(|ui: &
 and `ui.ctx.window()` tells which one it is; the first has the name `""`.
 
 **`kit`** has the layouts that programs share: `page`, `sections` with `sections_menu`, `beside`,
-`empty` and `shelf`. `stdapps/showcase` shows the widgets, and `cargo gom preview showcase` draws it.
+`empty` and `shelf`. `stdapps/showcase` shows the widgets, and `ochre preview showcase` draws it.
 
 **Files.** Use `std::fs`. The files of the user are in `/home`; `/sys` cannot be written. A program
 opened with a file gets its path in `std::env::args`. `alovira::files::open(path)` opens a file with
@@ -145,8 +145,8 @@ An `.oapp` is a zip archive:
 
 `rt::app::file("levels/1.txt")` reads `files/levels/1.txt`, in Ochre and in the preview.
 
-The file may have 64 MB, a program 128 MB unpacked. `cargo gom app` and the registry refuse what is
-larger or not complete. `cargo gom pack FOLDER` makes an app file from a folder that already looks
+The file may have 64 MB, a program 128 MB unpacked. `ochre app` and the registry refuse what is
+larger or not complete. `ochre pack FOLDER` makes an app file from a folder that already looks
 like this table, whatever built the programs.
 
 An app that opens files says which: `opens = "svg svgz"` in `[package.metadata.ochre]`, or
@@ -163,11 +163,11 @@ There is no sandbox: an app has the rights of the user who starts it.
 Put the project on GitHub with a licence. The workflow that `new-app` made builds the app for every
 tag like `v1.0.0` and puts the file into a release. Then add one line to the registry with a pull
 request: [CONTRIBUTING.md of ochre-registry](https://github.com/thirawat27/ochre-registry/blob/main/CONTRIBUTING.md). The App Store shows the app after
-the merge. `cargo gom registry check ../ochre-registry/sources/stars.txt` checks the same things before.
+the merge. `ochre registry check ../ochre-registry/sources/stars.txt` checks the same things before.
 
 ## Programs in C
 
-`cargo gom app FOLDER` builds the `.c` files of a folder too. Instead of a Cargo.toml it needs a file
+`ochre app FOLDER` builds the `.c` files of a folder too. Instead of a Cargo.toml it needs a file
 `PACKAGE`:
 
 ```text
@@ -178,5 +178,5 @@ summary: Says hi
 category: other
 ```
 
-The C library has no windows. It needs clang and ld.lld, on Windows inside WSL. More:
+`ochre.h` has windows, text and sound (`ports/life` is an example). It needs clang and ld.lld. More:
 [C.md](C.md).

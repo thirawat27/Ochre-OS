@@ -6,7 +6,7 @@
 
 **Architecture:** Pure geometry and cursor artwork live in host-tested crates (`libs/gfx/src/pointer.rs`, `libs/text`); the window server (`kernel/src/wm`) uses them for edge resizing and per-window pointer shapes set through one new system call; `libs/ui` gains click counts on events, a desired-pointer mechanism, a popup context menu and tooltips, so every app built on it inherits them.
 
-**Tech Stack:** Rust 2024, `no_std` + `alloc` kernel and libs, `cargo gom` (build, QEMU suite).
+**Tech Stack:** Rust 2024, `no_std` + `alloc` kernel and libs, `ochre` (build, QEMU suite).
 
 **Spec:** `docs/superpowers/specs/2026-11-28-ux-mouse-browser-design.md` (Phase 1).
 
@@ -17,7 +17,7 @@
 - Strings shown to users go through `ui::tr` and get Thai entries (`assets/strings` or wherever `tr` reads; follow the existing pattern).
 - Windows keep a minimum size of 160 × 100 (today's `DragKind::Resize` floor).
 - Work on branch `ccr-b7da26fa-71bf6q`; one commit per task; README/ROADMAP updated in the last task.
-- Host tests: `cargo test -p gfx -p text -p abi -p gom`. Boot cases: `cargo gom suite --arch all --only <names>` (TCG in this container: slow, run targeted cases).
+- Host tests: `cargo test -p gfx -p text -p abi -p ochre`. Boot cases: `ochre suite --arch all --only <names>` (TCG in this container: slow, run targeted cases).
 
 ## Review Focus
 
@@ -105,7 +105,7 @@
 - [ ] **Step 2:** `pointer_shape`: a resize drag → `edge.shape()`; a move drag → `ARROW` (as other systems do); else (added in Task 3) the resize band of the topmost window → its shape; else client area of `capture.or(window_at)` → that window's `cursor`; else `ARROW`.
 - [ ] **Step 3:** `cursor_rect` covers 34×34 around the current shape's hot spot (shapes have different hot spots: use `shape_art(self.shape).1`). With `hw_cursor`, call `display.set_cursor(&draw::cursor_image(shape), hot)` when the shape changes.
 - [ ] **Step 4:** `destroy(id)` and `process_exited` recompute the shape (Review Focus 4).
-- [ ] **Step 5:** Build both arches: `cargo gom build --arch all` — expected: success, no warnings added.
+- [ ] **Step 5:** Build both arches: `ochre build --arch all` — expected: success, no warnings added.
 - [ ] **Step 6: Commit** `wm: pointer shapes chosen per window (WIN_SET_CURSOR)`.
 
 ---
@@ -124,7 +124,7 @@
 - [ ] **Step 2:** `mouse_down` (left button) checks `window_at_band` before `window_at`: raise + focus the window, start `Drag { kind: Resize(edge), start: rect, ox: x, oy: y }`, log the line above. Remove the two 14 px / 10 px corner checks.
 - [ ] **Step 3:** `move_cursor` resize: `let r = resize_rect(d.start, edge, x - d.ox, y - d.oy, 160, 100);` move the window to `r.x, r.y` when the left/top side moved, then `resize_client(r.w - 2*BORDER, r.h - TITLE_H - BORDER)`. A snapped or maximized window first restores its normal size (`toggle_maximize` / snap restore, as the move drag does).
 - [ ] **Step 4:** Boot case `window-resize.test` (`arch: all`, `machine: usb-hid`): open Terminal (as `window-drag.test` does), `shot before`, drag its left edge 120 px left, `shot after-left`, `changed before after-left …` over the old left edge area, then drag the bottom-right corner, `changed`; markers `wm: resize start 1` and `wm: resize start 10`.
-- [ ] **Step 5: Run** `cargo gom suite --arch x86_64 --only window-resize,window-drag` then `--arch aarch64` — expected: both PASS.
+- [ ] **Step 5: Run** `ochre suite --arch x86_64 --only window-resize,window-drag` then `--arch aarch64` — expected: both PASS.
 - [ ] **Step 6: Commit** `wm: resize windows from every edge and corner`.
 
 ---
@@ -137,17 +137,17 @@
 - Modify: `kernel/src/drivers/virtio/input.rs` (`EV_REL` code 6 → `hwheel`)
 - Modify: `kernel/src/drivers/usb/hid.rs` (usage `0x000C_0238` AC Pan parsed like the wheel field → `hwheel`)
 - Modify: `kernel/src/wm/mod.rs` (`hwheel(d)` sends `ev::HWHEEL` like `wheel`; middle-click on a title bar → `lower(id)` (send to the bottom of its layer); middle-click a dock app → launch a new instance; right-click on a title bar → system menu)
-- Modify: `gom/src/qmp.rs` (script steps `rclick [X Y]`, `mclick [X Y]`, `wheel N`, `hwheel N` using QMP `btn` `right` / `middle` / `wheel-up|down|left|right`)
+- Modify: `ochre/src/qmp.rs` (script steps `rclick [X Y]`, `mclick [X Y]`, `wheel N`, `hwheel N` using QMP `btn` `right` / `middle` / `wheel-up|down|left|right`)
 - Create: `tests/cases/window-menu.test`
 
 **Interfaces:**
 - Produces: `ev::HWHEEL` (`code` = signed steps as `u32`, positive = right), consumed by Phase 2 (Browser).
 - System menu: a server-owned popup window rendered like the message box (`render_msgbox` pattern): items Minimize, Maximize/Restore, Always on top (check mark), Close; Escape or a click elsewhere closes it. "Always on top" toggles `win::TOPMOST` and re-sorts layers.
 
-- [ ] **Step 1:** Unit-test the new qmp script steps in `gom` (existing test pattern in `gom/src/qmp.rs` / `suite.rs`; at least: `rclick 10 20` parses, `wheel x` is reported as a bad step). Run `cargo test -p gom` — FAIL, then implement, PASS.
+- [ ] **Step 1:** Unit-test the new qmp script steps in `ochre` (existing test pattern in `ochre/src/qmp.rs` / `suite.rs`; at least: `rclick 10 20` parses, `wheel x` is reported as a bad step). Run `cargo test -p ochre` — FAIL, then implement, PASS.
 - [ ] **Step 2:** Implement input + wm parts above.
 - [ ] **Step 3:** Boot case `window-menu.test` (`arch: all`): open Terminal, `rclick` its title, `shot menu`, `changed` around the click, click "Maximize" row, marker `wm: maximize` (add that log line in `toggle_maximize` if absent); `mclick` the title bar of a second window, marker `wm: lower`.
-- [ ] **Step 4: Run** `cargo gom suite --arch all --only window-menu` — PASS.
+- [ ] **Step 4: Run** `ochre suite --arch all --only window-menu` — PASS.
 - [ ] **Step 5: Commit** `wm: title-bar menu, middle click, horizontal wheel`.
 
 ---
@@ -164,7 +164,7 @@
 - Keeps: `Window::click_count` and `is_double_click` (used by apps today).
 
 - [ ] **Step 1:** Implement; keep the 400 ms / 5 px rule; a third click within the window of the second gives 3; a fourth wraps to 1.
-- [ ] **Step 2:** `cargo gom build --arch all` — success.
+- [ ] **Step 2:** `ochre build --arch all` — success.
 - [ ] **Step 3: Commit** `ui: click counts on events; widgets ask for the I-beam`.
 
 ---
@@ -218,7 +218,7 @@
 - [ ] **Step 1:** Implement `popup.rs` and the hint drawing.
 - [ ] **Step 2:** Wire text widgets.
 - [ ] **Step 3:** Boot case `context-menu.test` (`arch: all`, `machine: usb-hid`): open Notepad, type `hello`, `rclick` the text, `shot m1`, `changed` around the pointer; click "Select all", `rclick`, click "Copy"; open a second menu with the pointer at the far bottom-right corner (`move 1590 880` inside a maximized Notepad) and check by screenshot that the menu was drawn above-left of the pointer (`changed` over the area above-left; the area below-right is screen edge). Add log line `ui: popup menu at X,Y (N items)` in `popup_menu` and use it as a marker with the clamped coordinates.
-- [ ] **Step 4: Run** `cargo gom suite --arch all --only context-menu` — PASS.
+- [ ] **Step 4: Run** `ochre suite --arch all --only context-menu` — PASS.
 - [ ] **Step 5: Commit** `ui: right-click menus with shortcut hints; text fields get Cut/Copy/Paste`.
 
 ---
@@ -250,7 +250,7 @@
 - Modify: `apps/desktop/src/main.rs`, `apps/files/src/main.rs` (switch their in-window `Menu` context menus to `popup_menu` so they can extend past the window edge; same items)
 
 - [ ] **Step 1:** Implement per app, using each app's existing action functions (no new features beyond menus).
-- [ ] **Step 2:** `cargo gom build --arch all`; run `cargo gom suite --arch x86_64 --only everyday-apps,browser,context-menu,screenshot` — PASS.
+- [ ] **Step 2:** `ochre build --arch all`; run `ochre suite --arch x86_64 --only everyday-apps,browser,context-menu,screenshot` — PASS.
 - [ ] **Step 3: Commit** `apps: right-click menus in Terminal, Browser, Photos, Notepad; Files and desktop menus as popups`.
 
 ---
@@ -260,6 +260,6 @@
 **Files:**
 - Modify: `README.md` (Keys line: right-click, middle-click, edge resize), `docs/ROADMAP.md` (a row for Phase 1 with tests listed), `docs/TESTING.md` (new cases and script steps `rclick`, `mclick`, `wheel`, `hwheel`)
 
-- [ ] **Step 1: Run** `cargo test -p gfx -p text -p abi -p gom -p web -p js` — PASS.
-- [ ] **Step 2: Run** `cargo gom suite --arch all` (long under TCG; run in the background) — expected: every case PASS; fix any regression at its root before continuing.
+- [ ] **Step 1: Run** `cargo test -p gfx -p text -p abi -p ochre -p web -p js` — PASS.
+- [ ] **Step 2: Run** `ochre suite --arch all` (long under TCG; run in the background) — expected: every case PASS; fix any regression at its root before continuing.
 - [ ] **Step 3:** Update docs; commit `docs: mouse and window comfort (phase 1)`; push the branch.

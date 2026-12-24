@@ -3,19 +3,19 @@
 Two layers, both run by one command:
 
 ```sh
-cargo gom suite --arch all
+ochre suite --arch all
 ```
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
    `text`, `image`, `fat`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
    `chess-rules`, `web`, `js`, `tls`, `usbnet`, `sdcard`, `browserdata`, `rt`, `virgl`,
-   `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `gom`).
+   `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
    screenshot and, after the guest stops, the disk images.
 
 The suite uses its own writable images (`build/suite-home-<arch>.img`, `suite-usb-…`,
-`suite-*vars.fd`), so a machine started with `cargo gom run` can stay open meanwhile.
+`suite-*vars.fd`), so a machine started with `ochre run` can stay open meanwhile.
 Every case also fails on the kernel line `BUG: sleeping lock` (a sleeping lock waited on
 with interrupts off). The two architectures run in parallel (each has its own disk images); a summary is
 printed and written to `build/suite-report.txt`, and each case's serial log is kept as
@@ -25,12 +25,12 @@ printed and written to `build/suite-report.txt`, and each case's serial log is k
 
 | | |
 |---|---|
-| `cargo gom suite --arch all` | everything |
-| `cargo gom suite --arch aarch64 --only tls,http*` | some cases (names; `*` matches a prefix) |
-| `cargo gom suite --arch all --skip host-unit-tests,stress` | leave some out |
-| `cargo gom suite --list` | list the cases |
-| `cargo gom suite --arch x86_64 --no-build` | reuse the images in `build/` |
-| `cargo gom test --arch x86_64` | one plain boot test, configured with `OCHRE_*` variables |
+| `ochre suite --arch all` | everything |
+| `ochre suite --arch aarch64 --only tls,http*` | some cases (names; `*` matches a prefix) |
+| `ochre suite --arch all --skip host-unit-tests,stress` | leave some out |
+| `ochre suite --list` | list the cases |
+| `ochre suite --arch x86_64 --no-build` | reuse the images in `build/` |
+| `ochre test --arch x86_64` | one plain boot test, configured with `OCHRE_*` variables |
 | `cargo test -p fat -p ext4` | only the file-system tests |
 
 ### On Windows
@@ -103,6 +103,8 @@ the whole suite.
 | `install` | core | the installer (boot entry *install*) on a blank 512 MiB disk; that disk then starts by itself through UEFI and passes the self-test |
 | `install-refusals` | core | a 64 MiB disk is too small and the /home disk is in use, so nothing can be chosen; Esc goes on to the desktop; the small disk is untouched |
 | `install-cancel` | core | answering No to "Erase everything" writes nothing |
+| `sandbox-wasm` | security | `contain` keeps a program from other files; a WebAssembly program writes only to the folder it was given |
+| `audio-sb16` | compatibility | the same through a Sound Blaster 16 (x86_64, ISA) |
 | `audio-ac97` | compatibility | the self-test's tone through an AC'97 controller (x86_64) reaches the recorded output |
 | `graphics-perf` | core | windows open, maximise and switch with Alt+Tab; `selftest wmstats` logs the compositor's frames and time per frame (drawing, present, flush), pixels and hidden areas; the self-test checks that the vector pixel conversion equals the per-pixel formula |
 | `everyday-apps` | core | the command-line modes of Clock, Calendar, Archives, System Log, Disks, Characters and Help: valid input works, and impossible times and dates, events without text, missing events, non-archives, files that already exist, unmounted volumes, surrogate code points and empty searches are refused; a Clock timer runs out on screen |
@@ -275,7 +277,7 @@ and the fixture variables (`${HTTP_PORT}`, `${TLS13_PORT}`, ...) are replaced
 everywhere. A kernel panic, a blank screen, a missing marker, a failed script step or a
 failed post check fails the case.
 
-**Fixtures** (`gom/src/fixtures.rs`):
+**Fixtures** (`ochre/src/fixtures.rs`):
 
 | Fixture | Effect | Variables |
 |---|---|---|
@@ -295,7 +297,7 @@ failed post check fails the case.
 `disk=virtio|ahci|nvme|ide`, `net=none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`,
 `usb` for QEMU's `usb-net`, `user` for the architecture's default PCI card; e.g. `net=user+usb`;
 each card has its own user network, the devices are `nic0`, `nic1`, ... and `usbnet<N>`),
-`gpu=std|virtio`, `smp=N`, `audio=hda|ac97|virtio|none`, `rng` (a virtio entropy device) or
+`gpu=std|virtio`, `smp=N`, `audio=hda|ac97|sb16|virtio|none`, `rng` (a virtio entropy device) or
 `rng=slow` (rate-limited to 8 bytes per 2 s), `sdcard` (an SD host controller, `sdhci-pci`, with
 the `sd-card` fixture's image in its slot as `sdcard0` when there is one),
 `boot=normal|verbose|safe|recovery|install`, `cmdline=<word>` (added to the kernel command
@@ -305,7 +307,7 @@ card; the script gets it as `${FWD_PORT}`, e.g. for a `host` step that connects 
 in the guest). The `http` fixture also runs a UDP echo service (`${UDP_PORT}`). Interactive
 runs can forward ports with `OCHRE_HOSTFWD=tcp:127.0.0.1:8080-:80` (several separated by `;`).
 
-**Script steps** (`gom/src/qmp.rs`): `key a` / `key ctrl+s` (QEMU qcodes), `type text`,
+**Script steps** (`ochre/src/qmp.rs`): `key a` / `key ctrl+s` (QEMU qcodes), `type text`,
 `move x y`, `rel dx dy`, `screen w h`, `click` / `dclick` (or `click x y`: move, then
 click), `rclick` / `mclick` (right / middle button, optionally `x y`), `wheel n` /
 `hwheel n` (n steps; positive down or right), `down`, `up`, `device id`,
@@ -334,7 +336,7 @@ Tips:
 - A failed case leaves `build/hang-<arch>.txt` (every CPU's registers, twice) and the
   last 60 serial lines in the output.
 
-To look at a program without booting: `cargo gom preview` ([APPS.md](APPS.md#preview)).
+To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview)).
 
 ## Host test details
 
@@ -356,7 +358,7 @@ To look at a program without booting: `cargo gom preview` ([APPS.md](APPS.md#pre
 - `libs/sha256`: FIPS 180-4 vectors, HMAC (RFC 4231) and PBKDF2 (RFC 7914) vectors.
 - `libs/ext4` also checks owners and modes against `debugfs` (ids above 65535, sticky
   bits, `chmod`/`chown` refusals).
-- `gom`: command line, case files, QMP JSON escaping, screenshot and WAV analysis.
+- `ochre`: command line, case files, QMP JSON escaping, screenshot and WAV analysis.
 - `tools/hostcmd`: Windows → WSL path translation.
 - `libs/sdcard`: SD command register encoding, CSD 1.0 and 2.0 capacities (64 MiB to 2 TiB),
   write protection, CSD structures 2 and 3, impossible block lengths and all-zero/all-one

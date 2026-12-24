@@ -40,8 +40,8 @@
 - Produces: `rt::sync::Notify { /* AtomicU32 */ }` with `pub const fn new() -> Notify`, `pub fn seq(&self) -> u32`, `pub fn wait(&self, seen: u32)` (sleeps in `FUTEX_WAIT` while the sequence is still `seen`), `pub fn notify_all(&self)` (bumps the sequence, `FUTEX_WAKE` all).
 - Produces: `rt::thread::spawn_with_stack(stack: usize, f) -> Result<u32, isize>` (stack rounded up to pages, at least 64 KiB); `spawn` calls it with today's 256 KiB.
 
-- [ ] **Step 1:** Add a self-test check `selftest: notify wakes a sleeping thread` to the threads group: a thread waits on a `Notify`, the main thread sets a flag and notifies, the waiter sees the flag within 2 s; a second thread started with `spawn_with_stack(1 << 20, ...)` touches 900 KiB of stack and finishes. Build: `cargo gom build --arch x86_64` — expected: compile error (missing items) = RED.
-- [ ] **Step 2:** Implement; build both arches; `cargo gom suite --arch all --only boot,stress` — expected PASS (the self-test prints the new line).
+- [ ] **Step 1:** Add a self-test check `selftest: notify wakes a sleeping thread` to the threads group: a thread waits on a `Notify`, the main thread sets a flag and notifies, the waiter sees the flag within 2 s; a second thread started with `spawn_with_stack(1 << 20, ...)` touches 900 KiB of stack and finishes. Build: `ochre build --arch x86_64` — expected: compile error (missing items) = RED.
+- [ ] **Step 2:** Implement; build both arches; `ochre suite --arch all --only boot,stress` — expected PASS (the self-test prints the new line).
 - [ ] **Step 3: Commit** `rt: Notify and threads with a chosen stack size`.
 
 ---
@@ -95,9 +95,9 @@
 - Stop: `gen += 1` (drops everything in flight), status "Stopped", log `browser: stopped <url>`.
 
 - [ ] **Step 1:** Fixture endpoints + `browser-async.test` (`fixture: http`, `machine: usb-hid`): open `/slow.html`; while its image is still loading, type in the address bar, check `changed` on it within 1 s (the window answers); the text of the page shows before the image (`browser: loaded … slow.html` appears, then after the script `browser: image …/slow.png`); then open `/slow`, press Esc after 1 s → `browser: stopped`; open `/next.html` → `browser: loaded …/next.html` and no `browser: loaded …/slow ` afterwards (Review Focus 1: `forbidden:` the late page).
-- [ ] **Step 2: Run** `cargo gom suite --arch x86_64 --only browser-async` — expected: FAIL (window blocked, no stop).
+- [ ] **Step 2: Run** `ochre suite --arch x86_64 --only browser-async` — expected: FAIL (window blocked, no stop).
 - [ ] **Step 3:** Implement `rt`-based pool (`Notify` for the job queue), `net.rs`, engine changes, main loop changes.
-- [ ] **Step 4: Run** `cargo gom suite --arch all --only browser,browser-css,browser-js,browser-hostile,browser-async,idle,tls,http` — expected: PASS.
+- [ ] **Step 4: Run** `ochre suite --arch all --only browser,browser-css,browser-js,browser-hostile,browser-async,idle,tls,http` — expected: PASS.
 - [ ] **Step 5: Commit** `browser: pages load on worker threads; Stop and progress`.
 
 ---
@@ -143,5 +143,5 @@
 ### Task 6: Whole suite, docs, review
 
 - [ ] **Step 1:** `cargo test -p web -p js -p gfx -p text` — PASS.
-- [ ] **Step 2:** `cargo gom suite --arch all` — every case PASS; fix regressions at the root.
+- [ ] **Step 2:** `ochre suite --arch all` — every case PASS; fix regressions at the root.
 - [ ] **Step 3:** README Browser row (tabs, find, zoom, async loading), ROADMAP row "Browser shell (UX phase 2a)", TESTING rows for `browser-async`, `browser-tabs`, `browser-text`; Help page for the Browser (`assets/help/*` if the Browser has one) gains the keys. Commit `docs: browser shell (phase 2a)`; push.

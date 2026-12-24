@@ -137,7 +137,7 @@ Browser app (`apps/browser`, split into modules):
 
 - Everything written by us from the standards (the project's rule: HTML, CSS,
   ECMAScript, RFCs), `no_std`+`alloc` where the libraries are today.
-- Both x86_64 and AArch64; tested in QEMU (`cargo gom suite`). This container
+- Both x86_64 and AArch64; tested in QEMU (`ochre suite`). This container
   has QEMU without KVM, so boot cases run under TCG (slow): host tests carry
   most of the checking, boot cases cover the integration.
 - Existing commit and test style: each feature lands with host tests and, where

@@ -63,4 +63,4 @@
 
 ### Task 5: Suite, docs, review
 
-- [ ] `cargo test -p browserdata -p web`; `cargo gom suite --arch all`; README / ROADMAP / TESTING / Help; final review; push.
+- [ ] `cargo test -p browserdata -p web`; `ochre suite --arch all`; README / ROADMAP / TESTING / Help; final review; push.
