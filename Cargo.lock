@@ -1049,6 +1049,7 @@ dependencies = [
  "ext4",
  "fat",
  "gfx",
+ "gpt",
  "image",
  "linked_list_allocator",
  "sdcard",

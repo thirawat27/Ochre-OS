@@ -371,6 +371,8 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   registers refused; OCR and SEND_IF_COND checks, card status error bits, R6 addresses with
   error bits refused, byte addresses past 32 bits refused, clock dividers for 2.00 and 3.00
   controllers (never a zero divisor), the CID product name with non-ASCII bytes replaced.
+- `libs/storage/gpt`: tables as the installer writes them, and tables with impossible entry sizes, cut
+  off or random: only partitions that are on the disk are found.
 - `libs/net/usbnet`: CDC-ECM and RNDIS functions found in configuration descriptors (the three
   RNDIS class codes, a data interface without a union descriptor); ACM modems, mass
   storage, HID and vendor interfaces, missing or wrong-class data interfaces, interrupt

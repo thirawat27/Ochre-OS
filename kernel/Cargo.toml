@@ -22,6 +22,7 @@ text = { path = "../libs/graphics/text" }
 image = { path = "../libs/graphics/image" }
 fat = { path = "../libs/storage/fat" }
 ext4 = { path = "../libs/storage/ext4" }
+gpt = { path = "../libs/storage/gpt" }
 sha256 = { path = "../libs/system/sha256" }
 archive = { path = "../libs/storage/archive" }
 aml = { path = "../libs/system/aml" }
