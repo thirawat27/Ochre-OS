@@ -1,0 +1,118 @@
+# A release: the install media, and the files that installed systems update from. It begins with a
+# tag `v` and the version of Cargo.toml. docs/RELEASING.md tells what has to be there before.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+# What a job needs more, it says itself.
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Tag, notes and key
+    runs-on: ubuntu-24.04
+    steps:
+      - name: The key is there
+        env:
+          OCHRE_UPDATE_KEY: ${{ secrets.OCHRE_UPDATE_KEY }}
+        run: |
+          if [ -z "$OCHRE_UPDATE_KEY" ]; then
+            echo "::error::The secret OCHRE_UPDATE_KEY is missing, so the release cannot be signed, and nothing is released. docs/RELEASING.md tells how to make the key."
+            exit 1
+          fi
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show
+      - name: The tag is the version of the source
+        env:
+          TAG: ${{ github.ref_name }}
+        run: cargo run -q --locked -p ochre -- check-release "$TAG"
+
+  # Everything that runs for each change, with a build that is not the one of the release: only that
+  # one accepts the updates that the boot cases make.
+  test:
+    name: Tests
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build (${{ matrix.arch }})
+    needs: check
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        arch: [x86_64, aarch64]
+    # No cache: nothing that another run has left gets into a release.
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xorriso mtools dosfstools e2fsprogs clang lld
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show
+      - name: Build
+        timeout-minutes: 90
+        env:
+          OCHRE_RELEASE: 1
+          ARCH: ${{ matrix.arch }}
+        run: |
+          cargo run -q --locked -p ochre -- build --arch "$ARCH"
+          cargo run -q --locked -p ochre -- update --arch "$ARCH" -o release
+          mv build/ochre-"$ARCH".* release/
+      - uses: actions/upload-artifact@v5
+        with:
+          name: release-${{ matrix.arch }}
+          path: release/
+          if-no-files-found: error
+
+  publish:
+    name: Sign and publish
+    needs: [test, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+      # Before the key is there: what is built here runs code of others.
+      - name: Build the tool that signs
+        run: cargo build -q --locked -p ochre
+      - name: Sign
+        env:
+          OCHRE_UPDATE_KEY: ${{ secrets.OCHRE_UPDATE_KEY }}
+        run: cargo run -q --locked --offline -p ochre -- sign --arch all -o release
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd release && sha256sum -- * > SHA256SUMS)
+          # An early version (v1.0.0-rc.1) is never the latest release, which is where systems look.
+          early=(); case "$TAG" in *-*) early=(--prerelease) ;; esac
+          # Nobody sees it before all of its files are there.
+          gh release create "$TAG" --draft --verify-tag --title "Ochre OS ${TAG#v}" --notes-file "docs/releases/${TAG#v}.md" "${early[@]}" release/*
+          gh release edit "$TAG" --draft=false
