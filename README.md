@@ -4,12 +4,13 @@ A desktop operating system written in Rust: a monolithic kernel with its own
 compositing window server, 16-bit-per-channel colour, Thai-first text, its own
 programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 
-![Desktop](docs/screenshots/desktop.jpg)
+![Ochre-OS in a minute: start, files, windows, settings, lock screen, text mode](docs/screenshots/showcase.webp)
 
-| | |
-|---|---|
-| ![Windows](docs/screenshots/windows.jpg) | ![Window switcher](docs/screenshots/switcher.jpg) |
-| ![Apps](docs/screenshots/launcher.jpg) | ![Now](docs/screenshots/quick.jpg) |
+| | | |
+|---|---|---|
+| ![Desktop](docs/screenshots/desktop.jpg) | ![Programs](docs/screenshots/launcher.jpg) | ![Windows](docs/screenshots/windows.jpg) |
+| ![Window switcher](docs/screenshots/switcher.jpg) | ![Notifications and switches](docs/screenshots/quick.jpg) | ![Settings, dark](docs/screenshots/settings.jpg) |
+| ![Browser](docs/screenshots/browser.jpg) | ![Showcase, from the App Store](docs/screenshots/showcase.jpg) | ![3D Studio](docs/screenshots/3d.jpg) |
 
 > **Status:** a hobby OS under active development. It is developed
 > and tested in QEMU (x86_64 q35 + OVMF, AArch64 virt + AAVMF), and has not been tested on
