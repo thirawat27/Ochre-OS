@@ -237,7 +237,21 @@ impl Prop {
             "Cc" | "Control" | "cntrl" => Prop::Control,
             "White_Space" | "space" => Prop::White,
             "Emoji" => Prop::Emoji,
-            "Emoji_Presentation" | "Extended_Pictographic" => Prop::Pictographic,
+            "Emoji_Presentation" | "EPres" | "Extended_Pictographic" | "ExtPict" => Prop::Pictographic,
+            "Regional_Indicator" | "RI" => Prop::Script(&[(0x1f1e6, 0x1f1ff)]),
+            "Emoji_Modifier" | "EMod" => Prop::Script(&[(0x1f3fb, 0x1f3ff)]),
+            "Emoji_Component" | "EComp" => Prop::Script(&[
+                (0x23, 0x23),
+                (0x2a, 0x2a),
+                (0x30, 0x39),
+                (0x200d, 0x200d),
+                (0x20e3, 0x20e3),
+                (0xfe0f, 0xfe0f),
+                (0x1f1e6, 0x1f1ff),
+                (0x1f3fb, 0x1f3ff),
+                (0x1f9b0, 0x1f9b3),
+                (0xe0020, 0xe007f),
+            ]),
             _ => return None,
         })
     }

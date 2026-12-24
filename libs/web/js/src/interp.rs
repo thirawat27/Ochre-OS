@@ -223,6 +223,8 @@ pub struct Interp {
     pub(crate) templates: Vec<(Rc<Proto>, u32, ObjId)>,
     pub(crate) type_names: [Value; 8],
     pub(crate) regexes: BTreeMap<(JsStr, JsStr), Rc<crate::regex::Regex>>,
+    /// `RegExp.prototype.exec` as it was made. A script may put another there.
+    pub(crate) regexp_exec: Option<ObjId>,
     pub(crate) raised: Option<Value>,
     /// Arrays being joined, to end cycles.
     pub(crate) joining: Vec<ObjId>,
@@ -283,6 +285,7 @@ impl Interp {
             templates: Vec::new(),
             type_names: ["object", "boolean", "number", "string", "symbol", "bigint", "function", "undefined"].map(Value::str),
             regexes: BTreeMap::new(),
+            regexp_exec: None,
             raised: None,
             joining: Vec::new(),
             live_bytes: 0,
@@ -492,7 +495,13 @@ impl Interp {
             Some(Ok(Some(Value::Str(s)))) => s,
             _ => JsStr::from("Error"),
         };
-        let mut s = if msg.is_empty() { name.to_string() } else { format!("{name}: {msg}") };
+        let s = if msg.is_empty() { name.to_string() } else { format!("{name}: {msg}") } + &self.calls();
+        self.define_flags(id, PropKey::atom(names::STACK), Value::Str(JsStr::from_string(s)), HIDDEN);
+    }
+
+    /// The calls that run now, the innermost first, a line for each.
+    pub(crate) fn calls(&self) -> String {
+        let mut s = String::new();
         for f in self.frames.iter().rev().filter(|f| f.proto.source.as_ref().is_some_and(|s| !s.library)).take(10) {
             let Some(src) = &f.proto.source else { continue };
             let at = Self::position(f).map_or(f.proto.src.0, |p| p.0) as usize;
@@ -502,7 +511,7 @@ impl Interp {
             let name = f.proto.name.map_or(JsStr::from("<anonymous>"), |n| self.atoms.list[n as usize].text.clone());
             s.push_str(&format!("\n    at {name} ({}:{line}:{col})", src.url));
         }
-        self.define_flags(id, PropKey::atom(names::STACK), Value::Str(JsStr::from_string(s)), HIDDEN);
+        s
     }
 
     /// Refuse to nest native code any deeper.

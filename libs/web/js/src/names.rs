@@ -66,6 +66,7 @@ names! {
     APPLY = "apply",
     CONSTRUCT = "construct",
     URL = "url",
+    EXEC = "exec",
     // Hidden variables of functions; a script cannot spell these.
     H_THIS = "%this",
     H_FN = "%fn",
@@ -104,4 +105,6 @@ pub mod sym {
     pub const TO_STRING_TAG: u32 = BASE + 4;
     pub const SPECIES: u32 = BASE + 5;
     pub const SPREADABLE: u32 = BASE + 6;
+    /// The first of the five that strings ask patterns for: match, matchAll, replace, search, split.
+    pub const PATTERNS: u32 = BASE + 8;
 }

@@ -686,6 +686,10 @@ impl Interp {
 
     pub fn check_steps(&mut self) -> R {
         if self.steps > self.step_limit {
+            if self.show_stacks {
+                let calls = self.calls();
+                self.console.push(format!("stopped{calls}"));
+            }
             return Err(Ctl::Halt("script took too long"));
         }
         self.charge(0)

@@ -46,9 +46,8 @@ fn regexp_of(it: &Interp, v: &Value) -> Option<Rc<Regex>> {
 }
 
 /// `$1`, `$<name>`, `$&` and the like in a replacement.
-fn expand(it: &mut Interp, rep: &JsStr, s: &JsStr, g: &Groups, groups: &Value, out: &mut StrBuf) -> R<()> {
+fn expand(it: &mut Interp, rep: &JsStr, s: &JsStr, (start, end): (usize, usize), g: &[Value], groups: &Value, out: &mut StrBuf) -> R<()> {
     let u = rep.to_units();
-    let (start, end) = g[0].unwrap_or((0, 0));
     let mut i = 0;
     while i < u.len() {
         if u[i] != 36 || i + 1 == u.len() {
@@ -59,9 +58,13 @@ fn expand(it: &mut Interp, rep: &JsStr, s: &JsStr, g: &Groups, groups: &Value, o
         let digit = |k: usize| u.get(k).filter(|c| (48..58).contains(*c)).map(|c| (*c - 48) as usize);
         match u[i + 1] {
             36 => out.push_unit(36),
-            38 => out.push(&s.slice(start, end)),
+            38 => {
+                if let Some(Value::Str(m)) = g.first() {
+                    out.push(m);
+                }
+            }
             96 => out.push(&s.slice(0, start)),
-            39 => out.push(&s.slice(end, s.units())),
+            39 => out.push(&s.slice(end.min(s.units()), s.units())),
             60 if !matches!(groups, Value::Undefined) => {
                 if let Some(e) = u[i..].iter().position(|c| *c == 62) {
                     let k = it.str_key(&rep.slice(i + 2, i + e));
@@ -80,8 +83,8 @@ fn expand(it: &mut Interp, rep: &JsStr, s: &JsStr, g: &Groups, groups: &Value, o
                 let two = digit(i + 1).zip(digit(i + 2)).map(|(a, b)| a * 10 + b).filter(|n| (1..g.len()).contains(n));
                 match two.map(|n| (n, 3)).or(one.map(|n| (n, 2))) {
                     Some((n, len)) => {
-                        if let Some((a, b)) = g[n] {
-                            out.push(&s.slice(a, b));
+                        if let Value::Str(t) = &g[n] {
+                            out.push(t);
                         }
                         i += len;
                     }
@@ -161,7 +164,10 @@ fn exec_raw(it: &mut Interp, this: &Value, re: &Regex, s: &JsStr) -> R<Option<Gr
 }
 /// Step over an empty match so that a loop makes progress.
 fn advance(re: &Regex, s: &JsStr, i: usize) -> usize {
-    let pair = re.unicode && s.unit(i).is_some_and(|c| (0xd800..0xdc00).contains(&c)) && s.unit(i + 1).is_some_and(|c| (0xdc00..0xe000).contains(&c));
+    step_over(s, i, re.unicode)
+}
+fn step_over(s: &JsStr, i: usize, unicode: bool) -> usize {
+    let pair = unicode && s.unit(i).is_some_and(|c| (0xd800..0xdc00).contains(&c)) && s.unit(i + 1).is_some_and(|c| (0xdc00..0xe000).contains(&c));
     i + 1 + pair as usize
 }
 
@@ -193,12 +199,6 @@ fn replace(it: &mut Interp, this: Value, mut a: Vec<Value>, all: bool) -> Res {
     let pat = arg(&mut a, 0);
     let mut rep = arg(&mut a, 1);
     let re = regexp_of(it, &pat);
-    if re.is_none() && matches!(pat, Value::Obj(_)) {
-        let f = it.get_method(&pat, PropKey::sym(sym::ITERATOR + 10))?;
-        if let Some(f) = f {
-            return it.call(&f, pat, alloc::vec![this, rep]);
-        }
-    }
     let s = it.to_string(&this)?;
     let call = it.is_callable(&rep);
     let found: Vec<Groups> = match &re {
@@ -239,29 +239,35 @@ fn replace(it: &mut Interp, this: Value, mut a: Vec<Value>, all: bool) -> Res {
         let (start, end) = g[0].unwrap_or((0, 0));
         out.push(&s.slice(last, start));
         last = end;
-        let mut vals = group_values(&s, &g);
+        let vals = group_values(&s, &g);
         let groups = match &re {
             Some(re) => groups_object(it, re, &vals)?,
             None => Value::Undefined,
         };
-        if call {
-            vals.push(Value::Num(start as f64));
-            vals.push(Value::Str(s.clone()));
-            if !matches!(groups, Value::Undefined) {
-                vals.push(groups);
-            }
-            let r = it.call(&rep, Value::Undefined, vals)?;
-            let r = it.to_string(&r)?;
-            out.push(&r);
-        } else if let Value::Str(r) = &rep {
-            expand(it, r, &s, &g, &groups, &mut out)?;
-        }
-        if out.len() > MAX_STRING {
-            return Err(it.range_error("invalid string length"));
-        }
+        put(it, &rep, &s, (start, end), vals, groups, &mut out)?;
     }
     out.push(&s.slice(last, s.units()));
     Ok(Value::Str(out.finish()))
+}
+
+/// What stands in the place of a match: `rep` is a function, or a string with `$1` and the like.
+fn put(it: &mut Interp, rep: &Value, s: &JsStr, at: (usize, usize), mut vals: Vec<Value>, groups: Value, out: &mut StrBuf) -> R<()> {
+    if let Value::Str(r) = rep {
+        expand(it, r, s, at, &vals, &groups, out)?;
+    } else {
+        vals.push(Value::Num(at.0 as f64));
+        vals.push(Value::Str(s.clone()));
+        if !matches!(groups, Value::Undefined) {
+            vals.push(groups);
+        }
+        let r = it.call(rep, Value::Undefined, vals)?;
+        let r = it.to_string(&r)?;
+        out.push(&r);
+    }
+    if out.len() > MAX_STRING {
+        return Err(it.range_error("invalid string length"));
+    }
+    Ok(())
 }
 
 fn split(it: &mut Interp, this: Value, mut a: Vec<Value>) -> Res {
@@ -322,6 +328,311 @@ fn split(it: &mut Interp, this: Value, mut a: Vec<Value>) -> Res {
         if out.len() >= limit {
             return it.new_array(out);
         }
+    }
+    out.push(Value::Str(s.slice(last, s.units())));
+    it.new_array(out)
+}
+
+fn pattern(it: &mut Interp, v: Value, flags: &str) -> R<(Value, Rc<Regex>)> {
+    if let Some(r) = regexp_of(it, &v) {
+        return Ok((v, r));
+    }
+    let src = if matches!(v, Value::Undefined) { JsStr::from("(?:)") } else { it.to_string(&v)? };
+    let v = it.new_regexp(&src, &JsStr::from(flags), it.protos.regexp)?;
+    match regexp_of(it, &v) {
+        Some(r) => Ok((v, r)),
+        None => Err(it.type_error("not a regular expression")),
+    }
+}
+
+fn match_(it: &mut Interp, this: Value, mut a: Vec<Value>) -> Res {
+    let s = this_str(it, &this)?;
+    let (v, re) = pattern(it, arg(&mut a, 0), "")?;
+    if !re.global {
+        return Ok(match exec_raw(it, &v, &re, &s)? {
+            Some(g) => match_result(it, &re, &s, &g)?,
+            None => Value::Null,
+        });
+    }
+    it.set_key(&v, PropKey::atom(names::LAST_INDEX), Value::Num(0.0), true)?;
+    let list = all_matches(it, &re, &s, 0, false)?;
+    if list.is_empty() {
+        return Ok(Value::Null);
+    }
+    it.new_array(list.iter().filter_map(|g| g[0]).map(|(a, b)| Value::Str(s.slice(a, b))).collect())
+}
+
+fn match_all(it: &mut Interp, this: Value, mut a: Vec<Value>) -> Res {
+    let s = this_str(it, &this)?;
+    let (v, re) = pattern(it, arg(&mut a, 0), "g")?;
+    let at = it.get_atom(&v, names::LAST_INDEX)?;
+    let at = it.to_length(&at)?;
+    let mut out = Vec::new();
+    for g in all_matches(it, &re, &s, at, !re.global)? {
+        out.push(match_result(it, &re, &s, &g)?);
+    }
+    let list = it.new_array(out)?;
+    it.new_iter(list, IterWhat::Values)
+}
+
+fn search(it: &mut Interp, this: Value, mut a: Vec<Value>) -> Res {
+    let s = this_str(it, &this)?;
+    let (_, re) = pattern(it, arg(&mut a, 0), "")?;
+    Ok(Value::Num(re.exec(&s, 0).and_then(|g| g[0]).map_or(-1.0, |g| g.0 as f64)))
+}
+
+// Strings ask a pattern for its method, and the methods of RegExp ask it for `exec`. Scripts replace
+// both, and mend what they think is broken. Without that all is done at once by the functions above.
+
+const MATCH: usize = 0;
+const MATCH_ALL: usize = 1;
+const REPLACE: usize = 2;
+const SEARCH: usize = 3;
+const SPLIT: usize = 4;
+
+fn directly(it: &mut Interp, which: usize, this: Value, a: Vec<Value>) -> Res {
+    match which {
+        MATCH => match_(it, this, a),
+        MATCH_ALL => match_all(it, this, a),
+        REPLACE => replace(it, this, a, false),
+        SEARCH => search(it, this, a),
+        _ => split(it, this, a),
+    }
+}
+
+fn pattern_method(it: &mut Interp, which: usize, pat: &Value) -> R<Option<Value>> {
+    if !matches!(pat, Value::Obj(_)) {
+        return Ok(None);
+    }
+    it.get_method(pat, PropKey::sym(sym::PATTERNS + which as u32))
+}
+
+/// A method of String that takes a pattern.
+fn by_pattern(it: &mut Interp, which: usize, this: Value, mut a: Vec<Value>) -> Res {
+    if this.is_nullish() {
+        return Err(it.type_error("String.prototype method called on null or undefined"));
+    }
+    let pat = a.first().cloned().unwrap_or_default();
+    if which == MATCH_ALL && regexp_of(it, &pat).is_some() && !flags_of(it, &pat)?.contains('g') {
+        return Err(it.type_error("matchAll must be called with a global RegExp"));
+    }
+    match pattern_method(it, which, &pat)? {
+        Some(f) => {
+            a[0] = this;
+            a.truncate(if matches!(which, REPLACE | SPLIT) { 2 } else { 1 });
+            it.call(&f, pat, a)
+        }
+        None => directly(it, which, this, a),
+    }
+}
+
+/// The same method of RegExp.
+fn of_regexp(it: &mut Interp, which: usize, this: Value, mut a: Vec<Value>) -> Res {
+    if !matches!(this, Value::Obj(_)) {
+        return Err(it.type_error("this is not a RegExp object"));
+    }
+    let s = str_arg(it, &mut a, 0)?;
+    let more = arg(&mut a, 1);
+    if regexp_of(it, &this).is_some() && it.get_atom(&this, names::EXEC)?.as_obj() == it.regexp_exec {
+        return directly(it, which, Value::Str(s), alloc::vec![this, more]);
+    }
+    match which {
+        MATCH => {
+            let flags = flags_of(it, &this)?;
+            if !flags.contains('g') {
+                return exec(it, &this, &s);
+            }
+            let mut out = Vec::new();
+            each(it, &this, &s, &flags, |it, m| {
+                let t = it.get(m, "0")?;
+                out.push(Value::Str(it.to_string(&t)?));
+                Ok(())
+            })?;
+            if out.is_empty() { Ok(Value::Null) } else { it.new_array(out) }
+        }
+        MATCH_ALL => {
+            let flags = flags_of(it, &this)?;
+            let at = it.get_atom(&this, names::LAST_INDEX)?;
+            let at = it.to_length(&at)?;
+            let copy = another(it, &this, &flags)?;
+            it.set_key(&copy, PropKey::atom(names::LAST_INDEX), Value::Num(at as f64), true)?;
+            let mut out = Vec::new();
+            each_from(it, &copy, &s, &flags, |_, m| {
+                out.push(m.clone());
+                Ok(())
+            })?;
+            let list = it.new_array(out)?;
+            it.new_iter(list, IterWhat::Values)
+        }
+        REPLACE => replace_by_exec(it, &this, &s, more),
+        SEARCH => {
+            let k = PropKey::atom(names::LAST_INDEX);
+            let old = it.get_key(&this, k)?;
+            it.set_key(&this, k, Value::Num(0.0), true)?;
+            let m = exec(it, &this, &s)?;
+            it.set_key(&this, k, old, true)?;
+            if m.is_nullish() { Ok(Value::Num(-1.0)) } else { it.get_atom(&m, names::INDEX) }
+        }
+        _ => split_by_exec(it, &this, &s, more),
+    }
+}
+
+fn flags_of(it: &mut Interp, re: &Value) -> R<JsStr> {
+    let f = it.get(re, "flags")?;
+    it.to_string(&f)
+}
+
+/// The method `exec` of whatever this is.
+fn exec(it: &mut Interp, re: &Value, s: &JsStr) -> Res {
+    it.steps += 20;
+    it.check_steps()?;
+    let f = it.get_atom(re, names::EXEC)?;
+    if !it.is_callable(&f) {
+        return exec_itself(it, re, s);
+    }
+    let m = it.call(&f, re.clone(), alloc::vec![Value::Str(s.clone())])?;
+    if !matches!(m, Value::Obj(_) | Value::Null) {
+        return Err(it.type_error("exec must return an object or null"));
+    }
+    Ok(m)
+}
+
+fn exec_itself(it: &mut Interp, this: &Value, s: &JsStr) -> Res {
+    let re = this_re(it, this)?;
+    Ok(match exec_raw(it, this, &re, s)? {
+        Some(g) => match_result(it, &re, s, &g)?,
+        None => Value::Null,
+    })
+}
+
+/// All matches from the beginning if there is the flag `g`, else the first one.
+fn each(it: &mut Interp, re: &Value, s: &JsStr, flags: &JsStr, f: impl FnMut(&mut Interp, &Value) -> R<()>) -> R<()> {
+    if flags.contains('g') {
+        it.set_key(re, PropKey::atom(names::LAST_INDEX), Value::Num(0.0), true)?;
+    }
+    each_from(it, re, s, flags, f)
+}
+
+fn each_from(it: &mut Interp, re: &Value, s: &JsStr, flags: &JsStr, mut f: impl FnMut(&mut Interp, &Value) -> R<()>) -> R<()> {
+    let k = PropKey::atom(names::LAST_INDEX);
+    for _ in 0..MAX_ARRAY {
+        let m = exec(it, re, s)?;
+        if m.is_nullish() {
+            return Ok(());
+        }
+        f(it, &m)?;
+        if !flags.contains('g') {
+            return Ok(());
+        }
+        let t = it.get(&m, "0")?;
+        if it.to_string(&t)?.is_empty() {
+            let at = it.get_key(re, k)?;
+            let at = it.to_length(&at)?;
+            it.set_key(re, k, Value::Num(step_over(s, at, is_unicode(flags)) as f64), true)?;
+        }
+    }
+    Err(it.range_error("invalid array length"))
+}
+
+fn is_unicode(flags: &JsStr) -> bool {
+    flags.contains('u') || flags.contains('v')
+}
+
+/// A RegExp like this one, made by what its constructor names for that.
+fn another(it: &mut Interp, re: &Value, flags: &JsStr) -> Res {
+    let proto = Value::Obj(it.protos.regexp);
+    let mut c = it.get(re, "constructor")?;
+    if !matches!(c, Value::Undefined) {
+        c = it.get_key(&c, PropKey::sym(sym::SPECIES))?;
+    }
+    if c.is_nullish() {
+        c = it.get(&proto, "constructor")?;
+    }
+    it.construct(&c, alloc::vec![re.clone(), Value::Str(flags.clone())], None)
+}
+
+fn replace_by_exec(it: &mut Interp, re: &Value, s: &JsStr, mut rep: Value) -> Res {
+    if !it.is_callable(&rep) {
+        rep = Value::Str(it.to_string(&rep)?);
+    }
+    let flags = flags_of(it, re)?;
+    let mut all = Vec::new();
+    each(it, re, s, &flags, |_, m| {
+        all.push(m.clone());
+        Ok(())
+    })?;
+    let mut out = StrBuf::default();
+    let mut last = 0;
+    for m in all {
+        let n = it.get(&m, "length")?;
+        let n = it.to_length(&n)?.clamp(1, MAX_ARRAY);
+        let mut vals = Vec::new();
+        for i in 0..n {
+            let v = it.get(&m, &format!("{i}"))?;
+            vals.push(if i > 0 && matches!(v, Value::Undefined) { v } else { Value::Str(it.to_string(&v)?) });
+            it.steps += 1;
+            it.check_steps()?;
+        }
+        let at = it.get_atom(&m, names::INDEX)?;
+        let at = it.to_int(&at)?.clamp(0.0, s.units() as f64) as usize;
+        let end = at + if let Value::Str(t) = &vals[0] { t.units() } else { 0 };
+        let groups = it.get_atom(&m, names::GROUPS)?;
+        let mut piece = StrBuf::default();
+        put(it, &rep, s, (at, end), vals, groups, &mut piece)?;
+        if at >= last {
+            out.push(&s.slice(last, at));
+            out.push(&piece.finish());
+            last = end;
+        }
+        if out.len() > MAX_STRING {
+            return Err(it.range_error("invalid string length"));
+        }
+    }
+    out.push(&s.slice(last.min(s.units()), s.units()));
+    Ok(Value::Str(out.finish()))
+}
+
+fn split_by_exec(it: &mut Interp, re: &Value, s: &JsStr, limit: Value) -> Res {
+    let flags = flags_of(it, re)?;
+    let sticky = if flags.contains('y') { flags.clone() } else { JsStr::from_string(format!("{flags}y")) };
+    let re = another(it, re, &sticky)?;
+    let limit = match limit {
+        Value::Undefined => u32::MAX as usize,
+        v => to_uint32(it.to_number(&v)?) as usize,
+    };
+    let mut out = Vec::new();
+    if limit == 0 {
+        return it.new_array(out);
+    }
+    if s.is_empty() {
+        if exec(it, &re, s)?.is_nullish() {
+            out.push(Value::Str(s.clone()));
+        }
+        return it.new_array(out);
+    }
+    let k = PropKey::atom(names::LAST_INDEX);
+    let (mut last, mut at) = (0, 0);
+    while at < s.units() {
+        it.set_key(&re, k, Value::Num(at as f64), true)?;
+        let m = exec(it, &re, s)?;
+        let end = it.get_key(&re, k)?;
+        let end = it.to_length(&end)?.min(s.units());
+        if m.is_nullish() || end == last {
+            at = step_over(s, at, is_unicode(&flags));
+            continue;
+        }
+        out.push(Value::Str(s.slice(last, at)));
+        let n = it.get(&m, "length")?;
+        for i in 1..it.to_length(&n)?.clamp(1, MAX_ARRAY) {
+            out.push(it.get(&m, &format!("{i}"))?);
+        }
+        if out.len() >= limit {
+            out.truncate(limit);
+            return it.new_array(out);
+        }
+        // An `exec` of a script may go back; this does not.
+        last = end;
+        at = end.max(at + usize::from(end < at));
     }
     out.push(Value::Str(s.slice(last, s.units())));
     it.new_array(out)
@@ -629,55 +940,24 @@ fn install_string(it: &mut Interp) {
         let s = this_str(it, &this)?;
         Ok(Value::Str(JsStr::from_string(char::decode_utf16(s.to_units()).map(|c| c.unwrap_or('\u{fffd}')).collect())))
     });
-    it.method(sp, "split", 2, |it, this, a, _| split(it, this, a));
-    it.method(sp, "replace", 2, |it, this, a, _| replace(it, this, a, false));
-    it.method(sp, "replaceAll", 2, |it, this, a, _| replace(it, this, a, true));
-    fn pattern(it: &mut Interp, v: Value, flags: &str) -> R<(Value, Rc<Regex>)> {
-        if let Some(r) = regexp_of(it, &v) {
-            return Ok((v, r));
+    it.method(sp, "match", 1, |it, this, a, _| by_pattern(it, MATCH, this, a));
+    it.method(sp, "matchAll", 1, |it, this, a, _| by_pattern(it, MATCH_ALL, this, a));
+    it.method(sp, "replace", 2, |it, this, a, _| by_pattern(it, REPLACE, this, a));
+    it.method(sp, "search", 1, |it, this, a, _| by_pattern(it, SEARCH, this, a));
+    it.method(sp, "split", 2, |it, this, a, _| by_pattern(it, SPLIT, this, a));
+    it.method(sp, "replaceAll", 2, |it, this, mut a, _| {
+        let pat = arg(&mut a, 0);
+        if regexp_of(it, &pat).is_none() && !matches!(pat, Value::Obj(_)) {
+            a[..1].iter_mut().for_each(|x| *x = pat.clone());
+            return replace(it, this, a, true);
         }
-        let src = if matches!(v, Value::Undefined) { JsStr::from("(?:)") } else { it.to_string(&v)? };
-        let v = it.new_regexp(&src, &JsStr::from(flags), it.protos.regexp)?;
-        match regexp_of(it, &v) {
-            Some(r) => Ok((v, r)),
-            None => Err(it.type_error("not a regular expression")),
+        if regexp_of(it, &pat).is_some() && !flags_of(it, &pat)?.contains('g') {
+            return Err(it.type_error("replaceAll must be called with a global RegExp"));
         }
-    }
-    it.method(sp, "match", 1, |it, this, mut a, _| {
-        let s = this_str(it, &this)?;
-        let (v, re) = pattern(it, arg(&mut a, 0), "")?;
-        if !re.global {
-            return Ok(match exec_raw(it, &v, &re, &s)? {
-                Some(g) => match_result(it, &re, &s, &g)?,
-                None => Value::Null,
-            });
+        match pattern_method(it, REPLACE, &pat)? {
+            Some(f) => it.call(&f, pat, alloc::vec![this, arg(&mut a, 1)]),
+            None => replace(it, this, alloc::vec![pat, arg(&mut a, 1)], true),
         }
-        it.set_key(&v, PropKey::atom(names::LAST_INDEX), Value::Num(0.0), true)?;
-        let list = all_matches(it, &re, &s, 0, false)?;
-        if list.is_empty() {
-            return Ok(Value::Null);
-        }
-        it.new_array(list.iter().filter_map(|g| g[0]).map(|(a, b)| Value::Str(s.slice(a, b))).collect())
-    });
-    it.method(sp, "matchAll", 1, |it, this, mut a, _| {
-        let s = this_str(it, &this)?;
-        let (v, re) = pattern(it, arg(&mut a, 0), "g")?;
-        if !re.global {
-            return Err(it.type_error("matchAll must be called with a global RegExp"));
-        }
-        let at = it.get_atom(&v, names::LAST_INDEX)?;
-        let at = it.to_length(&at)?;
-        let mut out = Vec::new();
-        for g in all_matches(it, &re, &s, at, false)? {
-            out.push(match_result(it, &re, &s, &g)?);
-        }
-        let list = it.new_array(out)?;
-        it.new_iter(list, IterWhat::Values)
-    });
-    it.method(sp, "search", 1, |it, this, mut a, _| {
-        let s = this_str(it, &this)?;
-        let (_, re) = pattern(it, arg(&mut a, 0), "")?;
-        Ok(Value::Num(re.exec(&s, 0).and_then(|g| g[0]).map_or(-1.0, |g| g.0 as f64)))
     });
     if let Ok(f) = it.native(
         "[Symbol.iterator]",
@@ -785,17 +1065,23 @@ fn install_regexp(it: &mut Interp) {
     );
     it.species(c);
     it.method(rp, "exec", 1, |it, this, mut a, _| {
-        let re = this_re(it, &this)?;
+        this_re(it, &this)?;
         let s = str_arg(it, &mut a, 0)?;
-        Ok(match exec_raw(it, &this, &re, &s)? {
-            Some(g) => match_result(it, &re, &s, &g)?,
-            None => Value::Null,
-        })
+        exec_itself(it, &this, &s)
     });
+    let made = Value::Obj(rp);
+    it.regexp_exec = it.get_atom(&made, names::EXEC).ok().and_then(|f| f.as_obj());
     it.method(rp, "test", 1, |it, this, mut a, _| {
-        let re = this_re(it, &this)?;
         let s = str_arg(it, &mut a, 0)?;
-        Ok(Value::Bool(exec_raw(it, &this, &re, &s)?.is_some()))
+        if let Some(re) = regexp_of(it, &this)
+            && it.get_atom(&this, names::EXEC)?.as_obj() == it.regexp_exec
+        {
+            return Ok(Value::Bool(exec_raw(it, &this, &re, &s)?.is_some()));
+        }
+        if !matches!(this, Value::Obj(_)) {
+            return Err(it.type_error("this is not a RegExp object"));
+        }
+        Ok(Value::Bool(!exec(it, &this, &s)?.is_nullish()))
     });
     it.method(rp, "toString", 0, |it, this, _, _| {
         let re = this_re(it, &this)?;
@@ -820,19 +1106,14 @@ fn install_regexp(it: &mut Interp) {
             it.obj_mut(rp).props.set(k, Value::Accessor(g, NONE), CONF);
         }
     }
-    // `String.prototype` does the work whichever side is asked.
-    for (i, n) in [(8, "match"), (9, "matchAll"), (10, "replace"), (11, "search"), (12, "split")] {
-        let f: NativeFn = |it, this, a, nc| {
-            let s = a.first().cloned().unwrap_or_default();
-            let s = Value::Str(it.to_string(&s)?);
-            let f = it.get_atom(&s, if let Value::Num(n) = nc.data { n as u32 } else { 0 })?;
-            it.call(&f, s, core::iter::once(this).chain(a.into_iter().skip(1)).collect())
-        };
-        let atom = it.atoms.pin(n);
-        if let Ok(f) = it.native(&format!("[Symbol.{n}]"), 1, f, Value::Num(atom as f64)) {
-            it.define_key(rp, PropKey::sym(sym::ITERATOR + i), Value::Obj(f));
+    for (i, (n, len)) in [("match", 1), ("matchAll", 1), ("replace", 2), ("search", 1), ("split", 2)].into_iter().enumerate() {
+        let f: NativeFn = |it, this, a, nc| of_regexp(it, if let Value::Num(n) = nc.data { n as usize } else { 0 }, this, a);
+        if let Ok(f) = it.native(&format!("[Symbol.{n}]"), len, f, Value::Num(i as f64)) {
+            it.define_key(rp, PropKey::sym(sym::PATTERNS + i as u32), Value::Obj(f));
         }
     }
+    // It is known by its place, so it stays when a script puts another there.
+    it.roots.extend(it.regexp_exec.map(Value::Obj));
 }
 fn sorted_flags(re: &Regex) -> JsStr {
     let mut f: Vec<char> = re.flags.chars().collect();

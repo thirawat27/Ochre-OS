@@ -1103,3 +1103,62 @@ fn functions_take_the_name_of_a_computed_key() {
         ("const k = 'x'; class C { [k] = () => 1; static [k + k] = class { static name = 'mine' } } [new C().x.name, C.xx.name].join()", "x,mine"),
     ]);
 }
+
+#[test]
+fn an_exec_without_an_end_is_stopped() {
+    for src in [
+        "const r=/a/g;r.exec=()=>['a'];'a'.replace(r,'')",
+        "const r=/a/g;r.exec=()=>['a'];'a'.match(r)",
+        "const r=/a/;r.exec=()=>({length:1e15,index:0});'a'.replace(r,'')",
+    ] {
+        let mut it = Interp::new();
+        it.step_limit = 2_000_000;
+        assert!(it.run(src).is_err(), "{src}");
+    }
+}
+
+/// The results are those of another engine.
+#[test]
+fn patterns_ask_for_the_methods_that_scripts_put_there() {
+    check(&[
+        (
+            r#"['replace','match','split','search','matchAll'].map(k=>{const o={[Symbol[k]]:(s,b)=>k[0]+s+b};return 'x'[k](o,1)}).join()"#,
+            r#"rx1,mxundefined,sx1,sxundefined,mxundefined"#,
+        ),
+        (r#"'x'.replaceAll({[Symbol.replace]:(s,r)=>s+r},2)"#, r#"x2"#),
+        (
+            r#"(()=>{const r=/a/;let n=0;r.exec=()=>{n++;return null};r[Symbol.replace]('');r[Symbol.match]('');r[Symbol.search]('');r.test('');return n})()"#,
+            r#"4"#,
+        ),
+        (r#"(()=>{const r=/./;r.exec=()=>{const m=['b'];m.index=1;m.groups={a:'7'};return m};return 'abc'.replace(r,'[$<a>$&$`$\']')})()"#, r#"a[7bac]c"#),
+        (
+            r#"(()=>{const r={flags:'',constructor:{[Symbol.species]:function(){return r}}};let n=0;r.exec=()=>{n++;return null};r[Symbol.split]=/./[Symbol.split];return JSON.stringify(r[Symbol.split]('ab'))+n})()"#,
+            r#"["ab"]2"#,
+        ),
+        (r#"(()=>{const e=/(?:)/,o=e.exec;e.exec=function(){return o.apply(this,arguments)};return 'ab'.split(e).join('|')})()"#, r#"a|b"#),
+        (
+            r#"(()=>{const o=RegExp.prototype.exec;RegExp.prototype.exec=function(s){return o.call(this,s)};return ['a1b22'.replace(/\d(\d)?/g,(m,a,i)=>'<'+m+a+i+'>'),'a1b2'.match(/\d/g),'a1b2c'.split(/(\d)/),'a1b2c'.split(/\d/,2),'xab'.search(/b/),[...'a1b2'.matchAll(/\d/g)].map(m=>m.index),'aaa'.replace(/x*/g,'-'),''.split(/x/).length,'ab'.match(/b/).index].join('/')})()"#,
+            r#"a<1undefined1>b<2223>/1,2/a,1,b,2,c/a,b/2/1,3/-a-a-a-/1/1"#,
+        ),
+        (
+            r#"(()=>{const S=String.prototype,o=S.replace,p=RegExp.prototype,q=p[Symbol.replace];S.replace=function(a,b){const f=a!=null&&a[Symbol.replace];return f?f.call(a,this,b):o.call(String(this),a,b)};p[Symbol.replace]=function(s,r){return q.call(this,s,r)};return 'aXbX'.replace(/X/g,'-')+'a.b'.replace('.','')})()"#,
+            r#"a-b-ab"#,
+        ),
+        (
+            r#"(()=>{try{'a'.matchAll(/a/)}catch(e){return e.name}})()+(()=>{try{'a'.replaceAll(/a/,'')}catch(e){return e.name}})()+(()=>{const r=/a/;r.exec=()=>5;try{r.test('a')}catch(e){return e.name}})()"#,
+            r#"TypeErrorTypeErrorTypeError"#,
+        ),
+        (
+            r#"(()=>{class R extends RegExp{exec(s){const m=super.exec(s);if(m)m[0]=m[0].toUpperCase();return m}}return 'abab'.replace(new R('a','g'),'<$&>')+new R('b').test('b')+'xaya'.split(new R('a')).join()})()"#,
+            r#"<A>b<A>btruex,y,"#,
+        ),
+        (
+            r#"[/a/[Symbol.replace].length,/a/[Symbol.split].name,'x'.replace('x','$&$&'),'x'.replace(null,1),'null'.replace(null,1)].join()"#,
+            r#"2,[Symbol.split],xx,x,1"#,
+        ),
+        (
+            r#"['\u{1f1f9}\u{1f1ed}'.match(/^\p{RI}\p{RI}$/u)!==null,/\p{EMod}/u.test('\u{1f3fb}'),/^\p{Emoji_Modifier}$/u.test('a'),/\p{EComp}/u.test('\u200d')].join()"#,
+            r#"true,true,false,true"#,
+        ),
+    ]);
+}
