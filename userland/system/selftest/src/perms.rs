@@ -269,6 +269,10 @@ pub fn elevate_child(who: Option<&str>) -> i32 {
                 // The account file is root's alone.
                 fs::read("/home/.ochre/passwd").is_err(),
                 fs::read_dir("/home/.ochre").is_err(),
+                // Nor can another folder take its place.
+                fs::mkdir("/home/.ochre") == Err(-err::EEXIST),
+                fs::write("/home/.ochre/passwd", b"").is_err() && fs::write("/home/.ochre/groups", b"").is_err(),
+                fs::rename("/home/.ochre", "/home/.selftest-taken").is_err(),
             ];
             match ok.iter().position(|x| !x) {
                 None => 0,
@@ -300,7 +304,8 @@ fn home() -> bool {
     let ok = [
         h.uid == 0 && h.mode == 0o1777,
         fs::stat("/home/Documents").is_ok_and(|s| s.uid == user::DEFAULT_UID),
-        fs::stat("/home/.ochre").map_or(true, |s| s.uid == 0 && s.mode == 0o700),
+        // There from the start, so that nobody else can make it.
+        fs::stat("/home/.ochre").is_ok_and(|s| s.uid == 0 && s.mode == 0o700),
     ];
     check_all("perm home", &ok)
 }

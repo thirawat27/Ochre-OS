@@ -121,6 +121,8 @@ pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
             }
             "home-errors" => damage_home(arch)?,
             "foreign-owners" => foreign_owners(arch)?,
+            "foreign-system-folder" => system_folder(arch, true)?,
+            "system-folder" => system_folder(arch, false)?,
             "app-files" => app_files(arch)?,
             "pkg-repo" => {
                 let dir = pkg_repos(arch)?;
@@ -207,6 +209,32 @@ fn foreign_owners(arch: Arch) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A fresh /home with a system folder `.ochre` from elsewhere. `foreign`: all of it is the desktop
+/// user's. Else the folder and the account file in it are root's, as the system writes them, and
+/// the other two files are the user's. The foreign files say things that would be noticed: another
+/// name for the user, a name for group 1000, the text mode.
+fn system_folder(arch: Arch, foreign: bool) -> Result<(), String> {
+    make_data_disk(arch, true);
+    let dir = build_dir().join(format!("system-folder-{}", arch.name()));
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let accounts = if foreign { "planted:1000:1000:1::\n" } else { "user:1000:1000:1::\nkept:1005:1005:0::\n" };
+    let files = [("passwd", accounts, foreign), ("groups", "planted:1000\n", true), ("mode", "text\n", true)];
+    for (name, text, _) in files {
+        fs::write(dir.join(name), text).map_err(|e| e.to_string())?;
+    }
+    crate::image::put_files(arch, &files.map(|f| dir.join(f.0)), "/.ochre");
+    let spec = ext4_spec(&data_disk_path(arch));
+    let set = |path: &str, foreign: bool, mode: &str| {
+        let id = if foreign { "1000" } else { "0" };
+        let mut all = [("uid", id), ("gid", id), ("mode", mode)].into_iter();
+        all.try_for_each(|(field, v)| host_ok(hostcmd::command("debugfs").args(["-w", "-R", &format!("sif {path} {field} {v}")]).arg(&spec), "debugfs"))
+    };
+    for (name, _, foreign) in files {
+        set(&format!("/.ochre/{name}"), foreign, if foreign { "0100644" } else { "0100600" })?;
+    }
+    set("/.ochre", foreign, "040700")
 }
 
 /// Two app files in a fresh /home: `/hello.oapp`, made from `userland/system/hello` as `ochre app` does

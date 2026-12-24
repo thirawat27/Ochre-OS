@@ -7,6 +7,7 @@
 //! `0600`, in a root-only directory, inside the sticky `/home`) as
 //! PBKDF2-HMAC-SHA256 with a random salt. An account without a password can
 //! never be elevated to, so a fresh system has no default password to guess.
+//! A file that somebody else than root put there does not count (`fs/private.rs`).
 //!
 //! File lines: `name:uid:gid:admin(0|1):salt-hex:hash-hex` (both empty when
 //! no password is set).
@@ -75,9 +76,9 @@ pub fn current() -> Cred {
 
 // ---- accounts -------------------------------------------------------------------------
 
-const DB_DIR: &str = "/home/.ochre";
-const DB: &str = "/home/.ochre/passwd";
-const GROUPS: &str = "/home/.ochre/groups";
+/// Files of the system folder ([`crate::fs::private`]).
+const DB: &str = "passwd";
+const GROUPS: &str = "groups";
 const ROUNDS: u32 = 20_000;
 /// Wait after a wrong password, so guessing is slow.
 const FAIL_DELAY_MS: u64 = 1000;
@@ -127,7 +128,7 @@ fn hex(b: &[u8]) -> String {
 /// Malformed lines are skipped.
 fn load() -> Vec<Account> {
     let mut list = defaults();
-    let Ok(data) = crate::fs::read_file(DB) else { return list };
+    let Ok(data) = crate::fs::private::read(DB) else { return list };
     let text = String::from_utf8_lossy(&data);
     for line in text.lines() {
         let f: Vec<&str> = line.split(':').collect();
@@ -158,27 +159,7 @@ fn save(list: &[Account]) -> Result<(), isize> {
         };
         text.push_str(&alloc::format!("{}:{}:{}:{}:{}:{}\n", a.name, a.uid, a.gid, a.admin as u8, salt, hash));
     }
-    match crate::fs::mkdir(DB_DIR) {
-        Ok(()) => {}
-        Err(e) if e == -err::EEXIST => {}
-        Err(e) => return Err(e),
-    }
-    let dir = crate::fs::lookup_nofollow(DB_DIR)?;
-    let st = dir.stat();
-    if st.is_dir == 0 || st.is_link != 0 {
-        return Err(-err::EPERM);
-    }
-    dir.set_attr(Some(0o700), Some((user::ROOT, 0))).map_err(|_| -err::EPERM)?;
-    // Write a new file and move it over the old one, so a power cut leaves one or the other.
-    let tmp = alloc::format!("{}.new", DB);
-    let _ = crate::fs::unlink(&tmp);
-    crate::fs::write_file(&tmp, text.as_bytes())?;
-    let f = crate::fs::lookup_nofollow(&tmp)?;
-    if f.set_attr(Some(0o600), Some((user::ROOT, 0))).is_err() {
-        let _ = crate::fs::unlink(&tmp);
-        return Err(-err::EPERM);
-    }
-    crate::fs::rename(&tmp, DB)
+    crate::fs::private::write(DB, text.as_bytes())
 }
 
 fn hash_of(password: &[u8], salt: &[u8; 16]) -> [u8; 32] {
@@ -310,7 +291,7 @@ pub fn sys_group_name(gid: usize, buf: usize, len: usize) -> Result<isize, isize
     let gid = u32::try_from(gid).map_err(|_| -err::ENOENT)?;
     let name = {
         let _g = LOCK.lock();
-        let data = crate::fs::read_file(GROUPS).unwrap_or_default();
+        let data = crate::fs::private::read(GROUPS).unwrap_or_default();
         let text = String::from_utf8_lossy(&data);
         let named = text.lines().filter_map(|l| l.split_once(':')).find(|(n, g)| !n.is_empty() && g.parse() == Ok(gid)).map(|g| String::from(g.0));
         named.or_else(|| load().into_iter().find(|a| a.uid == gid).map(|a| a.name)).ok_or(-err::ENOENT)?
