@@ -209,6 +209,15 @@ pub fn program_named(name: &str) -> Option<String> {
     places.into_iter().find(|c| fs::stat(c).is_ok_and(|s| s.is_dir == 0))
 }
 
+/// Whether a user can reach a program and may start it.
+pub fn may_start(c: crate::users::Cred, path: &str) -> Result<(), isize> {
+    let st = fs::lookup_as(c, path)?.stat();
+    if st.is_dir != 0 || !crate::users::may(c, &st, crate::users::X) {
+        return Err(-err::EACCES);
+    }
+    Ok(())
+}
+
 /// Program path and arguments of `SPAWN` / `SPAWN_EX`. Bare names are
 /// searched in /sys/apps and /home/apps, there also as an app file (`NAME.oapp`).
 fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(String, Vec<String>), isize> {
@@ -224,12 +233,7 @@ fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(Str
         Vec::new()
     };
     let resolved = if fs::stat(&p).is_ok_and(|s| s.is_dir == 0) { p } else { program_named(p.rsplit('/').next().unwrap_or("")).ok_or(-err::ENOENT)? };
-    // The program must be reachable and executable for the caller.
-    let c = cred();
-    let st = fs::lookup_as(c, &resolved)?.stat();
-    if st.is_dir != 0 || !crate::users::may(c, &st, crate::users::X) {
-        return Err(-err::EACCES);
-    }
+    may_start(cred(), &resolved)?;
     Ok((resolved, argv))
 }
 
