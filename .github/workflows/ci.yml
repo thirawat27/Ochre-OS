@@ -22,7 +22,7 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Unit and interoperability tests
-        run: cargo test -p abi -p basiclang -p gfx -p windowing -p text -p image -p fat -p filelock -p ext4 -p gpt -p sha256 -p aml -p cmath -p archive -p pkg -p js -p web -p tls -p peers -p usbnet -p ip6conf -p usbhid -p permit -p sdcard -p browserdata -p rt -p virgl -p alovira-soft -p alovira-virgl -p alovira-ochre -p hostcmd -p ochre
+        run: cargo test -p abi -p gfx -p windowing -p text -p image -p fat -p filelock -p ext4 -p gpt -p sha256 -p aml -p cmath -p archive -p pkg -p js -p web -p tls -p peers -p usbnet -p ip6conf -p usbhid -p permit -p sdcard -p browserdata -p rt -p virgl -p alovira-soft -p alovira-virgl -p alovira-ochre -p hostcmd -p ochre
       - name: Tests of the apps
         working-directory: userland
         run: cargo test -p alovira-ochre -p archives -p calc -p calendar -p charmap -p clock -p colors -p compare -p contacts -p convert -p focus -p hexview -p imageview -p json -p ledger -p logs -p magnifier -p mdview -p network -p notes -p paint -p passgen -p pdfview -p piano -p qr -p regex -p studio3d -p todo -p units -p usage -p vault -p wavplay

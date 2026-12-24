@@ -45,7 +45,6 @@ listed in `Cargo.lock`.
 | `libs/storage/fat` | FAT12/16/32 with long names, formatter, checker/repairer |
 | `libs/storage/ext4` | ext4 with extents, `metadata_csum`, inline data, quota, clusters, jbd2 journal, checker/repairer, formatter (`format`) |
 | `libs/storage/gpt` | GUID partition tables (UEFI specification) and the installer's disk layout |
-| `libs/system/basiclang` | The script language: compiles BASIC to small steps and runs them within limits; the system behind a trait; see [BASIC.md](BASIC.md) |
 | `libs/system/libc` | The C library (`libc.a` and the headers in `include/`), written from C11 and POSIX on top of `rt`; see [C.md](C.md) |
 | `libs/system/filelock` | Which locks of files stand in the way of which, and who waits for whom: the table behind `FILE_LOCK`, tested on the host |
 | `libs/system/cmath` | The C library's mathematics: plain `no_std` functions, tested on the host against its C library |
@@ -61,6 +60,7 @@ listed in `Cargo.lock`.
 | `userland/system/selftest`, `userland/shell/usertools` | Programs on `rt` alone, built with the kernel: the self-test, and (`admin`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
 | `userland/system/ctest` | The test of the C library, written in C. A folder with C files and no `Cargo.toml` is built as C |
 | `userland/ports/` | Programs from elsewhere as app files |
+| `userland/vendor/qbnex` | QBNex: the compiler of BASIC, which is a BASIC program itself, and the runner that interprets both. `userland/shell/basic` starts them and connects them with the system; see [BASIC.md](BASIC.md) |
 | `tools/ochre` | Build, run and test tool (`ochre`) |
 | `tools/hostcmd` | Runs the image tools natively, or through WSL on Windows |
 | `tools/boot`, `tools/icons`, `tools/wallpapers`, `tools/sounds` | Generators for the boot artwork, the icon PNGs, the wallpapers and the sounds (Python) |

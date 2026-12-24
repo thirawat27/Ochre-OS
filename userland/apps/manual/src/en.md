@@ -176,13 +176,13 @@ Most tools show their options with `--help`. For what the Terminal does itself, 
 
 # BASIC {basic}
 
-A script does for you what you would do again and again. Write it in Notepad, save it with the ending `.bas`, and type its name in the Terminal:
+A program in BASIC does for you what you would do again and again, or is a game or an app with a window. The language is QBNex, which knows everything of QBasic. Write it in Notepad, save it with the ending `.bas`, and type its name in the Terminal:
 
 - `backup.bas /home/Documents` runs a script of the current folder, or of `/home/scripts`.
-- `basic` alone runs every line as you type it. `HELP` there explains all words.
+- `basic` alone takes a program line by line. `RUN` runs it, and `HELP` tells the rest.
 - `basic --check FILE.bas` only looks for mistakes.
 
-A double click in Files runs a script, too. The first time Ochre asks; *Edit* opens it in Notepad.
+The first start takes a moment, because Ochre compiles the program. A double click in Files runs it, too. The first time Ochre asks; *Edit* opens it in Notepad.
 
 | To do | Written |
 |---|---|
@@ -192,14 +192,16 @@ A double click in Files runs a script, too. The first time Ochre asks; *Edit* op
 | Repeat and count | `FOR i = 1 TO 10` … `NEXT` |
 | Repeat as long as | `WHILE x < 5` … `WEND` |
 | A command of your own | `SUB hello(name$)` … `END SUB` |
-| What was typed behind the name | `ARG$(1)`, `ARGC` |
-| Read and write files | `READFILE$(file$)`, `WRITEFILE file$, text$` |
-| Run a program | `RUN "tar", "-czf", "all.tar.gz", "folder"` |
+| What was typed behind the name | `COMMAND$(1)`, `_COMMANDCOUNT` |
+| Read a file, write one | `System_ReadFile$(file$)`, `System_WriteFile file$, text$` |
+| Run a program | `code = System_Run&("notepad", file$)` |
 | Run a line of the Terminal | `SHELL "ls > list.txt"` |
-| Show a window | `MSGBOX "Done"` |
-| Go on after a mistake | `TRY` … `CATCH` … `END TRY` |
+| Ask yes or no | `IF Dialog_Ask&("Go on?") THEN` |
+| Go on after a mistake | `TRY` … `CATCH e` … `END TRY` |
 
 A mistake tells the file and the line. **Ctrl+C** stops a script.
+
+Lines with `System_` need `'$IMPORT:'ochre.system'` at the top of the program, and `Dialog_` needs `'$IMPORT:'ochre.dialog'`. `ochre.window` makes windows with buttons and fields.
 
 There are examples in `/sys/basic`: `/sys/basic/guess.bas` is a game, and `backup.bas` packs a folder. Copy one to `/home/scripts` to change it.
 

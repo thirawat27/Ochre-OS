@@ -86,7 +86,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Archives, Disk Usage, Compare Files, Magnifier, Characters, Unit Converter | zip, tar, tar.gz: list, extract, pack a folder; what takes the space |
 | JSON Viewer, Hex Viewer, Pattern Tester, Text Converter, Markdown Reader, Colour Picker, QR Maker, Network Tools, System Log | for people who write programs |
 | Piano, 3D Studio | keys for the pointer and the keyboard with a recorder; 3D shapes drawn by the CPU |
-| BASIC | scripts with blocks, functions, files, programs, HTTP and windows: `backup.bas` in Terminal or a double click in Files runs one, `basic` alone runs lines as they are typed; see [docs/BASIC.md](docs/BASIC.md) |
+| BASIC | QBNex, the language of QBasic with graphics, sound, a standard library, dialogs and windows of the system; its compiler runs in Ochre. `backup.bas` in Terminal or a double click in Files runs a program, `basic` alone takes one as it is typed; see [docs/BASIC.md](docs/BASIC.md) |
 | Help | 23 pages with search (English and Thai): <kbd>F1</kbd> opens the one about the program in front, the search for apps finds them, `help NAME` prints them in Terminal |
 | App Store, `pkg` | install, update and remove apps from the [registry](https://github.com/thirawat27/ochre-registry) and from signed repositories (`http://` / `https://`) |
 
@@ -310,6 +310,7 @@ License, version 3 (GPL-3.0-only, see [LICENSE](LICENSE)); it comes without any 
 Third-party parts keep their own licences: Limine
 (BSD-2-Clause), Noto fonts (SIL OFL), the Thai word list from hunspell-th (LGPL,
 `assets/dict/COPYING`), the English dictionary made from SCOWL (its own free licence,
-`assets/dict/README_en_US.txt`), Rust crates under their licences (Mozilla's root list via
-`webpki-roots`, CDLA-Permissive-2.0).
+`assets/dict/README_en_US.txt`), the BASIC compiler and runner QBNex (GPL-3.0-or-later,
+`userland/vendor/qbnex/LICENSE`), Rust crates under their licences (Mozilla's root list via
+`webpki-roots`, CDLA-Permissive-2.0; `symphonia`, which plays sound files in BASIC, MPL-2.0).
 

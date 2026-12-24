@@ -155,7 +155,7 @@ the others of the module `utf8` count characters. In a window with graphics, loa
 | `strings`, `utf8`, `regex` | split, join, replace, trim; characters of UTF-8; patterns |
 | `json`, `csv`, `url`, `hash`, `zip` | these formats; SHA-256, MD5, Base64, hexadecimal |
 | `path`, `sys`, `datetime`, `math` | paths, the command line, dates and time zones, numbers |
-| `http`, `ws` | HTTP, HTTPS and WebSockets through the system's network |
+| `http` | HTTP and HTTPS through the system's network |
 | `oop.class`, `result`, `qbnex` | classes, results with a mistake in them, all of it at once |
 
 ```basic
@@ -224,6 +224,7 @@ PRINT System_Output$("uptime")
 | `System_HasFile&(name$)`, `System_File$(name$)` | a file that came with the app (see *Apps* below), by its name below `files/`; without an app, next to the program's `.bas` file |
 | `System_ReadFile$(path$)` | a whole file as text. A file that is not there is error 53 |
 | `System_WriteFile path$, text$`, `System_AppendFile path$, text$` | makes or replaces a file; adds to its end |
+| `System_List$(folder$ [, kinds$])` | the names in a folder, one in a line and in order; folders end in `/`. `kinds$` as `"png jpg"` for files with these endings, empty for everything |
 | `System_DataFolder$` | a folder where this program may keep its own files. It is made if it is not there, and ends in `/` |
 
 For the clipboard, use `_CLIPBOARD$`. `SHELL "line"` runs a line of the shell, with `|`, `;` and `$`;
@@ -358,6 +359,7 @@ FOLDER` makes the file from such a folder and says what is wrong with it.
   Ochre that a program could load.
 - Programs are interpreted. QBNex turns the parts that run often into machine code on other systems;
   a program in Ochre may not make memory executable that it wrote, so this is left out here.
+- WebSockets (the module `ws`) are not there. `http` and connections (`_OPENCLIENT`, `_OPENHOST`) are.
 - 3D (`_DRAW3D`, `SUB _GL`), game controllers and printers are not there. `_GPU3D` gives 0.
 - **A program cannot press keys, move the mouse or read the screen in other windows**
   (`_SCREENPRINT`, `_SCREENCLICK` and `_SCREENIMAGE` do nothing). The system cannot tell reliably

@@ -115,6 +115,10 @@ programs! {
 }
 
 fn main() {
+    if rt::app::own().is_some() {
+        // An app in BASIC, with any name.
+        return basic::main();
+    }
     let own = rt::proc::getpid();
     let name = rt::proc::ps().iter().find(|p| p.pid == own).map(|p| p.name().to_owned()).unwrap_or_default();
     match find(&name) {

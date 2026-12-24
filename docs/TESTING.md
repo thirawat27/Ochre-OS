@@ -6,8 +6,8 @@ Two layers, both run by one command:
 ochre suite --arch all
 ```
 
-1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `basiclang`, `gfx`,
-   `windowing`, `text`, `image`, `fat`, `filelock`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
+1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`, `windowing`,
+   `text`, `image`, `fat`, `filelock`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
    `web`, `js`, `tls`, `peers`, `usbnet`, `ip6conf`, `usbhid`, `permit`, `sdcard`, `browserdata`,
    `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
@@ -123,7 +123,8 @@ the whole suite.
 | `audio-ac97` | compatibility | the self-test's tone through an AC'97 controller (x86_64) reaches the recorded output |
 | `graphics-perf` | core | windows open, maximise and switch with Alt+Tab; `selftest wmstats` logs the compositor's frames and time per frame (drawing, present, flush), pixels and hidden areas; the self-test checks that the vector pixel conversion equals the per-pixel formula |
 | `help` | core | F1 opens the page about the program in front, the search for apps finds pages of Help, `help NAME` in Terminal explains a command, prints a page, and says when there is nothing |
-| `basic` | core | scripts in BASIC: started by their name with its ending (arguments, a loop, files, running a program, in a pipe), `backup` alone names `backup.bas`, a mistake tells its line and gives 1, one in the script itself 2, Ctrl+C 130; `open` asks before a script runs for the first time, then runs it in a Terminal |
+| `basic` | core | programs in BASIC: started by their name with its ending (arguments, a loop, files, running a program, in a pipe), `backup` alone names `backup.bas`, a mistake tells its line and gives 1, one that does not compile 2, Ctrl+C 130; `open` asks before a script runs for the first time, then runs it in a Terminal |
+| `basic-windows` | core | programs in BASIC with a window: a screen in 32 bits that draws, follows the keyboard and ends with its close button; a window of `ochre.window` whose button and field work; an app file in BASIC with a window, and one that writes in a Terminal |
 | `everyday-apps` | core | Clock, Calendar, Archives, System Log and Characters by their command-line modes: right and wrong times, dates, archives and code points |
 | `small-tools` | rest | To-do, Focus Timer, Password Maker, Colour Picker, Hex Viewer and Markdown Reader by their command-line modes |
 | `units` | rest | conversions by the command-line mode of Unit Converter, and that impossible ones are refused |
@@ -417,10 +418,11 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   hostile tables: endless loops and recursion, 2000-deep nesting, huge buffers and
   packages, fields outside their region, every truncation and single-byte change of a
   table, 3000 random tables, looping aliases. None may panic.
-- `libs/system/basiclang`: every statement and function of BASIC, about 80 wrong scripts with the
-  line and the message they give, the limits (calls, texts, arrays, memory, nesting), 150,000 scripts
-  of random words, random characters and damaged examples, the scripts of `assets/basic`, and
-  `docs/BASIC.md` (its examples are right and it has every word).
+- `userland/shell/basic` (in the workspace `userland`): `tests/programs.rs` compiles and runs programs
+  as in the system: arguments and results, mistakes with their file and line, hints for scripts of the
+  earlier language, what is kept, the library, the modules of Ochre, a screen, the scripts of
+  `assets/basic`, and every program in `docs/BASIC.md` and the manual. `userland/vendor/qbnex` has the
+  tests of QBNex itself (`cargo test --workspace < /dev/null` there).
 - `libs/system/sha256`: FIPS 180-4 vectors, HMAC (RFC 4231) and PBKDF2 (RFC 7914) vectors.
 - `libs/storage/ext4` also checks owners and modes against `debugfs` (ids above 65535, sticky
   bits, `chmod`/`chown` refusals).
