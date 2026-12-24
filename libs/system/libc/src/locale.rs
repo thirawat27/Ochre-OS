@@ -1,24 +1,140 @@
-//! `locale.h` (C11 7.11): only the "C" locale (also called "POSIX", or
-//! chosen with ""), so asking for any other fails.
+//! `locale.h` (C11 7.11) and `langinfo.h` (POSIX): the locales "C" (also called "POSIX") and
+//! "C.UTF-8", which "" stands for if no variable of the environment says otherwise. They differ
+//! only in name: multibyte text is UTF-8 in both, and everything else is as in "C".
 
+use alloc::vec::Vec;
 use core::ffi::{c_char, c_int};
 use core::ptr::null_mut;
 
-use crate::cstr;
+use crate::thread::LIB;
+use crate::{Global, cstr, with_nul};
 
-static C: &[u8] = b"C\0";
 static DOT: &[u8] = b".\0";
 static NONE: &[u8] = b"\0";
 
+/// `LC_CTYPE` to `LC_MESSAGES`, and the variables with their names.
+const KINDS: usize = 6;
+const LC_ALL: c_int = KINDS as c_int;
+const VARIABLES: [&core::ffi::CStr; KINDS] = [c"LC_CTYPE", c"LC_NUMERIC", c"LC_TIME", c"LC_COLLATE", c"LC_MONETARY", c"LC_MESSAGES"];
+const NAMES: [&[u8]; 2] = [b"C", b"C.UTF-8"];
+
+/// Which of [`NAMES`] each kind has.
+static NOW: Global<[usize; KINDS]> = Global::new([0; KINDS]);
+/// What `setlocale` gave: good until it is called again.
+static ANSWER: Global<Vec<u8>> = Global::new(Vec::new());
+
+fn find(name: &[u8]) -> Option<usize> {
+    match name {
+        b"C" | b"POSIX" => Some(0),
+        b"C.UTF-8" | b"C.utf8" => Some(1),
+        _ => None,
+    }
+}
+
+/// What the environment asks for in the place of "".
+fn preferred(kind: usize) -> Option<usize> {
+    let set = [c"LC_ALL", VARIABLES[kind], c"LANG"].into_iter().map(|v| unsafe { cstr(crate::env::getenv(v.as_ptr())) });
+    set.into_iter().find(|v| !v.is_empty()).map_or(Some(1), find)
+}
+
+/// With `LC_ALL` and kinds that differ, the name is that of each, with `;` between them; it can be
+/// given back to `setlocale`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn setlocale(cat: c_int, name: *const c_char) -> *mut c_char {
-    if !(0..=6).contains(&cat) {
-        return null_mut();
+pub unsafe extern "C" fn setlocale(kind: c_int, name: *const c_char) -> *mut c_char {
+    let kinds = match kind {
+        LC_ALL => 0..KINDS,
+        0..LC_ALL => kind as usize..kind as usize + 1,
+        _ => return null_mut(),
+    };
+    let mut new = [0; KINDS];
+    if !name.is_null() {
+        let name = unsafe { cstr(name) };
+        let several: Vec<&[u8]> = name.split(|&b| b == b';').collect();
+        for k in kinds.clone() {
+            let found = match name {
+                b"" => preferred(k),
+                _ if kind == LC_ALL && several.len() == KINDS => find(several[k]),
+                _ => find(name),
+            };
+            let Some(n) = found else { return null_mut() };
+            new[k] = n;
+        }
     }
-    if !name.is_null() && !matches!(unsafe { cstr(name) }, b"" | b"C" | b"POSIX" | b"C.UTF-8" | b"C.utf8") {
-        return null_mut();
+    let _g = LIB.hold();
+    let now = NOW.get();
+    if !name.is_null() {
+        now[kinds.clone()].copy_from_slice(&new[kinds.clone()]);
     }
-    C.as_ptr() as *mut c_char
+    let of = &now[kinds];
+    let text = if of.iter().all(|n| *n == of[0]) { NAMES[of[0]].to_vec() } else { of.iter().map(|&n| NAMES[n]).collect::<Vec<_>>().join(&b';') };
+    let answer = ANSWER.get();
+    *answer = with_nul(&text);
+    answer.as_mut_ptr() as *mut c_char
+}
+
+/// In the order of the numbers in `langinfo.h`.
+static INFO: [&core::ffi::CStr; 55] = [
+    c"UTF-8",
+    c".",
+    c"",
+    c"%a %b %e %H:%M:%S %Y",
+    c"%m/%d/%y",
+    c"%H:%M:%S",
+    c"%I:%M:%S %p",
+    c"AM",
+    c"PM",
+    c"^[yY]",
+    c"^[nN]",
+    c"-",
+    c"",
+    c"",
+    c"",
+    c"",
+    c"",
+    c"Sunday",
+    c"Monday",
+    c"Tuesday",
+    c"Wednesday",
+    c"Thursday",
+    c"Friday",
+    c"Saturday",
+    c"Sun",
+    c"Mon",
+    c"Tue",
+    c"Wed",
+    c"Thu",
+    c"Fri",
+    c"Sat",
+    c"January",
+    c"February",
+    c"March",
+    c"April",
+    c"May",
+    c"June",
+    c"July",
+    c"August",
+    c"September",
+    c"October",
+    c"November",
+    c"December",
+    c"Jan",
+    c"Feb",
+    c"Mar",
+    c"Apr",
+    c"May",
+    c"Jun",
+    c"Jul",
+    c"Aug",
+    c"Sep",
+    c"Oct",
+    c"Nov",
+    c"Dec",
+];
+
+/// An empty text for a number that is none.
+#[unsafe(no_mangle)]
+pub extern "C" fn nl_langinfo(item: c_int) -> *mut c_char {
+    usize::try_from(item).ok().and_then(|i| INFO.get(i)).unwrap_or(&c"").as_ptr() as *mut c_char
 }
 
 #[repr(C)]

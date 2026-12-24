@@ -312,10 +312,10 @@ fn leave(ui: &mut Ui, place: Rect, user: &str) {
                 rt::win::lock_screen();
             }
             if ui.add(MenuItem::new(tr("Restart")).icon(icons::REFRESH)).clicked {
-                leave_with(|| rt::reboot());
+                leave_with(|| _ = rt::reboot());
             }
             if ui.add(MenuItem::new(tr("Shut down")).icon(icons::POWER)).clicked {
-                leave_with(|| rt::shutdown());
+                leave_with(|| _ = rt::shutdown());
             }
         });
     });

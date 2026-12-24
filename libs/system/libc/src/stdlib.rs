@@ -648,15 +648,58 @@ pub extern "C" fn abort() -> ! {
     rt::proc::exit(-(abrt as i32))
 }
 
-/// There is no command interpreter program: `system(NULL)` says so and any
-/// command fails with `ENOSYS`.
+/// The system's shell, for `system` and `popen`: by its path, so that no `sh` in the working
+/// directory is run instead.
+const SHELL: &core::ffi::CStr = c"/sys/apps/sh";
+
+/// Starts `sh -c cmd`; the process, or what `errno` says about why not.
+pub(crate) unsafe fn start_shell(cmd: *const c_char, fa: *const crate::unistd::posix_spawn_file_actions_t) -> Result<c_int, c_int> {
+    let argv = [c"sh".as_ptr(), c"-c".as_ptr(), cmd, null_mut()];
+    let env = unsafe { crate::env::environ } as *const *const c_char;
+    let mut pid = 0;
+    match unsafe { crate::unistd::posix_spawn(&mut pid, SHELL.as_ptr(), fa, core::ptr::null(), argv.as_ptr(), env) } {
+        0 => Ok(pid),
+        e => Err(e),
+    }
+}
+
+/// `waitpid` that a signal does not end.
+pub(crate) unsafe fn wait_for(pid: c_int, status: &mut c_int) -> bool {
+    loop {
+        if unsafe { crate::unistd::waitpid(pid, status, 0) } == pid {
+            return true;
+        }
+        if crate::errno() != abi::err::EINTR as c_int {
+            return false;
+        }
+    }
+}
+
+/// Runs a command with the shell. Meanwhile, as POSIX has it, this program ignores `SIGINT` and
+/// `SIGQUIT`, and `SIGCHLD` waits. A shell that cannot be started counts as one that ended with 127.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn system(cmd: *const c_char) -> c_int {
+    use crate::signal::{set_handler, sigprocmask};
     if cmd.is_null() {
-        return 0;
+        return (unsafe { crate::unistd::access(SHELL.as_ptr(), 1) } == 0) as c_int;
     }
-    set_errno(crate::ENOSYS);
-    -1
+    let quiet = [abi::sig::INT, abi::sig::QUIT].map(|s| (s as c_int, set_handler(s as c_int, abi::sig::IGN)));
+    let (child, mut mask) = (abi::sig::bit(abi::sig::CHLD), 0);
+    unsafe { sigprocmask(0, &child, &mut mask) };
+    let mut status = 127 << 8;
+    let ok = match unsafe { start_shell(cmd, core::ptr::null()) } {
+        Ok(pid) => unsafe { wait_for(pid, &mut status) },
+        Err(_) => true,
+    };
+    let e = crate::errno();
+    unsafe { sigprocmask(2, &mask, null_mut()) };
+    for (s, handler) in quiet {
+        if let Ok(h) = handler {
+            let _ = set_handler(s, h);
+        }
+    }
+    set_errno(e);
+    if ok { status } else { -1 }
 }
 
 // ---- files -------------------------------------------------------------------------------------------

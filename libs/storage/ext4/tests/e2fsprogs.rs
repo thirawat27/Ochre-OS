@@ -446,3 +446,59 @@ fn owners_and_modes_interoperate() {
     let s = stat("/ln");
     assert!(s.contains("User:  1234") && s.contains("Group:  5678"), "{s}");
 }
+
+#[test]
+fn hard_links_and_times_interoperate() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    let t = TempDir::new("links");
+    let img = t.path("img");
+    mkfs(&img, 16, &[], None);
+    let mut fs = mount(&img);
+    let root = fs.root();
+    let dir = fs.create(root, "dir", true).unwrap();
+    let a = write_file(&mut fs, root, "a", b"one file");
+    fs.link(dir, "b", a).unwrap();
+    let sym = fs.symlink(root, "sym", "a").unwrap();
+    fs.link(root, "sym2", sym).unwrap();
+    assert_eq!(fs.lookup(dir, "b").unwrap(), a);
+    assert_eq!(fs.meta(a).unwrap().links, 2);
+    // Refused: a directory, a name that is taken, a file as the directory, a deleted file.
+    assert_eq!(fs.link(root, "dir2", dir), Err(Error::IsDir));
+    assert_eq!(fs.link(root, "a", a), Err(Error::Exists));
+    assert_eq!(fs.link(a, "c", a), Err(Error::NotDir));
+    let gone = fs.create(root, "gone", false).unwrap();
+    fs.remove(root, "gone").unwrap();
+    assert!(fs.link(root, "back", gone).is_err());
+    // Moving one name onto the other changes nothing; what is written shows under both.
+    fs.rename(root, "a", dir, "b").unwrap();
+    fs.write(a, 0, b"ONE").unwrap();
+    fs.set_times(a, Some(1_000_000_000), Some(5_000_000_000)).unwrap();
+    fs.set_times(a, None, None).unwrap();
+    let m = fs.meta(a).unwrap();
+    assert_eq!((m.atime, m.mtime, m.links), (1_000_000_000, 5_000_000_000, 2));
+    // Many names, so that the directory grows, and then only every other one.
+    for i in 0..500 {
+        fs.link(dir, &format!("name-{i}"), a).unwrap();
+    }
+    for i in (0..500).step_by(2) {
+        fs.remove(dir, &format!("name-{i}")).unwrap();
+    }
+    unmount(fs, &img);
+    fsck_clean(&img);
+    assert_eq!(debugfs_cat(&img, "/dir/b"), b"ONE file");
+    assert!(String::from_utf8_lossy(&debugfs(&img, "stat /a")).contains("Links: 252"));
+    let mut fs = mount(&img);
+    let (root, dir) = (fs.root(), fs.lookup_path("dir").unwrap());
+    for i in (1..500).step_by(2) {
+        fs.remove(dir, &format!("name-{i}")).unwrap();
+    }
+    fs.remove(root, "a").unwrap();
+    let b = fs.lookup(dir, "b").unwrap();
+    assert_eq!((read_all(&mut fs, b), fs.meta(b).unwrap().links), (b"ONE file".to_vec(), 1));
+    fs.remove(dir, "b").unwrap();
+    assert!(fs.meta(b).is_err());
+    unmount(fs, &img);
+    fsck_clean(&img);
+}

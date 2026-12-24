@@ -13,9 +13,9 @@ pub const DESKTOP_LIST: &str = "desktop.txt";
 /// The program that holds the shell and the tools, in every image.
 pub const SHELL: &str = "shell";
 const MANIFEST: &str = "manifest.txt";
-/// Links to programs of the desktop that [`SHELL`] has too, as plain commands. Without the desktop
+/// Links to programs of the desktop that [`SHELL`] has too, without windows. Without the desktop
 /// they lead there.
-const COMMANDS: [&str; 2] = ["apps/desktop", "apps/installer"];
+const COMMANDS: [&str; 3] = ["apps/desktop", "apps/installer", "apps/peerd"];
 
 #[derive(Default)]
 pub struct Tar {
@@ -84,7 +84,7 @@ impl Tar {
 
     pub fn add_file(&mut self, name: &str, data: &[u8]) {
         self.files.push((name.trim_start_matches('/').to_string(), data.len(), sha256::digest(data)));
-        if data.starts_with(b"\x7fELF") && data.len() >= 64 << 10 {
+        if (data.starts_with(b"\x7fELF") && data.len() >= 64 << 10) || name.trim_start_matches('/').starts_with("fonts/") {
             self.align();
         }
         self.header(name, data.len(), b'0', 0o644);
@@ -94,7 +94,7 @@ impl Tar {
     }
 
     /// Fills up with a comment, so that the next file begins on a whole page: the kernel lets
-    /// every process use the pages of a program where they are, instead of copies.
+    /// every process use the pages of a program or a font where they are, instead of copies.
     fn align(&mut self) {
         let mut gap = (4096 - (self.data.len() + 512) % 4096) % 4096;
         if gap == 0 {
@@ -267,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn programs_begin_on_a_page() {
+    fn programs_and_fonts_begin_on_a_page() {
         let mut elf = vec![1u8; 70_000];
         elf[..4].copy_from_slice(b"\x7fELF");
         for before in 0..9 {
@@ -276,6 +276,7 @@ mod tests {
             t.add_file("a", &elf);
             t.add_file("text", b"x");
             t.add_file("b", &elf);
+            t.add_file("fonts/f", &elf[4..]);
             let (data, mut off, mut names) = (t.finish(), 0, Vec::new());
             while data[off] != 0 {
                 let h = &data[off..off + 512];
@@ -284,14 +285,14 @@ mod tests {
                 if h[156] == b'0' {
                     names.push(h[0]);
                     assert!(size < 9 || (off + 512) % 4096 == 0, "{before}: {off}");
-                    assert!(size < 9 || body == elf);
+                    assert!(size < 9 || elf.ends_with(body));
                 } else if h[156] == b'g' {
                     let len: usize = std::str::from_utf8(body).unwrap().split(' ').next().unwrap().parse().unwrap();
                     assert_eq!(len, size);
                 }
                 off += 512 + size.div_ceil(512) * 512;
             }
-            assert_eq!(names, b"atb");
+            assert_eq!(names, b"atbf");
         }
     }
 }

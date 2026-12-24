@@ -34,13 +34,13 @@ pub fn parse(line: &str) -> Option<(Do, &str)> {
     is_name(name).then_some((what, name))
 }
 
-/// Whether `uid` may do it to a service of the user `owner`. What a service writes may tell of its
-/// clients, so its log is not for everybody.
-pub fn allowed(what: Do, uid: u32, owner: Option<u32>) -> bool {
+/// Whether `uid` may do it to a service of the user `owner` that `control` may switch. What a service
+/// writes may tell of its clients, so its log is not for everybody.
+pub fn allowed(what: Do, uid: u32, owner: Option<u32>, control: Option<u32>) -> bool {
     match what {
         Do::List | Do::Status => true,
         Do::Log => uid == abi::user::ROOT || Some(uid) == owner,
-        Do::Start | Do::Stop | Do::Restart | Do::Enable | Do::Disable => uid == abi::user::ROOT,
+        Do::Start | Do::Stop | Do::Restart | Do::Enable | Do::Disable => uid == abi::user::ROOT || Some(uid) == control,
     }
 }
 
@@ -61,10 +61,13 @@ mod tests {
     fn only_root_changes_something() {
         for what in [Do::Start, Do::Stop, Do::Restart, Do::Enable, Do::Disable] {
             // Not even the user that the service runs as.
-            assert!(allowed(what, 0, Some(990)) && !allowed(what, 990, Some(990)) && !allowed(what, 1000, None));
+            assert!(allowed(what, 0, Some(990), None) && !allowed(what, 990, Some(990), None) && !allowed(what, 1000, None, None));
+            // Except one that its file names; not another one, and that is no matter of the owner.
+            assert!(allowed(what, 1000, Some(0), Some(1000)) && !allowed(what, 1001, Some(0), Some(1000)) && !allowed(what, 990, Some(990), Some(1000)));
+            assert!(allowed(what, 0, Some(0), Some(1000)));
         }
-        assert!(allowed(Do::List, 1000, None) && allowed(Do::Status, 1000, Some(0)));
-        assert!(allowed(Do::Log, 0, None) && allowed(Do::Log, 990, Some(990)));
-        assert!(!allowed(Do::Log, 1000, Some(990)) && !allowed(Do::Log, 1000, None));
+        assert!(allowed(Do::List, 1000, None, None) && allowed(Do::Status, 1000, Some(0), None));
+        assert!(allowed(Do::Log, 0, None, None) && allowed(Do::Log, 990, Some(990), None));
+        assert!(!allowed(Do::Log, 1000, Some(990), None) && !allowed(Do::Log, 1000, None, None) && !allowed(Do::Log, 1000, Some(0), Some(1000)));
     }
 }

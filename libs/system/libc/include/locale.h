@@ -1,4 +1,4 @@
-/* Localization (C11 7.11): only the "C" locale. */
+/* Localization (C11 7.11): "C" and "C.UTF-8", which differ only in name. */
 #ifndef _LOCALE_H
 #define _LOCALE_H
 #include <_ochre.h>

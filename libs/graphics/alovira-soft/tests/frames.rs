@@ -37,9 +37,23 @@ fn describe(ui: &mut Ui, s: &mut State) {
     });
 }
 
+/// Copies the painted areas into a picture.
+fn show_in(to: &mut [u32], width: usize) -> impl FnMut(Area, &mut dyn Iterator<Item = &[u32]>) {
+    move |a, rows| {
+        let mut y = a.y0 as usize;
+        for row in rows {
+            to[y * width + a.x0 as usize..][..a.width()].copy_from_slice(row);
+            y += 1;
+        }
+        assert_eq!(y, a.y1 as usize);
+    }
+}
+
 struct Machine {
     ctx: Context,
     renderer: Renderer,
+    /// What the renderer has shown so far.
+    screen: Vec<u32>,
     state: State,
     time: f64,
     size: (f32, f32),
@@ -47,7 +61,7 @@ struct Machine {
 
 impl Machine {
     fn new() -> Self {
-        Self { ctx: Context::new(engine()), renderer: Renderer::new(), state: State::default(), time: 0.0, size: (420.0, 380.0) }
+        Self { ctx: Context::new(engine()), renderer: Renderer::new(), screen: Vec::new(), state: State::default(), time: 0.0, size: (420.0, 380.0) }
     }
 
     fn step(&mut self, events: impl IntoIterator<Item = Event>) -> Vec<Area> {
@@ -56,13 +70,16 @@ impl Machine {
         let state = &mut self.state;
         let out = self.ctx.run(viewport, self.time, events, |ctx| alovira_widgets::run(ctx, |ui| describe(ui, state)));
         out.commands.iter().for_each(|c| _ = self.renderer.apply(c));
-        let areas = self.renderer.render(viewport, &out, &mut self.ctx.text);
+        let (width, pixels) = (self.size.0 as usize, self.size.0 as usize * self.size.1 as usize);
+        // Another size paints everything, which the comparison would notice.
+        self.screen.resize(pixels, 0);
+        let areas = self.renderer.render(viewport, &out, &mut self.ctx.text, show_in(&mut self.screen, width));
         // The same frame from nothing has to look the same.
         let mut fresh = Renderer::new();
-        fresh.render(viewport, &out, &mut self.ctx.text);
-        let (a, b) = (self.renderer.surface(), fresh.surface());
+        let mut whole = vec![0; pixels];
+        fresh.render(viewport, &out, &mut self.ctx.text, show_in(&mut whole, width));
         let far = |(a, b): (&u32, &u32)| (0..4).map(|i| (a >> (8 * i) & 255).abs_diff(b >> (8 * i) & 255)).max().unwrap();
-        let worst = a.data.iter().zip(&b.data).map(far).max().unwrap_or(0);
+        let worst = self.screen.iter().zip(&whole).map(far).max().unwrap_or(0);
         assert_eq!(worst, 0, "painting only what changed differs by {worst} at {:.2} s", self.time);
         self.renderer.hand_measurements(&mut self.ctx);
         areas
@@ -90,6 +107,12 @@ fn a_window_at_rest_paints_nothing() {
     let mut m = Machine::new();
     (0..120).for_each(|_| _ = m.step([]));
     assert_eq!(m.step([]), []);
+    assert!(alovira_soft::holds_memory());
+    alovira_soft::rest();
+    assert!(!alovira_soft::holds_memory());
+    // It goes on from what was painted before.
+    assert_eq!(m.step([]), []);
+    m.step([Event::Key(Key::Tab)]);
 }
 
 #[test]

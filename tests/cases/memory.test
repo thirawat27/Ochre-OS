@@ -1,0 +1,36 @@
+about: What the system takes at rest: memory with the Terminal, then with Files and Settings too, and the interrupts, thread switches and frames of each second (selftest load)
+arch: all
+markers: selftest: PASS
+after: load: within
+forbidden: panic | load: MORE THAN
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 5000
+type selftest load 10
+key ret
+sleep 13000
+# With three programs open 193 MiB were in use and there were 1600 to 2300 interrupts a second while
+# every CPU had its tick, every window memory for the whole screen, and every program its fonts.
+type sleep 20; selftest load 10 130 600
+key ret
+sleep 500
+key meta_l
+sleep 1500
+type files
+sleep 500
+key ret
+wait apps/files
+sleep 1500
+key meta_l
+sleep 1500
+type settings
+sleep 500
+key ret
+wait apps/settings
+sleep 30000
+shot memory

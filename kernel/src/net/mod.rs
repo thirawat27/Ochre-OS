@@ -72,6 +72,8 @@ const RESOLVE_TIMEOUT_MS: u64 = 5_000;
 const HANDSHAKE_S: u64 = 10;
 /// How long a closed TCP socket may linger to finish its shutdown.
 const LINGER_MS: u64 = 5_000;
+/// How long the peer of a closed TCP socket has to take what was sent before.
+const REST_MS: u64 = 60_000;
 /// Use the QEMU user-network defaults when DHCP has not answered by then.
 const DHCP_FALLBACK_MS: u64 = 5_000;
 /// How long a socket call waits for SLAAC to give the interface an address
@@ -441,7 +443,10 @@ impl Stack {
     fn new_tcp(&mut self) -> Result<SocketHandle, isize> {
         let most = (crate::mm::frame::stats().0 / 8).min(TCP_MOST) / (TCP_RX_BUF + TCP_TX_BUF);
         if self.sockets.iter().filter(|(_, s)| matches!(s, smoltcp::socket::Socket::Tcp(_))).count() >= most {
-            return Err(-err::ENOMEM);
+            // One that its owner has closed goes first, the one with the least time left.
+            let closed = self.socks.iter().filter_map(|(&id, s)| Some((s.linger_until?, id))).min();
+            let old = closed.and_then(|(_, id)| self.socks.remove(&id)).ok_or(-err::ENOMEM)?;
+            self.sockets.remove(old.handle);
         }
         let rx = tcp::SocketBuffer::new(vec![0u8; TCP_RX_BUF]);
         let tx = tcp::SocketBuffer::new(vec![0u8; TCP_TX_BUF]);
@@ -521,9 +526,13 @@ impl Stack {
         // Finish or abort the shutdown of sockets their owners closed.
         let ns = now_ns();
         let mut gone = Vec::new();
-        for (&id, s) in self.socks.iter() {
-            let Some(until) = s.linger_until else { continue };
+        for (&id, s) in self.socks.iter_mut() {
+            let Some(mut until) = s.linger_until else { continue };
             let t = self.sockets.get_mut::<tcp::Socket>(s.handle);
+            if t.send_queue() == 0 {
+                until = until.min(ns + LINGER_MS * 1_000_000);
+                s.linger_until = Some(until);
+            }
             match t.state() {
                 tcp::State::Closed | tcp::State::TimeWait => gone.push(id),
                 // The abort's reset goes out on the next poll; the socket is then Closed.
@@ -932,7 +941,7 @@ fn release(id: u32) {
             t.state() != tcp::State::Closed
         };
         if open {
-            sk.linger_until = Some(deadline(LINGER_MS));
+            sk.linger_until = Some(deadline(REST_MS));
         } else {
             s.socks.remove(&id);
             s.sockets.remove(handle);
@@ -1597,6 +1606,15 @@ fn set_opt(id: u32, pid: u32, opt: usize, value: usize) -> Result<(), isize> {
         }
         Ok(())
     })?
+}
+
+/// `O_NONBLOCK` of a socket of the caller.
+pub fn nonblock(id: u32) -> bool {
+    limits(id, proc::current_pid()).is_ok_and(|l| l.2)
+}
+
+pub fn set_nonblock(id: u32, on: bool) -> Result<(), isize> {
+    set_opt(id, proc::current_pid(), abi::sock::OPT_NONBLOCK, on as usize)
 }
 
 /// `NET_SHUTDOWN`: stop reading (reads give end of stream), writing (the

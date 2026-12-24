@@ -150,6 +150,9 @@ fn agree(path: &str) {
 /// Runs a script and ends as it does: 1 after a mistake while it ran, 2 if it could not begin.
 fn run(path: &str, args: &[String]) -> ! {
     let source = read(path).unwrap_or_else(|e| fail(&format!("basic: {path}: {e}"), if std::fs::exists(path).unwrap_or(true) { 126 } else { 127 }));
+    // The user is asked about the script, not about this program. It holds until the end.
+    let _acts = (path != "-")
+        .then(|| rt::permission::act_for(path, source.as_bytes(), false).unwrap_or_else(|e| fail(&format!("basic: {path}: {}", abi::err::name(e)), 126)));
     let mut basic = Basic::new(args.to_vec());
     let from = basic.add(&source).unwrap_or_else(|p| fail(&place(path, &p), 2));
     drop(source);

@@ -2,13 +2,15 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::sync::atomic::Ordering::Relaxed;
 
 use crate::hal::TrapFrame;
 use crate::mm::user::{self, Fault};
 use crate::mm::vmm::VmError;
 use crate::proc::{self, FdObj};
 use crate::users::Cred;
-use crate::{fs, sched};
+use crate::{fs, permission, sched};
+use abi::permission::{POWER, SETTINGS};
 use abi::{err, sys};
 
 pub type SysResult = Result<isize, isize>;
@@ -52,7 +54,7 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::LOCAL_CONNECT => crate::local::sys_connect(a[0], a[1], a[2]),
         sys::LOCAL_ACCEPT => crate::local::sys_accept(a[0], a[1]),
         sys::SOCKETPAIR => crate::local::sys_socketpair(a[0], a[1]),
-        sys::LOCAL_PEER => crate::local::sys_peer(a[0]),
+        sys::LOCAL_PEER => crate::local::sys_peer(a[0], a[1]),
         sys::PTY_OPEN => crate::pty::sys_open(a[0], a[1]),
         sys::PTY_CTL => crate::pty::sys_ctl(a[0], a[1], a[2]),
         sys::GETUID => Ok(cred().uid as isize),
@@ -67,15 +69,20 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::USER_NAME => crate::users::sys_user_name(a[0], a[1], a[2]),
         sys::GROUP_NAME => crate::users::sys_group_name(a[0], a[1], a[2]),
         sys::SANDBOX => crate::sandbox::sys_sandbox(a[0], a[1], a[2]),
+        sys::ACT_FOR => permission::sys_act_for(a),
+        sys::PERMISSION => permission::syscall(a),
         sys::POWER_INFO => user::write_val(a[0], &crate::acpi_ns::power_info()).map(|_| 0).map_err(|f| f.into()),
         sys::LSTAT => path_arg(a[0], a[1]).and_then(|p| fs::lookup_nofollow_as(cred(), &p)).and_then(|i| {
             user::write_val(a[2], &i.stat())?;
             Ok(0)
         }),
-        sys::KILL => proc::may_signal(a[0] as u32).and_then(|_| proc::kill(a[0] as u32)).map(|_| 0),
+        sys::KILL => proc::may_end(a[0] as u32).and_then(|_| proc::kill(a[0] as u32)).map(|_| 0),
         sys::SIG_ACTION => crate::signal::action(a[0] as u32, a[1], a[2]).map(|h| h as isize),
         sys::SIG_MASK => crate::signal::mask(a[0], a[1] as u64).map(|m| m as isize),
-        sys::SIG_SEND => proc::may_signal(a[0] as u32).and_then(|_| crate::signal::send(a[0] as u32, a[1] as u32)).map(|_| 0),
+        // Signal 0 only looks whether there is such a process.
+        sys::SIG_SEND => if a[1] == 0 { proc::may_signal(a[0] as u32) } else { proc::may_end(a[0] as u32) }
+            .and_then(|_| crate::signal::send(a[0] as u32, a[1] as u32))
+            .map(|_| 0),
         sys::SIG_RETURN => match crate::signal::sigreturn(f) {
             Ok(v) => Ok(v as isize),
             Err(code) => proc::exit_current(code),
@@ -107,6 +114,7 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::GETARGS => sys_getargs(a[0], a[1]),
         sys::GETENV => sys_getenv(a[0], a[1]),
         sys::PROGRAM_FILE => sys_program_file(a[0], a[1], a[2]),
+        sys::ITIMER => crate::itimer::sys_itimer(a[0], a[1]),
         sys::FUTEX_WAIT => crate::futex::wait(a[0], a[1] as u32, a[2]),
         sys::FUTEX_WAKE => crate::futex::wake(a[0], a[1]),
         // ---- memory
@@ -127,6 +135,12 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::FSYNC => sys_fsync(a[0]),
         sys::MOUNTS => sys_mounts(a[0], a[1]),
         sys::DISK_SPACE => sys_disk_space(a[0], a[1], a[2]),
+        sys::FILE_INFO => sys_file_info(a[0], a[1], a[2], a[3]),
+        sys::FD_INFO => sys_fd_info(a[0], a[1]),
+        sys::SET_TIMES => sys_set_times(a[0], a[1], a[2], a[3]),
+        sys::FD_SET_TIMES => sys_fd_set_times(a[0], a[1]),
+        sys::LINK => sys_link(a[0], a[1], a[2], a[3]),
+        sys::FILE_LOCK => crate::filelock::sys_lock(a[0], a[1], a[2]),
         // ---- windows
         sys::WIN_CREATE..=sys::LOCK_SCREEN | sys::WIN_GLASS..=sys::WIN_HEADER | sys::SCREENS | sys::SCREEN_PART | sys::DRAG_START..=sys::DRAG_TAKE => {
             crate::wm::syscall(num, a)
@@ -154,6 +168,7 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::DISK_LIST => sys_disk_list(a[0], a[1]),
         sys::DISK_OPEN => sys_disk_open(a[0], a[1], a[2]),
         sys::BOOT_FILE => sys_boot_file(a[0], a[1], a[2], a[3]),
+        sys::SHUTDOWN | sys::REBOOT if let Err(e) = permission::check(POWER) => Err(e),
         sys::SHUTDOWN => {
             klog!("system: shutdown requested by pid {}", proc::current_pid());
             crate::services::stop();
@@ -170,11 +185,19 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         }
         sys::DMESG => sys_dmesg(a[0], a[1]),
         sys::LOG => sys_log(a[0], a[1]),
-        sys::SET_TIME => {
+        sys::SET_TIME => permission::check(SETTINGS).map(|()| {
+            permission::clock_moves(a[0] as i64);
             crate::time::set_unix(a[0] as i64);
-            Ok(0)
-        }
+            0
+        }),
         sys::CONFIG_GET => Ok(crate::config::get(a[0]) as isize),
+        // How loud the sound is belongs to what every program may do that makes some.
+        sys::CONFIG_SET
+            if a[0] != abi::config::VOLUME
+                && let Err(e) = permission::check(SETTINGS) =>
+        {
+            Err(e)
+        }
         sys::CONFIG_SET => crate::config::set(a[0], a[1] as i64).map(|_| 0),
         _ => Err(-err::ENOSYS),
     };
@@ -254,9 +277,10 @@ fn sys_spawn_ex(path: usize, plen: usize, args: usize, alen: usize, exp: usize) 
     let ex: abi::SpawnEx = user::read_val(exp)?;
     let p = cur();
     let mut opts = proc::SpawnOpts::default();
-    if ex.flags & !(abi::spawn::ENV | abi::spawn::AS) != 0 {
+    if ex.flags & !(abi::spawn::ENV | abi::spawn::AS | abi::spawn::TYPED) != 0 {
         return Err(-err::EINVAL);
     }
+    opts.typed = ex.flags & abi::spawn::TYPED != 0;
     if ex.flags & abi::spawn::AS != 0 {
         opts.cred = Some(other_user(&user::read_val(exp)?)?);
     }
@@ -475,7 +499,9 @@ fn sys_write(fd: usize, buf: usize, len: usize) -> SysResult {
 }
 
 fn sys_close(fd: usize) -> SysResult {
-    let o = cur().take_fd(fd)?;
+    let p = cur();
+    let o = p.take_fd(fd)?;
+    crate::filelock::closed(&p, &o);
     if let FdObj::File(f) = &o
         && f.flags & abi::open::WRITE != 0
     {
@@ -521,22 +547,36 @@ fn sys_stat(path: usize, len: usize, out: usize) -> SysResult {
 }
 
 fn sys_fcntl(fd: usize, cmd: usize, arg: usize) -> SysResult {
+    use abi::open::{NONBLOCK, READ, WRITE};
     let p = cur();
     let o = p.get_fd(fd)?;
+    let waits = |nonblock: bool| if nonblock { NONBLOCK } else { 0 };
     match cmd {
         abi::fcntl::DUPFD => p.alloc_fd_from(arg, o).map(|n| n as isize),
         abi::fcntl::GETFL => Ok(match o {
-            FdObj::File(f) => f.flags & (abi::open::READ | abi::open::WRITE | abi::open::APPEND),
-            FdObj::Pipe(e) => {
-                if e.is_write_end() {
-                    abi::open::WRITE
-                } else {
-                    abi::open::READ
-                }
-            }
-            FdObj::Socket(_) | FdObj::Shm(_) | FdObj::Local(_) | FdObj::Listener(_) | FdObj::Pty(_) | FdObj::Gpu(_) => abi::open::READ | abi::open::WRITE,
-            FdObj::Audio(_) => abi::open::WRITE,
+            FdObj::File(f) => f.status(),
+            FdObj::Pipe(e) => waits(e.nonblock()) | if e.is_write_end() { WRITE } else { READ },
+            FdObj::Socket(s) => READ | WRITE | waits(crate::net::nonblock(s.id())),
+            FdObj::Local(c) => READ | WRITE | waits(c.nonblock()),
+            FdObj::Listener(l) => READ | WRITE | waits(l.nonblock.load(Relaxed)),
+            FdObj::Pty(e) => READ | WRITE | waits(e.nonblock.load(Relaxed)),
+            FdObj::Shm(_) | FdObj::Gpu(_) => READ | WRITE,
+            FdObj::Audio(_) => WRITE,
         } as isize),
+        abi::fcntl::SETFL => {
+            let on = arg & NONBLOCK != 0;
+            match o {
+                FdObj::File(f) => f.set_status(arg),
+                FdObj::Pipe(e) => e.set_nonblock(on),
+                FdObj::Socket(s) => crate::net::set_nonblock(s.id(), on)?,
+                FdObj::Local(c) => c.set_nonblock(on),
+                FdObj::Listener(l) => l.nonblock.store(on, Relaxed),
+                FdObj::Pty(e) => e.nonblock.store(on, Relaxed),
+                FdObj::Shm(_) | FdObj::Gpu(_) | FdObj::Audio(_) if on => return Err(-err::EINVAL),
+                FdObj::Shm(_) | FdObj::Gpu(_) | FdObj::Audio(_) => {}
+            }
+            Ok(0)
+        }
         _ => Err(-err::EINVAL),
     }
 }
@@ -557,6 +597,59 @@ fn sys_fstat(fd: usize, out: usize) -> SysResult {
     };
     user::write_val(out, &st)?;
     Ok(0)
+}
+
+/// A file without a number gets one from its path, so that programs can tell files apart.
+fn numbered(mut i: abi::FileInfo, path: &str) -> abi::FileInfo {
+    if i.ino == 0 {
+        // FNV-1a.
+        i.ino = path.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)) | 1;
+    }
+    i
+}
+
+fn sys_file_info(path: usize, len: usize, follow: usize, out: usize) -> SysResult {
+    let p = path_arg(path, len)?;
+    let i = if follow != 0 { fs::lookup_as(cred(), &p) } else { fs::lookup_nofollow_as(cred(), &p) }?;
+    user::write_val(out, &numbered(i.info(), &p))?;
+    Ok(0)
+}
+
+fn sys_fd_info(fd: usize, out: usize) -> SysResult {
+    use abi::kind::*;
+    let c = cred();
+    let of = |kind: u8| abi::FileInfo { kind, uid: c.uid, gid: c.gid, mode: 0o600, links: 1, ..Default::default() };
+    let i = match cur().get_fd(fd)? {
+        FdObj::File(f) => numbered(f.inode.info(), &f.path),
+        FdObj::Shm(o) => abi::FileInfo { size: o.len() as u64, ..of(FILE) },
+        FdObj::Pipe(_) => of(PIPE),
+        FdObj::Socket(_) | FdObj::Local(_) | FdObj::Listener(_) => of(SOCKET),
+        FdObj::Pty(_) => of(TERMINAL),
+        FdObj::Audio(_) | FdObj::Gpu(_) => of(DEVICE),
+    };
+    user::write_val(out, &i)?;
+    Ok(0)
+}
+
+fn sys_set_times(path: usize, len: usize, follow: usize, times: usize) -> SysResult {
+    let t: abi::FileTimes = user::read_val(times)?;
+    let i = fs::lookup_change_as(cred(), &path_arg(path, len)?, follow != 0)?;
+    fs::set_times_as(cred(), &i, &t).map(|_| 0)
+}
+
+fn sys_fd_set_times(fd: usize, times: usize) -> SysResult {
+    let t: abi::FileTimes = user::read_val(times)?;
+    let FdObj::File(f) = cur().get_fd(fd)? else { return Err(-err::EINVAL) };
+    // In a sandbox a file that may only be read can be open.
+    if f.flags & abi::open::WRITE == 0 && cur().sandbox.lock().is_some() {
+        return Err(-err::EACCES);
+    }
+    fs::set_times_as(cred(), &f.inode, &t).map(|_| 0)
+}
+
+fn sys_link(old: usize, olen: usize, new: usize, nlen: usize) -> SysResult {
+    let (a, b) = (path_arg(old, olen)?, path_arg(new, nlen)?);
+    fs::link_as(cred(), &a, &b).map(|_| 0)
 }
 
 fn sys_chdir(path: usize, len: usize) -> SysResult {

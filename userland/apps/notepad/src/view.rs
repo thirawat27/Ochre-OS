@@ -11,11 +11,13 @@ use std::time::Duration;
 
 use alovira::access::{AccessNode, Role};
 use alovira::drag::{self, Effect};
+use alovira::paint::Painter;
 use alovira::prelude::*;
 use alovira::text::TextLayout;
 use alovira::{Key, Response};
 
 use crate::buffer::{Buffer, Pos, Step, pos};
+use crate::spell::Spell;
 use crate::words::{self, Dictionary};
 
 /// Bytes of a line that are laid out at once. Longer lines come in pieces, which always wrap.
@@ -108,6 +110,22 @@ impl Gaps {
     }
 }
 
+/// Draws dots below the letters between two bytes of a layout.
+fn dots(painter: &mut Painter<'_>, layout: &TextLayout, (from, to): (usize, usize), at: Vec2, size: f32, color: Color) {
+    let wide = (0.13 * size).max(1.6);
+    for r in layout.selection(from, to) {
+        // They hang from the line that the letters stand on.
+        let row = layout.lines.iter().find(|l| l.rect.min.y == r.min.y);
+        let Some(base) = row.and_then(|l| layout.glyphs[l.glyphs.clone()].first()).map(|g| g.position.y) else { continue };
+        let y = at.y + (base + 0.14 * size).min(r.max.y - wide);
+        let n = (r.width() / (1.9 * wide)).floor().max(1.0);
+        let step = r.width() / n;
+        for i in 0..n as usize {
+            painter.fill(rect(at.x + r.min.x + step * (i as f32 + 0.5) - 0.5 * wide, y, wide, wide), Corners::Capsule, color);
+        }
+    }
+}
+
 /// What the pointer selects while it is held.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Holds {
@@ -128,6 +146,8 @@ pub struct View {
     pub numbers: bool,
     pub mono: bool,
     pub read_only: bool,
+    /// Finds the words to mark as wrong.
+    pub spell: Option<Spell>,
     top: Part,
     /// How much of the first part is above the area.
     off: f32,
@@ -164,6 +184,7 @@ impl Default for View {
             numbers: false,
             mono: false,
             read_only: false,
+            spell: None,
             top: Part::default(),
             off: 0.0,
             side: 0.0,
@@ -723,7 +744,8 @@ impl View {
 
     fn draw(&mut self, ui: &mut Ui, id: Id, b: &Buffer, found: &[(Pos, Pos)], focused: bool, (area, inner, small): (Rect, Rect, &TextStyle)) {
         let (accent, ink, faint, quiet) = (ui.ctx.theme.accent, ui.surface.text(), ui.surface.tertiary(), ui.surface.fill());
-        let marked = ui.ctx.theme.warning.alpha(0.38);
+        let (marked, wrong) = (ui.ctx.theme.warning.alpha(0.38), ui.ctx.theme.danger);
+        let now = (ui.ctx.time() * 1000.0) as u64;
         let (from, to) = b.selection();
         let text = rect(inner.min.x - 3.0, area.min.y, area.max.x - inner.min.x + 3.0 - BAR, area.height()).intersect(ui.clip());
         let origin = vec2(inner.min.x - self.side, inner.min.y - self.off);
@@ -771,6 +793,14 @@ impl View {
                 let base = laid.layout.lines.first().map_or(0.0, |l| l.rect.height());
                 let ink = if b.caret.line == this.line { ui.surface.secondary() } else { faint };
                 ui.painter().text(vec2(inner.min.x - 16.0 - number.size.x, y + 0.5 * (base - number.size.y)), &number, ink);
+            }
+            if let Some(spell) = &mut self.spell {
+                // A word that is still being written is not wrong yet.
+                let writes = (b.caret.line == this.line && b.is_typing(now)).then_some(b.caret.at);
+                for (a, z) in spell.wrong(line, start, end).into_iter().filter(|w| Some(w.1) != writes) {
+                    let (a, z) = (laid.shown(a.max(start)), laid.shown(z.min(end)));
+                    dots(&mut ui.painter().clipped(text), &laid.layout, (a, z), at, self.size, wrong);
+                }
             }
             ui.painter().clipped(text).text(at, &laid.layout, ink);
             if let Some(d) = self.drop.filter(|d| part_of(b.line(d.line), *d) == this) {

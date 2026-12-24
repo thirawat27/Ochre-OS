@@ -17,6 +17,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{env, eprintln, fs, io, println};
 
+use abi::permission::op;
 use abi::{Event, button, config, err, ev, key, mods, open, sys, win};
 
 const PID: usize = 42;
@@ -71,6 +72,8 @@ struct Host {
     held_buttons: u32,
     modifiers: u16,
     clipboard: String,
+    /// What the user is asked, see [`crate::permission::asked`].
+    question: String,
     notes: Vec<String>,
     count: u32,
 }
@@ -111,6 +114,7 @@ impl Host {
             held_buttons: 0,
             modifiers: 0,
             clipboard: String::new(),
+            question: String::new(),
             notes: Vec::new(),
             count: 2,
         }
@@ -209,6 +213,11 @@ impl Host {
                 }
                 None => eprintln!("preview: no such setting: {rest}"),
             },
+            "ask" => {
+                self.question = format!("1 {}", rest.trim());
+                let to = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0).map_or(0, |w| w.id);
+                self.send(ev::PERMISSION, to, 0, 0, 1, 0);
+            }
             "shot" => self.shot(rest.trim()),
             _ => eprintln!("preview: unknown step: {line}"),
         }
@@ -328,7 +337,7 @@ impl Host {
                 // SAFETY: the callers in this crate pass what these calls are documented to take.
                 let c = unsafe { &mut *(a[0] as *mut abi::WinCreate) };
                 let title = text(c.title_ptr, c.title_len);
-                let whole = c.flags & (win::DESKTOP | win::LOCK) != 0;
+                let whole = c.flags & (win::DESKTOP | win::LOCK | win::ASK) != 0;
                 let size = if whole { self.screen } else { (c.w as i32, c.h as i32) };
                 let first = self.windows.first().map(|w| w.size);
                 let at = match first {
@@ -560,6 +569,16 @@ impl Host {
                 give(&args, a[0], a[1])
             }
             sys::GETENV => -err::ENOENT,
+            sys::ACT_FOR => 0,
+            sys::PERMISSION => match a[0] {
+                op::LIST => give(b"ask\n+-??- /home/apps/player.oapp\n???+? /home/tools/tidy.sh\n", a[1], a[2]),
+                op::ASKED => give(self.question.as_bytes(), a[1], a[2]),
+                op::ANSWER => {
+                    println!("preview: answer {}", a[2]);
+                    0
+                }
+                _ => 0,
+            },
             sys::PROGRAM_FILE => match env::var("OCHRE_APP") {
                 Ok(path) if a[0] == 0 => give(path.as_bytes(), a[1], a[2]),
                 _ => -err::ENOENT,

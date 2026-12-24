@@ -363,6 +363,11 @@ impl Buffer {
         self.doing = (Doing::Deleting, now);
     }
 
+    /// Whether the user is writing at this moment, in milliseconds.
+    pub fn is_typing(&self, now: u64) -> bool {
+        self.doing.0 != Doing::Nothing && now.saturating_sub(self.doing.1) < Self::PAUSE
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

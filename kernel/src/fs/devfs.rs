@@ -13,7 +13,7 @@ use core::any::Any;
 
 use super::{FileSystem, FsResult, Inode, dirent};
 use crate::textmode;
-use abi::{DirEntry, Stat, err};
+use abi::{DirEntry, FileInfo, Stat, err, kind};
 
 #[cfg(target_arch = "x86_64")]
 const NAMES: [&str; 9] = ["full", "keys", "null", "random", "screen", "serial", "speaker", "urandom", "zero"];
@@ -42,6 +42,9 @@ impl Inode for Root {
     fn stat(&self) -> Stat {
         Stat { is_dir: 1, read_only: 1, mode: 0o755, ..Default::default() }
     }
+    fn id(&self) -> Option<(u64, u64)> {
+        Some((super::DEV_DEVFS, 1))
+    }
     fn lookup(&self, name: &str) -> FsResult<Arc<dyn Inode>> {
         let name = names().find(|n| *n == name).ok_or(-err::ENOENT)?;
         Ok(Arc::new(Device(name)))
@@ -57,6 +60,13 @@ impl Inode for Root {
 impl Inode for Device {
     fn stat(&self) -> Stat {
         Stat { mode: if matches!(self.0, "keys" | "screen" | "serial") { 0o600 } else { 0o666 }, ..Default::default() }
+    }
+    fn id(&self) -> Option<(u64, u64)> {
+        // The directory itself is 1.
+        Some((super::DEV_DEVFS, NAMES.iter().position(|n| *n == self.0)? as u64 + 2))
+    }
+    fn info(&self) -> FileInfo {
+        FileInfo { kind: kind::DEVICE, ..super::info_of(&self.stat(), self.id().unwrap_or_default()) }
     }
     fn read_at(&self, off: u64, buf: &mut [u8]) -> FsResult<usize> {
         match self.0 {
@@ -87,6 +97,10 @@ impl Inode for Device {
             _ => {}
         }
         Ok(buf.len())
+    }
+    /// A device keeps no times, and `touch` is no mistake.
+    fn set_times(&self, _atime: Option<i64>, _mtime: Option<i64>) -> FsResult<()> {
+        Ok(())
     }
     fn truncate(&self, _size: u64) -> FsResult<()> {
         Ok(())

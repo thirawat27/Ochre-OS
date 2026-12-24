@@ -2,3 +2,7 @@ thai-words.txt: Thai word list from the LibreOffice/hunspell th_TH dictionary,
 Copyright 2005 NECTEC, Thailand, distributed under the GNU LGPL.
 It is a data file used for Thai line breaking and is not part of the
 MIT-licensed Ochre source code.
+
+en_US.aff, en_US.dic: English (US) dictionary for Hunspell, version 2026.02.25, made from
+SCOWL (https://wordlist.aspell.net), unchanged. Copyright 2000-2026 Kevin Atkinson and others;
+free to use, change and distribute as long as the notices in README_en_US.txt stay with it.

@@ -389,8 +389,11 @@ impl System {
         let (title, text) = if off { ("Shut down", "Shut down the computer now?") } else { ("Restart", "Restart the computer now?") };
         let mut open = true;
         match ui.alert(&mut open, tr(title), tr(text), &[tr("Cancel"), tr(title)]) {
-            Some(1) if off => rt::shutdown(),
-            Some(1) => rt::reboot(),
+            Some(1) => {
+                let e = if off { rt::shutdown() } else { rt::reboot() };
+                self.leaving = None;
+                self.wrong = Some(format!("{}: {}", tr(title), abi::err::name(e)));
+            }
             _ if !open => self.leaving = None,
             _ => {}
         }

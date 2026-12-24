@@ -310,7 +310,9 @@ impl Cpu for Arch {
     }
     #[inline(always)]
     fn wait_for_interrupt() {
-        unsafe { asm!("msr daifclr, #2", "wfi", options(nomem, nostack)) };
+        // An interrupt ends `wfi` while it is still masked. The other way around, one that is
+        // handled in between would leave the CPU waiting for the next.
+        unsafe { asm!("wfi", "msr daifclr, #2", options(nomem, nostack)) };
     }
 }
 
@@ -373,6 +375,11 @@ impl Timer for Arch {
             asm!("msr cntv_tval_el0, {}", in(reg) iv);
             asm!("msr cntv_ctl_el0, {}", in(reg) 1u64);
         }
+    }
+    fn interrupt_in(ns: u64) {
+        // The register holds 31 bits. The interrupt starts the tick again.
+        let count = (ns as u128 * TIMER_FREQ.load(Ordering::Relaxed) as u128 / 1_000_000_000).min(i32::MAX as u128) as u64;
+        unsafe { asm!("msr cntv_tval_el0, {}", in(reg) count) };
     }
 }
 
@@ -692,6 +699,7 @@ extern "C" fn aarch64_trap(f: &mut TrapFrame, kind: u64) {
 fn irq(f: &mut TrapFrame) {
     let cpu = percpu::this();
     cpu.irq_depth.fetch_add(1, Ordering::Relaxed);
+    cpu.interrupts.fetch_add(1, Ordering::Relaxed);
     loop {
         let id = gic::ack();
         if id >= 1020 {

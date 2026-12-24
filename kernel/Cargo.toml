@@ -22,10 +22,12 @@ text = { path = "../libs/graphics/text" }
 image = { path = "../libs/graphics/image" }
 fat = { path = "../libs/storage/fat" }
 ext4 = { path = "../libs/storage/ext4" }
+filelock = { path = "../libs/system/filelock" }
 gpt = { path = "../libs/storage/gpt" }
 sha256 = { path = "../libs/system/sha256" }
 archive = { path = "../libs/storage/archive" }
 aml = { path = "../libs/system/aml" }
+permit = { path = "../libs/system/permit" }
 usbhid = { path = "../libs/system/usbhid" }
 usbnet = { path = "../libs/net/usbnet" }
 sdcard = { path = "../libs/storage/sdcard" }

@@ -46,11 +46,14 @@ listed in `Cargo.lock`.
 | `libs/storage/gpt` | GUID partition tables (UEFI specification) and the installer's disk layout |
 | `libs/system/basiclang` | The script language: compiles BASIC to small steps and runs them within limits; the system behind a trait; see [BASIC.md](BASIC.md) |
 | `libs/system/libc` | The C library (`libc.a` and the headers in `include/`), written from C11 and POSIX on top of `rt`; see [C.md](C.md) |
+| `libs/system/filelock` | Which locks of files stand in the way of which, and who waits for whom: the table behind `FILE_LOCK`, tested on the host |
 | `libs/system/cmath` | The C library's mathematics: plain `no_std` functions, tested on the host against its C library |
-| `libs/net/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider) |
+| `libs/net/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider); connections between two machines that know each other's key (`pinned.rs`) |
+| `libs/net/peers` | What two machines say to each other, with its limits, and the pairing code; see [PEERS.md](PEERS.md) |
 | `libs/system/sha256` | SHA-256 (system file manifest), HMAC and PBKDF2 (passwords) |
 | `libs/storage/archive`, `libs/system/pkg` | zip, tar and gzip, and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
 | `libs/web/web`, `libs/web/js`, `libs/web/browserdata` | The document that the scripts of a page see, the JavaScript engine, history and bookmarks of the Browser. Layout and drawing are Blitz's (`userland/apps/browser/src/page.rs`) |
+| `libs/system/permit` | What programs may do only if the user agrees: the rules, the answers, the question |
 | `libs/system/aml`, `libs/net/usbnet`, `libs/system/usbhid`, `libs/storage/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters and input devices, SD cards |
 | `userland/` | The programs, one folder each in `desktop`, `shell`, `apps`, `games` and `system`, on Rust's standard library (a workspace of its own): the desktop, Files, Terminal, Browser, ... `userland/system/system` links those of the system into one file, `userland/shell/tools` has the command-line tools |
 | `userland/system/selftest`, `userland/shell/usertools` | Programs on `rt` alone, built with the kernel: the self-test, and (`sudo`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
@@ -60,15 +63,15 @@ listed in `Cargo.lock`.
 | `tools/hostcmd` | Runs the image tools natively, or through WSL on Windows |
 | `tools/boot`, `tools/icons`, `tools/wallpapers`, `tools/sounds` | Generators for the boot artwork, the icon PNGs, the wallpapers and the sounds (Python) |
 | `tests/` | Boot test cases and their fixtures |
-| `assets/` | Fonts, dictionary, translations, icons, wallpapers, sounds (packed into the initrd) |
+| `assets/` | Fonts, dictionaries, translations, icons, wallpapers, sounds (packed into the initrd) |
 | `assets/source` | The logo and the SVG sources of the icons |
 
 The crates in `libs` are `no_std` (+ `alloc`), except `alovira-ochre`, `alovira-soft`,
 `alovira-virgl` and `virgl`.
 They depend on each other only like this: `alovira-ochre → alovira-soft, alovira-virgl, rt, abi,
-archive, image, pkg`, `alovira-virgl → virgl, rt, abi`, `rt → abi, tls, archive`,
+archive, image, pkg`, `alovira-virgl → virgl, rt, abi`, `rt → abi, tls, archive, permit`,
 `libc → rt, abi, cmath`, `pkg → archive, sha256`, `web → js`,
-`js → cmath`, `text → gfx`, `gfx → abi`. The file system and image
+`peers → sha256`, `js → cmath`, `text → gfx`, `gfx → abi`. The file system and image
 libraries know nothing about the kernel; the kernel adapts them (`kernel/src/fs`).
 
 ## Boot
@@ -95,7 +98,8 @@ the desktop; `sudo mode desktop -n` goes there at once.
 
 **Services** (`kernel/src/services.rs`): after the self-test the kernel keeps the program `services`
 running, which starts and watches the programs that need no screen, and it lets it end them before
-the power goes off. See [SERVICES.md](SERVICES.md).
+the power goes off. See [SERVICES.md](SERVICES.md). One of them, `peer`, connects this machine with
+others; it is off at first. See [PEERS.md](PEERS.md).
 
 The boot menu (press a key within 2 s) offers verbose, safe mode (one CPU),
 recovery, text mode and, on the boot medium only, install. `ochre` writes the Limine configuration
@@ -180,7 +184,9 @@ User layout (`libs/system/abi`, `layout`): programs from `0x40_0000`, `mmap` are
   futex state are released there.
 - `kernel/src/sched.rs`: preemptive, a run queue per CPU (high / normal), a boost for
   the focused app and input wake-ups, wake-up IPIs and work stealing. Wait queues, a
-  sleeping mutex, timed sleeps (deadlines saturate instead of overflowing).
+  sleeping mutex, timed sleeps (deadlines saturate instead of overflowing). The tick (1000 Hz) runs
+  only on a CPU that has a thread to run. One without sleeps until an interrupt, at most a second;
+  the first CPU until the next timed sleep ends. A busy CPU with more threads waiting wakes one.
 - `kernel/src/futex.rs`: futexes keyed by (pid, address), dropped when the process ends.
 - `kernel/src/pipe.rs`: 64 KiB pipes with end-of-file and broken-pipe semantics.
 - `kernel/src/poll.rs`: `POLL` over pipes, sockets, files and audio streams (POSIX event
@@ -214,7 +220,8 @@ User layout (`libs/system/abi`, `layout`): programs from `0x40_0000`, `mmap` are
   shuts down cleanly. A level-triggered GED interrupt stays masked until `_EVT` served it.
 - `kernel/src/shm.rs`: shared memory objects (`SHM_CREATE`, a set of zeroed frames held
   by descriptors and mappings, freed when the last goes) and `MMAP_FD` (an object is
-  mapped shared; a file is copied into a private area).
+  mapped shared; a file is copied into a private area, except a large one of `/sys` that is only
+  read: its pages in the initrd are mapped, so the fonts are in memory once for all programs).
 - `kernel/src/local.rs`: local stream sockets. A connection is two pipes, so end of file,
   `EPIPE`, non-blocking mode, `POLL` and `EINTR` behave as on pipes. Names (at most 108
   bytes) live in a kernel table, not in the file system, and are freed when the listener
@@ -237,16 +244,17 @@ subsystems.
 |---|---|
 | process | `EXIT` 1, `SPAWN` 2, `KILL` 3, `WAIT` 4, `GETPID` 5, `YIELD` 6, `SLEEP` 7, `THREAD_CREATE` 8, `THREAD_EXIT` 9, `PS` 10, `FUTEX_WAIT` 11, `FUTEX_WAKE` 12, `GETARGS` 13, `GETTID` 14, `PROC_FLAGS` 15, `SPAWN_EX` 16, `SIG_ACTION` 17, `SIG_MASK` 18, `SIG_RETURN` 19, `PROGRAM_FILE` 156, `GETENV` 158 |
 | memory | `MMAP` 20, `MUNMAP` 21, `MPROTECT` 22 |
-| files | `OPEN` 30, `READ` 31, `WRITE` 32, `CLOSE` 33, `SEEK` 34, `READDIR` 35, `MKDIR` 36, `UNLINK` 37, `RENAME` 38, `STAT` 39, `FSYNC` 40, `MOUNTS` 41, `PIPE` 42, `DUP2` 43, `POLL` 44, `DUP` 45, `FCNTL` 46, `FTRUNCATE` 47, `FSTAT` 48, `CHDIR` 49, and `GETCWD` 105, `SYMLINK` 106, `READLINK` 107, `LSTAT` 108, `SHM_CREATE` 109, `MMAP_FD` 110, `DISK_SPACE` 157 |
+| files | `OPEN` 30, `READ` 31, `WRITE` 32, `CLOSE` 33, `SEEK` 34, `READDIR` 35, `MKDIR` 36, `UNLINK` 37, `RENAME` 38, `STAT` 39, `FSYNC` 40, `MOUNTS` 41, `PIPE` 42, `DUP2` 43, `POLL` 44, `DUP` 45, `FCNTL` 46, `FTRUNCATE` 47, `FSTAT` 48, `CHDIR` 49, and `GETCWD` 105, `SYMLINK` 106, `READLINK` 107, `LSTAT` 108, `SHM_CREATE` 109, `MMAP_FD` 110, `DISK_SPACE` 157, `FILE_INFO` 200, `FD_INFO` 201, `SET_TIMES` 202, `FD_SET_TIMES` 203, `LINK` 204, `FILE_LOCK` 205 |
 | local sockets, terminals | `LOCAL_LISTEN` 111, `LOCAL_CONNECT` 112, `LOCAL_ACCEPT` 113, `SOCKETPAIR` 114, `LOCAL_PEER` 115, `PTY_OPEN` 116, `PTY_CTL` 117 |
 | users | `GETUID` 118, `GETGID` 119, `SETUID` 120, `SETGID` 121, `CHMOD` 122, `CHOWN` 123, `ELEVATE` 124, `PASSWD` 125, `USER_NAME` 126, `GROUP_NAME` 127 |
 | power | `POWER_INFO` 130 |
+| permissions | `ACT_FOR` 180, `PERMISSION` 181 |
 | windows | `WIN_CREATE` 50 … `LOCK_SCREEN` 69 (windows, clipboard, screen, timers, notifications), `WIN_GLASS` 150 … `WIN_HEADER` 155, `DRAG_START` 230, `DRAG_ANSWER` 231, `DRAG_TAKE` 232 |
 | network | `SOCKET` 70 … `NET_INFO6` 78, `NET_BIND` 140 … `NET_SHUTDOWN` 147 |
 | audio | `AUDIO_OPEN` 80 … `AUDIO_VOLUME` 83 |
 | disks | `DISK_LIST` 131, `DISK_OPEN` 132, `BOOT_FILE` 133 |
 | 3D | `GPU_OPEN` 160 … `GPU_COPY` 164 |
-| system | `TIME` 90 … `BOOT_MODE` 103 (time, uptime, info, power, log, settings, CPU statistics, random, disk check), `SIG_SEND` 104 |
+| system | `TIME` 90 … `BOOT_MODE` 103 (time, uptime, info, power, log, settings, CPU statistics, random, disk check), `SIG_SEND` 104, `ITIMER` 206 |
 
 Environment variables go to a new process with `SPAWN_EX` when the flag `spawn::ENV` is set
 (the block is then a `SpawnEnv`), as UTF-8 text of `NAME=value` with a NUL after each, 32 KiB
@@ -294,8 +302,77 @@ root (`ELEVATE`, used by `sudo`); a wrong one costs a second. `useradd` and the 
 (`userland/shell/tools/src/accounts.rs`) change that file as root, writing it new and renaming it.
 Groups made by `groupadd` have their names in `/home/.ochre/groups` (`name:gid`); every other
 account is in the group with its own number, and nobody is in more than one. The kernel's own file calls are
-unchecked; what it creates in `/home` belongs to the desktop's account. Shutting down,
-settings and screen capture remain open to every process that is not in a sandbox.
+unchecked; what it creates in `/home` belongs to the desktop's account.
+
+### Asking the user
+
+The user is asked when a program first does something that concerns the whole computer. The rules
+and the answers are in `libs/system/permit`, which has the tests; `kernel/src/permission.rs`
+connects them to processes, files and windows. The kernel decides, the desktop shows the question
+(`userland/desktop/desktop/src/ask.rs`), and Settings (*Program permissions*) changes the answers.
+
+| Kind | Calls |
+|---|---|
+| pictures of the screen | `SCREEN_CAPTURE`, `SCREEN_PART` |
+| settings | `CONFIG_SET` except the volume, `SET_TIME`, a new wallpaper (`WM_CONFIG`) |
+| power | `SHUTDOWN`, `REBOOT` |
+| other programs | `KILL`, `SIG_SEND` except signal 0, closing a window of somebody else, a terminal's `SET_FG`; not for what the program started itself |
+| notifications | `NOTIFY_LIST`, `NOTIFY_CLEAR` of what others have posted |
+
+Left out, and why: the clipboard (every *Paste* needs it, so everybody would say yes without
+reading), the titles of windows and the list of processes (the Task Manager and tools need them, and
+they hold little), the kernel log, locking the screen (does no harm), network, sound and the 3D card
+(ordinary use). Pictures of single windows, unlocking and starting the action of a notification
+were for the desktop only already; accounts and disks need root. No system call makes up input.
+
+**Who asks.** A thread acts for a *chain* of files: the program, whoever started it, and so on.
+Files in `/sys` add nothing to the chain, because nobody can change them; they do what they do for
+whoever started them. So a program gains nothing by starting `shot` or `kill`, and the same tools are
+free for the user, whose chain is empty. Everybody in the chain needs a yes, and one no is enough:
+otherwise a refused program would only have to start one that was allowed. The action of a
+notification runs for its poster.
+
+A file is its resolved path and the SHA-256 of what was in it at the start. The path alone would let
+another file take over the answer, the sum alone would forget it when a file moves, and neither needs
+a signature. When the file has changed, the question comes again and says so, and the new answer
+replaces the old one. The sum costs time, so it is only made when an answer or a question needs it,
+from the inode that was started. That is only possible while size and time of the file show every
+change: a file that is younger than five seconds, or on a file system that does not keep the time (all
+but ext4), is read as a whole at the start, and the program is loaded from those same bytes. A file that
+was changed while it ran matches no answer.
+
+A script counts as itself. Its interpreter says so with `ACT_FOR(path, text)` before it runs the
+script; that call only ever adds to the chain, so it needs no permission. `sh` does it for files with
+commands and for the file that it reads at its start, also when an alias from there is typed later;
+`wasm` for the module, `basic` for its script. What is typed at a prompt is the user.
+
+**The question.** It is a window with the flag `ASK`, which only the desktop gets, and only while the
+kernel waits for an answer. It covers the screen above everything but the lock screen, and while
+it is there no other window gets a key or a click. *Don't allow* has the focus, and nothing counts
+until a second has passed without a key or a click, so that nobody answers by accident. Tab and then
+Space or Enter allows, Esc refuses. The name of the program is shown together with its path, since a
+program chooses its name itself.
+
+There is one question at a time; others wait for it. The thread waits without a lock. When a signal
+comes (`EINTR`), the program ends or the desktop is gone, the question goes away and the answer is no,
+but nobody has said it, so the next attempt asks again. An answer of the user is kept for good: a
+refused program gets `EPERM` without another question until Settings changes it.
+
+**Without a desktop** nobody can be asked. What the user types at a text console and waits for is
+allowed: the shell starts it with `spawn::TYPED`, which counts only for a shell that acts for nobody,
+and only as long as that process lives. Everything else, such as a service with a program that is not
+of the system, gets `EPERM` and a line in the log. At the desktop the flag has no meaning, because
+there the question can be asked.
+
+**The answers** are in `/home/.ochre/permissions`, for each user, which only root can write. On a FAT
+`/home`, which has no owners, they last until the restart. Only somebody who acts for nobody, at the
+desktop or as root, may read or change them (`PERMISSION`). The switch *Programs have to ask* allows
+everything, as it was before; the answers stay in the file for when it is on again.
+
+What this does not do: programs of one user share the files of that user. One could write
+`settings.ini`, which counts from the next start on, or the file that the shell reads at its start,
+which is asked about as that file. Whoever is root can change the answers. A sandbox is for programs
+that should not see the files either.
 
 Sandboxes (`kernel/src/sandbox.rs`): with `SANDBOX` a process gives up everything but a list of
 folders and files (to read, or to change too) and, if allowed, the network and windows with
@@ -315,7 +392,7 @@ never calls into a file system while holding its mount-table spin lock.
 
 | Mount | Contents |
 |---|---|
-| `/sys` | read-only initrd (tar): `system` (the programs in one file), `apps/` (links to it, and programs of their own), fonts, dictionary, translations, icons, wallpapers, sounds, the built-in package repository, `manifest.txt` |
+| `/sys` | read-only initrd (tar): `system` (the programs in one file), `apps/` (links to it, and programs of their own), fonts, dictionaries, translations, icons, wallpapers, sounds, the built-in package repository, `manifest.txt` |
 | `/home` | ext4 volume labelled `OCHRE HOME` on a fixed disk (RAM-backed if there is none) |
 | `/usb` | FAT32 or ext4 on removable USB storage, mounted and unmounted on hot-plug |
 | `/tmp` | RAM file system |
@@ -362,7 +439,8 @@ rectangle it starts at the topmost opaque window that covers it (no wallpaper or
 under it are drawn). Pixels are converted to the display's 32-bit format with SSE2/NEON.
 
 It runs in the kernel as a thread (`kernel/src/wm`). Apps create windows (`WIN_CREATE`),
-draw into a shared 64-bit-per-pixel buffer and call `WIN_PRESENT` for the changed
+draw into a shared 64-bit-per-pixel buffer (its address space is for the whole screen if the window
+can grow, its memory only for the size it has or had) and call `WIN_PRESENT` for the changed
 rectangle; the compositor redraws damaged areas at up to 60 Hz, only while something
 changes. Application rectangles are clipped with saturating arithmetic; window sizes
 are clamped to 4096 pixels per side; a process has at most 64 timers.
@@ -393,7 +471,7 @@ while its own window holds the pressed button. The window under the pointer hear
 the kind and the place, not with the data, and says with `DRAG_ANSWER` whether it copies, moves or
 takes it; the pointer and the label next to it show that. When the button comes up, that window
 gets `DROP` and fetches the data once with `DRAG_TAKE`; the source gets `DRAG_END`. Escape, the lock
-screen, the end of one of the windows and a change of the screens end it with `DRAG_LEAVE` and
+screen, a question about a permission, the end of one of the windows and a change of the screens end it with `DRAG_LEAVE` and
 `DRAG_END`, without a drop. Inside the window that it comes from a drag is ordinary pointer input. Only
 paths travel: a sandbox lets its program open no more files than before, and a program in one can
 only drag files that it may read. In a program, `alovira::drag` does all this for `Files` and `Text`.

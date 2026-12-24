@@ -1,5 +1,6 @@
-/* File status (POSIX). st_ino is a number derived from the path (Ochre
- * gives out no inode numbers); st_atime and st_ctime are the change time. */
+/* File status (POSIX). Times are whole seconds; st_atime is set when a file is
+ * made or by utimensat, not by reading it. FAT keeps only st_mtime, and the
+ * others are the same there. */
 #ifndef _SYS_STAT_H
 #define _SYS_STAT_H
 #include <_ochre.h>
@@ -62,5 +63,13 @@ int mkdir(const char *path, mode_t mode);
 int chmod(const char *path, mode_t mode);
 int fchmod(int fd, mode_t mode);
 mode_t umask(mode_t mask);
+#define UTIME_NOW ((1L << 30) - 1)
+#define UTIME_OMIT ((1L << 30) - 2)
+#ifndef AT_FDCWD
+#define AT_FDCWD (-100)
+#define AT_SYMLINK_NOFOLLOW 0x100
+#endif
+int utimensat(int dir, const char *path, const struct timespec times[2], int flags);
+int futimens(int fd, const struct timespec times[2]);
 _OCHRE_END
 #endif

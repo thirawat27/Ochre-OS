@@ -43,7 +43,7 @@ impl Wm {
     /// Begins it, for the window that holds the pressed button.
     pub fn carry(&mut self, pid: u32, window: u32, kind: u32, data: String) -> Result<(), isize> {
         self.get_owned(window, pid)?;
-        if self.lock.is_some() || self.buttons & abi::button::LEFT == 0 || self.capture != Some(window) {
+        if self.only().is_some() || self.buttons & abi::button::LEFT == 0 || self.capture != Some(window) {
             return Err(-err::EACCES);
         }
         if self.carried.is_some() || self.drag.is_some() {
@@ -73,7 +73,7 @@ impl Wm {
     /// The pointer moved. Returns whether another window than the one it comes from is told; that
     /// one goes on as with any press.
     pub fn carry_to(&mut self, x: i32, y: i32) -> bool {
-        if self.carried.is_none() {
+        if self.carried.is_none() || self.ends_for_question() {
             return false;
         }
         let under = self.window_at(x, y);
@@ -89,7 +89,7 @@ impl Wm {
 
     /// A window may have opened or closed under a pointer that rests.
     pub fn look_under_carried(&mut self) {
-        if self.carried.is_some() {
+        if self.carried.is_some() && !self.ends_for_question() {
             let under = self.window_at(self.cx, self.cy);
             if self.carry_over(under) {
                 self.tell_carried(ev::DRAG_OVER);
@@ -139,6 +139,9 @@ impl Wm {
     /// The button came up. Returns whether that is all: over the window that it comes from it is
     /// an ordinary release.
     pub fn let_go(&mut self) -> bool {
+        if self.ends_for_question() {
+            return true;
+        }
         let Some(Carried { carry, plate, .. }) = self.carried.take() else { return false };
         self.add_damage(plate);
         let (from, kind) = (carry.from, carry.kind);
@@ -169,6 +172,15 @@ impl Wm {
         }
         self.capture = None;
         true
+    }
+
+    /// Nothing is carried to the lock screen or to a question of the system, whenever that came up.
+    fn ends_for_question(&mut self) -> bool {
+        let ends = self.carried.is_some() && self.only().is_some();
+        if ends {
+            self.end_carry();
+        }
+        ends
     }
 
     /// Ends it without a drop.

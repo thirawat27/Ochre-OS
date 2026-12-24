@@ -15,10 +15,11 @@ use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use crate::sched::Mutex;
 use crate::sync::SpinLock;
-use abi::{DirEntry, Stat, err};
+use abi::{DirEntry, FileInfo, Stat, err, kind};
 
 pub type FsResult<T> = Result<T, isize>;
 
@@ -39,8 +40,36 @@ impl Owner {
     }
 }
 
+/// Numbers of the file systems that there is one of; volumes come after them ([`new_dev`]).
+pub const DEV_INITRD: u64 = 1;
+pub const DEV_RAMFS: u64 = 2;
+pub const DEV_DEVFS: u64 = 3;
+
+/// The number of a volume that is mounted now.
+pub fn new_dev() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(16);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 pub trait Inode: Send + Sync {
     fn stat(&self) -> Stat;
+    /// The file system and the file's number there, also while it has no name any more. `None`
+    /// for one that is made anew at every look (`/proc`): there are no locks on it.
+    fn id(&self) -> Option<(u64, u64)> {
+        None
+    }
+    fn info(&self) -> FileInfo {
+        info_of(&self.stat(), self.id().unwrap_or_default())
+    }
+    /// Set the time of the last access and of the last change (Unix time in seconds, `None`
+    /// leaves it).
+    fn set_times(&self, _atime: Option<i64>, _mtime: Option<i64>) -> FsResult<()> {
+        Err(-err::EROFS)
+    }
+    /// Give `file`, which is no directory, the name `name` in this directory as well.
+    fn link(&self, _name: &str, _file: &Arc<dyn Inode>) -> FsResult<()> {
+        Err(-err::EPERM)
+    }
     fn read_at(&self, _off: u64, _buf: &mut [u8]) -> FsResult<usize> {
         Err(-err::EISDIR)
     }
@@ -80,6 +109,10 @@ pub trait Inode: Send + Sync {
     fn bytes(&self) -> Option<&'static [u8]> {
         None
     }
+    /// Whether every change of the content is seen in the time of the file at once.
+    fn keeps_time(&self) -> bool {
+        false
+    }
     /// Size and free space in bytes of the file system it is on (`EINVAL` if that is not on a disk).
     fn space(&self) -> FsResult<(u64, u64)> {
         Err(-err::EINVAL)
@@ -94,6 +127,30 @@ pub trait Inode: Send + Sync {
         Err(-err::EPERM)
     }
     fn as_any(&self) -> &dyn Any;
+}
+
+/// What is known of a file whose file system keeps no more than `st`.
+pub fn info_of(st: &Stat, (dev, ino): (u64, u64)) -> FileInfo {
+    let time = st.mtime as i64;
+    FileInfo {
+        size: st.size,
+        dev,
+        ino,
+        atime: time,
+        mtime: time,
+        ctime: time,
+        allocated: st.size,
+        links: 1,
+        uid: st.uid,
+        gid: st.gid,
+        mode: st.mode,
+        kind: match (st.is_dir, st.is_link) {
+            (0, 0) => kind::FILE,
+            (0, _) => kind::LINK,
+            _ => kind::DIR,
+        },
+        read_only: st.read_only,
+    }
 }
 
 pub trait FileSystem: Send + Sync {
@@ -231,6 +288,11 @@ pub fn lookup(path: &str) -> FsResult<Arc<dyn Inode>> {
     resolve(path, true, None, false)
 }
 
+/// Like [`lookup`], with the path after all symbolic links.
+pub fn locate(path: &str) -> FsResult<(Arc<dyn Inode>, String)> {
+    walk(path, true, None, false)
+}
+
 /// Like [`lookup`], but a symbolic link as the last component is returned
 /// itself (for `READLINK` and `lstat`-like uses).
 pub fn lookup_nofollow(path: &str) -> FsResult<Arc<dyn Inode>> {
@@ -253,6 +315,11 @@ const MAX_LINK_HOPS: usize = 40;
 /// where the path leads, and with `change` about changing that. Outside of it
 /// a missing file is refused like any other, so nobody can learn what is there.
 fn resolve(path: &str, follow_last: bool, cred: Option<Cred>, change: bool) -> FsResult<Arc<dyn Inode>> {
+    walk(path, follow_last, cred, change).map(|found| found.0)
+}
+
+/// [`resolve`], and where that is after all links.
+fn walk(path: &str, follow_last: bool, cred: Option<Cred>, change: bool) -> FsResult<(Arc<dyn Inode>, String)> {
     let mut path = String::from(path);
     let mut hops = 0;
     'restart: loop {
@@ -266,7 +333,7 @@ fn resolve(path: &str, follow_last: bool, cred: Option<Cred>, change: bool) -> F
                 return Err(-err::EACCES);
             }
             let next = match cur.lookup(comp) {
-                Err(e) if cred.is_some() => return crate::sandbox::check_path(&path, change).and(Err(e)),
+                Err(e) if cred.is_some() => return Err(crate::sandbox::check_path(&path, change).err().unwrap_or(e)),
                 found => found?,
             };
             let last = i + 1 == comps.len();
@@ -290,7 +357,7 @@ fn resolve(path: &str, follow_last: bool, cred: Option<Cred>, change: bool) -> F
         if cred.is_some() {
             crate::sandbox::check_path(&path, change)?;
         }
-        return Ok(cur);
+        return Ok((cur, path));
     }
 }
 
@@ -323,7 +390,11 @@ fn split_parent(path: &str) -> FsResult<(&str, &str)> {
 }
 
 pub fn read_file(path: &str) -> FsResult<Vec<u8>> {
-    let ino = lookup(path)?;
+    read_all(&lookup(path)?)
+}
+
+/// All that is in a file.
+pub fn read_all(ino: &Arc<dyn Inode>) -> FsResult<Vec<u8>> {
     let st = ino.stat();
     if st.is_dir != 0 {
         return Err(-err::EISDIR);
@@ -400,6 +471,8 @@ fn mount_of(path: &str) -> String {
 pub struct OpenFile {
     pub inode: Arc<dyn Inode>,
     pub flags: usize,
+    /// `APPEND` and `NONBLOCK`, which can change while it is open.
+    status: AtomicUsize,
     /// What it was opened as (empty for a whole disk), for `/proc/PID/fd`.
     pub path: String,
     pub offset: SpinLock<u64>,
@@ -410,7 +483,16 @@ pub struct OpenFile {
 impl OpenFile {
     /// An open file on `inode` at offset 0.
     pub fn new(inode: Arc<dyn Inode>, flags: usize) -> OpenFile {
-        OpenFile { inode, flags, path: String::new(), offset: SpinLock::new(0), dir: SpinLock::new(None) }
+        let status = AtomicUsize::new(flags & Self::STATUS);
+        OpenFile { inode, flags, status, path: String::new(), offset: SpinLock::new(0), dir: SpinLock::new(None) }
+    }
+    const STATUS: usize = abi::open::APPEND | abi::open::NONBLOCK;
+    /// What `GETFL` says.
+    pub fn status(&self) -> usize {
+        self.flags & (abi::open::READ | abi::open::WRITE) | self.status.load(Ordering::Relaxed)
+    }
+    pub fn set_status(&self, flags: usize) {
+        self.status.store(flags & Self::STATUS, Ordering::Relaxed);
     }
     pub fn read(&self, buf: &mut [u8]) -> FsResult<usize> {
         if self.flags & abi::open::READ == 0 {
@@ -425,7 +507,7 @@ impl OpenFile {
         if self.flags & abi::open::WRITE == 0 {
             return Err(-err::EBADF);
         }
-        let off = if self.flags & abi::open::APPEND != 0 { self.inode.stat().size } else { *self.offset.lock() };
+        let off = if self.status() & abi::open::APPEND != 0 { self.inode.stat().size } else { *self.offset.lock() };
         let n = self.inode.write_at(off, buf)?;
         *self.offset.lock() = off + n as u64;
         Ok(n)
@@ -465,6 +547,12 @@ impl OpenFile {
     }
 }
 
+impl Drop for OpenFile {
+    fn drop(&mut self) {
+        crate::filelock::dropped(self);
+    }
+}
+
 pub fn open(path: &str, flags: usize) -> FsResult<Arc<OpenFile>> {
     open_inner(path, flags, None)
 }
@@ -491,7 +579,10 @@ fn open_inner(path: &str, flags: usize, cred: Option<Cred>) -> FsResult<Arc<Open
         }
         if cred.is_some_and(|c| !users::may(c, &i.stat(), want)) { Err(-err::EACCES) } else { Ok(()) }
     };
-    let ino = match resolve(path, true, cred, flags & (WRITE | TRUNCATE) != 0) {
+    let new = flags & (CREATE | EXCLUSIVE) == CREATE | EXCLUSIVE;
+    // Only a name that nobody has will do: a link counts, wherever it leads.
+    let ino = match resolve(path, !new, cred, flags & (WRITE | TRUNCATE) != 0) {
+        Ok(_) if new => return Err(-err::EEXIST),
         Ok(i) => {
             check(&i)?;
             if flags & CREATE != 0 && flags & DIRECTORY == 0 && i.stat().is_dir != 0 && flags & WRITE != 0 {
@@ -509,6 +600,7 @@ fn open_inner(path: &str, flags: usize, cred: Option<Cred>) -> FsResult<Arc<Open
                 return Err(-err::EACCES);
             }
             match dir.lookup(n) {
+                Ok(_) if new => return Err(-err::EEXIST),
                 // A link that leads nowhere.
                 Ok(i) if i.stat().is_link != 0 => return Err(-err::ENOENT),
                 // Somebody made it a moment ago: its rights count like those of any other file.
@@ -535,7 +627,9 @@ fn open_inner(path: &str, flags: usize, cred: Option<Cred>) -> FsResult<Arc<Open
     if fl & (READ | WRITE) == 0 {
         fl |= READ;
     }
-    Ok(Arc::new(OpenFile { inode: ino, flags: fl, path: String::from(path), offset: SpinLock::new(0), dir: SpinLock::new(None) }))
+    let mut f = OpenFile::new(ino, fl);
+    f.path = String::from(path);
+    Ok(Arc::new(f))
 }
 
 pub fn stat(path: &str) -> FsResult<Stat> {
@@ -636,6 +730,52 @@ pub fn symlink_as(c: Cred, target: &str, link: &str) -> FsResult<()> {
     let (p, n) = split_parent(link)?;
     let dir = dir_for_new(c, p, n)?;
     dir.symlink(n, target, Some((c.uid, c.gid))).map(|_| ())
+}
+
+/// `LINK`. A link itself gets the second name, not what it leads to.
+pub fn link_as(c: Cred, old: &str, new: &str) -> FsResult<()> {
+    let _g = FS_LOCK.lock();
+    // Through the new name the file can be changed: a sandbox has to permit that for the old one.
+    let file = resolve(old, false, Some(c), true)?;
+    let (p, n) = split_parent(new)?;
+    let dir = dir_for_new(c, p, n)?;
+    let st = file.stat();
+    // Nobody can keep somebody else's file from being deleted, unless he could write it anyway.
+    if st.is_dir != 0 || (!c.is_root() && st.uid != c.uid && (st.is_link != 0 || !users::may(c, &st, R | W))) {
+        return Err(-err::EPERM);
+    }
+    if mount_of(old) != mount_of(new) {
+        return Err(-err::EXDEV);
+    }
+    dir.link(n, &file)
+}
+
+/// `SET_TIMES`: the owner or root; everybody who may write to it can say that he did now.
+pub fn set_times_as(c: Cred, i: &Arc<dyn Inode>, t: &abi::FileTimes) -> FsResult<()> {
+    use abi::times::{KEEP, NOW};
+    let st = i.stat();
+    let now = t.atime == NOW && t.mtime == NOW;
+    if !c.is_root() && st.uid != c.uid && !(now && users::may(c, &st, W)) {
+        return Err(if now { -err::EACCES } else { -err::EPERM });
+    }
+    let time = |t: i64| match t {
+        KEEP => Ok(None),
+        NOW => Ok(Some(crate::time::unix_time() as i64)),
+        // Programs get the time of a change without a sign from `STAT`.
+        t if t < 0 => Err(-err::EINVAL),
+        t => Ok(Some(t)),
+    };
+    let (atime, mtime) = (time(t.atime)?, time(t.mtime)?);
+    if atime.is_none() && mtime.is_none() {
+        return Ok(());
+    }
+    let _g = FS_LOCK.lock();
+    i.set_times(atime, mtime)
+}
+
+/// The path of `SET_TIMES`, which a sandbox may keep from being changed.
+pub fn lookup_change_as(c: Cred, path: &str, follow: bool) -> FsResult<Arc<dyn Inode>> {
+    resolve(path, follow, Some(c), true)
 }
 
 /// `CHMOD`: the owner or root; only permission bits.

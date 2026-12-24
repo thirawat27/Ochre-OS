@@ -131,7 +131,7 @@ fn fonts() -> FontContext {
     let all = FONTS.get_or_init(|| {
         let mut c = Collection::new(CollectionOptions { shared: false, system_fonts: false });
         let mut add = |name: &str| {
-            let data = std::fs::read(format!("{}/{name}", font_dir())).unwrap_or_default();
+            let data = font(name);
             c.register_fonts(Blob::new(Arc::new(data)), None).into_iter().map(|f| f.0).collect::<Vec<_>>()
         };
         let sans = add("NotoSans-Regular.ttf");
@@ -153,9 +153,12 @@ fn fonts() -> FontContext {
     FontContext { collection: all.clone(), source_cache: SourceCache::new_shared() }
 }
 
-fn font_dir() -> &'static str {
-    // Tests run without a system.
-    if cfg!(test) { concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts") } else { "/sys/fonts" }
+fn font(name: &str) -> &'static [u8] {
+    if cfg!(test) {
+        // Tests run without a system.
+        return std::fs::read(format!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/{}"), name)).unwrap_or_default().leak();
+    }
+    rt::shm::file(&format!("/sys/fonts/{name}")).unwrap_or_default()
 }
 
 /// The size of the window, in its own pixels, and how large to draw.

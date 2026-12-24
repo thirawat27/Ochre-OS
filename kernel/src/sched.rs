@@ -12,11 +12,14 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize
 use crate::hal::{self, Arch, Context, Ipi, Mmu, TrapFrame};
 use crate::mm::kvm::{self, KStack};
 use crate::percpu::{self, MAX_CPUS};
+use crate::permission::{Standing, Who};
 use crate::proc::Process;
 use crate::sync::SpinLock;
 
 pub const TICK_HZ: u32 = 1000;
 const SLICE_TICKS: u32 = 10; // 10 ms
+/// The longest that a CPU with nothing to do waits before it looks again.
+const LONGEST_REST_NS: u64 = 1_000_000_000;
 pub const KSTACK_SIZE: usize = 64 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,6 +52,8 @@ pub struct Thread {
     pub is_idle: bool,
     /// Blocked signals (see `signal`).
     pub sigmask: AtomicU64,
+    /// Whom it acts for.
+    pub standing: SpinLock<Standing>,
 }
 
 unsafe impl Send for Thread {}
@@ -118,6 +123,8 @@ struct CpuSched {
     slice: AtomicU32,
     idle_since: AtomicU64,
     in_idle: AtomicBool,
+    /// It has nothing to do and its tick is off, until it goes on with a thread.
+    resting: AtomicBool,
     /// When the thread now running here started (ns) and its process (0:
     /// idle or a kernel thread), so readers of CPU time can add the time not
     /// yet charged at a switch (a thread that runs for seconds without being
@@ -138,6 +145,7 @@ static CPUS: [CpuSched; MAX_CPUS] = [const {
         slice: AtomicU32::new(SLICE_TICKS),
         idle_since: AtomicU64::new(0),
         in_idle: AtomicBool::new(false),
+        resting: AtomicBool::new(false),
         run_start: AtomicU64::new(0),
         run_pid: AtomicU32::new(0),
     }
@@ -153,6 +161,17 @@ struct Sleeper {
     t: Arc<Thread>,
 }
 static SLEEPERS: SpinLock<Vec<Sleeper>> = SpinLock::named("sleepers", Vec::new());
+/// When the first CPU, which wakes the sleepers, looks at them next, if its tick is off (0: at the
+/// next tick). Changed with `SLEEPERS` locked.
+static NEXT_LOOK: AtomicU64 = AtomicU64::new(0);
+
+/// Wakes `t` at `deadline`. The first CPU has to hear about it if it would rest longer.
+fn add_sleeper(s: &mut Vec<Sleeper>, deadline: u64, t: Arc<Thread>) {
+    s.push(Sleeper { deadline, t });
+    if deadline < NEXT_LOOK.load(Ordering::Relaxed) && hal::cpu_id() != 0 {
+        hal::send_ipi(0, Ipi::Reschedule);
+    }
+}
 
 static ALL_THREADS: SpinLock<Vec<alloc::sync::Weak<Thread>>> = SpinLock::named("threads", Vec::new());
 
@@ -196,6 +215,7 @@ fn new_thread(name: &str, process: Option<Arc<Process>>, pinned: Option<usize>, 
         user_frame: UnsafeCell::new(None),
         is_idle: idle,
         sigmask: AtomicU64::new(0),
+        standing: SpinLock::named("standing", Standing::default()),
     });
     unsafe { Arch::fpu_init((*t.fpu.get()).0.as_mut_ptr()) };
     let mut all = ALL_THREADS.lock();
@@ -246,9 +266,10 @@ pub fn spawn_kernel_on(name: &str, cpu: Option<usize>, f: impl FnOnce() + Send +
     t
 }
 
-/// Create a user thread in `p` that starts with `frame`.
-pub fn spawn_user(p: Arc<Process>, name: &str, frame: TrapFrame) -> Option<Arc<Thread>> {
+/// Create a user thread in `p` that starts with `frame` and acts for `who`.
+pub fn spawn_user(p: Arc<Process>, who: Who, name: &str, frame: TrapFrame) -> Option<Arc<Thread>> {
     let t = new_thread(name, Some(p), None, false)?;
+    *t.standing.lock() = Standing::new(who);
     unsafe {
         *t.user_frame.get() = Some(frame);
         // Keep the area where the user trap frame will live out of the way of
@@ -421,6 +442,7 @@ pub fn schedule() {
         p.cpu_ns.fetch_add(ran, Ordering::Relaxed);
     }
     let pc = percpu::get(cpu);
+    pc.switches.fetch_add(1, Ordering::Relaxed);
     if prev.is_idle {
         pc.idle_ns.fetch_add(ran, Ordering::Relaxed);
         cs.in_idle.store(false, Ordering::Relaxed);
@@ -432,6 +454,11 @@ pub fn schedule() {
     cs.run_pid.store(if next.is_idle { 0 } else { next.pid() }, Ordering::Relaxed);
     if next.is_idle {
         cs.in_idle.store(true, Ordering::Relaxed);
+    } else if cs.resting.swap(false, Ordering::Relaxed) {
+        if cpu == 0 {
+            NEXT_LOOK.store(0, Ordering::Relaxed);
+        }
+        <Arch as hal::Timer>::start_tick(TICK_HZ);
     }
 
     // Address space
@@ -504,17 +531,13 @@ pub fn preempt_point(_to_user: bool) {
 
 pub fn timer_tick() {
     let cpu = hal::cpu_id();
-    let pc = percpu::get(cpu);
-    pc.ticks.fetch_add(1, Ordering::Relaxed);
     if !SCHED_READY.load(Ordering::Relaxed) {
         if cpu == 0 {
             crate::time::tick();
         }
         return;
     }
-    if pc.ticks.load(Ordering::Relaxed).is_multiple_of(TICK_HZ as u64) {
-        watch_next(cpu);
-    }
+    watch_next(cpu);
     let cs = &CPUS[cpu];
     if cpu == 0 {
         crate::time::tick();
@@ -526,32 +549,74 @@ pub fn timer_tick() {
     } else {
         cs.slice.store(s - 1, Ordering::Relaxed);
     }
-    if cs.in_idle.load(Ordering::Relaxed) {
-        cs.need_resched.store(true, Ordering::Relaxed);
+    // A resting CPU does not look for work by itself.
+    if cs.rq.try_lock().is_some_and(|rq| rq.len() > 0)
+        && let Some(i) = (0..percpu::count()).find(|&i| i != cpu && CPUS[i].in_idle.load(Ordering::Relaxed))
+    {
+        hal::send_ipi(i, Ipi::Reschedule);
     }
+}
+
+/// Turns the tick of this CPU, which has nothing to do, off until something happens. Returns false
+/// if there is something already. Interrupts are off.
+fn rest(cpu: usize) -> bool {
+    // Interrupts that come more than once a second would keep it from ever having a tick.
+    watch_next(cpu);
+    let mut ns = LONGEST_REST_NS;
+    if cpu == 0 {
+        let s = SLEEPERS.lock();
+        let now = hal::now_ns();
+        let first = s.iter().map(|s| s.deadline).min().unwrap_or(u64::MAX);
+        ns = ns.min(first.saturating_sub(now));
+        if ns > 0 {
+            NEXT_LOOK.store(now + ns, Ordering::Relaxed);
+        }
+    }
+    if ns == 0 {
+        wake_sleepers();
+        return false;
+    }
+    CPUS[cpu].resting.store(true, Ordering::Relaxed);
+    <Arch as hal::Timer>::interrupt_in(ns);
+    true
 }
 
 /// Seconds that a CPU may go without a tick.
 const MOST_SILENT_S: u32 = 20;
 static WATCHING: AtomicBool = AtomicBool::new(true);
-/// For each CPU: the ticks of the one that it watches, and for how many seconds they are the same.
-static WATCHED: [(AtomicU64, AtomicU32); percpu::MAX_CPUS] = [const { (AtomicU64::new(0), AtomicU32::new(0)) }; percpu::MAX_CPUS];
+
+/// What a CPU knows of the one that it watches.
+struct Watched {
+    /// When it looked last.
+    at: AtomicU64,
+    /// The interrupts that the other had handled then, and how many times in a row they are the same.
+    interrupts: AtomicU64,
+    same: AtomicU32,
+}
+
+static WATCHED: [Watched; percpu::MAX_CPUS] =
+    [const { Watched { at: AtomicU64::new(0), interrupts: AtomicU64::new(0), same: AtomicU32::new(0) } }; percpu::MAX_CPUS];
 
 pub fn stop_watch() {
     WATCHING.store(false, Ordering::Relaxed);
 }
 
 /// Once a second: every CPU looks after the next one. One that has not handled its timer for so
-/// long hangs with interrupts off, maybe with locks that the others need. Seconds are counted in
-/// ticks of the watcher, so a machine that was paused as a whole is not taken for a hanging one.
+/// long hangs with interrupts off, maybe with locks that the others need; one that rests has at
+/// least an interrupt each [`LONGEST_REST_NS`]. What counts is how often the watcher looked, so a
+/// machine that was paused as a whole is not taken for a hanging one.
 fn watch_next(cpu: usize) {
+    let (w, now) = (&WATCHED[cpu], hal::now_ns());
+    if now.saturating_sub(w.at.load(Ordering::Relaxed)) < 1_000_000_000 {
+        return;
+    }
+    w.at.store(now, Ordering::Relaxed);
     let n = percpu::count();
     let Some(next) = (1..n).map(|i| (cpu + i) % n).find(|&c| percpu::get(c).online.load(Ordering::Relaxed)) else { return };
-    let ticks = percpu::get(next).ticks.load(Ordering::Relaxed);
-    let (seen, seconds) = &WATCHED[cpu];
-    if seen.swap(ticks, Ordering::Relaxed) != ticks {
-        seconds.store(0, Ordering::Relaxed);
-    } else if seconds.fetch_add(1, Ordering::Relaxed) >= MOST_SILENT_S && WATCHING.load(Ordering::Relaxed) {
+    let handled = percpu::get(next).interrupts.load(Ordering::Relaxed);
+    if w.interrupts.swap(handled, Ordering::Relaxed) != handled {
+        w.same.store(0, Ordering::Relaxed);
+    } else if w.same.fetch_add(1, Ordering::Relaxed) >= MOST_SILENT_S && WATCHING.load(Ordering::Relaxed) {
         panic!("cpu {} hangs: no tick for {} s, last spin lock '{}'", next, MOST_SILENT_S, crate::sync::last_spin_lock(next));
     }
 }
@@ -584,7 +649,7 @@ pub fn sleep_until(deadline: u64) {
             return;
         }
         t.set_state(State::Blocked);
-        s.push(Sleeper { deadline, t: t.clone() });
+        add_sleeper(&mut s, deadline, t.clone());
     }
     drop(t);
     schedule();
@@ -629,7 +694,9 @@ fn idle_loop() -> ! {
             continue;
         }
         cs.idle_since.store(hal::now_ns(), Ordering::Relaxed);
-        hal::wait_for_interrupt(); // enables interrupts and halts
+        if rest(hal::cpu_id()) {
+            hal::wait_for_interrupt(); // enables interrupts and halts
+        }
     }
 }
 
@@ -718,7 +785,7 @@ impl WaitQueue {
                 // and a wait that only a timeout ends (SLEEP) never woke again.
                 // (Lock order: waiters, then SLEEPERS; nothing takes them the other way.)
                 if let Some(d) = deadline {
-                    SLEEPERS.lock().push(Sleeper { deadline: d, t: t.clone() });
+                    add_sleeper(&mut SLEEPERS.lock(), d, t.clone());
                 }
             }
             schedule();

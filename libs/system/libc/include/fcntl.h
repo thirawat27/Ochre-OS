@@ -28,8 +28,8 @@ _OCHRE_BEGIN
 #define F_SETLKW 7
 #define F_DUPFD_CLOEXEC 1030
 #define FD_CLOEXEC 1
-/* Record locks are declared so that programs which can do without them compile;
- * there are none: F_GETLK, F_SETLK and F_SETLKW fail with EINVAL. */
+/* Record locks belong to the process: closing any descriptor of the file
+ * releases them. See sys/file.h for locks of an open file. */
 #define F_RDLCK 0
 #define F_WRLCK 1
 #define F_UNLCK 2
@@ -37,5 +37,9 @@ struct flock { short l_type, l_whence; off_t l_start, l_len; pid_t l_pid; };
 int open(const char *path, int flags, ...);
 int creat(const char *path, mode_t mode);
 int fcntl(int fd, int cmd, ...);
+#ifndef AT_FDCWD
+#define AT_FDCWD (-100)
+#define AT_SYMLINK_NOFOLLOW 0x100
+#endif
 _OCHRE_END
 #endif

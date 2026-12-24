@@ -1,0 +1,9 @@
+# Other computers with Ochre: finding them, trust, files, commands. See docs/PEERS.md.
+about = Other machines: files and commands, for paired ones only
+program = /sys/apps/peerd
+# Only the small part that keeps the keys stays root. What talks to the network is the user's.
+user = root
+# The switch in Settings.
+control = user
+boot = no
+restart = on-failure

@@ -3,6 +3,7 @@
 //! is meant to look.
 
 mod apps;
+mod ask;
 mod bar;
 mod clockwork;
 mod ground;
@@ -38,6 +39,7 @@ const NOW: &str = "now";
 const WINDOWS: &str = "windows";
 const MENU: &str = "menu";
 const LOCK: &str = "lock";
+const ASK: &str = "ask";
 
 struct Desktop {
     state: State,
@@ -49,6 +51,7 @@ struct Desktop {
     toasts: toast::Toasts,
     windows: windows::Windows,
     lock: lock::Lock,
+    ask: ask::Ask,
     clockwork: clockwork::Clockwork,
     /// When a window closed because of a click elsewhere, in seconds since the start.
     left: HashMap<String, f64>,
@@ -70,6 +73,7 @@ pub fn main() {
         toasts: toast::Toasts::default(),
         windows: windows::Windows::default(),
         lock: lock::Lock::default(),
+        ask: ask::Ask::default(),
         clockwork: clockwork::Clockwork::default(),
         left: HashMap::new(),
         state,
@@ -163,6 +167,7 @@ impl Desktop {
     }
 
     fn tick(&mut self) {
+        self.ask.check();
         let news = self.state.look_around();
         if news.minute {
             self.clockwork.minute();
@@ -208,6 +213,7 @@ impl Program for Desktop {
             WINDOWS => self.windows.ui(ui, &self.state),
             MENU => self.menu.ui(ui),
             LOCK => self.lock.ui(ui, &self.state),
+            ASK => self.ask.ui(ui),
             _ => self.toasts.ui(ui, &name),
         };
         for w in wanted {
@@ -217,7 +223,7 @@ impl Program for Desktop {
 
     fn close_requested(&mut self, ctx: &mut Context) -> bool {
         let name = ctx.window();
-        if matches!(name, "" | BAR | LOCK) {
+        if matches!(name, "" | BAR | LOCK | ASK) {
             return false;
         }
         self.left.insert(name.into(), rt::time::uptime_ns() as f64 * 1e-9);
@@ -262,6 +268,11 @@ impl Program for Desktop {
             ev::SWITCHER => {
                 self.state.count_windows();
                 self.windows.step(&self.state, e.code);
+            }
+            ev::PERMISSION => self.ask.change(e.code),
+            ev::FOCUS if ctx.window() == ASK => {
+                self.ask.wait();
+                return false;
             }
             ev::LOCKED => self.lock.change(e.code, e.x != 0),
             ev::RESIZE if e.window != 0 && ctx.window().is_empty() => {
