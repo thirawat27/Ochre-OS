@@ -41,7 +41,7 @@ those that begin with `/`, unless `MSYS_NO_PATHCONV=1` is set. Use `real MS` to 
 It is a stand-in, not Ochre: no network and no sound, other programs do not start, and what it says
 about disks, memory and processes is made up. Programs in C and programs that use `std::os::ochre`
 have no preview. On Windows it takes a free drive letter while it runs. If ochre itself is stopped by
-force the letter stays: `subst` lists it and `subst Z: /D` removes it. On Linux it needs
+force the letter stays: `subst` lists it and `subst Z: /D` removes it. Elsewhere it needs
 `unshare -Urm`.
 
 ## The program
@@ -160,7 +160,8 @@ There is no sandbox: an app has the rights of the user who starts it.
 
 ## Publishing
 
-Put the project on GitHub with a licence. The workflow that `new-app` made builds the app for every
+Put the project on GitHub with a licence. The libraries of Ochre that an app is built with are under
+the GPL 3.0, so the licence has to go together with it; `new-app` writes `GPL-3.0-only`. The workflow that `new-app` made builds the app for every
 tag like `v1.0.0` and puts the file into a release. Then add one line to the registry with a pull
 request: [CONTRIBUTING.md of ochre-registry](https://github.com/thirawat27/ochre-registry/blob/main/CONTRIBUTING.md). The App Store shows the app after
 the merge. `ochre registry check ../ochre-registry/sources/stars.txt` checks the same things before.

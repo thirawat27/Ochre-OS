@@ -57,7 +57,7 @@ fn files(name: &str, dir: Option<&Path>) -> Vec<(&'static str, String)> {
         return vec![("Cargo.toml", toml), ("src/main.rs", main)];
     };
     let toml = format!(
-        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nlicense = \"MIT\"\n\n[dependencies]\n# Alovira with the windows of Ochre, from the source of Ochre next to this folder.\nalovira = {{ package = \"alovira-ochre\", path = \"{}\" }}\n{about}\n[profile.release]\npanic = \"abort\"\n",
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nlicense = \"GPL-3.0-only\"\n\n[dependencies]\n# Alovira with the windows of Ochre, from the source of Ochre next to this folder.\nalovira = {{ package = \"alovira-ochre\", path = \"{}\" }}\n{about}\n[profile.release]\npanic = \"abort\"\n",
         way(dir, &root().join("libs/alovira-ochre"))
     );
     let ochre = root().file_name().unwrap_or_default().to_string_lossy().to_string();

@@ -178,7 +178,6 @@ Press the ~ key (grave accent) to switch between English and Thai. = กดป�
 The EN/TH indicator in the tray shows the active layout. = สัญลักษณ์ EN/TH ที่ถาดระบบแสดงภาษาที่ใช้อยู่
 Pointer speed = ความเร็วตัวชี้
 Applies to relative mice (PS/2, USB) = ใช้กับเมาส์แบบสัมพัทธ์ (PS/2, USB)
-MIT licence = สัญญาอนุญาต MIT
 Device specifications = ข้อมูลจำเพาะของเครื่อง
 Processor = หน่วยประมวลผล
 cores = คอร์

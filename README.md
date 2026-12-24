@@ -50,6 +50,9 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   [docs/C.md](docs/C.md).
 - **WebAssembly**: `wasm program.wasm` runs what a compiler made for `wasm32-wasip1`, in
   [wasmi](https://github.com/wasmi-labs/wasmi); it uses only the folders named with `-d`.
+- **Text mode**: the system without a desktop, for small machines and servers: terminals on
+  Alt+F1 to Alt+F6 or on the serial port, with a login. `sudo mode text` and `sudo mode desktop`
+  change what starts.
 - **At a glance**: `info` shows the computer and its system beside the logo, `beep` sounds the
   speaker of a PC.
 - **Sandboxes**: `contain` starts a program that reaches only the files, and the network or
@@ -110,7 +113,7 @@ cargo install --path ochre --debug --locked
 It always runs the tool from the source of the folder it is started in, so there is nothing
 to update later. Without installing, `cargo run -q -p ochre --` in front of a command does the same.
 
-### Linux
+### With apt
 
 ```sh
 sudo apt-get install qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 \
@@ -120,7 +123,7 @@ ochre run --arch x86_64        # build, then start QEMU with a window
 
 ### Windows
 
-Cargo and QEMU run natively; the Linux disk-image tools run inside WSL.
+Cargo and QEMU run natively; the disk-image tools run inside WSL.
 
 1. Install [QEMU for Windows](https://qemu.weilnetz.de/) (the default folder
    `C:\Program Files\qemu` is found automatically; otherwise set `OCHRE_QEMU_DIR`).
@@ -160,7 +163,7 @@ Options for `run` / `test`: `--gpu std|virtio`, `--disk virtio|ahci|nvme|ide`,
 `ochre/src/main.rs`.
 
 Hardware acceleration is used by default when the guest has the host's
-architecture: KVM on Linux (if `/dev/kvm` can be opened) and HVF on macOS, falling
+architecture: KVM (if `/dev/kvm` can be opened) and HVF on macOS, falling
 back to software emulation (TCG) when the accelerator cannot start. Windows uses TCG:
 QEMU's Windows Hypervisor Platform accelerator stops inside the UEFI firmware
 ("WHPX: Failed to emulate MMIO access") before the system loads; `OCHRE_ACCEL=kvm` (or `whpx`, `hvf`) names one and `OCHRE_ACCEL=tcg`
@@ -172,7 +175,7 @@ frame.
 
 Press a key within 2 seconds of the bootloader starting: *verbose boot* (kernel log
 instead of the splash), *safe mode* (one CPU), *recovery* (Repair & Recovery instead of
-the desktop) or *Install Ochre OS on a disk*.
+the desktop), *text mode* (a terminal instead of the desktop) or *Install Ochre OS on a disk*.
 
 ### Installing
 
@@ -248,7 +251,7 @@ apps/         selftest, and usertools (sudo, passwd, chmod, ...)
 capps/        programs written in C
 ports/        programs from elsewhere as app files: Player, SVG Viewer, SQLite
 ochre/        the build / run / test tool
-tools/        hostcmd (Linux tools natively or through WSL), generators for icons, boot art,
+tools/        hostcmd (the image tools, natively or through WSL), generators for icons, boot art,
               wallpapers and sounds
 tests/        boot test cases and their fixtures
 assets/       fonts, dictionary, translations, icons, wallpapers, sounds
@@ -275,7 +278,9 @@ How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Licence
 
-MIT (see [LICENSE](LICENSE)). Third-party parts keep their own licences: Limine
+Copyright (c) 2026 Thirawat Sinlapasomsak. Ochre is free software under the GNU General Public
+License, version 3 (GPL-3.0-only, see [LICENSE](LICENSE)); it comes without any warranty.
+Third-party parts keep their own licences: Limine
 (BSD-2-Clause), Noto fonts (SIL OFL), the Thai word list from hunspell-th (LGPL,
 `assets/dict/COPYING`), Rust crates under their licences (Mozilla's root list via
 `webpki-roots`, CDLA-Permissive-2.0).

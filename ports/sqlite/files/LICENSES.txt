@@ -1,3 +1,5 @@
+The program is a part of Ochre OS and under the GNU General Public License 3.0
+(https://github.com/thirawat27/OchreOS/blob/main/LICENSE).
 This program contains SQLite 3.55.0 (https://sqlite.org), unchanged.
 
 SQLite is in the public domain. Its authors write:
