@@ -566,7 +566,7 @@ impl Host {
             }
             sys::AUDIO_OPEN => self.keep(Open::Sound),
             sys::DISK_LIST => give(b"vda\t4194304\tb\tVirtual disk\nsda\t62500864\t-\tUSB stick\n", a[0], a[1]),
-            sys::MOUNTS => give(b"/ initrd ro\n/home vda2 ext4\n/usb0 fat rw\n", a[0], a[1]),
+            sys::MOUNTS => give(b"/sys initrd initrd\n/tmp ramfs ramfs\n/home vdap2 'OCHRE HOME' ext4\n/usb0 sdap1 'TRAVEL' fat32\n", a[0], a[1]),
             sys::DISK_SPACE => match space_of(&text(a[0], a[1])) {
                 Some(s) => put(a[2], s),
                 None => -err::EINVAL,
