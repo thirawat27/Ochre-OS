@@ -338,6 +338,7 @@ fn event_thread() {
         }
         if pressed && !SHUTTING_DOWN.swap(true, Ordering::AcqRel) {
             klog!("acpi: power button pressed: shutting down");
+            crate::services::stop();
             crate::fs::shutdown_all();
             crate::wm::power_screen(false);
             crate::power::shutdown();

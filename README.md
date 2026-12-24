@@ -53,6 +53,8 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 - **Text mode**: the system without a desktop, for small machines and servers: terminals on
   Alt+F1 to Alt+F6 or on the serial port, with a login. `sudo mode text` and `sudo mode desktop`
   change what starts.
+- **Services**: programs that start with the computer and come back after a crash, controlled with
+  `service`; the first one is a small web server. See [docs/SERVICES.md](docs/SERVICES.md).
 - **At a glance**: `info` shows the computer and its system beside the logo, `beep` sounds the
   speaker of a PC.
 - **Sandboxes**: `contain` starts a program that reaches only the files, and the network or

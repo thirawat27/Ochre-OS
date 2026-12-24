@@ -141,6 +141,8 @@ the whole suite.
 | `home-owners` | core | a `/home` whose files belong to uid 1001 (as `mkfs.ext4 -d` leaves it on CI runners) is given to the desktop's account on first boot and the self-test's owner checks pass |
 | `libc` | core | the C library's test program passes (`ctest: PASS`, about 260 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a typed line and reports through `syslog` (`%m` included, filtered priorities dropped) |
 | `symlinks` | core | `ln -s` in the Terminal on ext4 `/home` and reading through the link; a missing folder and an existing name are refused; `e2fsck` clean |
+| `services` | core | three boots in text mode: a service that crashes comes back, one that always crashes is given up, an ordinary user is refused every change (also by raw requests and with the places for clients taken), a stubborn one is killed, the killed manager comes back, `disable` and `enable` last over a boot; `httpd` serves the host (`tests/fixtures/web_client.py`: ranges, dates, keep-alive, ways out of the folder, wrong requests, 300 clients that vanish, 300 that say nothing, slow ones, 150 at once) |
+| `server-limits` | core | `selftest server`: 220 sockets in one program, 64 clients at once, clients that vanish before they are accepted, listeners until the memory for them is used up; logs what a socket costs |
 | `start-menu` | core | a right click on an app pins it to the bar and unpins it; the arrow keys choose an app, also when they are pressed faster than the screen is drawn, and Enter opens it |
 | `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; one appears on the screen and a click on it opens the Calculator; Do not disturb keeps a post without showing it |
 | `lock-screen` | security | Win+L locks over the session; nothing of the windows shows and keys reach no window; three wrong passwords are refused (each delayed), the right one unlocks; the password is removed again |
@@ -195,7 +197,8 @@ reading a private file, writing a public one, creating, removing, renaming or li
 directory not theirs, searching or listing a private folder, changing others' files, running
 a file without execute permission (root too), removing or renaming root's file in sticky
 `/tmp`; signals and kills to root's processes; `ELEVATE` with a wrong password (after a
-wait) and over-long input, `PASSWD` refusals, the account file unreadable; `/home` owners.
+wait) and over-long input, `PASSWD` refusals, programs started as another user (only by root, and only
+ones that this user may run), the names of the system's sockets, the account file unreadable; `/home` owners.
 It never sets a password: the `users` boot case does that on the test disk.
 Disks for the installer (`userland/system/selftest/src/disks.rs`): the disk list; `DISK_OPEN` refuses
 an empty, over-long or non-UTF-8 name, bad flags, an unknown disk, the disk with `/home`

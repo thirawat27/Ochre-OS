@@ -18,6 +18,8 @@ mod notes;
 mod perms;
 mod polls;
 mod ptys;
+mod server;
+mod services;
 mod shm;
 mod signals;
 
@@ -109,6 +111,9 @@ fn main() -> i32 {
             let number = |i: usize| args.get(i).and_then(|n| n.parse().ok()).unwrap_or(0);
             return perms::user_child(number(1), number(2) as usize);
         }
+        Some("perm-as") => return perms::as_child(),
+        Some("server") => return server::main(),
+        Some("service") => return services::main(&args[1..]),
         Some("box-outer") => return boxes::outer(),
         Some("box-inner") => return boxes::inner(),
         Some("disk-user") => return disks::user_child(),

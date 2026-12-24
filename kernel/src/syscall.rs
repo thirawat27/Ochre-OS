@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use crate::hal::TrapFrame;
 use crate::mm::user::{self, Fault};
 use crate::proc::{self, FdObj};
+use crate::users::Cred;
 use crate::{fs, sched};
 use abi::{err, sys};
 
@@ -152,12 +153,14 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::BOOT_FILE => sys_boot_file(a[0], a[1], a[2], a[3]),
         sys::SHUTDOWN => {
             klog!("system: shutdown requested by pid {}", proc::current_pid());
+            crate::services::stop();
             fs::shutdown_all();
             crate::wm::power_screen(false);
             crate::power::shutdown()
         }
         sys::REBOOT => {
             klog!("system: reboot requested by pid {}", proc::current_pid());
+            crate::services::stop();
             fs::shutdown_all();
             crate::wm::power_screen(true);
             crate::power::reboot()
@@ -189,7 +192,7 @@ fn cur() -> alloc::sync::Arc<proc::Process> {
 }
 
 /// The caller's credentials.
-fn cred() -> crate::users::Cred {
+fn cred() -> Cred {
     cur().cred()
 }
 
@@ -212,7 +215,7 @@ pub fn program_named(name: &str) -> Option<String> {
 
 /// Program path and arguments of `SPAWN` / `SPAWN_EX`. Bare names are
 /// searched in /sys/apps and /home/apps, there also as an app file (`NAME.oapp`).
-fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(String, Vec<String>), isize> {
+fn spawn_args(c: Cred, path: usize, plen: usize, args: usize, alen: usize) -> Result<(String, Vec<String>), isize> {
     let p = path_arg(path, plen)?;
     if alen > user::MAX_STR {
         return Err(-err::E2BIG); // never pass a silently truncated argument list
@@ -225,8 +228,7 @@ fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(Str
         Vec::new()
     };
     let resolved = if fs::stat(&p).is_ok_and(|s| s.is_dir == 0) { p } else { program_named(p.rsplit('/').next().unwrap_or("")).ok_or(-err::ENOENT)? };
-    // The program must be reachable and executable for the caller.
-    let c = cred();
+    // The program must be reachable and executable for the one that it runs as.
     let st = fs::lookup_as(c, &resolved)?.stat();
     if st.is_dir != 0 || !crate::users::may(c, &st, crate::users::X) {
         return Err(-err::EACCES);
@@ -235,15 +237,21 @@ fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(Str
 }
 
 fn sys_spawn(path: usize, plen: usize, args: usize, alen: usize) -> SysResult {
-    let (resolved, argv) = spawn_args(path, plen, args, alen)?;
+    let (resolved, argv) = spawn_args(cred(), path, plen, args, alen)?;
     proc::spawn(&resolved, &argv, proc::current_pid()).map(|pid| pid as isize)
 }
 
 fn sys_spawn_ex(path: usize, plen: usize, args: usize, alen: usize, exp: usize) -> SysResult {
-    let (resolved, argv) = spawn_args(path, plen, args, alen)?;
     let ex: abi::SpawnEx = user::read_val(exp)?;
     let p = cur();
     let mut opts = proc::SpawnOpts::default();
+    if ex.flags & !(abi::spawn::ENV | abi::spawn::AS) != 0 {
+        return Err(-err::EINVAL);
+    }
+    if ex.flags & abi::spawn::AS != 0 {
+        opts.cred = Some(other_user(&user::read_val(exp)?)?);
+    }
+    let (resolved, argv) = spawn_args(opts.cred.unwrap_or(p.cred()), path, plen, args, alen)?;
     for (i, &fd) in ex.stdio.iter().enumerate() {
         if fd >= 0 {
             opts.stdio[i] = Some(p.get_fd(fd as usize)?);
@@ -256,12 +264,22 @@ fn sys_spawn_ex(path: usize, plen: usize, args: usize, alen: usize, exp: usize) 
         }
         opts.cwd = Some(c);
     }
-    opts.env = match ex.flags {
-        0 => None,
-        abi::spawn::ENV => Some(spawn_env(&user::read_val(exp)?)?),
-        _ => return Err(-err::EINVAL),
-    };
+    if ex.flags & abi::spawn::ENV != 0 {
+        opts.env = Some(spawn_env(&user::read_val(exp)?)?);
+    }
     proc::spawn_ex(&resolved, &argv, p.pid, opts).map(|pid| pid as isize)
+}
+
+/// Whom a program of root starts another one as. A sandbox forbids it like `SETUID`.
+fn other_user(ex: &abi::SpawnAs) -> Result<Cred, isize> {
+    crate::sandbox::check_call(sys::SETUID)?;
+    if !cred().is_root() {
+        return Err(-err::EPERM);
+    }
+    if ex.uid == abi::user::KEEP || ex.gid == abi::user::KEEP {
+        return Err(-err::EINVAL);
+    }
+    Ok(Cred { uid: ex.uid, gid: ex.gid })
 }
 
 /// The environment variables of `SPAWN_EX`, checked: `GETENV` gives them to the program as they are.

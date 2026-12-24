@@ -234,7 +234,7 @@ fn listen_one(addr: &SocketAddr) -> io::Result<TcpListener> {
     // Closed again by Drop if binding or listening fails.
     let mut l = TcpListener { fd, local: *addr, nonblocking: AtomicBool::new(false) };
     let port = cvt(call(abi::sys::NET_BIND, fd, addr.port() as usize, 0))?;
-    cvt(call(abi::sys::NET_LISTEN, fd, abi::sock::MAX_BACKLOG, 0))?;
+    cvt(call(abi::sys::NET_LISTEN, fd, abi::sock::USUAL_BACKLOG, 0))?;
     l.local.set_port(port as u16);
     Ok(l)
 }

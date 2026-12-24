@@ -50,6 +50,15 @@ pub fn spawn_ex(path: &str, args: &[&str], cwd: &str, stdio: [i32; 3]) -> Result
 /// Like [`spawn_ex`] with environment variables, which are all that the program gets (others
 /// start with their defaults). `EINVAL` for a name or value that cannot be one.
 pub fn spawn_env(path: &str, args: &[&str], cwd: &str, stdio: [i32; 3], vars: &[(&str, &str)]) -> Result<u32, isize> {
+    spawn_with(path, args, cwd, stdio, vars, None)
+}
+
+/// Like [`spawn_env`] as the user and group `who`. Only for root (`EPERM`).
+pub fn spawn_as(path: &str, args: &[&str], cwd: &str, stdio: [i32; 3], vars: &[(&str, &str)], who: (u32, u32)) -> Result<u32, isize> {
+    spawn_with(path, args, cwd, stdio, vars, Some(who))
+}
+
+fn spawn_with(path: &str, args: &[&str], cwd: &str, stdio: [i32; 3], vars: &[(&str, &str)], who: Option<(u32, u32)>) -> Result<u32, isize> {
     let mut a = String::new();
     for x in args {
         a.push_str(x);
@@ -62,9 +71,12 @@ pub fn spawn_env(path: &str, args: &[&str], cwd: &str, stdio: [i32; 3], vars: &[
         }
         e.extend([name, "=", value, "\0"]);
     }
-    let ex = abi::SpawnEx { stdio, flags: abi::spawn::ENV, cwd_ptr: cwd.as_ptr() as u64, cwd_len: cwd.len() as u64 };
-    let ex = abi::SpawnEnv { ex, env_ptr: e.as_ptr() as u64, env_len: e.len() as u64 };
-    check(call5(sys::SPAWN_EX, path.as_ptr() as usize, path.len(), a.as_ptr() as usize, a.len(), &ex as *const abi::SpawnEnv as usize)).map(|p| p as u32)
+    let flags = abi::spawn::ENV | if who.is_some() { abi::spawn::AS } else { 0 };
+    let (uid, gid) = who.unwrap_or_default();
+    let ex = abi::SpawnEx { stdio, flags, cwd_ptr: cwd.as_ptr() as u64, cwd_len: cwd.len() as u64 };
+    let env = abi::SpawnEnv { ex, env_ptr: e.as_ptr() as u64, env_len: e.len() as u64 };
+    let ex = abi::SpawnAs { env, uid, gid };
+    check(call5(sys::SPAWN_EX, path.as_ptr() as usize, path.len(), a.as_ptr() as usize, a.len(), &ex as *const abi::SpawnAs as usize)).map(|p| p as u32)
 }
 
 /// The environment variables this program was started with, or `None` if it was given none.

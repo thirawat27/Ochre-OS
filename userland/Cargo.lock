@@ -1477,6 +1477,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "httpd"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+]
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2923,6 +2931,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "services"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+]
+
+[[package]]
 name = "servo_arc"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3421,12 +3437,14 @@ dependencies = [
  "desktop",
  "disks",
  "files",
+ "httpd",
  "installer",
  "manual",
  "notepad",
  "opener",
  "recovery",
  "rt",
+ "services",
  "settings",
  "shot",
  "store",

@@ -1,0 +1,72 @@
+about: Services over three boots: one that crashes comes back and one that always crashes is given up; an ordinary user is refused everything but looking; root starts, stops, restarts, enables and disables; the manager is killed and comes back; the web server that was enabled serves the host after the last boot, and a disabled service stays off
+fixture: fresh-home
+machine: boot=text, fwd=tcp:80
+markers: selftest: PASS | services: ready | console: ready
+after: service: setup: PASS | is given up after 5 quick ends | service: once stays, uid 990 gid 990 | service: user: PASS | service: root: PASS | services: all have ended | service: after: PASS
+forbidden: panic | services: did not end in time | service: user: FAIL | service: root: FAIL | (services) killed | (httpd) killed
+timeout: 400
+script:
+sleep 3000
+type passwd
+key ret
+sleep 1500
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 2500
+type sudo selftest service setup
+key ret
+sleep 1500
+type abc123
+key ret
+wait service: setup: PASS
+sleep 1000
+type reboot
+key ret
+waitn 2 console: ready
+wait is given up after 5 quick ends
+sleep 1500
+type user
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 2500
+type selftest service user
+key ret
+wait service: user: PASS
+type sudo selftest service root
+key ret
+sleep 1500
+type abc123
+key ret
+wait service: root: PASS
+host python3 tests/fixtures/web_client.py ${FWD_PORT}
+sleep 1000
+type reboot
+key ret
+waitn 3 console: ready
+sleep 2500
+type user
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 2500
+type sudo selftest service after
+key ret
+sleep 1500
+type abc123
+key ret
+wait service: after: PASS
+host python3 tests/fixtures/web_client.py ${FWD_PORT}
+type service status httpd
+key ret
+sleep 1500
+shot status
+post:
+e2fsck-clean
