@@ -48,7 +48,14 @@ pub fn sections<S: AsRef<str>, R>(ui: &mut Ui, selected: &mut usize, rows: &[(Ic
 
 /// The sections as a menu, in a window that is too narrow for the column.
 pub fn sections_menu<S: AsRef<str>>(ui: &mut Ui, selected: &mut usize, rows: &[(Icon, S)]) {
-    let Some((icon, name)) = rows.get(*selected).filter(|_| is_narrow(ui)) else { return };
+    if is_narrow(ui) {
+        pick_section(ui, selected, rows);
+    }
+}
+
+/// The same menu, for a program that decides by itself when it has no room for the column.
+pub fn pick_section<S: AsRef<str>>(ui: &mut Ui, selected: &mut usize, rows: &[(Icon, S)]) {
+    let Some((icon, name)) = rows.get(*selected) else { return };
     MenuButton::new(name.as_ref()).icon(*icon).chevron().show(ui, |ui| {
         for (i, (icon, name)) in rows.iter().enumerate() {
             if ui.add(MenuItem::new(name.as_ref()).icon(*icon)).clicked {

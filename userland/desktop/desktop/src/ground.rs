@@ -135,7 +135,7 @@ impl Ground {
                 Line::new(tr("Open Files"), start("files", &[FOLDER])).icon(icons::CHEVRON_RIGHT),
                 Line::new(tr("Open Terminal"), start("terminal", &[])).icon(icons::TERMINAL),
                 Line::gap(),
-                Line::new(tr("Personalize"), start("settings", &[])).icon(icons::PALETTE),
+                Line::new(tr("Personalize"), start("settings", &["look"])).icon(icons::PALETTE),
                 Line::new(tr("Display settings"), start("settings", &["display"])).icon(icons::DISPLAY),
             ];
             wants.push(Want::Menu((p.x as i32, p.y as i32), lines));

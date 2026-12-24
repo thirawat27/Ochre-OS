@@ -9,6 +9,8 @@ use alovira::prelude::*;
 use alovira::{FileDialog, files, icons, waker};
 use backup::{Contents, Progress, Restored, Saved, Stage, System, Wrong};
 
+use crate::rows::{self, Row};
+
 const HOME: &str = "/home";
 /// Names in a message before the rest is only counted.
 const MOST: usize = 6;
@@ -134,14 +136,26 @@ impl Copies {
         self.hear(wrong);
         self.places = backup::places();
         let free = self.busy.is_none();
-        crate::find::group(ui, tr("Back up your files"));
-        ui.section(tr("Back up your files"), |ui| {
-            ui.secondary(tr("Saves documents, settings and installed apps in one file on another disk, and reads it again to be sure."));
-            ui.caption(tr("Accounts, the trash, caches and logs are not in it. The file has no password: keep the disk in a safe place."));
+        let ready = free && !self.places.is_empty();
+        rows::section(ui, tr("Your files"), |ui| {
+            let from = ui.cursor().y;
+            let help = tr("Saves documents, settings and installed apps in one file on another disk, and reads it again to be sure.");
+            let saves = Row::new(tr("Back up your files"))
+                .help(help)
+                .show(ui, |ui| ui.enabled(ready, |ui| ui.add(Button::new(tr("Save a backup…")).icon(icons::SAVE)).clicked));
+            crate::find::mark(ui, tr("Back up your files"), from, 44.0);
             if self.places.is_empty() {
                 ui.caption(tr("Plug in a USB stick or a memory card first."));
             }
-            if ui.enabled(free && !self.places.is_empty(), |ui| ui.add(Button::new(tr("Save a backup…")).icon(icons::SAVE)).clicked) {
+            let from = ui.cursor().y;
+            let help = tr("Reads a backup and asks what you want of it. What is newer here stays.");
+            let opens = Row::new(tr("Bring files back"))
+                .help(help)
+                .show(ui, |ui| ui.enabled(free, |ui| ui.add(Button::new(tr("Choose a backup…")).icon(icons::FOLDER_OPEN)).clicked));
+            crate::find::mark(ui, tr("Bring files back"), from, 44.0);
+            self.question(ui);
+            ui.caption(tr("Accounts, the trash, caches and logs are not in it. The file has no password: keep the disk in a safe place."));
+            if saves {
                 let (y, m, d, ..) = rt::time::civil(rt::time::local_secs());
                 let path = backup::free_name(&System, &self.places[0], &backup::file_name(y, m, d));
                 let name = path.rsplit('/').next().unwrap_or_default();
@@ -149,15 +163,10 @@ impl Copies {
                     FileDialog::save("copy").title(tr("Back up your files")).kind(tr("Backups"), &["gz"]).starts_in(&self.places[0]).file_name(name),
                 );
             }
-        });
-        crate::find::group(ui, tr("Bring files back"));
-        ui.section(tr("Bring files back"), |ui| {
-            ui.secondary(tr("Reads a backup and asks what you want of it. What is newer here stays."));
-            if ui.enabled(free, |ui| ui.add(Button::new(tr("Choose a backup…")).icon(icons::FOLDER_OPEN)).clicked) {
+            if opens {
                 let from = self.places.first().map_or(HOME, String::as_str);
                 ui.ctx.choose_files(FileDialog::open("back").title(tr("Bring files back")).kind(tr("Backups"), &["gz"]).starts_in(from));
             }
-            self.question(ui);
         });
         self.progress(ui);
         let mut first = |name: &str| ui.ctx.chosen_files(name).and_then(|f| f.into_iter().next()).map(|p| p.to_string_lossy().into_owned());
@@ -191,7 +200,7 @@ impl Copies {
         ui.label(format!("{y}-{m:02}-{d:02}: {} {}, {}", f.inside.files, tr("files"), files::size(f.inside.bytes)));
         let all: Vec<&str> = std::iter::once(tr("Everything")).chain(f.inside.top.keys().map(String::as_str)).collect();
         crate::row(ui, tr("What"), |ui| ui.combo_sized(tr("What"), &mut f.what, &all, 200.0));
-        crate::row(ui, tr("Also replace what is newer here"), |ui| ui.add(Toggle::new(tr("Also replace what is newer here"), &mut f.replace).hide_label()));
+        crate::row(ui, tr("Also replace what is newer here"), |ui| rows::toggle(ui, tr("Also replace what is newer here"), &mut f.replace));
         let (mut yes, mut no) = (false, false);
         ui.flow(2, |ui, i| match i {
             0 => yes = ui.add(Button::new(tr("Bring back")).icon(icons::UNDO)).clicked,
@@ -216,7 +225,7 @@ impl Copies {
             _ => tr("Saving the backup"),
         };
         ui.ctx.request_repaint_after(std::time::Duration::from_millis(200));
-        ui.section(what, |ui| {
+        rows::section(ui, what, |ui| {
             // How much there is to check is not known before its end.
             if all > 0 {
                 ui.progress(done as f32 / all as f32);

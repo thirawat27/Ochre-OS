@@ -175,6 +175,7 @@ impl Setup {
                 self.wrong = Some(format!("{}: {}", tr("Cannot keep it"), abi::err::name(e)));
                 return false;
             }
+            crate::undo::done("password", true);
             // It is set now, and is not set again when the user comes back to this page.
             self.password.clear();
             self.again.clear();

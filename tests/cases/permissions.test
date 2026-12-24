@@ -84,7 +84,7 @@ key ret
 wait apps/settings
 sleep 5000
 shot permissions-page
-click 982 402
+click 994 381
 wait (pictures of the screen): yes from now on
 sleep 1000
 key alt+f4

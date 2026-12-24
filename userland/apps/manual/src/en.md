@@ -10,7 +10,7 @@ Every window has one bar on top, with the name, the tools of the program, and th
 
 **Three things to do first:**
 
-1. Choose colors and a picture in *Settings*, Appearance and Desktop.
+1. Choose colors and a picture in *Settings*, Personalize.
 2. Set a password in *Settings*, Account and lock.
 3. Look at the programs that are here: press the **Windows key**.
 
@@ -215,15 +215,17 @@ An app can also be a single file that ends in `.oapp`. Ochre asks before it runs
 
 # Settings {settings}
 
-Settings opens with **Windows key + I**. The search at its side finds a single setting by a word, such as *wallpaper*.
+Settings opens with **Windows key + I**. **Home** has what is changed most often: network, volume, brightness, dark mode, do not disturb and the language. Everything else is in the groups at the side.
 
-- **Appearance**: light and dark, colors, the size of text, movement.
-- **Desktop**, **Bar**, **Windows**: the picture, the clock, what the bar shows and where it is.
+The search at the top (**Ctrl+F**) finds a single setting by a word, such as *wallpaper*. **Alt+Left** goes back.
+
+Did something change that you did not want? Press **Undo** at the bottom of the window, or **Ctrl+Z**. It is there for some seconds.
+
+- **Personalize**: light and dark, colors, the size of text, movement; the picture and the clock of the desktop; what the bar shows and where it is; windows.
 - **Display**, **Sound**: size of the screen, night light, volume.
-- **Default apps**: which program opens a kind of file.
+- **Apps**: which program opens a kind of file, and which ones start with the computer.
 - **Program permissions**: what programs may do, as you have answered.
-- **Startup**: programs that start with the computer.
-- **Save and restore**: takes your settings to another computer. *Reset this page* at the end of a page brings back its first settings.
+- **Save and restore**: takes your settings to another computer. *Reset this page* in the menu **…** next to the title of a page brings back its first settings.
 
 **A backup** of all your files is there too, in *Save and restore*:
 
