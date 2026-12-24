@@ -38,15 +38,30 @@ pub struct Options {
 
 impl Options {
     /// Reads options. `known` has their letters, with a `:` after those that need a value. With a `+`
-    /// in front of it the first other argument ends them.
+    /// in front of it the first other argument ends them. After a space each come long names for
+    /// letters: `sE: cert=E:` also takes `--cert file` and `--cert=file`.
     pub fn read(args: impl IntoIterator<Item = String>, known: &str) -> Result<Self, Stop> {
         let (first_ends, known) = known.strip_prefix('+').map_or((false, known), |k| (true, k));
+        let (known, long) = known.split_once(' ').unwrap_or((known, ""));
         let mut o = Self::default();
         let mut args = args.into_iter();
         while let Some(a) = args.next() {
             if a == "--" {
                 o.rest.extend(args);
                 break;
+            }
+            if let Some(name) = a.strip_prefix("--") {
+                let (name, inside) = name.split_once('=').map_or((name, None), |(n, v)| (n, Some(v.to_owned())));
+                let letter = long.split(' ').filter_map(|l| l.split_once('=')).find(|l| l.0 == name).map(|l| l.1);
+                let Some(c) = letter.and_then(|l| l.chars().next()) else { return misuse(format!("unknown option {a}")) };
+                let value = match (letter.is_some_and(|l| l.ends_with(':')), inside) {
+                    (true, inside) => inside.or_else(|| args.next()),
+                    (false, None) => Some(String::new()),
+                    (false, Some(_)) => return misuse(format!("option --{name} takes no value")),
+                };
+                let Some(value) = value else { return misuse(format!("option --{name} needs a value")) };
+                o.given.push((c, value));
+                continue;
             }
             let letters = match a.strip_prefix('-') {
                 Some(l) if !l.is_empty() => l,
@@ -243,5 +258,12 @@ pub mod test {
         assert!(read("-nx", "n:").unwrap().number('n', 1).is_err());
         assert!(read("-q", "a").is_err() && read("-n", "n:").is_err() && read("--long", "a").is_err());
         assert_eq!(read("-a x -b", "+a").unwrap().rest, ["x", "-b"]);
+        let long = |s: &str| read(s, "aE: cert=E: key=1: check=2");
+        let o = long("--cert c x --key=k=y --check -E d -- --cert").unwrap();
+        assert_eq!((o.all('E').collect::<Vec<_>>(), o.value('1'), o.has('2')), (vec!["c", "d"], Some("k=y"), true));
+        assert_eq!(o.rest, ["x", "--cert"]);
+        for bad in ["--cert", "--check=1", "--other", "-1 k", "-2", "---"] {
+            assert!(long(bad).is_err(), "{bad}");
+        }
     }
 }
