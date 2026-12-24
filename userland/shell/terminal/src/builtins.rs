@@ -675,6 +675,7 @@ fn list(path: &str, long: bool, hidden: bool, names_only: bool, c: &mut Context)
         owners.push((uid, n.clone()));
         n
     };
+    let group = |gid: u32| rt::user::group_name(gid).unwrap_or_else(|_| gid.to_string());
     // Other programs want names, people want to know more.
     let short = !long && (names_only || !c.out.is_screen());
     // A narrow window has less room for the names.
@@ -696,7 +697,7 @@ fn list(path: &str, long: bool, hidden: bool, names_only: bool, c: &mut Context)
             let mode = rt::user::mode_string(s.mode, s.is_dir != 0);
             let mode = if link.is_some() { format!("l{}", mode.get(1..).unwrap_or_default()) } else { mode };
             let size = if s.is_dir != 0 { "-".into() } else { alovira::files::size(s.size) };
-            c.out.line(&format!("  {mode} {:<8} {:<8} {size:>10}  {target}", owner(s.uid), owner(s.gid)));
+            c.out.line(&format!("  {mode} {:<8} {:<8} {size:>10}  {target}", owner(s.uid), group(s.gid)));
         } else if link.is_some() {
             c.out.styled(&format!("  {target}"), DIM);
         } else if e.is_dir != 0 {

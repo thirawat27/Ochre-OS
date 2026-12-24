@@ -53,8 +53,17 @@ pub fn change_password(old: &str, new: &str) -> Result<(), isize> {
 
 /// Account name of `uid`.
 pub fn name_of(uid: u32) -> Result<String, isize> {
+    name(sys::USER_NAME, uid)
+}
+
+/// Name of the group `gid`.
+pub fn group_name(gid: u32) -> Result<String, isize> {
+    name(sys::GROUP_NAME, gid)
+}
+
+fn name(call: usize, id: u32) -> Result<String, isize> {
     let mut buf = [0u8; 64];
-    let n = check(call3(sys::USER_NAME, uid as usize, buf.as_mut_ptr() as usize, buf.len()))?;
+    let n = check(call3(call, id as usize, buf.as_mut_ptr() as usize, buf.len()))?;
     Ok(String::from_utf8_lossy(&buf[..n]).into_owned())
 }
 

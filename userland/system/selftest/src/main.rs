@@ -105,7 +105,10 @@ fn main() -> i32 {
         Some(n) if n.starts_with("poll-") => return polls::child(n),
         Some(n) if n.starts_with("local-") => return locals::child(n, &args[1..]),
         Some(n) if n.starts_with("pty-") => return ptys::child(n),
-        Some("perm-user") => return perms::user_child(),
+        Some("perm-user") => {
+            let number = |i: usize| args.get(i).and_then(|n| n.parse().ok()).unwrap_or(0);
+            return perms::user_child(number(1), number(2) as usize);
+        }
         Some("box-outer") => return boxes::outer(),
         Some("box-inner") => return boxes::inner(),
         Some("disk-user") => return disks::user_child(),

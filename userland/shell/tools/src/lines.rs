@@ -1,8 +1,8 @@
-//! More tools for text: `rev`, `nl`, `paste`, `fold`, `shuf` and `split`.
+//! More tools for text: `rev`, `tac`, `strings`, `nl`, `paste`, `fold`, `shuf` and `split`.
 
 use crate::tool::{Ended, Options, Out, Stop, all_lines, each, line, misuse, open, run, say, width_of};
 use std::hash::{BuildHasher, RandomState};
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 
 pub fn rev() {
     run("rev", "rev [file…]\nWrites every line backwards.\nExample: echo abc | rev", "", rev_with);
@@ -25,6 +25,120 @@ fn rev_with(o: Options, out: Out) -> Ended {
             all.push(&l[from..]);
             all.reverse();
             writeln!(out, "{}", all.concat())?;
+        }
+        Ok(())
+    })
+}
+
+pub fn tac() {
+    run("tac", "tac [file…]\nWrites the lines of every file from the last to the first.", "", tac_with);
+}
+
+fn tac_with(o: Options, out: Out) -> Ended {
+    each("tac", &o.rest, |name, f| {
+        // A file is read from its end, a piece at a time. What comes through a pipe has to be kept.
+        if name != "-"
+            && let Ok(mut file) = std::fs::File::open(name)
+            && let Ok(len) = file.seek(SeekFrom::End(0))
+            && len > 0
+        {
+            return backwards(&mut file, len, 64 * 1024, out);
+        }
+        let mut all = Vec::new();
+        f.read_to_end(&mut all)?;
+        let len = all.len() as u64;
+        backwards(&mut std::io::Cursor::new(all), len, 64 * 1024, out)
+    })
+}
+
+/// Writes the lines of the first `end` bytes, the last one first.
+fn backwards(f: &mut (impl Read + Seek), mut end: u64, piece: usize, out: Out) -> Result<(), Stop> {
+    // The beginning of what was read, whose line may begin further in front.
+    let mut kept: Vec<u8> = Vec::new();
+    let mut last = true;
+    while end > 0 {
+        // Twice as much for a long line, so that it is not moved again and again.
+        let n = end.min(piece.max(kept.len()) as u64);
+        end -= n;
+        f.seek(SeekFrom::Start(end))?;
+        let mut all = vec![0; n as usize];
+        f.read_exact(&mut all)?;
+        let mut look = all.len();
+        all.append(&mut kept);
+        let mut to = all.len();
+        if std::mem::take(&mut last) && all.last() == Some(&b'\n') {
+            to -= 1;
+            look -= 1;
+        }
+        while let Some(i) = all[..look].iter().rposition(|b| *b == b'\n') {
+            out.write_all(&all[i + 1..to])?;
+            out.write_all(b"\n")?;
+            (look, to) = (i, i);
+        }
+        all.truncate(to);
+        kept = all;
+        if end == 0 {
+            out.write_all(&kept)?;
+            out.write_all(b"\n")?;
+        }
+    }
+    Ok(())
+}
+
+const STRINGS: &str = "strings [-n count] [-t d|x|o] [file…]
+Writes the texts that are in files of any kind: rows of letters, digits and signs (ASCII).
+  -n only of so many at least (4)   -t begins with the place in the file: d decimal, x base 16, o base 8";
+
+pub fn strings() {
+    run("strings", STRINGS, "n:t:", strings_with);
+}
+
+fn strings_with(o: Options, out: Out) -> Ended {
+    let least = o.number('n', 4usize)?;
+    if least == 0 || least > 1 << 20 {
+        return misuse("-n: this has to be from 1 to 1048576");
+    }
+    let base = o.value('t');
+    if let Some(b) = base.filter(|b| !matches!(*b, "d" | "x" | "o")) {
+        return misuse(format!("-t: '{b}' is not known (d, x or o)"));
+    }
+    each("strings", &o.rest, |_, f| {
+        // Only the beginning of a row is kept, until it is long enough.
+        let (mut row, mut long, mut at) = (Vec::new(), false, 0u64);
+        loop {
+            let piece = f.fill_buf()?;
+            let n = piece.len();
+            if n == 0 {
+                break;
+            }
+            for b in piece {
+                at += 1;
+                if !matches!(b, b' '..=b'~' | b'\t') {
+                    if std::mem::take(&mut long) {
+                        out.write_all(b"\n")?;
+                    }
+                    row.clear();
+                } else if long {
+                    out.write_all(&[*b])?;
+                } else {
+                    row.push(*b);
+                    long = row.len() == least;
+                    if long {
+                        let from = at - least as u64;
+                        match base {
+                            Some("d") => write!(out, "{from:>7} ")?,
+                            Some("x") => write!(out, "{from:>7x} ")?,
+                            Some(_) => write!(out, "{from:>7o} ")?,
+                            None => {}
+                        }
+                        out.write_all(&row)?;
+                    }
+                }
+            }
+            f.consume(n);
+        }
+        if long {
+            out.write_all(b"\n")?;
         }
         Ok(())
     })
@@ -331,6 +445,34 @@ fn split_with(o: Options, _: Out) -> Ended {
 mod tests {
     use super::*;
     use crate::tool::test::{file, tried};
+
+    #[test]
+    fn tac_turns_lines_around() {
+        for (text, want) in [("a\nbb\n\nc\n", "c\n\nbb\na\n"), ("a\nb", "b\na\n"), ("a", "a\n"), ("\n", "\n"), ("\n\nx\n", "x\n\n\n"), ("", "")] {
+            for piece in 1..9 {
+                let mut out = Vec::new();
+                backwards(&mut std::io::Cursor::new(text), text.len() as u64, piece, &mut out).unwrap();
+                assert_eq!(String::from_utf8(out).unwrap(), want, "{text:?} in pieces of {piece}");
+            }
+        }
+        let long = format!("{}\nb\n", "x".repeat(300_000));
+        let f = file("tac", &long);
+        assert!(tried(&[&f], "", tac_with).0 == format!("b\n{}\n", "x".repeat(300_000)));
+        std::fs::remove_file(f).unwrap();
+        assert_eq!(tried(&["/no/such"], "", tac_with).1, 1);
+    }
+
+    #[test]
+    fn strings_are_found() {
+        let f = file("strings", "\0\u{1}abc\0hello\tyou\nx\0\0last");
+        let s = |a: &[&str]| tried(&[a, &[f.as_str()]].concat(), "n:t:", strings_with);
+        assert_eq!(s(&[]), ("hello\tyou\nlast\n".into(), 0));
+        assert_eq!(s(&["-3"]).0, "abc\nhello\tyou\nlast\n");
+        assert_eq!(s(&["-n9", "-tx"]).0, "      6 hello\tyou\n");
+        assert_eq!(s(&["-n5", "-t", "d"]).0, "      6 hello\tyou\n");
+        assert_eq!((s(&["-n0"]).1, s(&["-nx"]).1, s(&["-tq"]).1), (2, 2, 2));
+        std::fs::remove_file(f).unwrap();
+    }
 
     #[test]
     fn rev_and_nl() {

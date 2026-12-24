@@ -219,6 +219,8 @@ pub mod sys {
     /// `(uid, *mut u8, len)` -> length of the account name of `uid`
     /// (`ENOENT` for an unknown id).
     pub const USER_NAME: usize = 126;
+    /// `(gid, *mut u8, len)` -> length of the name of group `gid` (`ENOENT` for an unknown one).
+    pub const GROUP_NAME: usize = 127;
     /// `(*mut PowerInfo)`: power button, batteries, AC adapter and lid as
     /// ACPI reports them.
     pub const POWER_INFO: usize = 130;

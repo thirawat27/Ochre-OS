@@ -542,7 +542,7 @@ impl Host {
                 give(lines.as_bytes(), a[0], a[1])
             }
             sys::GETUID | sys::GETGID => 1000,
-            sys::USER_NAME => give(if a[0] == 0 { b"root" } else { b"user" }, a[1], a[2]),
+            sys::USER_NAME | sys::GROUP_NAME => give(if a[0] == 0 { b"root" } else { b"user" }, a[1], a[2]),
             sys::GETRANDOM => {
                 let mut x = self.start.elapsed().as_nanos() as u64 | 1;
                 for b in bytes_of::<u8>(a[0], a[1]) {
