@@ -1,0 +1,22 @@
+[package]
+name = "qb-link"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "In-house linker/loader for QBNex native code. Turns a Cranelift object into a relocatable image and loads it into executable memory."
+publish = false
+
+[lib]
+name = "qb_link"
+path = "src/lib.rs"
+
+[dependencies]
+object = { version = "0.41", default-features = false, features = ["read_core", "elf", "coff", "macho", "pe", "archive", "std"] }
+
+# tests write small object files
+[dev-dependencies]
+object = { version = "0.41", default-features = false, features = ["write", "elf", "std"] }
+
+[lints]
+workspace = true

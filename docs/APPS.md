@@ -151,6 +151,10 @@ The file may have 64 MB, a program 128 MB unpacked. `ochre app` and the registry
 larger or not complete. `ochre pack FOLDER` makes an app file from a folder that already looks
 like this table, whatever built the programs.
 
+An app in BASIC needs no build: a folder with `PACKAGE`, `icon.png` and the program `files/app.bas` is
+enough for `ochre app FOLDER` and `ochre pack FOLDER`. It has no `bin/` and runs on every processor;
+see [BASIC.md](BASIC.md).
+
 An app that opens files says which: `opens = "svg svgz"` in `[package.metadata.ochre]`, or
 `opens: svg svgz` in `PACKAGE`. Once it is among the apps, a double click on such a file starts it
 with the path as its argument. Files that Ochre has a program for keep that program.

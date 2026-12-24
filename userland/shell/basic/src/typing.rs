@@ -1,185 +1,144 @@
-//! `basic` without a file: runs what is typed, line by line.
+//! `basic` without a file: takes a program line by line and runs it.
 
-use basiclang::{Basic, Ended, MAX_SCRIPT, MAX_TEXT, System, words};
+use std::fs;
+use std::io::{self, BufRead, Write};
 
-const HELLO: &str = "BASIC of Ochre OS. Type a line to run it, HELP for help, BYE to leave.\n";
-const HELP: &str = "PRINT 2 + 3 runs at once, and variables stay. A block, such as FOR … NEXT, runs when it is closed.
-  HELP name     what a word does: HELP PRINT, HELP LEFT$
-  LIST          shows the lines you typed     RUN           runs all of them again
-  SAVE \"file\"   writes them to a file         LOAD \"file\"   reads a script, for RUN
-  NEW           forgets everything            BYE           leaves
-Ctrl+C stops what runs, or drops a block that is not closed.\n";
+/// What it needs from the rest.
+pub trait Around {
+    fn say(&mut self, text: &str);
+    /// The next line. `None`: there are no more.
+    fn line(&mut self) -> Option<String>;
+    /// Runs a program.
+    fn run(&mut self, program: &str);
+}
 
-/// Returns the exit code. `fresh` forgets a Ctrl+C.
-pub fn main(system: &mut dyn System, fresh: &dyn Fn()) -> i32 {
-    let mut basic = Basic::new(vec!["basic".into()]);
-    // Everything that was right, for LIST and RUN.
-    let mut listing = String::new();
-    let mut open = String::new();
-    if system.print(HELLO).is_err() {
-        return 1;
-    }
+const HELLO: &str = "BASIC of Ochre OS (QBNex). Type a program, then RUN. HELP tells more, BYE leaves.\n";
+const HELP: &str = "Every line goes to the end of the program. These words are not a part of it:
+  RUN           runs the program           LIST          shows it, with numbers
+  DEL 3         takes line 3 out           NEW           begins another one
+  SAVE \"file\"   writes it to a file        LOAD \"file\"   reads one
+  HELP          shows this                 BYE           leaves
+Ctrl+C stops a program that runs. The help page 'BASIC' has the language: help basic\n";
+
+pub fn main(around: &mut dyn Around) {
+    let mut lines: Vec<String> = Vec::new();
+    around.say(HELLO);
     loop {
-        fresh();
-        if system.print(if open.is_empty() { "> " } else { ". " }).is_err() {
-            return 1;
-        }
-        let line = match system.read_line(MAX_TEXT) {
-            Ok(Some(l)) => l,
-            Ok(None) if system.stopped() => {
-                open.clear();
-                _ = system.print("\n");
-                continue;
-            }
-            Ok(None) => {
-                _ = system.print("\n");
-                return 0;
-            }
-            Err(e) => {
-                _ = system.print(&format!("{e}\n"));
-                continue;
-            }
+        around.say("> ");
+        let Some(line) = around.line() else {
+            around.say("\n");
+            return;
         };
-        if open.is_empty() {
-            let (word, rest) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
-            let rest = rest.trim().trim_matches('"');
-            match (word.to_uppercase().as_str(), rest) {
-                ("", _) => continue,
-                ("BYE" | "EXIT" | "QUIT", "") => return 0,
-                ("HELP", _) => {
-                    let text = help(rest);
-                    _ = system.print(&text);
-                    continue;
-                }
-                ("LIST", "") => {
-                    let text = listing.clone();
-                    _ = system.print(&text);
-                    continue;
-                }
-                ("NEW", "") => {
-                    basic = Basic::new(vec!["basic".into()]);
-                    listing.clear();
-                    continue;
-                }
-                // With more words, RUN starts a program.
-                ("RUN", "") => {
-                    _ = basic.finish();
-                    basic = Basic::new(vec!["basic".into()]);
-                    go(&mut basic, &listing, system);
-                    continue;
-                }
-                ("SAVE", f) if !f.is_empty() => {
-                    let name = if crate::is_script(f) { f.to_owned() } else { format!("{f}.bas") };
-                    let said = system.write_file(&name, &listing, false).map_or_else(|e| format!("{name}: {e}\n"), |()| format!("Saved {name}\n"));
-                    _ = system.print(&said);
-                    continue;
-                }
-                ("LOAD", f) if !f.is_empty() => {
-                    match system.read_file(f, MAX_SCRIPT) {
-                        Ok(mut text) => {
-                            if !text.ends_with('\n') {
-                                text.push('\n');
-                            }
-                            listing = text;
-                            _ = system.print("LIST shows it, RUN runs it.\n");
-                        }
-                        Err(e) => _ = system.print(&format!("{f}: {e}\n")),
-                    }
-                    continue;
-                }
-                _ => {}
+        let (word, rest) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
+        let rest = rest.trim().trim_matches('"');
+        match (word.to_uppercase().as_str(), rest) {
+            ("BYE" | "EXIT" | "QUIT", "") => return,
+            ("HELP", _) => around.say(HELP),
+            ("NEW", "") => lines.clear(),
+            ("LIST", "") => {
+                let all: String = lines.iter().enumerate().map(|(i, l)| format!("{:4}  {l}\n", i + 1)).collect();
+                around.say(&all);
             }
-        }
-        open.push_str(&line);
-        open.push('\n');
-        if go(&mut basic, &open, system) {
-            if listing.len() + open.len() <= MAX_SCRIPT {
-                listing.push_str(&open);
+            ("DEL", n) if n.parse::<usize>().is_ok() => match n.parse::<usize>() {
+                Ok(n) if n > 0 && n <= lines.len() => _ = lines.remove(n - 1),
+                _ => around.say("There is no such line. LIST shows the numbers.\n"),
+            },
+            ("RUN", "") => around.run(&(lines.join("\n") + "\n")),
+            ("SAVE", f) if !f.is_empty() => {
+                let name = if crate::is_script(f) { f.to_owned() } else { format!("{f}.bas") };
+                let said = fs::write(&name, lines.join("\n") + "\n").map_or_else(|e| format!("{name}: {}\n", crate::why(&e)), |()| format!("Saved {name}\n"));
+                around.say(&said);
             }
-            open.clear();
+            ("LOAD", f) if !f.is_empty() => match crate::read(f) {
+                Ok(text) => {
+                    lines = String::from_utf8_lossy(&text).lines().map(str::to_owned).collect();
+                    around.say("LIST shows it, RUN runs it.\n");
+                }
+                Err(e) => around.say(&format!("{f}: {e}\n")),
+            },
+            ("", _) => {}
+            _ => lines.push(line),
         }
     }
 }
 
-/// Runs some lines. `false`: they are not complete yet.
-fn go(basic: &mut Basic, source: &str, system: &mut dyn System) -> bool {
-    let text = match basic.add(source) {
-        Err(p) if p.is_open => return false,
-        Err(p) => p,
-        Ok(from) => match basic.run(from, system) {
-            Ended::Done | Ended::End(_) => return true,
-            Ended::Stopped => {
-                _ = system.print("\nStopped\n");
-                return true;
-            }
-            Ended::Failed(p) => p,
-        },
-    };
-    let text = if source.trim_end().contains('\n') { format!("{text}\n") } else { format!("{}\n", text.text) };
-    _ = system.print(&text);
-    true
-}
+/// The Terminal.
+pub struct Typed;
 
-fn help(name: &str) -> String {
-    if !name.is_empty() {
-        let all = words::help(name);
-        let lines = all.iter().map(|(usage, text)| format!("{usage}\n    {text}\n"));
-        return if all.is_empty() { format!("There is nothing about {name}. HELP alone shows all words.\n") } else { lines.collect() };
+impl Around for Typed {
+    fn say(&mut self, text: &str) {
+        print!("{text}");
+        _ = io::stdout().flush();
     }
-    let mut out = String::from(HELP);
-    for (title, names) in words::groups() {
-        out.push_str(&format!("\n{title}\n"));
-        let mut width = 0;
-        for n in names {
-            if width > 0 && width + n.len() + 2 > 76 {
-                out.push('\n');
-                width = 0;
-            }
-            out.push_str("  ");
-            out.push_str(n);
-            width += n.len() + 2;
+
+    fn line(&mut self) -> Option<String> {
+        let mut line = String::new();
+        let n = io::stdin().lock().read_line(&mut line).ok()?;
+        (n > 0).then(|| line.trim_end_matches(['\n', '\r']).to_owned())
+    }
+
+    fn run(&mut self, program: &str) {
+        let file = crate::place("/tmp").join(format!("basic-typed-{}.bas", std::process::id()));
+        let done = fs::write(&file, program).and_then(|()| {
+            let mut c = std::process::Command::new(crate::own_program());
+            c.arg("--typed").arg(&file);
+            crate::system::child_of(c, None, false)
+        });
+        _ = fs::remove_file(&file);
+        match done {
+            Err(e) => self.say(&format!("basic: {}\n", crate::why(&e))),
+            Ok((code, _)) if code == 128 + abi::sig::INT as i32 => self.say("\nStopped\n"),
+            Ok(_) => {}
         }
-        out.push('\n');
     }
-    out
 }
-
-#[cfg(test)]
-#[path = "../../../../libs/system/basiclang/tests/common/mod.rs"]
-mod common;
 
 #[cfg(test)]
 mod tests {
-    use super::common::Fake;
     use super::*;
 
+    struct Fake {
+        typed: std::vec::IntoIter<String>,
+        shown: String,
+        ran: Vec<String>,
+    }
+
+    impl Around for Fake {
+        fn say(&mut self, text: &str) {
+            self.shown.push_str(text);
+        }
+
+        fn line(&mut self) -> Option<String> {
+            self.typed.next()
+        }
+
+        fn run(&mut self, program: &str) {
+            self.ran.push(program.into());
+        }
+    }
+
     fn typed(lines: &[&str]) -> Fake {
-        let mut f = Fake::typing(lines);
-        assert_eq!(main(&mut f, &|| {}), 0);
+        let mut f = Fake { typed: lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().into_iter(), shown: String::new(), ran: Vec::new() };
+        main(&mut f);
         f.shown = f.shown.replace(HELLO, "").replace("> ", "");
         f
     }
 
     #[test]
-    fn lines_run_at_once() {
-        assert_eq!(typed(&["x = 4", "PRINT x + 1", "bye", "PRINT 9"]).shown, "5\n");
-        assert_eq!(typed(&["FOR i = 1 TO 2", "PRINT i", "NEXT"]).shown, ". . 1\n2\n\n");
-        assert_eq!(typed(&["PRINT 1 / 0", "PRINT 1"]).shown, "a number was divided by 0\n1\n\n");
-        assert_eq!(typed(&["FOR i = 1 TO 1", "PRINT 1 / 0", "NEXT", ""]).shown, ". . line 2: a number was divided by 0\n\n");
-        assert_eq!(typed(&["END 3", "PRINT 1"]).shown, "1\n\n");
+    fn lines_make_a_program() {
+        let f = typed(&["x = 4", "", "  PRINT x", "list", "RUN", "bye", "PRINT 9"]);
+        assert_eq!((f.shown.as_str(), f.ran), ("   1  x = 4\n   2    PRINT x\n", vec!["x = 4\n  PRINT x\n".to_owned()]));
+        let f = typed(&["PRINT 1", "PRINT 2", "del 1", "DEL 7", "RUN", "NEW", "RUN"]);
+        assert_eq!((f.shown.as_str(), f.ran), ("There is no such line. LIST shows the numbers.\n\n", vec!["PRINT 2\n".to_owned(), "\n".to_owned()]));
     }
 
     #[test]
-    fn a_listing_is_kept() {
-        let f = typed(&["PRINT 1", "list", "RUN", "SAVE \"a\"", "NEW", "LIST", "LOAD \"a.bas\"", "RUN", "LOAD nothing"]);
-        assert_eq!(f.shown, "1\nPRINT 1\n1\nSaved a.bas\nLIST shows it, RUN runs it.\n1\nnothing: it is not there\n\n");
-        assert_eq!(f.file("/home/a.bas").as_deref(), Some("PRINT 1\n"));
-    }
-
-    #[test]
-    fn help_knows_the_words() {
-        assert!(help("").lines().all(|l| l.chars().count() <= 100) && help("").contains("LEFT$"));
-        assert!(help("left$").starts_with("LEFT$(text$, count)\n"));
-        assert!(help("nix").starts_with("There is nothing about nix"));
+    fn a_program_is_kept_in_a_file() {
+        let name = std::env::temp_dir().join(format!("basic-typing-{}", std::process::id())).to_string_lossy().into_owned();
+        let (save, load) = (format!("SAVE \"{name}\""), format!("LOAD {name}.bas"));
+        let f = typed(&["PRINT 1", &save, "NEW", &load, "RUN", "LOAD /nothing/there"]);
+        fs::remove_file(format!("{name}.bas")).unwrap();
+        assert_eq!(f.shown, format!("Saved {name}.bas\nLIST shows it, RUN runs it.\n/nothing/there: it is not there\n\n"));
+        assert_eq!(f.ran, ["PRINT 1\n"]);
     }
 }

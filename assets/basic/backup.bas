@@ -1,41 +1,44 @@
-#!/sys/apps/basic
 ' Packs a folder into a file with today's date in its name, and keeps the last few of them.
 '   backup.bas FOLDER [TARGET FOLDER]
+'$IMPORT:'collections'
+'$IMPORT:'path'
+'$IMPORT:'ochre.system'
 CONST KEEP = 5
 
-IF ARGC = 0 THEN
+IF _COMMANDCOUNT = 0 THEN
     PRINT "usage: backup.bas FOLDER [TARGET FOLDER]"
-    END 2
+    SYSTEM 2
 END IF
-folder$ = ARG$(1)
-target$ = ARG$(2)
+folder$ = COMMAND$(1)
+target$ = COMMAND$(2)
 IF target$ = "" THEN target$ = "/home/Backups"
-IF NOT ISDIR(folder$) THEN
+IF _DIREXISTS(folder$) = 0 THEN
     PRINT folder$; " is not a folder"
-    END 1
+    SYSTEM 1
 END IF
-IF NOT EXISTS(target$) THEN MKDIR target$
+IF _DIREXISTS(target$) = 0 THEN MKDIR target$
 
-name$ = MID$(folder$, INSTRREV(folder$, "/") + 1)
-file$ = target$ & "/" & name$ & "-" & DATE$ & ".tar.gz"
-RUN "tar", "-czf", file$, folder$
-IF STATUS <> 0 THEN
+' DATE$ is month-day-year; the other way round, the names are in order.
+stem$ = Path_Base$(folder$) + "-"
+day$ = MID$(DATE$, 7) + "-" + LEFT$(DATE$, 5)
+file$ = target$ + "/" + stem$ + day$ + ".tar.gz"
+lf$ = CHR$(10)
+status = System_Run&("tar", "-czf" + lf$ + file$ + lf$ + folder$)
+IF status <> 0 THEN
     PRINT "The backup failed."
-    END STATUS
+    SYSTEM status
 END IF
-PRINT "Made "; file$; " ("; FORMAT$(FILELEN(file$) / 1024, "#,##0.0"); " KB)"
+OPEN file$ FOR BINARY AS #1
+PRINT USING "Made & (#,###,###.# KB)"; file$; LOF(1) / 1024
+CLOSE #1
 
-' The names have the date in them, so the oldest one is the first.
-count = 0
-old$ = DIR$(target$ & "/" & name$ & "-*.tar.gz")
-WHILE old$ <> ""
-    count += 1
-    old$ = DIR$
-WEND
-old$ = DIR$(target$ & "/" & name$ & "-*.tar.gz")
-WHILE count > KEEP
-    DELETE target$ & "/" & old$
-    PRINT "Removed "; old$
-    old$ = DIR$
-    count -= 1
-WEND
+' The oldest one is the first.
+DIM names AS List, old AS List
+names.Split System_List$(target$, "tar.gz"), lf$
+FOR i = 0 TO names.Count - 1
+    IF LEFT$(names.Get(i), LEN(stem$)) = stem$ THEN old.Add names.Get(i)
+NEXT
+FOR i = 0 TO old.Count - KEEP - 1
+    KILL target$ + "/" + old.Get(i)
+    PRINT "Removed "; old.Get(i)
+NEXT

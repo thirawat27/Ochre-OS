@@ -92,6 +92,19 @@ pub fn bin_names(dir: &Path, krate: &str) -> Vec<String> {
     bins
 }
 
+/// The compiler of BASIC in the system. It is a BASIC program itself.
+pub const BASIC_COMPILER: &str = "basic/qbnex.qir.gz";
+
+pub fn basic_compiler() -> Vec<u8> {
+    archive::gzip(&fs::read(root().join("userland/vendor/qbnex/bootstrap/qbnex.qir")).unwrap())
+}
+
+/// What it needs, and the modules of the language: where they are, and where they are in the system.
+pub fn basic_folders() -> [(PathBuf, &'static str); 3] {
+    let qbnex = root().join("userland/vendor/qbnex/compiler");
+    [(qbnex.join("support"), "basic/support"), (qbnex.join("stdlib"), "basic/stdlib"), (root().join("userland/shell/basic/stdlib/ochre"), "basic/stdlib/ochre")]
+}
+
 fn add_tree(tar: &mut Tar, src: &Path, prefix: &str) {
     let mut entries: Vec<_> = fs::read_dir(src).map(|r| r.flatten().collect()).unwrap_or_default();
     entries.sort_by_key(|e| e.file_name());
@@ -168,6 +181,11 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     tar.add_file("pkg/keys/ochre-build.pub", pkg::key_text(&pkg::public_key(&seed)).as_bytes());
     // Static assets (fonts, icons, sounds, dictionaries, translations).
     add_tree(&mut tar, &root().join("assets"), "");
+    tar.add_file(BASIC_COMPILER, &basic_compiler());
+    for (from, to) in basic_folders() {
+        tar.add_dir(to);
+        add_tree(&mut tar, &from, to);
+    }
     // What the installer copies to an installed disk's boot partition (the
     // kernel and this image come from what the boot loader loaded; menu.png
     // is under assets/boot).

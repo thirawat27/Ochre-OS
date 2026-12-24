@@ -1,0 +1,22 @@
+[package]
+name = "qb-jit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Cranelift JIT tier for QBNex programs. Compiles typed functions/loops to native code at run time."
+publish = false
+
+[lib]
+name = "qb_jit"
+path = "src/lib.rs"
+
+[features]
+# Export the runtime helpers under the names AOT objects import (qb-native).
+native-syms = []
+
+[dependencies]
+qb-runtime = { path = "../../runtime/core" }
+
+[lints]
+workspace = true

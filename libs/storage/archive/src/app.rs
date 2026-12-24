@@ -3,6 +3,7 @@
 //! The file is an ordinary zip archive, so any tool can make or open one:
 //! - `PACKAGE`: name, version, titles, summary and category, as in packages (see `libs/system/pkg`);
 //! - `bin/x86_64`, `bin/aarch64`: the program, an ELF file for each processor it runs on;
+//!   an app in BASIC has `files/app.bas` instead;
 //! - `icon.png` (optional);
 //! - `files/…` (optional): what the program reads while it runs.
 //!
@@ -28,6 +29,8 @@ pub const ICON: &str = "icon.png";
 pub const PROGRAMS: &str = "bin/";
 /// Where the files for the program are.
 pub const FILES: &str = "files/";
+/// The program of an app in BASIC, among its files. The system has what runs it, on every processor.
+pub const BASIC: &str = "app.bas";
 /// How a zip archive begins that is not empty.
 pub const MAGIC: [u8; 4] = *b"PK\x03\x04";
 
@@ -156,9 +159,16 @@ impl App {
         self.parts.iter().find(|p| p.name == name)
     }
 
-    /// The processors that it has a program for.
+    /// The processors that it runs on.
     pub fn processors(&self) -> impl Iterator<Item = &str> {
-        self.parts.iter().filter_map(|p| p.name.strip_prefix(PROGRAMS))
+        let every: &[&str] = if self.is_basic() { &["x86_64", "aarch64"] } else { &[] };
+        self.parts.iter().filter_map(|p| p.name.strip_prefix(PROGRAMS)).chain(every.iter().copied())
+    }
+
+    /// Whether its program is [`BASIC`].
+    pub fn is_basic(&self) -> bool {
+        let is_program = |p: &Part| p.name.strip_prefix(FILES) == Some(BASIC);
+        self.parts.iter().any(is_program) && !self.parts.iter().any(|p| p.name.starts_with(PROGRAMS))
     }
 
     /// The content of a part, which may not be larger than `limit`, packed or not.
@@ -213,6 +223,19 @@ mod tests {
         assert_eq!(read("files/levels/1.txt"), b"wall");
         assert_eq!(app.part("icon.png"), None);
         assert_eq!(app.read(&f[..], app.part("bin/x86_64").unwrap(), 4999), Err(Error::TooLarge));
+    }
+
+    #[test]
+    fn an_app_in_basic_runs_on_every_processor() {
+        let of = |parts: &[(&str, &[u8])]| App::open(&file(parts)[..]).unwrap();
+        let app = of(&[("PACKAGE", b"name: hi"), ("files/app.bas", b"PRINT 1")]);
+        assert!(app.is_basic());
+        assert_eq!(app.processors().collect::<Vec<_>>(), ["x86_64", "aarch64"]);
+        // A program of its own goes first; a file with that name is only a file then.
+        let app = of(&[("bin/aarch64", b"\x7fELF"), ("files/app.bas", b"PRINT 1")]);
+        assert!(!app.is_basic());
+        assert_eq!(app.processors().collect::<Vec<_>>(), ["aarch64"]);
+        assert!(!of(&[("files/a/app.bas", b"")]).is_basic());
     }
 
     #[test]

@@ -350,7 +350,6 @@ fn fx_free_expand(s: &str) -> String {
 /// Crates whose tests run on the host.
 const HOST_CRATES: &[&str] = &[
     "abi",
-    "basiclang",
     "gfx",
     "windowing",
     "text",

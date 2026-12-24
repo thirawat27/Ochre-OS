@@ -1,15 +1,15 @@
-# BASIC: the script language of Ochre
+# BASIC: QBNex in Ochre
 
-Scripts are for what one does again and again: packing a folder every evening, renaming a hundred
-pictures, asking a question before something runs. Ochre runs them in a BASIC with blocks and
-without line numbers. The Terminal keeps its own small language for command lines; a script can use
-that too, with `SHELL`.
+The BASIC of Ochre is **QBNex**: the language of QBasic and QuickBASIC 4.5, with the additions of
+QB64 (32-bit graphics, 64-bit numbers, sound, the network) and its own (`TRY`, `FOR EACH`, `ENUM`,
+classes, a standard library). A program is a text file whose name ends in `.bas`. The compiler of
+QBNex runs on the computer itself, so there is nothing to install: write it, save it, start it.
 
 ```basic
 ' hello.bas
-INPUT "What is your name"; name$
+INPUT "What is your name"; n$
 FOR i = 1 TO 3
-    PRINT "Hello "; name$; "!"
+    PRINT "Hello "; n$; "!"
 NEXT
 ```
 
@@ -26,56 +26,57 @@ hello.bas
 | `backup.bas /home/work` | runs `backup.bas` with an argument. It is looked for in the current folder, then in `/home/scripts` |
 | `scripts/backup.bas`, `/home/a/backup.bas` | runs that file |
 | `basic FILE [argument…]` | the same with the program's name in front; the file may have any name |
-| `basic --check FILE…` | only looks for mistakes |
-| `basic` | runs lines as you type them; `HELP` there explains every word |
+| `basic --check FILE…` | only looks for mistakes. The next start of the program is quick then |
+| `basic` | takes a program as you type it: `RUN` runs the lines, `HELP` tells the rest |
 | `echo 'PRINT 6 * 7' \| basic` | runs what comes from another program |
 
 - The ending belongs to the name: `backup` alone does not run `backup.bas`, but the Terminal tells
   you that there is one.
-- A script needs no permission to run (`chmod`). It works in pipes (`list.bas | sort`), in the
+- A program needs no permission to run (`chmod`). It works in pipes (`list.bas | sort`), in the
   background and in `sh` files like every program. <kbd>Tab</kbd> completes its name, and
   `type backup.bas` tells which file it is.
-- A double click in Files runs it in a Terminal window. The first time it asks, and *Edit* opens it
-  in Notepad instead.
-- A script that was downloaded, or that is on a stick or a card, also asks when its name is typed.
-- <kbd>Ctrl</kbd>+<kbd>C</kbd> stops a script.
+- A double click in Files runs it. The first time it asks, and *Edit* opens it in Notepad instead.
+- A program that was downloaded, or that is on a stick or a card, also asks when its name is typed.
+- <kbd>Ctrl</kbd>+<kbd>C</kbd> in the Terminal stops it, and so does the close button of its window.
 
-The result (`$?` in the Terminal) is 0 at the end of a script, the number after `END`, 1 after a
-mistake while it ran, 2 if the script itself is wrong, and 130 after <kbd>Ctrl</kbd>+<kbd>C</kbd>.
-Mistakes tell the file and the line:
+The result (`$?` in the Terminal) is 0 at the end of a program, the number after `SYSTEM` or `END`,
+1 after a mistake while it ran, 2 if the program itself is wrong, and 130 after
+<kbd>Ctrl</kbd>+<kbd>C</kbd>. Mistakes tell the file and the line:
 
 ```text
-backup.bas, line 12: /home/x: it is not there
+backup.bas, line 12: File not found (error 53)
 ```
 
-## Values and variables
+### In the Terminal or in a window
+
+The compiler decides it, by the rules of QBNex:
+
+- A program that only reads and writes text (`PRINT`, `INPUT`, files …) runs **in the Terminal**.
+  `$CONSOLE:ONLY` says so explicitly.
+- One that uses the screen (`SCREEN`, `LINE`, `_NEWIMAGE`, `_MOUSEINPUT`, `_LIMIT` with graphics,
+  `INKEY$` …) opens **a window**. `_TITLE` names it, and `$RESIZE:ON` lets the user resize it. A
+  picture of another size than the window is scaled, sharp.
+- One that imports `ochre.window` has a window with the controls of the system, and what it prints
+  goes to the Terminal.
+
+### Compiled programs are kept
+
+The first start compiles the program. The result is kept in `/home/.cache/basic`, by the content of
+the source, so the next start is quick. Files named with `$INCLUDE` count too. The folder may be
+deleted at any time. An app file with a BASIC program is compiled at each start, so that a file changed
+in this folder never runs with the permissions of the app.
+
+## The language
+
+QBasic programs work as they are. The parts that people look for first:
 
 ```basic
-name$ = "สมชาย"          ' a name with $ holds text
-price = 12.50            ' others hold numbers
-count% = 3               ' with % whole numbers
-PRINT name$; " pays "; price * count%
-CONST LIMIT = 10         ' never changes, known everywhere
+DIM price AS DOUBLE, count AS LONG, who AS STRING    ' or price#, count&, who$
+CONST LIMIT = 10
+DIM week(1 TO 7) AS STRING
+week(1) = "Monday"
 
-DIM week$(1 TO 7), grid(9, 9)      ' arrays: 1 to 7, and 0 to 9 in two directions
-week$(1) = "Monday"
-grid(2, 3) = 5
-```
-
-Capital and small letters are the same in names and words. A variable that has no value yet is 0
-or an empty text. Texts may have any characters; positions count characters, not bytes. `&` joins
-texts and also takes numbers; `+` joins only texts. A `"` inside a text is written `""`.
-
-Comparisons give -1 (`TRUE`) or 0 (`FALSE`); every number except 0 counts as true. `^` comes
-before the sign, then `*` and `/`, `\`, `MOD`, `+` and `-`, `&`, comparisons, `NOT`, `AND`, `OR`,
-`XOR`. `+=`, `-=`, `*=`, `/=` and `&=` change a variable.
-
-`:` puts more than one statement into a line, and a `_` at the end continues it in the next one.
-
-## Decisions and loops
-
-```basic
-INPUT "Points"; points
+points = 63
 IF points >= 80 THEN
     PRINT "very good"
 ELSEIF points >= 50 THEN
@@ -86,266 +87,313 @@ END IF
 
 SELECT CASE points
     CASE 0: PRINT "nothing"
-    CASE 1 TO 49, 101: PRINT "hm"
-    CASE IS > 101: PRINT "too many"
+    CASE 1 TO 49: PRINT "hm"
+    CASE IS > 100: PRINT "too many"
     CASE ELSE: PRINT "fine"
 END SELECT
 
 FOR i = 10 TO 0 STEP -2
-    IF i = 4 THEN CONTINUE FOR
-    PRINT i; " ";
+    IF i = 4 THEN _CONTINUE
+    PRINT i;
 NEXT
 PRINT
 
-DO
-    n += 1
-    IF n * n > 200 THEN EXIT DO
-LOOP
-WHILE n > 0
-    n -= 5
-WEND
-```
-
-`WHILE` or `UNTIL` can stand at either end of `DO … LOOP`. Line numbers and labels work for `GOTO`
-and `GOSUB`, but blocks are easier to read.
-
-## Your own commands and functions
-
-```basic
 greet "Ann", 2
-PRINT "5! is "; factorial(5)
+PRINT "5! is"; factorial#(5)
 
-SUB greet(who$, times)
+SUB greet (who$, times)
     FOR i = 1 TO times
         PRINT "Hello "; who$
     NEXT
 END SUB
 
-FUNCTION factorial(n)
-    IF n < 2 THEN RETURN 1
-    RETURN n * factorial(n - 1)
+FUNCTION factorial# (n)
+    IF n < 2 THEN factorial# = 1 ELSE factorial# = n * factorial#(n - 1)
 END FUNCTION
 ```
 
-Variables inside are their own; `SHARED name` in it, or `DIM SHARED name` in the main program,
-makes one known. What is given is a copy, but an array, written `list$()`, is the same one inside.
+- A name without a sign at its end is a number (`SINGLE`); `$` holds text, `%` and `&` whole
+  numbers, `&&` large ones, `#` numbers with 15 digits.
+- `+` joins texts. `STR$(n)` puts a space before a number, `_TOSTR$(n)` does not, and
+  `$"Hello {who$}"` puts values into a text.
+- What a `SUB` gets is the variable itself, not a copy.
+- The words that QB64 added begin with `_`. `OPTION _EXPLICIT` makes every variable need its `DIM`.
+- `TRY … CATCH e … END TRY` catches a mistake; `e` is its number and `_ERRORMESSAGE$` its text.
 
-## Files
-
-```basic
-WRITEFILE "/tmp/list.txt", "milk" & CHR$(10) & "rice" & CHR$(10)
-APPENDFILE "/tmp/list.txt", "tea" & CHR$(10)
-
-OPEN "/tmp/list.txt" FOR INPUT AS #1
-WHILE NOT EOF(1)
-    LINE INPUT #1, line$
-    PRINT "- "; line$
-WEND
-CLOSE #1
-
-file$ = DIR$("/home/Documents/*.txt")      ' the first name that fits
-WHILE file$ <> ""
-    PRINT file$; TAB(30); FILELEN("/home/Documents/" & file$)
-    file$ = DIR$                           ' the next one
-WEND
-```
-
-## Programs, the network and windows
+A picture that moves, 60 times a second:
 
 ```basic
-SHELL "ls /home | sort > /tmp/names"       ' a line for the shell
-RUN "tar", "-czf", "/tmp/my files.tar.gz", "/home/my files"
-IF STATUS <> 0 THEN PRINT "that did not work"
-PRINT "running since "; TRIM$(SHELL$("uptime"))
-
-TRY
-    page$ = HTTPGET$("https://example.com/")
-    PRINT LEN(page$); " characters"
-CATCH
-    PRINT "no page: "; ERR$
-END TRY
-
-IF ASK("Clean up now?", "Every evening") THEN NOTIFY "Every evening", "Done."
+SCREEN _NEWIMAGE(640, 480, 32)
+_TITLE "Ball"
+x = 320: y = 240: dx = 4: dy = 3
+DO
+    CLS
+    CIRCLE (x, y), 20, _RGB32(255, 200, 0)
+    PAINT (x, y), _RGB32(255, 200, 0)
+    x = x + dx: y = y + dy
+    IF x < 20 OR x > 620 THEN dx = -dx
+    IF y < 20 OR y > 460 THEN dy = -dy
+    _DISPLAY
+    _LIMIT 60
+LOOP UNTIL _KEYDOWN(27)
+SYSTEM
 ```
 
-Use `RUN` when a name comes from elsewhere: its arguments reach the program as they are, while
-`SHELL` reads its line like the Terminal does, with `;`, `|` and `$`.
+### Text in Thai and other languages
 
-`MSGBOX`, `ASK` and `INPUTBOX$` show a window. Without a desktop they ask in the terminal.
+A text is a row of bytes, and a file is read as it is, UTF-8. `PRINT` shows it in the Terminal, and
+everything of `ochre.window` and `ochre.dialog` shows it, too. `LEN` counts bytes: `Utf8_Len` and
+the others of the module `utf8` count characters. In a window with graphics, load a font with
+`_LOADFONT(file$, size, "UNICODE")` for letters other than the English ones.
 
-## When something goes wrong
+## The standard library
 
-A mistake ends the script with a message. Between `TRY` and `CATCH` it goes on after `CATCH`
-instead, also when it happened inside a `SUB` that was called there: `ERR$` tells what it was, and
-`ERL` the line. `ERROR "text"` makes a mistake of your own. There is no `ON ERROR`.
+`'$IMPORT:'name'` brings a module; the line may stand anywhere, and its quotes are part of it.
 
-## All words
+| Module | What it has |
+|---|---|
+| `collections` | lists, dictionaries, sets, stacks and queues: `List_Add`, `Dict_Set`, … |
+| `strings`, `utf8`, `regex` | split, join, replace, trim; characters of UTF-8; patterns |
+| `json`, `csv`, `url`, `hash`, `zip` | these formats; SHA-256, MD5, Base64, hexadecimal |
+| `path`, `sys`, `datetime`, `math` | paths, the command line, dates and time zones, numbers |
+| `http` | HTTP and HTTPS through the system's network |
+| `oop.class`, `result`, `qbnex` | classes, results with a mistake in them, all of it at once |
 
-### Statements
+```basic
+'$IMPORT:'collections'
+'$IMPORT:'http'
+DIM names AS List
+names.Add "Ann"
+names.Add "สมชาย"
+PRINT names.Join(", ")
+page$ = Http_Get("https://example.com/")
+IF Http_Status = 200 THEN PRINT LEN(page$); "bytes" ELSE PRINT "no page: "; LastError
+```
 
-| Word | Written | What it does |
-|---|---|---|
-| `PRINT` | `PRINT a; b, c` | shows values; ? is short for it. A ; joins, a , goes to the next column, one at the end stays in the line |
-| `TAB` | `PRINT TAB(20); x` | in PRINT: goes to a column |
-| `SPC` | `PRINT SPC(4); x` | in PRINT: so many spaces |
-| `INPUT` | `INPUT "Name"; name$` | asks the user for values |
-| `LINE INPUT` | `LINE INPUT "Text: "; line$` | asks for a whole line, with its commas |
-| `LET` | `LET x = 5` | gives a value to a variable; LET can be left out |
-| `CONST` | `CONST LIMIT = 10` | a value that never changes and is known everywhere |
-| `DIM` | `DIM a(10), names$(1 TO 5), x` | makes arrays and variables; DIM SHARED ones are known in every SUB |
-| `REDIM` | `REDIM PRESERVE a(20)` | another size for an array; PRESERVE keeps what is in it |
-| `SHARED` | `SHARED count, names$()` | in a SUB: these are the variables of the main program |
-| `SWAP` | `SWAP a, b` | exchanges two variables |
-| `IF` | `IF x > 5 THEN ... ELSEIF ... ELSE ... END IF` | does something only if; also in one line without END IF |
-| `SELECT CASE` | `SELECT CASE x / CASE 1, 3 TO 5 / CASE IS > 9 / CASE ELSE / END SELECT` | one of many |
-| `FOR` | `FOR i = 1 TO 10 STEP 2 ... NEXT` | repeats and counts |
-| `WHILE` | `WHILE x < 5 ... WEND` | repeats as long as something is so |
-| `DO` | `DO ... LOOP UNTIL x = 5` | repeats; WHILE or UNTIL at either end, or none |
-| `EXIT` | `EXIT FOR` | leaves FOR, WHILE, DO, SUB or FUNCTION |
-| `CONTINUE` | `CONTINUE FOR` | goes on with the next round of FOR, WHILE or DO |
-| `SUB` | `SUB hello(name$) ... END SUB` | a command of your own; its variables are its own |
-| `FUNCTION` | `FUNCTION double(x) ... double = x * 2 ... END FUNCTION` | a function of your own; RETURN value works, too |
-| `CALL` | `CALL hello("Ann")` | runs a SUB; hello "Ann" is the same |
-| `GOTO` | `GOTO again` | goes to the line with again: in front |
-| `GOSUB` | `GOSUB part` | goes there, and comes back with RETURN |
-| `RETURN` | `RETURN [value]` | back from GOSUB, SUB or FUNCTION |
-| `ON` | `ON n GOTO one, two` | goes to the first, second ... place; also ON n GOSUB |
-| `DATA` | `DATA 3, red, "a, b"` | values that READ takes |
-| `READ` | `READ x, name$` | the next values of DATA |
-| `RESTORE` | `RESTORE [label]` | READ begins again, or at a label |
-| `TRY` | `TRY ... CATCH ... END TRY` | when something goes wrong between TRY and CATCH, it goes on after CATCH; ERR$ tells what it was |
-| `OPEN` | `OPEN file$ FOR INPUT AS #1` | opens a file for INPUT, OUTPUT or APPEND |
-| `PRINT #` | `PRINT #1, text$` | writes to a file |
-| `INPUT #` | `INPUT #1, a, b$` | reads values with commas between them from a file |
-| `LINE INPUT #` | `LINE INPUT #1, line$` | reads a line from a file |
-| `CLOSE` | `CLOSE #1` | closes a file, or all of them |
-| `END` | `END [code]` | ends the script, with this result for whoever started it |
-| `REM` | `' a note` | a note for people; REM is the same |
-| `AND` | `a AND b, a OR b, a XOR b, NOT a` | joins conditions; for whole numbers bit by bit |
-| `MOD` | `a MOD b, a \ b, a ^ b, a$ & b$` | the rest of a division, division without a rest, power, texts joined |
+The comment at the top of each file in `/sys/basic/stdlib` tells what is in it. QBNex has a manual of the language
+and the library in English and Thai: <https://github.com/thirawat27/QBNex>.
 
-### Commands
+## What Ochre adds
 
-| Word | Written | What it does |
-|---|---|---|
-| `SHELL` | `SHELL line$` | runs a line of the shell; then STATUS has its result |
-| `RUN` | `RUN program$, argument$, ...` | runs a program; the arguments may have spaces |
-| `WRITEFILE` | `WRITEFILE file$, text$` | makes a file, or replaces it |
-| `APPENDFILE` | `APPENDFILE file$, text$` | adds a text to the end of a file |
-| `COPY` | `COPY from$, to$` | copies a file, to a name or into a folder |
-| `MOVE` | `MOVE from$, to$` | moves or renames a file or folder |
-| `DELETE` | `DELETE file$` | removes a file |
-| `MKDIR` | `MKDIR folder$` | makes a folder |
-| `RMDIR` | `RMDIR folder$` | removes an empty folder |
-| `CHDIR` | `CHDIR folder$` | goes to a folder |
-| `SETENV` | `SETENV name$, value$` | sets a variable for the programs that are run |
-| `SLEEP` | `SLEEP seconds` | waits; 0.5 is half a second |
-| `NOTIFY` | `NOTIFY title$[, text$]` | shows a notification |
-| `MSGBOX` | `MSGBOX text$[, title$]` | shows a window with a text |
-| `RANDOMIZE` | `RANDOMIZE [number]` | new random numbers, or the same ones again for a number |
-| `CLS` | `CLS` | clears the screen |
-| `COLOR` | `COLOR ink[, ground]` | colors from 0 to 15; COLOR -1 for the usual ones |
-| `LOCATE` | `LOCATE row, column` | puts the cursor there |
-| `ERROR` | `ERROR text$` | ends the script with this message, or goes to CATCH |
-| `SPLIT` | `SPLIT text$, between$, list$()` | the parts of a text as list$(1) to list$(UBOUND(list$)) |
-| `SORT` | `SORT array()` | puts a list in order |
+Three modules belong to Ochre. They are written like the others of the library, and a program that
+imports none of them runs in every QBNex.
 
-### Functions
+Everywhere below: text is UTF-8, yes is -1 and no is 0, and what stands in `[ ]` may be left out
+from the right. Several items in one text are separated by a line feed, `CHR$(10)`.
 
-| Word | Written | What it does |
-|---|---|---|
-| `LEN` | `LEN(text$)` | how many characters a text has |
-| `LEFT$` | `LEFT$(text$, count)` | the first characters |
-| `RIGHT$` | `RIGHT$(text$, count)` | the last characters |
-| `MID$` | `MID$(text$, from[, count])` | characters from the middle; the first one is 1 |
-| `INSTR` | `INSTR([from,] text$, part$)` | where a part is, or 0 |
-| `INSTRREV` | `INSTRREV(text$, part$)` | where a part is for the last time, or 0 |
-| `REPLACE$` | `REPLACE$(text$, old$, new$)` | the text with every old$ replaced |
-| `UCASE$` | `UCASE$(text$)` | in capital letters |
-| `LCASE$` | `LCASE$(text$)` | in small letters |
-| `TRIM$` | `TRIM$(text$)` | without spaces at both ends |
-| `LTRIM$` | `LTRIM$(text$)` | without spaces at the front |
-| `RTRIM$` | `RTRIM$(text$)` | without spaces at the end |
-| `STR$` | `STR$(number)` | a number as text |
-| `VAL` | `VAL(text$)` | the number that a text begins with, or 0 |
-| `CHR$` | `CHR$(code)` | the character with this code (Unicode) |
-| `ASC` | `ASC(text$)` | the code of the first character |
-| `SPACE$` | `SPACE$(count)` | so many spaces |
-| `STRING$` | `STRING$(count, text$)` | a text so many times |
-| `HEX$` | `HEX$(number)` | to the base 16; &HFF is a number written so |
-| `BIN$` | `BIN$(number)` | to the base 2; &B101 is a number written so |
-| `FORMAT$` | `FORMAT$(number, "#,##0.00")` | a number in this form |
-| `JOIN$` | `JOIN$(list$(), between$)` | all elements in one text |
-| `LBOUND` | `LBOUND(array()[, dimension])` | the first index |
-| `UBOUND` | `UBOUND(array()[, dimension])` | the last index |
-| `ABS` | `ABS(x)` | without its sign |
-| `INT` | `INT(x)` | the whole number below or equal |
-| `FIX` | `FIX(x)` | without the fraction |
-| `ROUND` | `ROUND(x[, digits])` | rounded, to so many digits after the point |
-| `SGN` | `SGN(x)` | -1, 0 or 1 |
-| `SQR` | `SQR(x)` | the square root |
-| `SIN` | `SIN(x)` | sine; angles are in radians |
-| `COS` | `COS(x)` | cosine |
-| `TAN` | `TAN(x)` | tangent |
-| `ATN` | `ATN(x)` | the angle with this tangent |
-| `EXP` | `EXP(x)` | e to the power of x |
-| `LOG` | `LOG(x)` | the natural logarithm |
-| `MIN` | `MIN(a, b, ...)` | the smallest |
-| `MAX` | `MAX(a, b, ...)` | the largest |
-| `RND` | `RND` | a random number from 0 up to 1; INT(RND * 6) + 1 is a die |
-| `PI` | `PI` | 3.14159265358979 |
-| `TRUE` | `TRUE` | -1, what comparisons give |
-| `FALSE` | `FALSE` | 0 |
-| `COMMAND$` | `COMMAND$` | all arguments of the script in one text |
-| `ARG$` | `ARG$(n)` | argument n; ARG$(0) is the script itself |
-| `ARGC` | `ARGC` | how many arguments there are |
-| `ENVIRON$` | `ENVIRON$(name$)` | a variable of the environment |
-| `SHELL$` | `SHELL$(line$)` | runs a line of the shell and gives what it wrote |
-| `RUN$` | `RUN$(program$, argument$, ...)` | runs a program and gives what it wrote |
-| `STATUS` | `STATUS` | the result of the last SHELL or RUN; 0 is good |
-| `READFILE$` | `READFILE$(file$)` | a whole file as text |
-| `EOF` | `EOF(n)` | whether file n has no more lines |
-| `FREEFILE` | `FREEFILE` | a file number that is free |
-| `EXISTS` | `EXISTS(path$)` | whether a file or folder is there |
-| `ISDIR` | `ISDIR(path$)` | whether it is a folder |
-| `FILELEN` | `FILELEN(file$)` | how many bytes a file has |
-| `DIR$` | `DIR$(pattern$)` | the first name in a folder that fits, such as "/home/*.txt"; DIR$ alone gives the next, at the end "" |
-| `CURDIR$` | `CURDIR$` | the current folder |
-| `DATE$` | `DATE$` | today, as 2026-12-24 |
-| `TIME$` | `TIME$` | the time, as 18:30:00 |
-| `TIMER` | `TIMER` | seconds since midnight |
-| `HTTPGET$` | `HTTPGET$(address$)` | a page from the network |
-| `ASK` | `ASK(text$[, title$])` | a window with Yes and No; TRUE for yes |
-| `INPUTBOX$` | `INPUTBOX$(text$[, title$[, usual$]])` | a window that asks for a text |
-| `ERR$` | `ERR$` | after CATCH: what went wrong |
-| `ERL` | `ERL` | after CATCH: in which line |
+### `ochre.dialog`: small windows with a question
+
+```basic
+'$IMPORT:'ochre.dialog'
+who$ = Dialog_Input$("What is your name?", "Hello")
+IF Dialog_Cancelled& THEN SYSTEM
+IF Dialog_Ask&("Say hello to " + who$ + "?") THEN Dialog_Message "Hello " + who$
+```
+
+| Written | What it does |
+|---|---|
+| `Dialog_Message text$ [, title$]` | shows a text and an OK button |
+| `Dialog_Ask&(text$ [, title$])` | Yes and No; -1 for yes |
+| `Dialog_Input$(text$ [, title$ [, usual$]])` | asks for a line of text; `usual$` is there already |
+| `Dialog_OpenFile$(title$ [, kinds$ [, folder$]])` | the user picks a file; its full path. `kinds$` as `"png jpg"`, empty for every file |
+| `Dialog_SaveFile$(title$ [, name$ [, folder$]])` | the user picks where to save; asks before one is replaced |
+| `Dialog_Folder$(title$ [, folder$])` | the user picks a folder |
+| `Dialog_Cancelled&` | -1 if the last dialog was closed without an answer. The function then gave "" or 0 |
+
+Without a desktop, the first three ask in the Terminal, and the others count as cancelled.
+
+### `ochre.system`: programs, notifications and the app itself
+
+```basic
+'$IMPORT:'ochre.system'
+code& = System_Run&("tar", "-czf" + CHR$(10) + "/tmp/my files.tar.gz" + CHR$(10) + "/home/my files")
+IF code& = 0 THEN System_Notify "Backup", "Done."
+PRINT System_Output$("uptime")
+```
+
+| Written | What it does |
+|---|---|
+| `System_Notify title$ [, text$]` | shows a notification |
+| `System_Run&(program$ [, arguments$])` | runs a program, waits, and gives its result; 0 is good, 127 if there is none of this name. One argument in a line, so they may have spaces |
+| `System_Output$(program$ [, arguments$])` | the same, and gives what it wrote. `System_Status&` then has its result |
+| `System_Status&` | the result of the last of these |
+| `System_Start&(program$ [, arguments$])` | starts a program and does not wait; -1 if it could start |
+| `System_Open&(what$)` | opens a file, a folder or an `https://` address with the program for it; -1 if there is one |
+| `System_Language$` | `"th"` or `"en"`, as set in Settings |
+| `System_IsDark&` | -1 if the system looks dark |
+| `System_User$`, `System_Version$` | the user's name; the version of Ochre |
+| `System_HasFile&(name$)`, `System_File$(name$)` | a file that came with the app (see *Apps* below), by its name below `files/`; without an app, next to the program's `.bas` file |
+| `System_ReadFile$(path$)` | a whole file as text. A file that is not there is error 53 |
+| `System_WriteFile path$, text$`, `System_AppendFile path$, text$` | makes or replaces a file; adds to its end |
+| `System_List$(folder$ [, kinds$])` | the names in a folder, one in a line and in order; folders end in `/`. `kinds$` as `"png jpg"` for files with these endings, empty for everything |
+| `System_DataFolder$` | a folder where this program may keep its own files. It is made if it is not there, and ends in `/` |
+
+For the clipboard, use `_CLIPBOARD$`. `SHELL "line"` runs a line of the shell, with `|`, `;` and `$`;
+use `System_Run&` when a name comes from elsewhere: its arguments reach the program as they are.
+
+### `ochre.window`: a window with the controls of the system
+
+A program makes its controls once, then waits for what the user does with them. Every control is a
+number (`LONG`) that the function gives which makes it.
+
+```basic
+'$IMPORT:'ochre.window'
+DIM who AS LONG, ok AS LONG, answer AS LONG
+Window_Open "Greeter", 420, 260
+Window_Heading "Hello"
+who = Window_TextField&("Your name")
+ok = Window_Button&("Greet", -1)
+answer = Window_Label&("")
+DO
+    SELECT CASE Window_Wait&
+        CASE ok: Window_SetText answer, "Nice to meet you, " + Window_Text$(who)
+        CASE WINDOW_CLOSED: EXIT DO
+    END SELECT
+LOOP
+SYSTEM
+```
+
+A program has one window. It looks like all of Ochre: colors, dark or light, language and size
+follow the settings, and it scrolls when it holds more than fits.
+
+#### The window
+
+| Written | What it does |
+|---|---|
+| `Window_Open title$ [, width& [, height& [, resizable&]]]` | makes the window, 480 by 360 points if nothing else is said; `resizable&` is -1 unless 0 is given. Call it before all others; it shows at the first `Window_Wait&` |
+| `Window_SetTitle title$` | another title |
+| `Window_Toast text$` | a short message that goes away by itself |
+| `Window_Close` | closes the window. The program goes on |
+
+#### Controls
+
+They appear from top to bottom, in the order in which they are made. All of these are functions
+that give the number of the control.
+
+| Written | What it is | Text | Value |
+|---|---|---|---|
+| `Window_Label&(text$)` | a text; it may have several lines | the text | |
+| `Window_Button&(text$ [, main&])` | a button; `main&` -1 for the most important one | what is on it | |
+| `Window_TextField&(name$ [, text$ [, kind$]])` | a field for a line of text; `kind$` is `""`, `"password"` or `"lines"` (many lines) | what is typed | |
+| `Window_Number&(name$, value#, low#, high# [, step#])` | a field for a number, with − and +; `step#` is 1 | | the number |
+| `Window_CheckBox&(text$ [, on&])` | a check box | what is beside it | -1 or 0 |
+| `Window_Switch&(text$ [, on&])` | a switch | what is beside it | -1 or 0 |
+| `Window_Slider&(name$, value#, low#, high# [, step#])` | a slider; `step#` 0 is without steps | | where it stands |
+| `Window_Choice&(name$, items$ [, chosen&])` | one of a few, in a menu that opens | the chosen item | its number from 1; 0 for none |
+| `Window_List&(name$, items$ [, chosen& [, height&]])` | a list to choose from; `height&` in points, 160 if not given | the chosen item | its number from 1; 0 for none |
+| `Window_Picture&(file$ [, width& [, height&]])` | a picture (PNG, JPEG, BMP …) from a path, or `app:NAME` for one that came with the app; it keeps its shape | the file | |
+| `Window_Progress&(name$ [, percent#])` | a bar from 0 to 100; less than 0 while nobody knows how long | | percent |
+| `Window_Menu&(title$, items$)` | a menu in the title bar; an item `-` is a line | the item chosen last | its number from 1 |
+| `Window_Timer&(seconds#)` | nothing to see: an event again and again; 0 seconds stops it | | seconds |
+
+Four statements make what never changes and has no number: `Window_Heading text$`,
+`Window_Note text$` (small and gray), `Window_Space height&` and `Window_Line`.
+
+#### Where controls stand
+
+| Written | What it does |
+|---|---|
+| `Window_BeginRow` … `Window_End` | what is made between them stands side by side |
+| `Window_BeginGroup [title$]` … `Window_End` | on a card of its own, one below the other |
+| `Window_Page&(title$)` | a new page: what is made after it stands there. With two pages or more, tabs at the top change between them |
+| `Window_ShowPage page&` | shows a page |
+| `Window_CurrentPage&` | the page that shows |
+| `Window_ShowTabs on&` | 0 takes the tabs away: then only the program changes pages |
+| `Window_Place id&, x&, y&, width&, height&` | takes a control out of the order and puts it at this place, in points from the left and the top of the page. A height of 0 is the usual one |
+| `Window_SetSize id&, width&, height&` | another size than the usual one; 0 leaves it |
+
+Rows and groups can stand inside each other. They end with the page at the latest.
+
+#### Reading and changing them
+
+| Written | What it does |
+|---|---|
+| `Window_Text$(id&)`, `Window_SetText id&, text$` | the text, as in the table above |
+| `Window_Value#(id&)`, `Window_SetValue id&, value#` | the value, as in the table above |
+| `Window_Items$(id&)`, `Window_SetItems id&, items$` | all items of a choice, a list or a menu; what was chosen stays, if it is still there |
+| `Window_AddItem id&, item$` | one more at the end |
+| `Window_Enable id&, on&` | 0 makes it gray |
+| `Window_Show id&, on&` | 0 hides it; the others move together |
+| `Window_Focus id&` | the keys go there |
+| `Window_SetStyle id&, size& [, bold& [, color~&]]` | for labels: the size of the letters in points (0 for the usual one), bold, and a color of `_RGB32` (0 for the usual one) |
+| `Window_Remove id&` | takes it away for good |
+
+What the program changes makes no event. A number that belongs to no control is a mistake: the
+program ends with error 5.
+
+#### What happens
+
+| Written | What it does |
+|---|---|
+| `Window_Wait&` | waits until something happens and gives the number of the control |
+| `Window_WaitFor&(seconds#)` | the same, but gives 0 when so much time is over; 0 seconds only looks |
+| `Window_Event$` | what it was: `"click"`, `"change"`, `"enter"`, `"choose"`, `"timer"`, `"page"` or `"close"` |
+
+- `"click"`: a button, or a picture. `"change"`: a field, a number, a check box, a switch, a slider
+  or a choice. `"enter"`: the Enter key in a field. `"choose"`: a menu, or a row of a list.
+  `"timer"`: a timer. `"page"`: the user changed the page, and the number is the page.
+- `WINDOW_CLOSED` (-1, `"close"`) says that the user closed the window. After that,
+  `Window_Wait&` gives it always, so a program that asks again does not hang.
+- While the program does something between two calls, the window still moves and draws. What the
+  user does meanwhile is kept in order; of several changes of one field only the last one counts.
+- `Window_Open` can be used again after the window was closed. All numbers from before are gone.
+
+## Apps: a program for others
+
+An app file (`.oapp`) can hold a BASIC program instead of one for a processor. It then runs on every
+computer with Ochre, has a name, an icon and permissions of its own, and starts with a double click
+(see [APPS.md](APPS.md)). It is a zip archive with these files:
+
+```text
+PACKAGE             name, version, title, summary and category
+icon.png            a square picture of 32 to 512 pixels (optional)
+files/app.bas       the program
+files/…             what else it needs: System_File$("levels/1.txt"), Window_Picture&("app:logo.png")
+```
+
+`files/app.bas` is started when the archive has no `bin/`. On a development computer, `ochre pack
+FOLDER` makes the file from such a folder and says what is wrong with it.
 
 ## Limits
 
-A script that asks for more ends with a message; none can take the computer's memory or make the
-program crash.
+- `DECLARE LIBRARY` reaches the functions that are part of QBNex; there are no shared libraries in
+  Ochre that a program could load.
+- Programs are interpreted. QBNex turns the parts that run often into machine code on other systems;
+  a program in Ochre may not make memory executable that it wrote, so this is left out here.
+- WebSockets (the module `ws`) are not there. `http` and connections (`_OPENCLIENT`, `_OPENHOST`) are.
+- 3D (`_DRAW3D`, `SUB _GL`), game controllers and printers are not there. `_GPU3D` gives 0.
+- **A program cannot press keys, move the mouse or read the screen in other windows**
+  (`_SCREENPRINT`, `_SCREENCLICK` and `_SCREENIMAGE` do nothing). The system cannot tell reliably
+  whether the window in front asks for a password or belongs to a program that runs as root.
+- The compiler works in a folder in `/tmp` that other programs of the same user can write to. For a
+  script the question about a permission covers what came out of it; for an app file it covers the app
+  file only.
 
-| | At most |
+## Scripts of earlier versions of Ochre
+
+Until QBNex came, Ochre had a small BASIC of its own. A script for it that uses words QBNex does not
+have ends with a message that names the new word:
+
+| Earlier | Now |
 |---|---|
-| A script | 1 MB |
-| One text | 8 MB |
-| All variables together | 64 MB |
-| An array | 1,000,000 elements, 4 dimensions |
-| Calls inside each other | 1000 |
-| Blocks or parentheses inside each other | 100 |
-| Open files | 16 |
-
-Numbers have about 15 digits (64-bit floating point).
-
-**A script cannot press keys or move the mouse in other windows.** The system cannot tell reliably
-whether the window in front asks for a password or belongs to a program that runs as root, so such
-a command could do more than its user may. `SHELL` and `RUN` start programs with arguments instead.
+| `a & b` for texts | `a + b` |
+| `x += 1` | `x = x + 1` |
+| `CONTINUE FOR` | `_CONTINUE` |
+| `RETURN value` in a function | `name = value: EXIT FUNCTION` |
+| `ERR$`, `ERL` after `CATCH` | `_ERRORMESSAGE$`, `_ERRORLINE` |
+| `RUN "tar", …`, `RUN$` | `System_Run&`, `System_Output$` (`ochre.system`) |
+| `MSGBOX`, `ASK`, `INPUTBOX$` | `Dialog_Message`, `Dialog_Ask&`, `Dialog_Input$` (`ochre.dialog`) |
+| `NOTIFY` | `System_Notify` (`ochre.system`) |
+| `READFILE$`, `WRITEFILE`, `APPENDFILE` | `System_ReadFile$`, `System_WriteFile`, `System_AppendFile` (`ochre.system`), or `OPEN` |
+| `EXISTS`, `ISDIR` | `_FILEEXISTS`, `_DIREXISTS` |
+| `HTTPGET$` | `Http_Get$` (`http`) |
+| `TRIM$`, `ARG$(n)`, `ARGC` | `_TRIM$`, `COMMAND$(n)`, `_COMMANDCOUNT` |
 
 ## Examples in the system
 
 They are in `/sys/basic` (`assets/basic` in the source). Copy one to `/home/scripts` to change it.
 
-| Script | What it does |
+| Program | What it does |
 |---|---|
 | `backup.bas FOLDER [TARGET]` | packs a folder into a file with the date, and keeps the last five |
 | `number.bas FOLDER ENDING NAME [yes]` | renames files to `NAME-001`, `NAME-002`, …; shows it first |
@@ -354,6 +402,6 @@ They are in `/sys/basic` (`assets/basic` in the source). Copy one to `/home/scri
 
 ## For developers
 
-The language is `libs/system/basiclang`, which knows nothing about Ochre: everything outside of it
-goes through the trait `System`. Its tests run on any computer (`cargo test -p basiclang`), with
-every example of this page and of `assets/basic`. `userland/shell/basic` is the program.
+`userland/vendor/qbnex` is the part of QBNex that Ochre needs, with the few changes that
+`OCHRE.md` there lists. `userland/shell/basic` is the program: it compiles, keeps what it compiled,
+and connects the runtime of QBNex with the windows, the sound and the clipboard of Ochre.

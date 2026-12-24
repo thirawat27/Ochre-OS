@@ -1,0 +1,22 @@
+' String Extensions
+
+' Please reserve this module for only string methods that can be 
+' utilized outside of QBNex. Meaning, anyone could add this to their
+' personal project and leverage the same functionality.
+
+' Replaces a string pattern within an existing string (case-insensitive).
+FUNCTION StrReplace$ (myString$, find$, replaceWith$)
+    DIM a$, b$
+    DIM AS LONG basei, i
+    IF LEN(myString$) = 0 THEN EXIT FUNCTION
+    a$ = myString$
+    b$ = LCASE$(find$)
+    basei = 1
+    i = INSTR(basei, LCASE$(a$), b$)
+    DO WHILE i
+        a$ = LEFT$(a$, i - 1) + replaceWith$ + RIGHT$(a$, LEN(a$) - i - LEN(b$) + 1)
+        basei = i + LEN(replaceWith$)
+        i = INSTR(basei, LCASE$(a$), b$)
+    LOOP
+    StrReplace$ = a$
+END FUNCTION
