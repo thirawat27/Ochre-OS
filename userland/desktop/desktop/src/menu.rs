@@ -63,10 +63,12 @@ pub struct Menu {
 
 impl Menu {
     pub fn open(&mut self, at: (i32, i32), lines: Vec<Line>) {
-        let room = crate::room();
+        // The title bar of a window may be on another screen.
+        let on = rt::win::screen_at(at.0, at.1);
+        let room = if on.main == 0 { on.room } else { crate::room() };
         let height = lines.iter().map(Line::height).sum::<f32>() + 2.0 * EDGE;
         let place = |at: i32, size: f32, from: i32, to: i32| at.min(to - size as i32 - 8).max(from + 8);
-        let place = abi::Rect::new(place(at.0, W, 0, room.w), place(at.1, height, room.y, room.bottom()), W as i32, height as i32);
+        let place = abi::Rect::new(place(at.0, W, room.x, room.right()), place(at.1, height, room.y, room.bottom()), W as i32, height as i32);
         (self.lines, self.selected) = (lines, None);
         // The one that is open is about another thing.
         close_window(MENU);

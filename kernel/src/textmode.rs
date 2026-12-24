@@ -37,6 +37,8 @@ static SERIAL_TAKEN: AtomicBool = AtomicBool::new(false);
 
 struct Screen {
     display: Box<dyn Display>,
+    /// The first one that has a screen.
+    output: u32,
     /// All of what is shown, in the colors that displays take.
     picture: Vec<Px>,
 }
@@ -70,7 +72,7 @@ pub fn start(screen: Option<Box<dyn Display>>) {
     klog!("text mode: screen {}, serial {}", screen.as_ref().map_or("none", |s| s.name()), if SERIAL.load(Ordering::Relaxed) { "on" } else { "off" });
     *SCREEN.lock() = screen.map(|display| {
         let (w, h) = display.size();
-        Screen { display, picture: alloc::vec![0; w as usize * h as usize] }
+        Screen { output: display.outputs().first().map_or(0, |o| o.0), display, picture: alloc::vec![0; w as usize * h as usize] }
     });
 }
 
@@ -134,7 +136,7 @@ pub fn draw(off: u64, data: &[u8]) -> FsResult<usize> {
         return Err(-err::EINVAL);
     }
     let mut g = SCREEN.lock();
-    let Screen { display, picture } = g.as_mut().ok_or(-err::ENODEV)?;
+    let Screen { display, output, picture } = g.as_mut().ok_or(-err::ENODEV)?;
     let (pixels, w) = (data.as_chunks::<4>().0, display.size().0 as usize);
     let first = usize::try_from(off / 4).map_err(|_| -err::ENOSPC)?;
     let end = first.checked_add(pixels.len()).ok_or(-err::ENOSPC)?;
@@ -147,7 +149,7 @@ pub fn draw(off: u64, data: &[u8]) -> FsResult<usize> {
     let (y, last) = (first / w, (end - 1) / w);
     // Several rows are shown whole: the rest of them is as it was.
     let (x, wide) = if y == last { (first % w, end - first) } else { (0, w) };
-    display.present(picture, w, Rect::new(x as i32, y as i32, wide as i32, (last + 1 - y) as i32));
+    display.present(*output, picture, w, Rect::new(x as i32, y as i32, wide as i32, (last + 1 - y) as i32));
     display.flush();
     Ok(data.len())
 }

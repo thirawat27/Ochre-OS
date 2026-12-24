@@ -18,6 +18,7 @@ mod notes;
 mod perms;
 mod polls;
 mod ptys;
+mod screens;
 mod server;
 mod services;
 mod shm;
@@ -102,6 +103,7 @@ fn main() -> i32 {
         }
         Some("edge") => return edge::run_all(),
         Some("wmstats") => return wm_stats_report(),
+        Some("screens") => return screens::report(),
         Some("idle") => return idle_report(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10)),
         Some(n) if n.starts_with("sig-") => return signals::child(n),
         Some(n) if n.starts_with("poll-") => return polls::child(n),

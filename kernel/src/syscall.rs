@@ -127,7 +127,7 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::MOUNTS => sys_mounts(a[0], a[1]),
         sys::DISK_SPACE => sys_disk_space(a[0], a[1], a[2]),
         // ---- windows
-        sys::WIN_CREATE..=sys::LOCK_SCREEN | sys::WIN_GLASS..=sys::WIN_HEADER => crate::wm::syscall(num, a),
+        sys::WIN_CREATE..=sys::LOCK_SCREEN | sys::WIN_GLASS..=sys::WIN_HEADER | sys::SCREENS | sys::SCREEN_PART => crate::wm::syscall(num, a),
         // ---- network
         sys::SOCKET..=sys::NET_INFO6 | sys::NET_BIND..=sys::NET_SHUTDOWN => crate::net::syscall(num, a),
         // ---- audio

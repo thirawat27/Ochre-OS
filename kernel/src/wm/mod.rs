@@ -24,6 +24,7 @@ mod wallpaper;
 
 use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -36,10 +37,12 @@ use abi::win::{BORDER, MAX_HEADER, TITLE_H};
 use abi::{Event, Rect, WinCreate, err, ev, key, mods, win};
 use display::Display;
 use gfx::pointer::Edge;
-use gfx::{Px, color};
+use gfx::{Px, color, screens};
 
 static WQ: WaitQueue = WaitQueue::new();
 static PENDING: AtomicBool = AtomicBool::new(false);
+/// The display has news of its screens.
+static SCREENS_CHANGED: AtomicBool = AtomicBool::new(false);
 static PANICKED: AtomicBool = AtomicBool::new(false);
 static WM: Mutex<Option<Wm>> = Mutex::new(None);
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
@@ -61,7 +64,7 @@ pub struct Window {
     pub pid: u32,
     pub app: String,
     pub title: String,
-    /// Outer rectangle (frame included) in screen coordinates.
+    /// Outer rectangle (frame included) on the desktop.
     pub rect: Rect,
     pub flags: u32,
     pub cw: i32,
@@ -250,13 +253,69 @@ struct Card {
     rad: i32,
 }
 
+/// A screen, and what it shows. Where the desktop has several, [`gfx::screens`] tells their places.
+struct Screen {
+    /// The output of the display that it is on.
+    output: u32,
+    /// Its place on the desktop.
+    rect: Rect,
+    back: Vec<Px>,
+    wallpaper: Arc<Vec<Px>>,
+    backdrop: Arc<Vec<Px>>,
+    /// The last picture with what the settings do to it ([`shade`]).
+    shaded: Vec<Px>,
+    /// What has to be drawn again, on the desktop.
+    damage: Vec<Rect>,
+    /// The room that maximized windows were made for.
+    filled: Rect,
+}
+
+impl Screen {
+    fn new(output: u32, rect: Rect) -> Screen {
+        let back = alloc::vec![0; (rect.w * rect.h) as usize];
+        Screen { output, rect, back, wallpaper: Arc::default(), backdrop: Arc::default(), shaded: Vec::new(), damage: Vec::new(), filled: Rect::default() }
+    }
+
+    fn add_damage(&mut self, r: &Rect) {
+        let r = r.intersect(&self.rect);
+        if r.is_empty() {
+            return;
+        }
+        for d in self.damage.iter_mut() {
+            let u = d.union(&r);
+            if (u.w as i64 * u.h as i64) <= (d.w as i64 * d.h as i64 + r.w as i64 * r.h as i64) * 5 / 4 {
+                *d = u;
+                return;
+            }
+        }
+        self.damage.push(r);
+        if self.damage.len() > 24 {
+            let mut u = Rect::default();
+            for d in self.damage.drain(..) {
+                u = u.union(&d);
+            }
+            self.damage.push(u);
+        }
+    }
+}
+
+/// The size of a screen.
+struct Size {
+    w: i32,
+    h: i32,
+}
+
 pub struct Wm {
     display: Box<dyn Display>,
+    /// The main screen comes first. There is always one.
+    screens: Vec<Screen>,
+    /// Their places.
+    places: Vec<Rect>,
+    /// The sizes that the user has chosen, by output.
+    sizes: [Option<(u32, u32)>; abi::config::MAX_SCREENS],
+    /// Size of the main screen, which begins at (0, 0).
     pub w: i32,
     pub h: i32,
-    back: Vec<Px>,
-    wallpaper: Vec<Px>,
-    backdrop: Vec<Px>,
     pub windows: Vec<Window>,
     focus: Option<u32>,
     cx: i32,
@@ -270,12 +329,10 @@ pub struct Wm {
     glide: Option<Glide>,
     /// The bar on its way out of the screen or back.
     bar_glide: Option<Glide>,
-    /// The corner of the screen where the pointer is.
+    /// The corner of the main screen where the pointer is.
     corner: Option<usize>,
-    /// What the settings do to the picture ([`shade`]), and the last picture with that.
+    /// What the settings do to the picture ([`shade`]).
     shade: shade::Shade,
-    shaded: Vec<Px>,
-    damage: Vec<Rect>,
     hw_cursor: bool,
     /// Pointer shape shown now ([`abi::cursor`]).
     shape: u32,
@@ -299,8 +356,6 @@ pub struct Wm {
     anims: Vec<anim::Anim>,
     /// Snap target shown while a window is dragged to a screen edge.
     snap: Option<Rect>,
-    /// The room that maximized windows were made for.
-    filled: Rect,
     /// Boot splash (until the desktop is up) or the power-off screen.
     boot: Option<bootscreen::BootScreen>,
     /// The switcher of the desktop is open: keys go to it until Alt is let go.
@@ -427,6 +482,9 @@ pub fn settings_changed(key: u32) {
             // The user's picture may be another one in the same file.
             wm.wallpaper_kind = [-1; 4];
         }
+        if matches!(key as usize, abi::config::SCREEN_MAIN | abi::config::SCREEN_ORDER) {
+            wm.lay_out();
+        }
         wm.apply_settings();
         if matches!(key as usize, abi::config::BAR_SIZE | abi::config::BAR_TOP | abi::config::BAR_HIDES) {
             wm.fill_again();
@@ -440,19 +498,34 @@ pub fn settings_changed(key: u32) {
     kick();
 }
 
+/// The size of the main screen.
 pub fn set_resolution(w: u32, h: u32) -> Result<(), isize> {
+    let main = WM.lock().as_ref().and_then(|wm| wm.screens.first().map(|s| s.output)).ok_or(-err::ENODEV)?;
+    set_screen_size(main, w, h)
+}
+
+/// The size of the screen on an output, now or when there is one.
+pub fn set_screen_size(output: u32, w: u32, h: u32) -> Result<(), isize> {
     let mut g = WM.lock();
     let wm = g.as_mut().ok_or(-err::ENODEV)?;
-    if (w, h) == (wm.w as u32, wm.h as u32) {
-        return Ok(());
-    }
-    if !(640..=2560).contains(&w) || !(480..=1600).contains(&h) || !wm.display.set_mode(w, h) {
+    let now = wm.screens.iter().find(|s| s.output == output).map(|s| (s.rect.w as u32, s.rect.h as u32));
+    let good = now == Some((w, h)) || ((640..=2560).contains(&w) && (480..=1600).contains(&h));
+    if !good || (now.is_some_and(|n| n != (w, h)) && !wm.display.set_mode(output, w, h)) {
         return Err(-err::ENOSYS);
     }
-    wm.resize_screen(w as i32, h as i32);
+    if let Some(s) = wm.sizes.get_mut(output as usize) {
+        *s = Some((w, h));
+    }
+    wm.lay_out();
     drop(g);
     kick();
     Ok(())
+}
+
+/// The display has news of its screens. Interrupt handlers call this, too.
+pub fn screens_changed() {
+    SCREENS_CHANGED.store(true, Ordering::Release);
+    kick();
 }
 
 /// Volumes were mounted or removed: tell every application.
@@ -510,11 +583,11 @@ fn wm_main(display: Box<dyn Display>) {
     });
     let mut wm = Wm {
         display,
+        screens: Vec::new(),
+        places: Vec::new(),
+        sizes: [None; abi::config::MAX_SCREENS],
         w: w as i32,
         h: h as i32,
-        back: alloc::vec![0; (w * h) as usize],
-        wallpaper: Vec::new(),
-        backdrop: Vec::new(),
         windows: Vec::new(),
         focus: None,
         cx: w as i32 / 2,
@@ -528,8 +601,6 @@ fn wm_main(display: Box<dyn Display>) {
         bar_glide: None,
         corner: None,
         shade: shade::NONE,
-        shaded: Vec::new(),
-        damage: Vec::new(),
         hw_cursor: false,
         shape: abi::cursor::ARROW,
         accent: 0,
@@ -548,7 +619,6 @@ fn wm_main(display: Box<dyn Display>) {
         effects: true,
         anims: Vec::new(),
         snap: None,
-        filled: Rect::default(),
         boot: None,
         switching: false,
         put_away: Vec::new(),
@@ -557,13 +627,12 @@ fn wm_main(display: Box<dyn Display>) {
         lock: None,
         gui_alone: false,
     };
+    wm.start_screens();
     // Show the boot splash first (before the slower wallpaper load), so the
     // screen is never black while the window server starts.
     if let Some(img) = crate::splash::take_image() {
         let px = wallpaper::from_image(&img, wm.w, wm.h);
         wm.boot = Some(bootscreen::BootScreen::new(px, wm.w, wm.h, crate::hal::now_ns(), "Starting Ochre…", false));
-        wm.wallpaper = alloc::vec![color::OPAQUE; (wm.w * wm.h) as usize];
-        wm.backdrop = wm.wallpaper.clone();
         wm.damage_all();
         wm.compose();
     }
@@ -584,6 +653,9 @@ fn wm_main(display: Box<dyn Display>) {
             let mut g = WM.lock();
             let wm = g.as_mut().unwrap();
             PENDING.store(false, Ordering::Release);
+            if SCREENS_CHANGED.swap(false, Ordering::AcqRel) {
+                wm.look_at_screens();
+            }
             while let Some(e) = input::pop() {
                 wm.handle_input(e);
             }
@@ -595,12 +667,12 @@ fn wm_main(display: Box<dyn Display>) {
             wm.look_for_bar();
             wm.tell_news();
             let animating = wm.is_animating();
-            if (!wm.damage.is_empty() || animating) && now >= wm.last_frame + FRAME_NS {
+            if (wm.is_damaged() || animating) && now >= wm.last_frame + FRAME_NS {
                 wm.tick_anims(now);
                 wm.compose();
                 wm.last_frame = now;
             }
-            let next_frame = if wm.damage.is_empty() && !wm.is_animating() { u64::MAX } else { wm.last_frame + FRAME_NS };
+            let next_frame = if !wm.is_damaged() && !wm.is_animating() { u64::MAX } else { wm.last_frame + FRAME_NS };
             let next_timer = wm.timers.iter().map(|t| t.next).min().unwrap_or(u64::MAX);
             deadline = next_frame.min(next_timer).min(now + 1_000_000_000);
         }
@@ -716,10 +788,40 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             if a[1] < n {
                 return Err(-err::EINVAL);
             }
-            let copy = wm.back.clone();
+            let copy = wm.screens[0].back.clone();
             drop(g);
             user::write_slice(a[0], &copy)?;
             return Ok(n as isize);
+        }
+        sys::SCREENS => {
+            let all: Vec<abi::ScreenPlace> = {
+                let g = WM.lock();
+                let wm = g.as_ref().ok_or(-err::ENODEV)?;
+                let place = |(i, s): (usize, &Screen)| abi::ScreenPlace { output: s.output, main: (i == 0) as u32, rect: s.rect, room: wm.room_of(i) };
+                wm.screens.iter().enumerate().map(place).collect()
+            };
+            user::write_slice(a[0], &all[..all.len().min(a[1])])?;
+            return Ok(all.len() as isize);
+        }
+        sys::SCREEN_PART => {
+            let r: Rect = user::read_val(a[0])?;
+            let g = WM.lock();
+            let wm = g.as_ref().ok_or(-err::ENODEV)?;
+            if r.is_empty() || screens::around(&wm.places).intersect(&r) != r || a[2] < (r.w * r.h) as usize {
+                return Err(-err::EINVAL);
+            }
+            let mut out = alloc::vec![0 as Px; (r.w * r.h) as usize];
+            for s in &wm.screens {
+                let c = s.rect.intersect(&r);
+                for y in c.y..c.bottom() {
+                    let from = ((y - s.rect.y) * s.rect.w + c.x - s.rect.x) as usize;
+                    let to = ((y - r.y) * r.w + c.x - r.x) as usize;
+                    out[to..to + c.w as usize].copy_from_slice(&s.back[from..from + c.w as usize]);
+                }
+            }
+            drop(g);
+            user::write_slice(a[1], &out)?;
+            return Ok(out.len() as isize);
         }
         _ => {}
     }
@@ -951,6 +1053,21 @@ impl Wm {
         Rect::new(0, if bar_is_at_top() { bar } else { 0 }, self.w, self.h - bar)
     }
 
+    /// What a screen has for windows: the bar is only on the main one.
+    fn room_of(&self, screen: usize) -> Rect {
+        if screen == 0 { self.work_area() } else { self.places[screen] }
+    }
+
+    /// The screens as they are when the window server starts, without any windows.
+    fn start_screens(&mut self) {
+        self.display.look_again();
+        self.lay_out();
+        for s in &mut self.screens {
+            s.wallpaper = Arc::new(alloc::vec![color::OPAQUE; s.back.len()]);
+            s.backdrop = s.wallpaper.clone();
+        }
+    }
+
     /// Put the bar where it is seen, or out of the screen while nobody uses it.
     fn look_for_bar(&mut self) {
         let Some(bar) = self.windows.iter().find(|w| w.flags & win::DOCK != 0 && w.presented) else { return };
@@ -961,7 +1078,13 @@ impl Wm {
         let shown = crate::config::get(abi::config::BAR_HIDES) == 0 || {
             // It comes when the pointer touches the edge, and stays while the pointer is near.
             let near = if target == home { high + 8 } else { 2 };
-            let far = if top { self.cy } else { self.h - 1 - self.cy };
+            let far = if screens::at(&self.places, self.cx, self.cy) != 0 {
+                i32::MAX
+            } else if top {
+                self.cy
+            } else {
+                self.h - 1 - self.cy
+            };
             far < near || self.switching || self.windows.iter().any(|w| w.pid == desktop && w.flags & win::POPUP != 0 && !w.minimized)
         };
         let wanted = if shown { home } else { away };
@@ -982,7 +1105,7 @@ impl Wm {
         let now = shade::now(crate::config::get, minute);
         if now != self.shade {
             self.shade = now;
-            self.shaded = Vec::new();
+            self.screens.iter_mut().for_each(|s| s.shaded = Vec::new());
             self.damage_all();
         }
     }
@@ -1028,25 +1151,13 @@ impl Wm {
     }
 
     fn add_damage(&mut self, r: Rect) {
-        let r = r.intersect(&Rect::new(0, 0, self.w, self.h));
-        if r.is_empty() {
-            return;
+        for s in &mut self.screens {
+            s.add_damage(&r);
         }
-        for d in self.damage.iter_mut() {
-            let u = d.union(&r);
-            if (u.w as i64 * u.h as i64) <= (d.w as i64 * d.h as i64 + r.w as i64 * r.h as i64) * 5 / 4 {
-                *d = u;
-                return;
-            }
-        }
-        self.damage.push(r);
-        if self.damage.len() > 24 {
-            let mut u = Rect::default();
-            for d in self.damage.drain(..) {
-                u = u.union(&d);
-            }
-            self.damage.push(u);
-        }
+    }
+
+    fn is_damaged(&self) -> bool {
+        self.screens.iter().any(|s| !s.damage.is_empty())
     }
 
     fn damage_window(&mut self, id: u32) {
@@ -1057,8 +1168,10 @@ impl Wm {
     }
 
     pub fn damage_all(&mut self) {
-        self.damage.clear();
-        self.damage.push(Rect::new(0, 0, self.w, self.h));
+        for s in &mut self.screens {
+            s.damage.clear();
+            s.damage.push(s.rect);
+        }
     }
 
     fn apply_settings(&mut self) {
@@ -1070,13 +1183,17 @@ impl Wm {
         self.mouse_speed = crate::config::get(abi::config::MOUSE_SPEED).clamp(1, 10) as i32;
         self.effects = crate::config::get(abi::config::EFFECTS) != 0;
         let wk = [abi::config::WALLPAPER, abi::config::PICTURE_FIT, abi::config::GROUND, abi::config::PICTURE_DIM].map(crate::config::get);
-        if wk != self.wallpaper_kind || self.wallpaper.len() != (self.w * self.h) as usize {
+        if wk != self.wallpaper_kind {
             self.wallpaper_kind = wk;
-            self.load_wallpaper(wk);
+            self.screens.iter_mut().for_each(|s| s.wallpaper = Arc::default());
+            self.load_wallpapers();
         }
     }
+}
 
-    fn load_wallpaper(&mut self, [kind, fit, ground, dim]: [i64; 4]) {
+impl Size {
+    /// The picture behind everything, and the blurred one.
+    fn load_wallpaper(&self, [kind, fit, ground, dim]: [i64; 4]) -> (Vec<Px>, Vec<Px>) {
         let t0 = crate::hal::now_ns();
         let mut wp = None;
         // Built-in wallpapers and the user's picture are image files; the
@@ -1111,46 +1228,176 @@ impl Wm {
                 break;
             }
         }
-        self.wallpaper = wp.unwrap_or_else(|| wallpaper::render(if kind >= 100 { 0 } else { kind }, self.w, self.h));
+        let mut picture = wp.unwrap_or_else(|| wallpaper::render(if kind >= 100 { 0 } else { kind }, self.w, self.h));
         if dim > 0 {
             let less = [256 * (100 - dim.min(100) as u32) / 100; 3];
-            self.wallpaper.iter_mut().for_each(|p| *p = shade::shaded(*p, &less));
+            picture.iter_mut().for_each(|p| *p = shade::shaded(*p, &less));
         }
-        self.backdrop = wallpaper::blurred(&self.wallpaper, self.w, self.h);
+        let backdrop = wallpaper::blurred(&picture, self.w, self.h);
         klog!("wm: wallpaper {} ready in {} ms", kind, (crate::hal::now_ns() - t0) / 1_000_000);
+        (picture, backdrop)
+    }
+}
+
+impl Wm {
+    /// Makes the pictures behind everything for the screens that have none.
+    fn load_wallpapers(&mut self) {
+        if self.wallpaper_kind[0] < 0 {
+            // The settings have not said yet which one.
+            return;
+        }
+        for i in 0..self.screens.len() {
+            let Rect { w, h, .. } = self.screens[i].rect;
+            let has = |s: &Screen| s.wallpaper.len() == (w * h) as usize;
+            if has(&self.screens[i]) {
+                continue;
+            }
+            // Two screens of the same size share them.
+            let same = self.screens.iter().find(|s| (s.rect.w, s.rect.h) == (w, h) && has(s));
+            (self.screens[i].wallpaper, self.screens[i].backdrop) = match same {
+                Some(s) => (s.wallpaper.clone(), s.backdrop.clone()),
+                None => {
+                    let (picture, backdrop) = Size { w, h }.load_wallpaper(self.wallpaper_kind);
+                    (Arc::new(picture), Arc::new(backdrop))
+                }
+            };
+        }
     }
 
-    fn resize_screen(&mut self, w: i32, h: i32) {
+    /// Gives the screens their places by the outputs that are in use and by the settings. Windows
+    /// stay on their screens; those whose screen is gone come to the main one.
+    fn lay_out(&mut self) {
+        let outputs: Vec<(u32, (i32, i32))> = self.display.outputs().iter().map(|(o, (w, h))| (*o, (*w as i32, *h as i32))).collect();
+        let new = screens::arrange(&outputs, crate::config::get(abi::config::SCREEN_ORDER), crate::config::get(abi::config::SCREEN_MAIN));
+        if new.is_empty() || new.iter().copied().eq(self.screens.iter().map(|s| (s.output, s.rect))) {
+            return;
+        }
         // The panic console writes to the framebuffer, which may have moved.
         if let Some((p, s)) = self.display.linear_fb() {
-            *PANIC_FB.lock() = Some((p as usize, s, w as usize, h as usize));
+            *PANIC_FB.lock() = Some((p as usize, s, new[0].1.w as usize, new[0].1.h as usize));
         }
-        self.w = w;
-        self.h = h;
-        self.back = alloc::vec![0; (w * h) as usize];
-        SCREEN_W.store(w as u32, Ordering::Relaxed);
-        SCREEN_H.store(h as u32, Ordering::Relaxed);
-        self.cx = self.cx.min(w - 1);
-        self.cy = self.cy.min(h - 1);
-        self.load_wallpaper(self.wallpaper_kind);
-        let ids: Vec<u32> = self.windows.iter().map(|w| w.id).collect();
-        for id in ids {
-            let flags = self.get(id).unwrap().flags;
-            if flags & win::DESKTOP != 0 {
+        let before: Vec<(u32, Rect, Rect)> = self.screens.iter().map(|s| (s.output, s.rect, s.filled)).collect();
+        let was = core::mem::replace(&mut self.places, new.iter().map(|p| p.1).collect());
+        let mut old = core::mem::take(&mut self.screens);
+        for &(output, rect) in &new {
+            let same = old.iter().position(|s| s.output == output && (s.rect.w, s.rect.h) == (rect.w, rect.h));
+            self.screens.push(match same {
+                Some(i) => Screen { rect, ..old.swap_remove(i) },
+                None => Screen::new(output, rect),
+            });
+        }
+        drop(old);
+        let main = self.places[0];
+        let main_resized = was.first().is_none_or(|m| (m.w, m.h) != (main.w, main.h));
+        (self.w, self.h) = (main.w, main.h);
+        SCREEN_W.store(main.w as u32, Ordering::Relaxed);
+        SCREEN_H.store(main.h as u32, Ordering::Relaxed);
+        self.load_wallpapers();
+        // Nothing goes on at a place that is another one now.
+        (self.drag, self.glide, self.snap, self.corner) = (None, None, None, None);
+        self.anims.clear();
+
+        // Where the screen before[i] is now, and whether it is the same but for its place.
+        let now_at = |i: usize| new.iter().position(|p| p.0 == before[i].0);
+        let is_same = |i: usize, to: usize| new[to].0 == before[i].0 && (new[to].1.w, new[to].1.h) == (before[i].1.w, before[i].1.h);
+        let from = screens::at(&was, self.cx, self.cy);
+        // At the start there were no screens before.
+        (self.cx, self.cy) = match was.get(from).and_then(|_| now_at(from)) {
+            Some(to) => screens::nearest(&self.places, self.cx - was[from].x + self.places[to].x, self.cy),
+            None => (main.w / 2, main.h / 2),
+        };
+        let desktop = self.desktop().map(|d| d.pid);
+        let mut fill = Vec::new();
+        for i in 0..self.windows.len() {
+            let w = &self.windows[i];
+            let (id, rect, flags) = (w.id, w.rect, w.flags);
+            if flags & (win::DESKTOP | win::LOCK) != 0 {
                 // A larger screen needs a larger buffer: the desktop opens its
                 // window again when it hears about it.
-                if self.resize_client(id, w, h).is_err() || self.get(id).is_some_and(|d| d.cw != w) {
-                    self.send(id, Event { kind: ev::RESIZE, x: w, y: h, ..Default::default() });
+                if main_resized && (self.resize_client(id, main.w, main.h).is_err() || self.get(id).is_some_and(|d| d.cw != main.w)) {
+                    self.send(id, Event { kind: ev::RESIZE, x: main.w, y: main.h, ..Default::default() });
                 }
+                continue;
+            }
+            // The parts of the desktop are always on the main screen.
+            let (from, to) = if desktop == Some(w.pid) && !w.framed() {
+                (0, 0)
             } else {
-                let r = self.get(id).unwrap().rect;
-                let nx = r.x.min(w - 80).max(0);
-                let ny = r.y.min(h - bar_height() - 40).max(if flags & win::DOCK == 0 { self.work_area().y } else { 0 });
-                self.get_mut(id).unwrap().rect = Rect::new(nx, ny, r.w, r.h);
+                let from = screens::of_window(&was, &rect);
+                (from, now_at(from).unwrap_or(0))
+            };
+            let (a, b) = (was[from], self.places[to]);
+            let stays = is_same(from, to) || (from, to, main_resized) == (0, 0, false);
+            let top = if flags & win::DOCK == 0 { self.room_of(to).y } else { 0 };
+            let place = |r: Rect| {
+                if stays {
+                    return r.offset(b.x - a.x, 0);
+                }
+                let r = screens::moved(&r, &a, &b, bar_height() + 40);
+                Rect { y: r.y.max(top), ..r }
+            };
+            let w = &mut self.windows[i];
+            w.rect = place(rect);
+            w.maximized = w.maximized.map(place);
+            if w.maximized.is_some() {
+                fill.push((id, screens::stretched(&rect, &before[from].2, &self.room_of(to))));
+            } else if let Some((x, y)) = self.clamp_pos(id, self.windows[i].rect.x, self.windows[i].rect.y) {
+                (self.windows[i].rect.x, self.windows[i].rect.y) = (x, y);
             }
         }
+        for (id, room) in fill {
+            self.fill(id, room);
+        }
+        for i in 0..self.screens.len() {
+            self.screens[i].filled = self.room_of(i);
+        }
         self.fill_again();
+        if self.hw_cursor {
+            self.show_hw_cursor();
+        }
+        for s in &self.screens {
+            klog!("wm: screen {} at {}: {}x{}", s.output, s.rect.x, s.rect.w, s.rect.h);
+        }
         self.damage_all();
+    }
+
+    /// Monitors were plugged in or pulled out, or want another size.
+    fn look_at_screens(&mut self) {
+        let before: Vec<u32> = self.screens.iter().map(|s| s.output).collect();
+        if !self.display.look_again() {
+            return;
+        }
+        for (output, _) in self.display.outputs() {
+            if !before.contains(&output)
+                && let Some(Some((w, h))) = self.sizes.get(output as usize).copied()
+            {
+                self.display.set_mode(output, w, h);
+            }
+        }
+        self.lay_out();
+        for p in proc::all() {
+            p.push_event(Event { kind: ev::SETTINGS_CHANGED, code: abi::config::RESOLUTION as u32, ..Default::default() });
+        }
+    }
+
+    /// The screen that shows the most of a rectangle.
+    fn screen_of(&self, r: &Rect) -> usize {
+        screens::of_window(&self.places, r)
+    }
+
+    /// Where a window without a place of its own opens: on the screen of its program, if the user
+    /// works with that, or where the pointer is.
+    fn screen_for(&self, pid: u32) -> usize {
+        match self.focus.and_then(|f| self.get(f)).filter(|w| w.pid == pid && w.framed()) {
+            Some(w) => self.screen_of(&w.rect),
+            None => screens::at(&self.places, self.cx, self.cy),
+        }
+    }
+
+    fn show_hw_cursor(&mut self) {
+        if let Some(s) = self.screens.get(screens::at(&self.places, self.cx, self.cy)) {
+            self.display.move_cursor(s.output, self.cx - s.rect.x, self.cy - s.rect.y);
+        }
     }
 
     fn setup_cursor(&mut self) {
@@ -1163,7 +1410,7 @@ impl Wm {
         let hot = draw::cursor_hot(self.shape);
         self.hw_cursor = self.display.set_cursor(&img, (hot.0 as u32, hot.1 as u32));
         if self.hw_cursor {
-            self.display.move_cursor(self.cx, self.cy);
+            self.show_hw_cursor();
         }
     }
 
@@ -1197,7 +1444,7 @@ impl Wm {
         wc: &WinCreate,
         p: Option<&alloc::sync::Arc<proc::Process>>,
     ) -> Result<(u32, usize, i32, usize), isize> {
-        let wa = self.work_area();
+        let wa = self.room_of(self.screen_for(pid));
         let mut flags = wc.flags;
         if flags & win::DESKTOP != 0 && self.windows.iter().any(|w| w.flags & win::DESKTOP != 0) {
             flags &= !win::DESKTOP; // there is only one desktop
@@ -1211,7 +1458,14 @@ impl Wm {
             (wc.w.clamp(1, MAX_WINDOW_SIDE) as i32, wc.h.clamp(1, MAX_WINDOW_SIDE) as i32)
         };
         let resizable = flags & win::RESIZABLE != 0;
-        let (stride, rows) = if resizable { (cw.max(self.w), ch.max(self.h)) } else { (cw, ch) };
+        let (stride, rows) = if resizable {
+            {
+                // As large as it can become on any screen.
+                self.places.iter().fold((cw, ch), |(w, h), s| (w.max(s.w), h.max(s.h)))
+            }
+        } else {
+            (cw, ch)
+        };
         let framed = flags & (win::BORDERLESS | win::DESKTOP) == 0;
         let bytes = (stride * (rows + if framed { TITLE_H } else { 0 })) as usize * 8;
         let (frames, kva) = Self::alloc_buffer(bytes).ok_or(-err::ENOMEM)?;
@@ -1456,7 +1710,11 @@ impl Wm {
         if !win.framed() {
             return Some((x, y));
         }
-        Some((x.clamp(60 - win.rect.w, self.w - 60), y.clamp(self.work_area().y, self.work_area().bottom() - 12)))
+        if let [_] = self.places[..] {
+            return Some(screens::within_reach(&[self.room_of(0)], win.rect.w, x, y));
+        }
+        let rooms: Vec<Rect> = (0..self.screens.len()).map(|i| self.room_of(i)).collect();
+        Some(screens::within_reach(&rooms, win.rect.w, x, y))
     }
 
     /// Move a dragged window towards (x, y): smoothly with effects on.
@@ -1551,9 +1809,9 @@ impl Wm {
         let cur = w.rect;
         let restore = w.maximized.unwrap_or(cur);
         let old = w.paint_rect();
-        self.filled = self.work_area();
-        let _ = self.resize_client(id, target.w - 2 * BORDER, target.h - TITLE_H - BORDER);
-        self.move_window(id, target.x, target.y);
+        let screen = self.screen_of(&target);
+        self.screens[screen].filled = self.room_of(screen);
+        self.fill(id, target);
         if let Some(w) = self.get_mut(id) {
             w.maximized = Some(restore);
         }
@@ -1570,33 +1828,40 @@ impl Wm {
         }
     }
 
+    /// Puts a window over an area, as far as its buffer goes: it may be from a time without a
+    /// screen of this size.
+    fn fill(&mut self, id: u32, area: Rect) {
+        let Some(w) = self.get(id) else { return };
+        let most = (w.frames.len() * PAGE_SIZE / 8) as i32 / w.stride.max(1) - w.bar();
+        let _ = self.resize_client(id, area.w - 2 * BORDER, (area.h - TITLE_H - BORDER).min(most));
+        self.move_window(id, area.x, area.y);
+    }
+
     /// Maximized windows and those at a side fill the room again after it changed.
     fn fill_again(&mut self) {
-        let (wa, old) = (self.work_area(), self.filled);
-        self.filled = wa;
-        // No title bar stays under the bar of the system.
-        let under: Vec<(u32, i32)> = self.windows.iter().filter(|w| w.framed() && w.rect.y < wa.y).map(|w| (w.id, w.rect.x)).collect();
-        for (id, x) in under {
-            self.move_window(id, x, wa.y);
+        for i in 0..self.screens.len() {
+            let (wa, old) = (self.room_of(i), self.screens[i].filled);
+            self.screens[i].filled = wa;
+            let here: Vec<(u32, Rect, bool)> =
+                self.windows.iter().filter(|w| w.framed() && self.screen_of(&w.rect) == i).map(|w| (w.id, w.rect, w.maximized.is_some())).collect();
+            // No title bar stays under the bar of the system.
+            for (id, r, _) in here.iter().filter(|w| w.1.y < wa.y) {
+                self.move_window(*id, r.x, wa.y);
+            }
+            if wa == old || old.is_empty() {
+                continue;
+            }
+            for (id, r, _) in here.iter().filter(|w| w.2) {
+                self.fill(*id, screens::stretched(r, &old, &wa));
+            }
+            self.damage_all();
         }
-        if wa == old || old.is_empty() {
-            return;
-        }
-        let ids: Vec<u32> = self.windows.iter().filter(|w| w.maximized.is_some()).map(|w| w.id).collect();
-        for id in ids {
-            let r = self.get(id).unwrap().rect;
-            // From edge to edge, so that two halves still meet.
-            let across = |x: i32| (x as i64 * wa.w as i64 / old.w as i64) as i32;
-            let (left, right) = (across(r.x), across(r.x + r.w));
-            _ = self.resize_client(id, right - left - 2 * BORDER, wa.h - TITLE_H - BORDER);
-            self.move_window(id, left, wa.y);
-        }
-        self.damage_all();
     }
 
     fn toggle_maximize(&mut self, id: u32) {
-        let wa = self.work_area();
         let Some(w) = self.get(id) else { return };
+        let screen = self.screen_of(&w.rect);
+        let wa = self.room_of(screen);
         if w.flags & win::RESIZABLE == 0 {
             return;
         }
@@ -1609,10 +1874,9 @@ impl Wm {
                 self.move_window(id, r.x, r.y);
             }
             None => {
-                self.filled = wa;
+                self.screens[screen].filled = wa;
                 self.get_mut(id).unwrap().maximized = Some(cur);
-                let _ = self.resize_client(id, wa.w - 2 * BORDER, wa.h - TITLE_H - BORDER);
-                self.move_window(id, wa.x, wa.y);
+                self.fill(id, wa);
             }
         }
         self.add_damage(old);
@@ -1653,14 +1917,18 @@ impl Wm {
             InputEvent::MouseRel { dx, dy, wheel } => {
                 let s = self.mouse_speed;
                 let f = |d: i32| if d.abs() > 6 { d * (s + 3) / 6 } else { d * (s + 5) / 10 };
-                self.move_cursor(self.cx + f(dx), self.cy + f(dy));
+                let (x, y) = screens::slide(&self.places, (self.cx, self.cy), (self.cx + f(dx), self.cy + f(dy)));
+                self.move_cursor(x, y);
                 if wheel != 0 {
                     self.wheel(wheel);
                 }
             }
             InputEvent::MouseAbs { x, y, wheel } => {
-                let nx = (x as i64 * (self.w - 1) as i64 / 32767) as i32;
-                let ny = (y as i64 * (self.h - 1) as i64 / 32767) as i32;
+                // All of the desktop is on a tablet.
+                let all = screens::around(&self.places);
+                let nx = all.x + (x as i64 * (all.w - 1) as i64 / 32767) as i32;
+                let ny = all.y + (y as i64 * (all.h - 1) as i64 / 32767) as i32;
+                let (nx, ny) = screens::nearest(&self.places, nx, ny);
                 self.move_cursor(nx, ny);
                 if wheel != 0 {
                     self.wheel(wheel);
@@ -1722,13 +1990,13 @@ impl Wm {
     /// [`gfx::pointer::band_owner`]. Framed resizable windows have bands,
     /// also when snapped to half the screen, but not when maximized.
     fn band_at(&self, x: i32, y: i32) -> Option<(u32, Edge)> {
-        let wa = self.work_area();
         let wins: Vec<(Rect, bool)> = self
             .windows
             .iter()
             .rev()
             .filter(|w| !w.minimized && w.presented)
             .map(|w| {
+                let wa = self.room_of(self.screen_of(&w.rect));
                 let full = w.maximized.is_some() && w.rect.w >= wa.w && w.rect.h >= wa.h;
                 (w.rect, w.framed() && w.flags & win::RESIZABLE != 0 && !full)
             })
@@ -1748,7 +2016,7 @@ impl Wm {
             self.shape = shape;
             let hot = draw::cursor_hot(shape);
             self.display.set_cursor(&draw::cursor_image(shape), (hot.0 as u32, hot.1 as u32));
-            self.display.move_cursor(self.cx, self.cy);
+            self.show_hw_cursor();
         } else {
             let old = self.cursor_rect();
             self.add_damage(old);
@@ -1765,9 +2033,8 @@ impl Wm {
         Some((w.id, k as u8))
     }
 
+    /// The pointer comes to a place that a screen shows.
     fn move_cursor(&mut self, x: i32, y: i32) {
-        let x = x.clamp(0, self.w - 1);
-        let y = y.clamp(0, self.h - 1);
         if (x, y) == (self.cx, self.cy) {
             return;
         }
@@ -1778,7 +2045,7 @@ impl Wm {
         self.cx = x;
         self.cy = y;
         if self.hw_cursor {
-            self.display.move_cursor(x, y);
+            self.show_hw_cursor();
         } else {
             let new = self.cursor_rect();
             self.add_damage(new);
@@ -1794,12 +2061,15 @@ impl Wm {
                     let d = self.drag.unwrap();
                     self.glide_to(d.id, x - d.ox, y - d.oy);
                     let resizable = self.get(d.id).is_some_and(|w| w.flags & win::RESIZABLE != 0);
-                    let wa = self.work_area();
+                    let screen = screens::at(&self.places, x, y);
+                    let (wa, own) = (self.room_of(screen), self.places[screen]);
+                    // Between two screens there is nothing to snap to.
+                    let ends = |x: i32| screens::ends_at(&self.places, x, y);
                     let zone = if !resizable || crate::config::get(abi::config::SNAP) == 0 {
                         None
-                    } else if x <= wa.x + 4 {
+                    } else if x <= wa.x + 4 && ends(own.x - 1) {
                         Some(Rect::new(wa.x, wa.y, wa.w / 2, wa.h))
-                    } else if x >= self.w - 5 {
+                    } else if x >= own.right() - 5 && ends(own.right()) {
                         Some(Rect::new(wa.x + wa.w / 2, wa.y, wa.w - wa.w / 2, wa.h))
                     } else if y <= wa.y + 4 {
                         Some(wa)
@@ -1817,7 +2087,7 @@ impl Wm {
                     }
                 }
                 DragKind::Resize(e) => {
-                    let top = self.work_area().y;
+                    let top = self.room_of(self.screen_of(&d.start)).y;
                     let r = gfx::pointer::resize_rect_within(d.start, e, x - d.ox, y - d.oy, MIN_W, MIN_H, top);
                     if let Some(w) = self.get(d.id) {
                         // No larger than the window's pixel buffer holds.
@@ -1866,8 +2136,9 @@ impl Wm {
     /// Do what a corner of the screen is for when the pointer comes there.
     fn look_at_corner(&mut self) {
         use abi::config::corner;
-        let (right, bottom) = (self.cx == self.w - 1, self.cy == self.h - 1);
-        let at = ((right || self.cx == 0) && (bottom || self.cy == 0)).then_some(right as usize + 2 * bottom as usize);
+        let ends = |x: i32| screens::ends_at(&self.places, x, self.cy);
+        let (right, bottom) = (self.cx == self.w - 1 && ends(self.w), self.cy == self.h - 1);
+        let at = ((right || self.cx == 0 && ends(-1)) && (bottom || self.cy == 0)).then_some(right as usize + 2 * bottom as usize);
         if core::mem::replace(&mut self.corner, at) == at || self.buttons != 0 || self.lock.is_some() {
             return;
         }
@@ -2135,7 +2406,7 @@ impl Wm {
     /// Shortcuts with the Windows key (by position, so they work with the
     /// Thai layout too). Returns whether it was one.
     fn gui_key(&mut self, code: u32) -> bool {
-        let wa = self.work_area();
+        let wa = self.room_of(self.focus.and_then(|f| self.get(f)).map_or(0, |w| self.screen_of(&w.rect)));
         let half = wa.w / 2;
         match (code, self.focus) {
             (key::UP, Some(f)) => self.toggle_maximize(f),
@@ -2340,7 +2611,7 @@ impl Wm {
         self.get_mut(id)?.rect = Rect::new(0, 0, w, h);
         {
             let mut c = gfx::Canvas::new(&mut buf, w, h, w);
-            self.draw_window(&mut c, id, &Rect::new(0, 0, w, h), true, false);
+            self.draw_window(&mut c, id, &Rect::new(0, 0, w, h), true, false, 0);
         }
         if let Some(win) = self.get_mut(id) {
             win.rect = rect;
@@ -2371,31 +2642,35 @@ impl Wm {
         out
     }
 
-    fn draw_card(c: &mut gfx::Canvas, k: &Card, dark: bool) {
+    /// Draw a card on the screen whose upper left corner is at `origin` on the desktop.
+    fn draw_card(c: &mut gfx::Canvas, k: &Card, dark: bool, origin: (i32, i32)) {
         if k.opacity == 0 {
             return;
         }
-        let bb = anim::bbox(&k.quad, 0);
+        let quad = k.quad.map(|(x, y)| (x - origin.0 as f32, y - origin.1 as f32));
+        let bb = anim::bbox(&quad, 0);
         let a = ((if dark { 150 } else { 64 }) * k.opacity / 65535) as u8;
         if a > 0 {
             c.shadow(bb, k.rad, SHADOW - 4, 8, color::alpha(color::BLACK, a));
         }
-        gfx::g3d::textured_quad(c, &k.px, k.w, k.h, k.w, &k.quad, k.opacity);
+        gfx::g3d::textured_quad(c, &k.px, k.w, k.h, k.w, &quad, k.opacity);
     }
 
-    /// Draw window `id` clipped to `r`. `force` draws it even when
+    /// Draw window `id` on a screen, clipped to `r` there. `force` draws it even when
     /// minimized (for animations); `shadow` enables the drop shadow.
-    fn draw_window(&mut self, c: &mut gfx::Canvas, id: u32, r: &Rect, force: bool, shadow: bool) {
+    fn draw_window(&mut self, c: &mut gfx::Canvas, id: u32, r: &Rect, force: bool, shadow: bool, screen: usize) {
         let dark = self.dark;
+        let s = &self.screens[screen];
+        let on_screen = |r: Rect| r.offset(-s.rect.x, -s.rect.y);
         let Some(win) = self.get(id) else { return };
-        if (win.minimized && !force) || !win.presented || win.paint_rect().intersect(r).is_empty() {
+        if (win.minimized && !force) || !win.presented || on_screen(win.paint_rect()).intersect(r).is_empty() {
             return;
         }
         let focused = self.focus == Some(win.id);
         let (body, rad) = win.body();
-        let rect = win.rect;
+        let (body, rect) = (on_screen(body), on_screen(win.rect));
         if win.flags & win::DESKTOP != 0 {
-            let cl = win.client();
+            let cl = on_screen(win.client());
             c.blit_blend(win.pixels(), cl.w, cl.h, win.stride, cl.x, cl.y);
             return;
         }
@@ -2403,7 +2678,7 @@ impl Wm {
             let (size, alpha) = if focused { (SHADOW, if dark { 92 } else { 54 }) } else { (SHADOW - 8, if dark { 64 } else { 32 }) };
             let whole = c.clip();
             // What unfolds from the bar casts no shadow on it.
-            if win.framed() {
+            if win.framed() || screen > 0 {
             } else if bar_is_at_top() && body.y == bar_height() {
                 c.set_clip(Rect::new(0, body.y, self.w, self.h).intersect(&whole));
             } else if body.bottom() == self.h - bar_height() {
@@ -2418,7 +2693,7 @@ impl Wm {
             // What is out of the window has corners too, but nobody sees them.
             let (whole, clip) = (win.glass.map_or(body, |g| g.0.offset(rect.x, rect.y)), c.clip());
             c.set_clip(body.intersect(&clip));
-            c.glass(whole, rad, &self.backdrop, self.w, 0);
+            c.glass(whole, rad, &s.backdrop, s.rect.w, 0);
             c.set_clip(clip);
         }
         let cl = rect;
@@ -2481,9 +2756,7 @@ impl Wm {
 
     fn compose(&mut self) {
         let t0 = crate::hal::now_ns();
-        let damage = core::mem::take(&mut self.damage);
-        let pixels: u64 = damage.iter().map(|r| r.w.max(0) as u64 * r.h.max(0) as u64).sum();
-        let (w, h) = (self.w, self.h);
+        let mut pixels = 0;
         let animated: Vec<u32> = self.anims.iter().filter(|a| a.ghost.is_none()).map(|a| a.win).collect();
         let ids_low: Vec<u32> = self.windows.iter().filter(|x| x.layer() < 2 && (self.lock.is_none()) && !animated.contains(&x.id)).map(|x| x.id).collect();
         let ids_high: Vec<u32> = self
@@ -2494,68 +2767,81 @@ impl Wm {
             .collect();
         let locked = self.lock.is_some();
         let cards = if locked { Vec::new() } else { self.prepare_cards() };
-        for r in &damage {
-            let mut back = core::mem::take(&mut self.back);
-            {
-                let mut c = gfx::Canvas::new(&mut back, w, h, w);
-                c.set_clip(*r);
-                let dragged = self.drag.map(|d| d.id);
-                // Start at the topmost window that hides this whole area:
-                // the wallpaper and the windows under it would be painted
-                // over anyway.
-                let first = ids_low.iter().rposition(|&id| Some(id) != dragged && self.get(id).is_some_and(|x| x.hides(r)));
-                if locked && crate::config::get(abi::config::LOCK_LOOK) == 0 {
-                    c.blit(&self.backdrop, w, h, w, 0, 0);
-                } else if first.is_none() {
-                    c.blit(&self.wallpaper, w, h, w, 0, 0);
+        for si in 0..self.screens.len() {
+            let damage = core::mem::take(&mut self.screens[si].damage);
+            pixels += damage.iter().map(|r| r.w.max(0) as u64 * r.h.max(0) as u64).sum::<u64>();
+            let Rect { x: sx, y: sy, w, h } = self.screens[si].rect;
+            for area in &damage {
+                // On this screen.
+                let r = &area.offset(-sx, -sy);
+                let mut back = core::mem::take(&mut self.screens[si].back);
+                {
+                    let mut c = gfx::Canvas::new(&mut back, w, h, w);
+                    c.set_clip(*r);
+                    let dragged = self.drag.map(|d| d.id);
+                    // Start at the topmost window that hides this whole area:
+                    // the wallpaper and the windows under it would be painted
+                    // over anyway.
+                    let first = ids_low.iter().rposition(|&id| Some(id) != dragged && self.get(id).is_some_and(|x| x.hides(area)));
+                    if locked && crate::config::get(abi::config::LOCK_LOOK) == 0 {
+                        c.blit(&self.screens[si].backdrop, w, h, w, 0, 0);
+                    } else if first.is_none() {
+                        c.blit(&self.screens[si].wallpaper, w, h, w, 0, 0);
+                    } else {
+                        self.stats.occluded += 1;
+                    }
+                    for &id in &ids_low[first.unwrap_or(0)..] {
+                        if Some(id) == dragged
+                            && let Some(sr) = self.snap
+                        {
+                            let pr = Rect::new(sr.x - sx + 8, sr.y - sy + 8, sr.w - 16, sr.h - 16);
+                            c.shadow(pr, 14, 18, 6, color::alpha(color::BLACK, 50));
+                            c.glass(pr, 14, &self.screens[si].backdrop, w, color::alpha(self.accent, 70));
+                            c.round_rect_outline(pr, 14, color::alpha(self.accent, 200));
+                        }
+                        self.draw_window(&mut c, id, r, false, true, si);
+                    }
+                    for card in cards.iter().filter(|k| !k.high) {
+                        Self::draw_card(&mut c, card, self.dark, (sx, sy));
+                    }
+                    for &id in &ids_high {
+                        self.draw_window(&mut c, id, r, false, true, si);
+                    }
+                    for card in cards.iter().filter(|k| k.high) {
+                        Self::draw_card(&mut c, card, self.dark, (sx, sy));
+                    }
+                    let mut covered = false;
+                    if let Some(b) = self.boot.as_ref() {
+                        let now = crate::hal::now_ns();
+                        if si == 0 {
+                            b.draw(&mut c, &mut self.fonts, now);
+                        } else {
+                            // The other screens are dark meanwhile.
+                            c.fill_rect(*r, color::alpha(color::BLACK, (b.alpha(now) * 255.0) as u8));
+                        }
+                        covered = b.alpha(now) >= 1.0;
+                    }
+                    if !covered && !self.hw_cursor && !self.cursor_rect().intersect(area).is_empty() {
+                        draw::cursor(&mut c, self.cx - sx, self.cy - sy, self.shape);
+                    }
+                }
+                self.screens[si].back = back;
+                let tp = crate::hal::now_ns();
+                let s = &mut self.screens[si];
+                if self.shade == shade::NONE {
+                    self.display.present(s.output, &s.back, w as usize, *r);
                 } else {
-                    self.stats.occluded += 1;
-                }
-                for &id in &ids_low[first.unwrap_or(0)..] {
-                    if Some(id) == dragged
-                        && let Some(sr) = self.snap
-                    {
-                        let pr = Rect::new(sr.x + 8, sr.y + 8, sr.w - 16, sr.h - 16);
-                        c.shadow(pr, 14, 18, 6, color::alpha(color::BLACK, 50));
-                        c.glass(pr, 14, &self.backdrop, w, color::alpha(self.accent, 70));
-                        c.round_rect_outline(pr, 14, color::alpha(self.accent, 200));
+                    s.shaded.resize(s.back.len(), 0);
+                    for y in r.y..r.bottom() {
+                        let row = (y * w + r.x) as usize..(y * w + r.right()) as usize;
+                        for (to, from) in s.shaded[row.clone()].iter_mut().zip(&s.back[row]) {
+                            *to = shade::shaded(*from, &self.shade);
+                        }
                     }
-                    self.draw_window(&mut c, id, r, false, true);
+                    self.display.present(s.output, &s.shaded, w as usize, *r);
                 }
-                for card in cards.iter().filter(|k| !k.high) {
-                    Self::draw_card(&mut c, card, self.dark);
-                }
-                for &id in &ids_high {
-                    self.draw_window(&mut c, id, r, false, true);
-                }
-                for card in cards.iter().filter(|k| k.high) {
-                    Self::draw_card(&mut c, card, self.dark);
-                }
-                let mut covered = false;
-                if let Some(b) = self.boot.as_ref() {
-                    let now = crate::hal::now_ns();
-                    b.draw(&mut c, &mut self.fonts, now);
-                    covered = b.alpha(now) >= 1.0;
-                }
-                if !covered && !self.hw_cursor && !self.cursor_rect().intersect(r).is_empty() {
-                    draw::cursor(&mut c, self.cx, self.cy, self.shape);
-                }
+                self.stats.present_ns_total += crate::hal::now_ns().saturating_sub(tp);
             }
-            self.back = back;
-            let tp = crate::hal::now_ns();
-            if self.shade == shade::NONE {
-                self.display.present(&self.back, w as usize, *r);
-            } else {
-                self.shaded.resize(self.back.len(), 0);
-                for y in r.y..r.bottom() {
-                    let row = (y * w + r.x) as usize..(y * w + r.right()) as usize;
-                    for (to, from) in self.shaded[row.clone()].iter_mut().zip(&self.back[row]) {
-                        *to = shade::shaded(*from, &self.shade);
-                    }
-                }
-                self.display.present(&self.shaded, w as usize, *r);
-            }
-            self.stats.present_ns_total += crate::hal::now_ns().saturating_sub(tp);
         }
         let tf = crate::hal::now_ns();
         self.display.flush();

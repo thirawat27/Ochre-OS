@@ -15,7 +15,7 @@
 //! arch: all                       (all | x86_64 | aarch64)
 //! fixture: fresh-home, http       (see fixtures::setup)
 //! apps: chess                     (app files of build/apps that are installed before)
-//! machine: usb-hid, wav           (usb-hid usb-hub wav gic2 acpi-off disk=nvme|ide audio=ac97 net=virtio gpu=std smp=1 boot=recovery)
+//! machine: usb-hid, wav           (usb-hid usb-hub wav gic2 acpi-off disk=nvme|ide audio=ac97 net=virtio gpu=std smp=1 screens=2 boot=recovery)
 //! markers: selftest: PASS | net: IPv6 link-local
 //! after: edge: PASS               (must appear after the script)
 //! forbidden: killed               (must never appear)
@@ -172,6 +172,11 @@ fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Opt
                 });
             }
             Some(("gpu", v)) => o.gpu = v.into(),
+            Some(("screens", v)) => {
+                // Outputs of the graphics card. The script plugs monitors in with `monitor`.
+                let n: usize = v.parse().ok().filter(|n| (2..=4).contains(n)).ok_or(format!("bad screens '{v}' (2 to 4)"))?;
+                m.monitors = (0..n).map(|_| crate::qmp::free_vnc_port()).collect();
+            }
             Some(("smp", v)) => o.smp = v.parse().map_err(|_| format!("bad smp '{v}'"))?,
             Some(("boot", v)) => boot = Some(v.to_string()),
             Some(("audio", v)) => m.audio_dev = Some(v.into()),
@@ -537,6 +542,12 @@ home-file /a.txt hi there
         let sd = Case { machine: vec!["sdcard".into()], ..Case::default() };
         assert!(configure(&sd, Arch::Aarch64, &Opts::default()).unwrap().1.sdcard);
         for bad in ["rng=fast", "rng=", "rng=on,max-bytes=1", "sdcard=", "sdcard=ro", "sd-card"] {
+            let c = Case { machine: vec![bad.into()], ..Case::default() };
+            assert!(configure(&c, Arch::X86_64, &Opts::default()).is_err(), "{bad}");
+        }
+        let screens = Case { machine: vec!["screens=2".into()], ..Case::default() };
+        assert_eq!(configure(&screens, Arch::X86_64, &Opts::default()).unwrap().1.monitors.len(), 2);
+        for bad in ["screens=1", "screens=9", "screens="] {
             let c = Case { machine: vec![bad.into()], ..Case::default() };
             assert!(configure(&c, Arch::X86_64, &Opts::default()).is_err(), "{bad}");
         }
