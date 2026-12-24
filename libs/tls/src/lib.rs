@@ -2,7 +2,7 @@
 //!
 //! [rustls](https://github.com/rustls/rustls) does the protocol; [`provider`] supplies the
 //! cryptography from pure-Rust RustCrypto crates, so this builds for every app target
-//! (`x86_64-unknown-linux-musl` core and `aarch64-unknown-none`) without C code or an OS.
+//! (the prebuilt cores of both architectures) without C code or an OS.
 //!
 //! Certificates are always verified: the chain must lead to a trusted root (Mozilla's set from
 //! `webpki-roots`, plus any certificates the user adds, see [`Trust::add_pem`]), the leaf must

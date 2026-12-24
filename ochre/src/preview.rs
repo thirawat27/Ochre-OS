@@ -3,7 +3,7 @@
 //! stands in for the kernel, plays a script of input and takes the pictures.
 //!
 //! A program reads `/sys` and `/home`. These are folders in `build/preview/root`: on Windows a
-//! drive letter of their own makes them the root, on Linux a mount namespace does.
+//! drive letter of their own makes them the root, elsewhere a mount namespace does.
 
 use std::ffi::OsString;
 use std::fs;
@@ -338,7 +338,7 @@ program="/$2/program"; shift 2; cd / && exec "$program" "$@""#;
     pub fn run(program: &Path, root: &Path, own: &str, vars: &[(&str, OsString)], args: &[String]) -> Result<(), String> {
         let allowed = Command::new("unshare").args(["-Urm", "true"]).output();
         if !allowed.is_ok_and(|o| o.status.success()) {
-            return Err("`unshare -Urm` does not work here, which gives the program folders of its own. Install util-linux, and allow user namespaces \
+            return Err("`unshare -Urm` does not work here, which gives the program folders of its own. Install `unshare`, and allow user namespaces \
                  (Ubuntu: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0)"
                 .into());
         }

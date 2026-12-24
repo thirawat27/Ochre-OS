@@ -34,7 +34,7 @@
 //! OCHRE_TEST_SCRIPT, OCHRE_BOOT_SHOTS, OCHRE_HANG_DUMP, OCHRE_BOOT_ENTRY
 //! (normal|verbose|safe|recovery), OCHRE_RPI4_FIRMWARE.
 //!
-//! On Windows the Linux image tools (mtools, xorriso, e2fsprogs, cc) run in
+//! On Windows the image tools (mtools, xorriso, e2fsprogs, cc) run in
 //! WSL; cargo and QEMU run natively (see `tools/hostcmd`).
 
 mod appfile;
@@ -77,8 +77,8 @@ impl Arch {
         }
     }
     /// Target triple used for applications. x86_64 apps use the prebuilt
-    /// `x86_64-unknown-linux-musl` core/alloc (SSE2 ABI, stable toolchain)
-    /// as `no_std` binaries linked with our own script — no Linux involved.
+    /// musl core/alloc (SSE2 ABI, stable toolchain)
+    /// as `no_std` binaries linked with our own script.
     pub fn user_target(self) -> &'static str {
         match self {
             Arch::X86_64 => "x86_64-unknown-linux-musl",

@@ -2,7 +2,7 @@
 //!
 //! ext4 uses CRC32C (Castagnoli) *without* the customary final inversion:
 //! every on-disk checksum is `crc32c_le(seed, data)` where the running value
-//! is passed through unchanged (like the Linux `crc32c()` helper). Group
+//! is passed through unchanged (as the format wants it). Group
 //! descriptors of file systems with `gdt_csum` (but not `metadata_csum`) use
 //! CRC16 (poly 0x8005, reflected).
 

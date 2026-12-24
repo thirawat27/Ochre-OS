@@ -1,4 +1,4 @@
-//! C memory functions for the x86_64 application target (linux-musl
+//! C memory functions for the x86_64 application target (the musl
 //! core does not ship them; the bare-metal targets do).
 
 // These are the C library's memory functions on purpose (the musl target ships none).

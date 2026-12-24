@@ -436,15 +436,15 @@ fn osi_and_strings() {
     let osi = |s: &str| cat(&[name("\\_OSI"), string(s)]);
     let (mut a, mut h) = load(cat(&[
         name_op("WIN", int(0)),
-        name_op("LNX", int(0)),
+        name_op("OTH", int(0)),
         // Top-level code runs at load.
         if_(osi("Windows 2015"), store(int(1), name("WIN"))),
-        if_(osi("Linux"), store(int(1), name("LNX"))),
+        if_(osi("Another"), store(int(1), name("OTH"))),
         method("CMP", 1, ret(lequal(arg(0), string("abc")))),
         method("CAT", 0, ret(cat(&[vec![0x73], string("ab"), string("cd"), vec![0]]))),
     ]));
     assert_eq!(a.evaluate("WIN", &[], &mut h), Ok(Value::Integer(1)));
-    assert_eq!(a.evaluate("LNX", &[], &mut h), Ok(Value::Integer(0)));
+    assert_eq!(a.evaluate("OTH", &[], &mut h), Ok(Value::Integer(0)));
     assert_eq!(a.evaluate("CMP", &[Value::String("abc".into())], &mut h), Ok(Value::Integer(ONES)));
     assert_eq!(a.evaluate("CMP", &[Value::String("abd".into())], &mut h), Ok(Value::Integer(0)));
     assert_eq!(a.evaluate("CAT", &[], &mut h), Ok(Value::String("abcd".into())));

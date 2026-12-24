@@ -1,7 +1,7 @@
-//! Running the Linux tools the build and the host tests need (mtools,
+//! Running the tools the build and the host tests need (mtools,
 //! e2fsprogs, xorriso, a C compiler for Limine, `sh`).
 //!
-//! On Linux and macOS a tool runs directly. Windows has none of them, so
+//! A tool runs directly where the host has it. Windows has none of them, so
 //! there a tool runs inside WSL: [`command`] returns `wsl.exe -e <tool>` and
 //! every path handed to the tool must go through [`path`], which turns
 //! `D:\OchreOS\build\x.img` into `/mnt/d/OchreOS/build/x.img`. Environment
@@ -18,12 +18,12 @@ use std::sync::OnceLock;
 /// PATH for tools started in WSL.
 const WSL_PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
-/// Whether Linux tools are reached through WSL (true on Windows).
+/// Whether the tools are reached through WSL (true on Windows).
 pub fn via_wsl() -> bool {
     cfg!(windows)
 }
 
-/// A command running the Linux tool `name` (a program name or a path that
+/// A command running the tool `name` (a program name or a path that
 /// was translated with [`path`]).
 pub fn command(name: &str) -> Command {
     if via_wsl() {

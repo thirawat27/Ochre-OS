@@ -378,7 +378,7 @@ fn dirty_flag_detected_and_cleared() {
     assert!(r.is_clean());
     assert_eq!(clean, std::fs::read(&img).unwrap(), "clearing the mark must restore the image");
     assert_fsck_clean(&img);
-    // Linux-style mark in the boot sector state byte.
+    // The mark of other systems in the boot sector state byte.
     let mut im = Img::load(&img);
     im.d[0x41] |= 1;
     im.save(&img);

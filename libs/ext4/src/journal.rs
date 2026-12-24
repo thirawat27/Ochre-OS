@@ -417,7 +417,7 @@ impl<D: BlockDev> Ext4Fs<D> {
     }
 
     /// Set the journal features this writer uses: 64-bit block numbers on
-    /// 64bit volumes and checksum v3 with `metadata_csum` (like Linux).
+    /// 64bit volumes and checksum v3 with `metadata_csum`.
     fn journal_set_features(&mut self) -> Result<(), Error> {
         let is64 = self.sb.is_64bit();
         let csum = self.sb.metadata_csum();

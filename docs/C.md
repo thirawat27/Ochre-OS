@@ -16,7 +16,7 @@ calls; nothing is taken from another C library.
 
 ## Building a C program
 
-The compiler is clang and the linker ld.lld. On Linux: `apt install clang lld`.
+The compiler is clang and the linker ld.lld. With apt: `apt install clang lld`.
 On Windows: [LLVM for Windows](https://github.com/llvm/llvm-project/releases)
 (`winget install LLVM.LLVM`), found in `PATH` or in `C:\Program Files\LLVM`;
 without it, clang and lld inside WSL are used. They compile for both

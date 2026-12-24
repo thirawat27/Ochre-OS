@@ -8,7 +8,7 @@
 //!   primary superblock or descriptor table is restored from a backup copy;
 //!   the error state and the journal (a dirty journal is replayed first);
 //! * **orphan list**: inodes left by an interrupted delete or truncate are
-//!   released or truncated, as Linux would do at mount;
+//!   released or truncated, as at a mount;
 //! * **inodes**: checksums, file types, deletion times, extent trees
 //!   (headers, checksums, ordering, bounds: a file pointing at invalid
 //!   blocks is truncated there), block maps of ext2/3 files, extended

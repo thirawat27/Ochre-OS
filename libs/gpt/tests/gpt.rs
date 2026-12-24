@@ -1,5 +1,5 @@
 //! Partition tables: structure and checksums, the installer's layout and its
-//! refusals, and (when util-linux `sfdisk` is installed) that another
+//! refusals, and (when `sfdisk` is installed) that another
 //! implementation reads the table the same way.
 
 use gpt::*;

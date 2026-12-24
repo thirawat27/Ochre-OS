@@ -113,7 +113,7 @@ pub fn debugfs_script(img: &Path, script: &Path) {
     assert!(out.status.success(), "debugfs failed: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// A symbolic link `link` -> `target` in a staging folder (made by the Linux
+/// A symbolic link `link` -> `target` in a staging folder (made by the host
 /// tools on Windows, where the staging folder is read through WSL).
 pub fn symlink(target: &str, link: &Path) {
     #[cfg(unix)]

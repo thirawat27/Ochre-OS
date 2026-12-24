@@ -1,7 +1,7 @@
 //! QEMU Machine Protocol client and the UI script language of the tests.
 //!
 //! QMP runs over TCP on 127.0.0.1 (not a Unix socket) so the same code works
-//! on Linux, macOS and Windows.
+//! on every host.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};

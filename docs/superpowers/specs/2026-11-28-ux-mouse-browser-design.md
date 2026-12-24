@@ -5,7 +5,7 @@ Date: 2026-11-28. Status: approved by the owner (approach A, order agreed, Brows
 ## Intent and the why
 
 The owner's complaint, in their words: day-to-day use is not as comfortable as
-macOS / Windows / Linux, the system is **not flexible with the mouse** and feels
+other systems, the system is **not flexible with the mouse** and feels
 worse in real use, and the **Browser does not really work**: it must be rebuilt
 into something usable like Chrome. The remaining gaps with other systems should
 shrink too.

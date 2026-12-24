@@ -1,0 +1,4 @@
+# Sources of others, which GitHub leaves out when it counts the languages.
+ports/sqlite/sqlite/** linguist-vendored
+stdapps/vendor/** linguist-vendored
+third_party/** linguist-vendored

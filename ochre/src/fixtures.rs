@@ -3,7 +3,7 @@
 //! after the guest has stopped.
 //!
 //! Servers are Python scripts in `tests/fixtures/` and run natively; disk
-//! preparation uses the Linux tools through `hostcmd` (WSL on Windows).
+//! preparation uses the image tools through `hostcmd` (WSL on Windows).
 
 use std::collections::BTreeMap;
 use std::fs;

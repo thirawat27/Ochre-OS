@@ -1,4 +1,4 @@
-//! Host-side check of the TLS client (runs on Linux with std):
+//! Host-side check of the TLS client (runs on the host with std):
 //!
 //!     cargo run -p tls --example fetch -- <host> <port> <path> [extra-ca.pem] [1.2|1.3]
 //!

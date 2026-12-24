@@ -278,7 +278,7 @@ impl<D: BlockDev> Ext4Fs<D> {
     }
 
     /// Whether the superblock says errors were found on the volume
-    /// (`s_state` error bit, set by Linux or [`Ext4Fs::mark_errors`]); the
+    /// (`s_state` error bit, set by another system or [`Ext4Fs::mark_errors`]); the
     /// volume should then be checked ([`crate::check_device`]).
     pub fn has_errors(&self) -> bool {
         self.sb.state() & STATE_ERROR != 0
@@ -1072,7 +1072,7 @@ impl<D: BlockDev> Ext4Fs<D> {
 
     // ---- orphans ---------------------------------------------------------------------
 
-    /// Process the orphan inode list left by an interrupted Linux session:
+    /// Process the orphan inode list left by an interrupted session:
     /// inodes without links are freed, the others truncated to their size.
     fn process_orphans(&mut self) -> Result<(), Error> {
         let mut ino = self.sb.last_orphan();

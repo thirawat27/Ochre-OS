@@ -402,7 +402,7 @@ impl<D: BlockDev> FatFs<D> {
     // ----------------------------------------------------------------
 
     /// Offset of the "state" byte in the boot sector (bit 0 = dirty, as
-    /// used by Linux).
+    /// used by other systems).
     fn state_offset(&self) -> usize {
         if self.is_fat32() { 0x41 } else { 0x25 }
     }
@@ -437,7 +437,7 @@ impl<D: BlockDev> FatFs<D> {
     ///
     /// FAT16/32 use the clean flag in FAT entry 1 (like Windows); FAT12,
     /// which has none, uses bit 0 of the boot sector state byte (like
-    /// Linux). Clearing the mark also clears that state bit.
+    /// other systems). Clearing the mark also clears that state bit.
     pub fn set_dirty_mark(&mut self, dirty: bool) -> Result<(), Error> {
         let mut use_state = self.clean_bit().is_none();
         if let Some(bit) = self.clean_bit() {

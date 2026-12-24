@@ -13,7 +13,7 @@
 //!   crtime).
 //! * Directories: linear and htree (`dir_index`) directories are read; a
 //!   modified indexed directory is converted to a valid linear one and its
-//!   index flag cleared, as Linux permits.
+//!   index flag cleared, as the format permits.
 //! * Every metadata block written carries a correct checksum
 //!   (superblock, group descriptors, bitmaps, inodes, extent blocks,
 //!   directory blocks).
@@ -21,7 +21,7 @@
 //!   commit and revoke blocks, 32/64-bit tags, checksum v2/v3). Metadata
 //!   changes are written as real jbd2 transactions on [`Ext4Fs::flush`]
 //!   (ordered mode: file data first, then the journal, then the in-place
-//!   checkpoint), so a crash at any point leaves a volume that Linux or
+//!   checkpoint), so a crash at any point leaves a volume that other systems or
 //!   `e2fsck` recovers to the state of the last completed flush.
 //! * A write-back block cache; large transfers go straight to the device.
 //! * Volumes with incompatible features this library cannot write are
