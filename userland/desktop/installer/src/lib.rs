@@ -19,15 +19,14 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use alovira::abi::{self, ev};
 use alovira::prelude::*;
+use alovira::wizard::{self, Tile};
 use alovira::{AccessNode, Role};
-use alovira::{Key, icons, kit, waker};
+use alovira::{Key, icons, waker};
 
 use esp::System;
 use ops::Refusal;
 use rt::Disk;
 
-const PADDING: f32 = 24.0;
-const FOOT: f32 = 64.0;
 /// Nothing is written before this part of the work (see `ops::install`).
 const WRITES_FROM: u32 = 5;
 
@@ -215,8 +214,7 @@ impl Installer {
                 _ = rt::settings::set("language", thai as i64);
             }
         }
-        ui.heading(tr("Choose the disk to install on"));
-        ui.secondary(tr("The whole disk is used: a boot partition and /home. The installed disk starts with UEFI firmware."));
+        wizard::question(ui, tr("Where should Ochre-OS go?"), tr("The whole disk is used. Everything that is on it now will be erased."));
         if let Some(f) = &self.failure {
             let what = tr("Ochre-OS was not installed on {disk}").replace("{disk}", &f.disk);
             let then = if f.changed {
@@ -249,12 +247,21 @@ impl Installer {
         if self.selected().is_none() {
             Banner::info(tr("None of these disks can be used")).text(tr("Connect another disk, then look again.")).show(ui);
         }
-        ui.heading(tr("Choose what to install"));
+        if ui.add(Button::new(tr("Look for disks again")).icon(icons::REFRESH).plain()).clicked {
+            self.look();
+        }
+        let strong = TextStyle::new(ui.ctx.theme.body_size + 2.0).weight(Weight::Semibold);
+        let ink = ui.surface.text();
+        ui.text_as(tr("What should be installed?"), &strong, ink, Role::Heading);
         let mut text = usize::from(self.system == System::Text);
-        if ui.add(Segmented::new(&mut text, &[tr("With the desktop"), tr("Text only")]).fit()).changed {
+        let none = |_: &mut Ui, _: Rect| {};
+        let tiles = [
+            Tile { title: tr("With the desktop"), text: about_system(System::Desktop), art: &none },
+            Tile { title: tr("Text only"), text: about_system(System::Text), art: &none },
+        ];
+        if wizard::tiles(ui, "system", &mut text, 0.0, &tiles) {
             self.choose_system([System::Desktop, System::Text][text]);
         }
-        ui.secondary(self.about_system());
         if let Some(d) = open {
             self.go(ui, Stage::Agree(d));
         }
@@ -265,35 +272,30 @@ impl Installer {
         log(&format!("system: {}", system.image()));
     }
 
-    fn about_system(&self) -> &'static str {
-        match self.system {
-            System::Desktop => tr("The whole system, with windows and apps."),
-            System::Text => tr("Only terminals and their tools, much smaller. The command 'admin desktop install' adds the desktop later."),
-        }
-    }
-
     fn page(&mut self, ui: &mut Ui) {
         match &self.stage {
             Stage::Choose => self.choose(ui),
             Stage::Agree(d) => {
-                ui.heading(tr("Erase everything on {disk}?").replace("{disk}", &d.name));
+                wizard::question(ui, &tr("Erase everything on {disk}?").replace("{disk}", &d.name), tr("Other disks stay as they are."));
                 disk_row(ui, d, None);
                 Banner::error(tr("All files on this disk will be lost"))
                     .icon(icons::WARNING)
                     .text(tr("Ochre-OS is then installed on it. This cannot be undone."))
                     .show(ui);
-                ui.secondary(self.about_system());
-                ui.secondary(tr("Other disks stay as they are."));
+                ui.secondary(about_system(self.system));
             }
             Stage::Work { disk, step, percent, .. } => {
-                ui.heading(tr("Installing on {disk}").replace("{disk}", &disk.name));
+                wizard::question(
+                    ui,
+                    &tr("Installing on {disk}").replace("{disk}", &disk.name),
+                    tr("Leave the computer on and the disk connected until this is done."),
+                );
                 ui.add(Progress::new(tr("Installing"), *percent as f32 / 100.0).height(10.0));
                 let step = step_text(step);
                 ui.label(format!("{percent} %  ·  {step}"));
-                ui.secondary(tr("Leave the computer on and the disk connected until this is done."));
             }
             Stage::Done(d) => {
-                ui.heading(tr("Ochre-OS is installed on {disk}").replace("{disk}", &d.name));
+                wizard::question(ui, &tr("Ochre-OS is installed on {disk}").replace("{disk}", &d.name), "");
                 Banner::success(tr("The files were copied and checked")).text(tr("Remove the installation medium, then restart.")).show(ui);
             }
         }
@@ -376,37 +378,17 @@ impl Installer {
 }
 
 impl Program for Installer {
-    fn header(&mut self, ui: &mut Ui) {
-        if matches!(self.stage, Stage::Choose) && ui.icon_button(icons::REFRESH).tooltip(ui, tr("Look for disks again")).clicked {
-            self.look();
-        }
-    }
-
     fn ui(&mut self, ui: &mut Ui) {
         self.hear(ui);
         self.keys(ui);
-        let all = ui.area();
-        let width = (all.width() - 2.0 * PADDING).min(kit::PAGE);
-        let x = (all.center().x - 0.5 * width).round();
-        let id = ui.id();
         let step = match self.stage {
             Stage::Choose => 0,
             Stage::Agree(_) => 1,
             Stage::Work { .. } => 2,
             Stage::Done(_) => 4,
         };
-        let above = rect(all.min.x, all.min.y, all.width(), all.height() - FOOT);
-        ui.at(id.with("page"), above, |ui| {
-            Scroll::vertical().id(("page", step)).show(ui, |ui| {
-                let side = x - all.min.x;
-                ui.padded(Insets { left: side, top: PADDING, right: side, bottom: PADDING }, |ui| {
-                    ui.spacing = 16.0;
-                    ui.steps(&[tr("Disk"), tr("Erase"), tr("Install"), tr("Restart")], step);
-                    self.page(ui);
-                });
-            });
-        });
-        ui.at(id.with("foot"), rect(x, all.max.y - FOOT, width, FOOT - 16.0), |ui| ui.row_right(|ui| self.foot(ui)));
+        let steps = [tr("Disk"), tr("Erase"), tr("Install"), tr("Restart")];
+        wizard::wizard(ui, tr("Installation"), &steps, step, self, Self::page, Self::foot);
     }
 
     fn system_event(&mut self, _: &mut Context, e: &abi::Event) -> bool {
@@ -426,6 +408,13 @@ impl Program for Installer {
             Stage::Choose => log("closed without installing"),
         }
         true
+    }
+}
+
+fn about_system(system: System) -> &'static str {
+    match system {
+        System::Desktop => tr("The whole system, with windows and apps."),
+        System::Text => tr("Only terminals and their tools, much smaller. The command 'admin desktop install' adds the desktop later."),
     }
 }
 
@@ -472,7 +461,7 @@ fn disk_row(ui: &mut Ui, d: &Disk, chosen: Option<bool>) -> Response {
     let width = ui.available_width();
     let theme = &ui.ctx.theme;
     let (strong, body) = (TextStyle::new(theme.body_size + 1.0).weight(Weight::Semibold), theme.body());
-    let (accent, warning) = (theme.accent, theme.warning);
+    let warning = theme.warning;
     let size = ui.layout_text(&ops::size(d.bytes()), &strong, None);
     let left = if chosen.is_some() { 84.0 } else { 54.0 };
     let room = (width - left - 16.0).max(60.0);
@@ -483,24 +472,17 @@ fn disk_row(ui: &mut Ui, d: &Disk, chosen: Option<bool>) -> Response {
     let id = ui.id().with(("disk", &d.name));
     let r = ui.allocate_response(id, vec2(width, height), sense);
     let (a, s) = (r.rect, ui.surface);
-    let corners = ui.ctx.theme.corners(12.0, a.size());
     let faint = if refusal.is_some() { 0.6 } else { 1.0 };
-    let mut p = ui.painter();
-    p.fill(a, corners, if on { accent.alpha(0.12) } else { s.fill() });
-    if on {
-        p.stroke(a, corners, 2.0, accent);
-    } else if r.hovered && sense == Sense::Click {
-        p.stroke(a, corners, 1.0, s.separator());
-    }
+    wizard::choice(ui, &r, on, 14.0);
     let mut x = a.min.x + 28.0;
     let y = a.center().y;
     if chosen.is_some() {
-        let dot = Rect::from_center_size(vec2(x - 4.0, y), Vec2::splat(18.0));
         if refusal.is_none() {
-            p.stroke(dot, Corners::Capsule, if on { 5.5 } else { 1.5 }, if on { accent } else { s.tertiary() });
+            wizard::radio(ui, vec2(x - 4.0, y), on);
         }
         x += 30.0;
     }
+    let mut p = ui.painter();
     let (icon, ink) = match refusal {
         Some(_) => (icons::WARNING, warning),
         None if d.has(abi::disk::REMOVABLE) => (icons::USB_DRIVE, s.text()),
@@ -573,12 +555,10 @@ pub fn main() {
         // No desktop runs yet: apply the language and theme here.
         rt::settings::apply_all();
     }
-    let screen = rt::win::screen_info();
-    let width = (screen.width as i32 - 80).clamp(420, 760);
-    let height = (screen.height as i32 - abi::win::BAR_H - abi::win::TITLE_H - 60).clamp(400, 600);
+    let (width, height) = wizard::size();
     let program = Installer::new(boot);
     log("ready");
-    App::new("Install Ochre-OS").size(width as f32, height as f32).run_program(program);
+    App::new("Install Ochre-OS").size(width, height).run_program(program);
 }
 
 #[cfg(test)]
