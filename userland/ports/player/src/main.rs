@@ -1,8 +1,10 @@
-//! Player: plays MP3, FLAC, Ogg Vorbis and WAV files with Symphonia, and tracker music with
-//! xmrsplayer (`player [song]`). Without a window it turns a song into a WAV file
-//! (`player song out.wav`).
+//! Player: plays MP3, AAC, ALAC, FLAC, Vorbis and WAV files with Symphonia, Opus with
+//! `opuscule`, and tracker music with xmrsplayer (`player [song]`). Without a window it turns a
+//! song into a WAV file (`player song out.wav`).
 
 mod deck;
+mod head;
+mod opus;
 mod order;
 mod song;
 
@@ -289,8 +291,8 @@ impl Player {
         let (text, button) = if is_empty {
             (
                 say(
-                    "Put MP3, FLAC, Ogg, WAV or tracker files into the Music folder, or open one from another place.",
-                    "วางไฟล์ MP3, FLAC, Ogg, WAV หรือเพลงแทร็กเกอร์ในโฟลเดอร์ Music หรือเปิดจากที่อื่น",
+                    "Put MP3, M4A, FLAC, Opus, Ogg, WAV or tracker files into the Music folder, or open one from another place.",
+                    "วางไฟล์ MP3, M4A, FLAC, Opus, Ogg, WAV หรือเพลงแทร็กเกอร์ในโฟลเดอร์ Music หรือเปิดจากที่อื่น",
                 ),
                 tr("Open"),
             )
@@ -417,7 +419,10 @@ impl Player {
         let all = ui.area();
         ui.modal("licences", &mut self.licences, (all.width() - 40.0).min(560.0), |ui| {
             ui.subheading(say("Player", "เครื่องเล่นเพลง"));
-            ui.label(say("Decodes with Symphonia 0.6.1 and xmrsplayer 0.15.0, unchanged.", "ถอดรหัสเพลงด้วย Symphonia 0.6.1 และ xmrsplayer 0.15.0 โดยไม่แก้ไข"));
+            ui.label(say(
+                "Decodes with Symphonia 0.6.1, opuscule 0.2.2 and xmrsplayer 0.15.0, unchanged.",
+                "ถอดรหัสเพลงด้วย Symphonia 0.6.1, opuscule 0.2.2 และ xmrsplayer 0.15.0 โดยไม่แก้ไข",
+            ));
             let text = rt::app::file("LICENSES.txt").and_then(|f| String::from_utf8(f).ok());
             Scroll::vertical()
                 .id("text")
@@ -467,7 +472,13 @@ impl Program for Player {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    deck::survive_panics();
     if let [from, to] = args.as_slice() {
+        let name = from.clone();
+        deck::at_panic(move || {
+            eprintln!("player: {name}: {}", song::damaged());
+            std::process::exit(1);
+        });
         return match song::convert(from, to) {
             Ok((a, frames, most)) => {
                 println!("player: {to} ({}, {:.2} s, peak {most})", a.detail, frames as f64 / f64::from(a.rate));
