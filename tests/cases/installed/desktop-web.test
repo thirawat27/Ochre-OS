@@ -1,0 +1,18 @@
+about: `desktop install` takes the desktop from a web server; an address without it is refused
+fixture: desktop-web
+machine: boot=text
+markers: selftest: PASS
+forbidden: selftest: FAIL | panic
+after: desktop: ready
+timeout: 300
+script:
+sleep 1500
+type sudo desktop install http://${HOST_IP}:${HTTP_PORT}/nothing
+key ret
+wait the server answers 404
+type sudo desktop install http://${HOST_IP}:${HTTP_PORT}
+key ret
+wait desktop command: The desktop is installed. It begins with the next start
+type sudo reboot
+key ret
+wait desktop: ready

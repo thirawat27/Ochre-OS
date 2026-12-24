@@ -1,0 +1,76 @@
+about: Without the desktop: the refusals, a reset while copying, installing from a stick, the desktop after a restart, and back
+fixture: desktop-stick
+machine: boot=text
+markers: selftest: PASS | 'OCHRE BOOT' (fat32) on /boot
+forbidden: selftest: FAIL | panic | (console) killed | (sh) killed
+after: desktop command: The desktop was removed
+timeout: 300
+script:
+sleep 1500
+type desktop status
+key ret
+wait desktop command: The desktop is not installed
+type desktop install /usb/good
+key ret
+wait desktop command: desktop: only root may do this
+type cat /boot/boot/kernel | wc -c > /home/kernel.txt; run selftest expect /home/kernel.txt 0
+key ret
+wait expect: ok /home/kernel.txt
+type sudo desktop install /usb/forged
+key ret
+wait is not signed by the makers of this system
+type sudo desktop install /usb/other
+key ret
+wait is from another build than this system
+type sudo desktop install /usb/damaged
+key ret
+wait the file is damaged or incomplete
+type sudo cp /usb/good/initrd.tar /boot/a; sudo cp /usb/good/initrd.tar /boot/b; sudo cp /usb/good/initrd.tar /boot/c
+key ret
+sleep 1000
+type sudo desktop install /usb/good
+key ret
+wait desktop command: desktop: the boot partition has
+shot text-refusals
+type sudo rm /boot/a /boot/b /boot/c
+key ret
+sleep 1500
+type sudo desktop install /usb/good
+key ret
+waitn 2 desktop command: copying
+sleep 700
+qmp {"execute":"system_reset"}
+waitn 2 console: ready
+waitn 2 selftest: PASS
+sleep 2000
+type sudo desktop install /usb/good
+key ret
+wait desktop command: The desktop is installed. It begins with the next start
+sleep 700
+shot text-installed
+type sudo reboot
+key ret
+wait desktop: ready
+sleep 3000
+shot desktop-installed
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type sudo desktop remove
+key ret
+wait desktop command: The desktop was removed
+sleep 700
+shot desktop-removed
+type sudo reboot
+key ret
+waitn 3 console: ready
+sleep 1500
+type desktop status
+key ret
+waitn 2 desktop command: The desktop is not installed
+sleep 700
+shot text-again
