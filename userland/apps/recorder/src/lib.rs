@@ -27,6 +27,8 @@ const LIMITS: [u32; 4] = [1, 5, 15, 60];
 const WAITS: [u64; 4] = [0, 3, 5, 10];
 /// What stays free on the disk.
 const ROOM: u64 = 64 << 20;
+/// So many screens have a button of their own.
+const SCREENS: usize = 3;
 const PANEL: (i32, i32) = (344, 60);
 
 fn log(s: &str) {
@@ -141,7 +143,7 @@ struct Wish {
 /// Asks how to record. Nothing when the user closes the window.
 fn choose(mut w: Wish, wrong: Option<&str>) -> Option<Wish> {
     let mut chosen = None;
-    let count = rt::win::screens().len().clamp(1, 3);
+    let count = rt::win::screens().len().clamp(1, SCREENS);
     let mut parts: Vec<String> = (1..=count).map(|n| if count == 1 { tr("Whole screen").to_owned() } else { format!("{} {n}", tr("Screen")) }).collect();
     parts.push(tr("Area").into());
     w.part = w.part.min(count);
@@ -332,7 +334,7 @@ fn session(w: &Wish) -> Result<Option<Done>, String> {
     let screens = rt::win::screens();
     // The window before has to be gone.
     std::thread::sleep(Duration::from_millis(400));
-    let area = match screens.get(w.part) {
+    let area = match screens.iter().take(SCREENS).nth(w.part) {
         Some(s) => s.rect,
         None => match pick()? {
             Some(a) => a,
