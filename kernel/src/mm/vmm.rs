@@ -102,7 +102,8 @@ impl AddressSpace {
             return Err(VmError::Invalid);
         }
         let end = page_end(start, len)?;
-        if !start.is_multiple_of(PAGE_SIZE) || start < layout::USER_MIN || end > layout::USER_MAX {
+        // The last page stays empty: what follows an instruction there is no address of a program.
+        if !start.is_multiple_of(PAGE_SIZE) || start < layout::USER_MIN || end > layout::USER_MAX - PAGE_SIZE {
             return Err(VmError::Invalid);
         }
         if self.overlaps(start, end) {
