@@ -26,7 +26,6 @@ mod services;
 mod shm;
 mod signals;
 
-use alloc::format;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 use rt::{println, proc};
