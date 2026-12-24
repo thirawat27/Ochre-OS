@@ -191,8 +191,9 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     let text = pkg::image::text_only(&whole).unwrap_or_else(|e| panic!("the text-only system: {e}"));
     fs::write(text_initrd(arch), &text).unwrap();
     println!("system image: {} MiB, text only: {} MiB", whole.len() >> 20, text.len() >> 20);
-    // Lets the command `desktop` of an installed system take this image from the medium.
-    let kernel = fs::read(build_dir().join(format!("kernel-{}", arch.name()))).unwrap();
+    // Lets the command `desktop` of an installed system take this image from the medium. It compares
+    // the kernel that runs, which is the one of the medium.
+    let kernel = fs::read(kernel_for_image(&build_dir().join(format!("kernel-{}", arch.name())))).unwrap();
     let desktop = pkg::desktop::Desktop {
         version: format!("Ochre 0.1 ({})", arch.name()),
         kernel: sha256::digest(&kernel),
