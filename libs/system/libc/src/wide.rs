@@ -1,4 +1,4 @@
-//! `wchar.h` and `wctype.h`: a `wchar_t` is a Unicode character, and
+//! `wchar.h`, `wctype.h` and `uchar.h`: a `wchar_t` is a Unicode character, and
 //! multibyte text is UTF-8 (whatever `setlocale` was called with).
 //!
 //! Classes and case come from Rust's tables, so Thai letters are letters
@@ -15,13 +15,13 @@ const EILSEQ: c_int = 84;
 const EOVERFLOW: c_int = 75;
 
 /// `wint_t` for the end of a file.
-const WEOF: c_uint = u32::MAX;
+pub(crate) const WEOF: c_uint = u32::MAX;
 /// What `mbrtowc` gives for bytes that are no character, and for the start of one.
 const BAD: usize = usize::MAX;
 const MORE: usize = usize::MAX - 1;
 
 /// `wchar_t` is signed on one architecture and unsigned on the other: here it is the character.
-type wchar = u32;
+pub(crate) type wchar = u32;
 
 /// The start of a character whose other bytes have not come yet.
 #[repr(C)]
@@ -33,12 +33,12 @@ pub struct mbstate_t {
 
 const START: mbstate_t = mbstate_t { bytes: [0; 4], len: 0 };
 
-unsafe fn wide<'a>(p: *const wchar) -> &'a [wchar] {
+pub(crate) unsafe fn wide<'a>(p: *const wchar) -> &'a [wchar] {
     if p.is_null() { &[] } else { unsafe { core::slice::from_raw_parts(p, wcslen(p)) } }
 }
 
 /// The character as UTF-8, or `EILSEQ` for a number that is none.
-fn encode(c: wchar, out: &mut [u8; 4]) -> Option<usize> {
+pub(crate) fn encode(c: wchar, out: &mut [u8; 4]) -> Option<usize> {
     let r = char::from_u32(c).map(|c| c.encode_utf8(out).len());
     if r.is_none() {
         set_errno(EILSEQ);
@@ -218,6 +218,79 @@ pub extern "C" fn btowc(c: c_int) -> c_uint {
 #[unsafe(no_mangle)]
 pub extern "C" fn wctob(c: c_uint) -> c_int {
     if c < 0x80 { c as c_int } else { -1 }
+}
+
+// ---- uchar.h -------------------------------------------------------------------------------
+
+/// `len` while half of a pair of UTF-16 waits in the first two bytes: for `mbrtoc16` the second
+/// one, which it still has to give, and for `c16rtomb` the first.
+const HALF: u32 = 16;
+/// What `mbrtoc16` gives with a character that needed no more bytes.
+const NO_MORE: usize = usize::MAX - 2;
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mbrtoc32(out: *mut wchar, s: *const c_char, n: usize, state: *mut mbstate_t) -> usize {
+    static OWN: Global<mbstate_t> = Global::new(START);
+    unsafe { mbrtowc(out, s, n, if state.is_null() { OWN.get() } else { state }) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn c32rtomb(out: *mut c_char, c: wchar, state: *mut mbstate_t) -> usize {
+    unsafe { wcrtomb(out, c, state) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mbrtoc16(out: *mut u16, s: *const c_char, n: usize, state: *mut mbstate_t) -> usize {
+    static OWN: Global<mbstate_t> = Global::new(START);
+    let st = unsafe { state.as_mut() }.unwrap_or(OWN.get());
+    let put = |unit: u16| {
+        if !out.is_null() {
+            unsafe { *out = unit };
+        }
+    };
+    if st.len == HALF && !s.is_null() {
+        put(u16::from_ne_bytes([st.bytes[0], st.bytes[1]]));
+        *st = START;
+        return NO_MORE;
+    }
+    let mut c = 0;
+    let used = unsafe { mbrtowc(&mut c, s, n, st) };
+    // Nothing was read, or only a part of a character.
+    if s.is_null() || used >= MORE {
+        return used;
+    }
+    let mut units = [0; 2];
+    if char::from_u32(c).unwrap_or('\0').encode_utf16(&mut units).len() == 2 {
+        let [a, b] = units[1].to_ne_bytes();
+        *st = mbstate_t { bytes: [a, b, 0, 0], len: HALF };
+    }
+    put(units[0]);
+    used
+}
+
+/// The first half of a pair gives 0 bytes, and the second all of them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn c16rtomb(out: *mut c_char, c: u16, state: *mut mbstate_t) -> usize {
+    static OWN: Global<mbstate_t> = Global::new(START);
+    let st = unsafe { state.as_mut() }.unwrap_or(OWN.get());
+    if out.is_null() {
+        *st = START;
+        return 1;
+    }
+    let before = core::mem::replace(st, START);
+    let first = (before.len == HALF).then(|| u16::from_ne_bytes([before.bytes[0], before.bytes[1]]));
+    if first.is_none() && (0xd800..0xdc00).contains(&c) {
+        let [a, b] = c.to_ne_bytes();
+        *st = mbstate_t { bytes: [a, b, 0, 0], len: HALF };
+        return 0;
+    }
+    match char::decode_utf16(first.into_iter().chain([c])).next() {
+        Some(Ok(c)) => unsafe { wcrtomb(out, c as wchar, null_mut()) },
+        _ => {
+            set_errno(EILSEQ);
+            BAD
+        }
+    }
 }
 
 // ---- strings -------------------------------------------------------------------------------
@@ -552,7 +625,11 @@ pub unsafe extern "C" fn wcswidth(s: *const wchar, n: usize) -> c_int {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fgetwc(f: *mut FILE) -> c_uint {
-    let Some(mut s) = stream(f) else { return WEOF };
+    stream(f).map_or(WEOF, |mut s| get_char(&mut s))
+}
+
+/// The next character of a stream, or `WEOF`.
+pub(crate) fn get_char(s: &mut FILE) -> c_uint {
     let (mut c, mut st) = (0, START);
     loop {
         let b = s.getc();

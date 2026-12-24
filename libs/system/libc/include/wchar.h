@@ -1,5 +1,5 @@
 /* Wide characters (C11 7.29, POSIX): a wchar_t is a Unicode character, and
- * multibyte text is UTF-8. There is no wscanf. */
+ * multibyte text is UTF-8. */
 #ifndef _WCHAR_H
 #define _WCHAR_H
 #include <_ochre.h>
@@ -76,6 +76,12 @@ int swprintf(wchar_t *restrict out, size_t room, const wchar_t *restrict fmt, ..
 int vwprintf(const wchar_t *restrict fmt, va_list ap);
 int vfwprintf(FILE *restrict f, const wchar_t *restrict fmt, va_list ap);
 int vswprintf(wchar_t *restrict out, size_t room, const wchar_t *restrict fmt, va_list ap);
+int wscanf(const wchar_t *restrict fmt, ...);
+int fwscanf(FILE *restrict f, const wchar_t *restrict fmt, ...);
+int swscanf(const wchar_t *restrict s, const wchar_t *restrict fmt, ...);
+int vwscanf(const wchar_t *restrict fmt, va_list ap);
+int vfwscanf(FILE *restrict f, const wchar_t *restrict fmt, va_list ap);
+int vswscanf(const wchar_t *restrict s, const wchar_t *restrict fmt, va_list ap);
 size_t wcsftime(wchar_t *restrict out, size_t room, const wchar_t *restrict fmt, const struct tm *restrict m);
 _OCHRE_END
 #endif
