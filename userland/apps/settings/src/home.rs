@@ -19,12 +19,12 @@ fn to(section: Section) -> Option<Goal> {
     Some((Spot { section, deep: None }, None))
 }
 
-pub fn page(ui: &mut Ui, system: &mut System, undo: &mut Undo) -> Option<Goal> {
+pub fn page(ui: &mut Ui, system: &mut System, undo: &mut Undo, new_version: Option<String>) -> Option<Goal> {
     let mut goal = person(ui, system);
     if let Some(g) = tiles(ui) {
         goal = Some(g);
     }
-    if let Some(g) = suggested(ui, system, undo) {
+    if let Some(g) = suggested(ui, system, undo, new_version) {
         goal = Some(g);
     }
     let last = undo.last();
@@ -45,7 +45,7 @@ pub fn page(ui: &mut Ui, system: &mut System, undo: &mut Undo) -> Option<Goal> {
 }
 
 /// The time today, or the day.
-fn when(secs: i64) -> String {
+pub fn when(secs: i64) -> String {
     let now = rt::time::local_secs() as i64;
     let (y, mo, d, h, m, _) = rt::time::civil(secs.max(0) as _);
     if now / 86400 == secs / 86400 {
@@ -121,8 +121,12 @@ fn person(ui: &mut Ui, system: &mut System) -> Option<Goal> {
 }
 
 /// What is not done yet. It can be put away for good.
-fn suggested(ui: &mut Ui, system: &mut System, undo: &mut Undo) -> Option<Goal> {
+fn suggested(ui: &mut Ui, system: &mut System, undo: &mut Undo, new_version: Option<String>) -> Option<Goal> {
     let mut all = Vec::new();
+    if let Some(v) = new_version {
+        let title = tr("Ochre OS {version} is there").replace("{version}", &v);
+        all.push(("", icons::REFRESH, title, tr("See what is new and install it when it suits you.").to_owned(), "See", Section::Updates, None));
+    }
     if let Some((used, whole)) = system.fullest() {
         all.push((
             "",

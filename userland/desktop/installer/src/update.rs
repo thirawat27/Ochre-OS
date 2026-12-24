@@ -9,7 +9,8 @@ use std::io::Read;
 use std::path::Path;
 
 use archive::gunzip_parts;
-use pkg::update::{MAX_TEXT, Offer, Part, Release, Sums, Update, description};
+pub use pkg::update::Update;
+use pkg::update::{MAX_TEXT, Offer, Part, Release, Sums, description};
 use sha256::Sha256;
 
 use crate::esp::{Esp, Fill, NewPart, System, Take};
@@ -174,6 +175,10 @@ pub fn running() -> String {
     abi::VERSION.trim_start_matches("Ochre ").into()
 }
 
+pub fn is_newer(v: &Release) -> bool {
+    Release::of_system(abi::VERSION).is_ok_and(|now| *v > now)
+}
+
 fn offer(u: &Update) -> Result<Offer, String> {
     let now = Release::of_system(abi::VERSION).map_err(|e| e.to_string())?;
     u.offer(ARCH, &now).map_err(|e| match e {
@@ -199,11 +204,28 @@ fn others_in(words: &str) -> Others {
     Others { previous: word("previous="), newer: word("newer=") }
 }
 
-/// What the last look for a new version found, if it can still be installed over this one. It is
-/// checked again: anybody could have written the file.
+/// Whether the menu of the install medium started this system.
+pub fn is_medium() -> bool {
+    let words = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+    words.split_whitespace().any(|w| ["medium", "install", "try"].contains(&w))
+}
+
+/// What the last look for a new version found, if it can be installed over this one and is not on
+/// this computer already.
 pub fn known() -> Option<Update> {
-    let file = std::fs::read(format!("{OF_USER}/{}", description(ARCH))).ok()?;
-    verified(&file).ok().filter(|u| offer(u) == Ok(Offer::New))
+    let others = others();
+    let is_there = |u: &Update| [&others.previous, &others.newer].into_iter().flatten().any(|v| *v == u.version);
+    last_found().filter(|u| offer(u) == Ok(Offer::New) && !is_there(u) && !is_medium())
+}
+
+/// Whether the last look has found nothing newer.
+pub fn is_newest() -> bool {
+    last_found().is_some_and(|u| offer(&u) == Ok(Offer::Nothing))
+}
+
+/// It is checked again: anybody could have written the file.
+fn last_found() -> Option<Update> {
+    verified(&std::fs::read(format!("{OF_USER}/{}", description(ARCH))).ok()?).ok()
 }
 
 /// When it was looked for a new version last, in seconds since 1970.
@@ -218,6 +240,20 @@ pub fn weight(u: &Update) -> u64 {
 
 pub fn notes(u: &Update, thai: bool) -> &[String] {
     if thai && !u.notes_th.is_empty() { &u.notes_th } else { &u.notes }
+}
+
+/// Whether everything of it is there. Their contents are checked when they are used.
+pub fn is_downloaded(u: &Update) -> bool {
+    parts(here()).iter().all(|p| std::fs::metadata(of_user(*p)).is_ok_and(|m| m.len() == u.part(*p).packed))
+}
+
+/// Removes what the user has downloaded.
+pub fn forget_parts() {
+    Part::ALL.iter().for_each(|p| _ = std::fs::remove_file(of_user(*p)));
+}
+
+fn of_user(part: Part) -> String {
+    format!("{OF_USER}/{}", part.file(ARCH))
 }
 
 fn here() -> System {
@@ -250,7 +286,7 @@ fn status() -> String {
     }
     match (known(), last_look()) {
         (Some(u), _) => text + "\n" + &told_of(&u),
-        (None, Some(t)) => {
+        (None, Some(t)) if is_newest() => {
             let (y, m, d, ..) = rt::time::civil((t as i64 + rt::config_get(abi::config::TZ_OFFSET) * 60).max(0) as u64);
             format!("{text}\nNo newer version was there on {y}-{m:02}-{d:02}. 'update check' looks again.")
         }
@@ -267,7 +303,7 @@ fn check(from: &From) -> Result<String, String> {
             std::fs::create_dir_all(OF_USER)?;
             if offer != Offer::New {
                 // What is left of the last one is of no use any more.
-                parts(System::Desktop).iter().chain(&parts(System::Text)).for_each(|p| _ = std::fs::remove_file(format!("{OF_USER}/{}", p.file(ARCH))));
+                forget_parts();
             }
             std::fs::write(format!("{OF_USER}/{}", description(ARCH)), &file)?;
             std::fs::write(format!("{OF_USER}/{LOOKED}"), (rt::time::now_ms() / 1000).to_string())
@@ -329,6 +365,8 @@ fn fetch(source: &Source, u: &Update, system: System, folder: &str, step: u64) -
     let mut done = 0;
     for p in &missing {
         let _ = std::fs::remove_file(path(*p));
+        // Of one that was stopped.
+        let _ = std::fs::remove_file(path(*p) + ".new");
     }
     let space = rt::fs::space(folder).map_err(|e| format!("{folder}: {}", abi::err::name(e)))?;
     if space.free < all + SPARE {
@@ -483,7 +521,7 @@ fn started() {
 /// does so by itself.
 pub fn is_due() -> bool {
     let has_key = key_files().any(|p| p.file_name().is_some_and(|n| n != DEVELOPMENT));
-    has_key && rt::config_get(abi::config::UPDATES) == 1 && day_is_over(last_look(), rt::time::now_ms() / 1000)
+    has_key && !is_medium() && rt::config_get(abi::config::UPDATES) == 1 && day_is_over(last_look(), rt::time::now_ms() / 1000)
 }
 
 /// A clock that was wrong does not put it off for long.

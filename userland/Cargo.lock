@@ -3514,6 +3514,7 @@ dependencies = [
  "abi",
  "alovira-ochre",
  "backup",
+ "installer",
  "peer",
  "peers",
  "rt",

@@ -8,6 +8,7 @@ license.workspace = true
 abi = { workspace = true }
 alovira = { workspace = true }
 backup = { workspace = true }
+installer = { path = "../../desktop/installer" }
 peer = { path = "../../system/peer" }
 peers = { path = "../../../libs/net/peers" }
 rt = { workspace = true }
