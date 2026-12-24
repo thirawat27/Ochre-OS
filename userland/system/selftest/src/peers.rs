@@ -228,7 +228,7 @@ fn guest() -> bool {
     let data = pattern(200_000, 9);
     let commands = [
         remote_says("whoami") == "user",
-        remote(&["exit 7"], b"").0 == 7,
+        remote(&["expr"], b"").0 == 2,
         remote(&["cat"], &data) == (0, data.clone()),
         wrong("user", "abc124"),
         wrong("user", ""),
