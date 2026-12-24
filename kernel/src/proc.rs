@@ -474,7 +474,7 @@ pub fn may_end(pid: u32) -> Result<(), isize> {
 }
 
 /// Whether the caller may make `pid` the foreground process of a terminal, which gets the signals of
-/// its keys: one that it may signal, or that it started and that runs as somebody else now (`sudo`).
+/// its keys: one that it may signal, or that it started and that runs as somebody else now (`admin`).
 pub fn may_put_in_front(pid: u32) -> Result<(), isize> {
     let me = current_pid();
     let p = get(pid).ok_or(-err::ESRCH)?;

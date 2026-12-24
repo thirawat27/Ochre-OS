@@ -71,6 +71,7 @@ programs! {
     printf = tools::system::printf,
     realpath = tools::facts::realpath,
     remote = peer::remote,
+    resetos = tools::login::resetos,
     rev = tools::lines::rev,
     sed = tools::search::sed,
     seq = tools::text::seq,

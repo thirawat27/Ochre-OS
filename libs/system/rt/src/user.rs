@@ -1,5 +1,5 @@
 //! Users and permissions: who a program runs as, changing file permissions,
-//! becoming root with a password (`sudo`), and passwords.
+//! becoming root with a password (`admin`), and passwords.
 
 use alloc::string::String;
 
@@ -38,6 +38,12 @@ pub fn chown(path: &str, uid: u32, gid: u32) -> Result<(), isize> {
 /// Become root, given the caller's own password (an administrator's).
 pub fn elevate(password: &str) -> Result<(), isize> {
     check(call2(sys::ELEVATE, password.as_ptr() as usize, password.len())).map(|_| ())
+}
+
+/// Asks for a system as after its installation, with the next start: everything in `/home` goes.
+/// `password` is the caller's own, empty if there is none; root needs none.
+pub fn reset_system(password: &str) -> Result<(), isize> {
+    check(call2(sys::RESET, password.as_ptr() as usize, password.len())).map(|_| ())
 }
 
 /// Go on as the account `name`, given its password (empty if it has none). For root's programs.

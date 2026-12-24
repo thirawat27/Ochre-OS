@@ -11,6 +11,7 @@ use crate::builtins;
 use crate::lang::{self, Aliases, Command, How, Step, When, Word, World};
 use crate::prompt::Band;
 use crate::screen::{Ink, Screen, Style, bits};
+use crate::words;
 
 /// Read when a tab opens: aliases, variables, anything that can be typed.
 pub const START_FILE: &str = "/home/.terminalrc";
@@ -437,10 +438,15 @@ impl Drop for Fd {
 /// them. Returns 127 if there is no such command.
 pub fn alone(args: &[String]) -> i32 {
     let folder = std::env::current_dir().map_or_else(|_| "/".into(), |d| d.to_string_lossy().into_owned());
+    let mut said = args.to_vec();
+    words::plain(&mut said, &Shell::new(&folder, ""));
     let streams = [0, 1, 2].map(|fd| Stream::File(Arc::new(Fd(fd))));
-    if args.is_empty() || !builtins::is_own(args, &streams[0]) {
-        return 127;
+    if said.is_empty() || !builtins::is_own(&said, &streams[0]) {
+        // A plain word can stand for a program.
+        let program = said.split_first().filter(|_| said != args);
+        return program.and_then(|(name, rest)| std::process::Command::new(name).args(rest).status().ok()).map_or(127, |s| s.code().unwrap_or(128));
     }
+    let args = said.as_slice();
     let session = Session::new(&folder, Arc::new(Mutex::new(read_history())));
     let mut shell = lock(&session.shell).clone();
     let mut c = builtins::Context::new(session, &mut shell, streams);
@@ -908,10 +914,19 @@ pub fn spawn(shell: &Shell, args: &[String], extra: &[(String, String)], stdio: 
         e if e == -err::ENOENT && basic::script(&format!("{name}.bas"), &shell.folder).is_some() => {
             (format!("{name}: not found. Did you mean {name}.bas?"), 127)
         }
-        e if e == -err::ENOENT && !name.contains('/') => (format!("{name}: command not found (try 'help')"), 127),
+        e if e == -err::ENOENT && !name.contains('/') => {
+            let meant = words::nearest(name, &programs(shell)).map(|n| format!(" Did you mean {n}?")).unwrap_or_default();
+            (format!("{name}: there is no such command.{meant} 'help' shows what you can do."), 127)
+        }
         e if e == -err::ENOENT => (format!("{name}: {}", why(e)), 127),
         e => (format!("{name}: {}", why(e)), 126),
     })
+}
+
+/// The names of all programs.
+pub fn programs(shell: &Shell) -> Vec<String> {
+    let all = ["/sys/apps", "/home/apps"].into_iter().flat_map(|f| shell.list(f));
+    all.filter(|(_, is_folder)| !is_folder).map(|(n, _)| n.strip_suffix(".oapp").unwrap_or(&n).to_owned()).collect()
 }
 
 /// Fills in the words of a command and opens its files.
@@ -945,6 +960,7 @@ fn prepare(shell: &Shell, c: &Command, mut streams: [Stream; 3]) -> Result<Ready
         }
         args[0] = "test".into();
     }
+    words::plain(&mut args, shell);
     let vars = c.sets.iter().map(|(name, value)| (name.clone(), lang::expand_one(value, shell))).collect();
     Ok(Ready { args, streams, vars })
 }

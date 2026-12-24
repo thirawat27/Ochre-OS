@@ -1,4 +1,4 @@
-//! `passwd`: set or change your password (needed for `sudo`). An empty new
+//! `passwd`: set or change your password (needed for `admin`). An empty new
 //! password removes it.
 #![no_std]
 #![no_main]

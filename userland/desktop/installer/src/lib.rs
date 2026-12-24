@@ -6,7 +6,7 @@
 //! entry (`installer --boot`, as root). Closing the window (or Cancel) continues to the live
 //! desktop without touching any disk.
 //!
-//! From a terminal (as root, e.g. with `sudo`): `installer --list` shows the disks and why one
+//! From a terminal (as root, e.g. with `admin`): `installer --list` shows the disks and why one
 //! cannot be used; `installer --install <disk> --yes` installs without asking, with `--text` a system
 //! that has only the text mode. `desktop` adds the desktop to it later (see `command`).
 
@@ -261,7 +261,7 @@ impl Installer {
     fn about_system(&self) -> &'static str {
         match self.system {
             System::Desktop => tr("The whole system, with windows and apps."),
-            System::Text => tr("Only terminals and their tools, much smaller. The command 'sudo desktop install' adds the desktop later."),
+            System::Text => tr("Only terminals and their tools, much smaller. The command 'admin desktop install' adds the desktop later."),
         }
     }
 

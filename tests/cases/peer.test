@@ -31,7 +31,7 @@ waitn 1 peer: pair gave 0
 host [ -n "$(grep -ao 'peer: code [0-9 ]*' build/serial-x86_64.log)" ] && [ "$(grep -ao 'peer: code [0-9 ]*' build/serial-x86_64.log)" = "$(grep -ao 'peer: code [0-9 ]*' build/serial-x86_64-2.log)" ]
 waitn 1 peer: guest: half way
 waitn 1 peer: guest: PASS
-2 type sudo selftest peer newkey
+2 type admin selftest peer newkey
 2 key ret
 2 sleep 1500
 2 type abc123

@@ -259,7 +259,7 @@ impl System {
     fn account(&mut self, ui: &mut Ui) {
         let uid = rt::user::uid();
         let name = rt::user::name_of(uid).unwrap_or_else(|_| "ochre".into());
-        self.person.ui(ui, &name, if uid == 0 { tr("Administrator (root)") } else { tr("Administrator: sudo asks for your password") });
+        self.person.ui(ui, &name, if uid == 0 { tr("Administrator (root)") } else { tr("Administrator: admin asks for your password") });
         if let Some(e) = self.person.wrong.take() {
             self.wrong = Some(e);
         }
@@ -341,7 +341,7 @@ impl System {
                 self.volumes = None;
             }
             if ui.add(Button::new(tr("Open Disks")).icon(icons::DRIVE)).clicked {
-                start("disks", &mut self.wrong);
+                start("disks", &[], &mut self.wrong);
             }
         });
     }
@@ -376,13 +376,14 @@ impl System {
             ui.ctx.copy_text(about::text(&all));
             ui.toast_with(icons::CHECK, tr("Copied"));
         }
-        for title in ["Restart", "Shut down", "Repair & recovery"] {
+        for title in ["Restart", "Shut down", "Repair & recovery", "Reset Ochre-OS"] {
             group(ui, tr(title));
         }
-        ui.flow(3, |ui, i| match i {
+        ui.flow(4, |ui, i| match i {
             0 if ui.add(Button::new(tr("Restart")).icon(icons::REFRESH)).clicked => self.leaving = Some(false),
             1 if ui.add(Button::new(tr("Shut down")).icon(icons::POWER)).clicked => self.leaving = Some(true),
-            2 if ui.add(Button::new(tr("Repair & recovery")).icon(icons::WRENCH)).clicked => start("recovery", &mut self.wrong),
+            2 if ui.add(Button::new(tr("Repair & recovery")).icon(icons::WRENCH)).clicked => start("recovery", &[], &mut self.wrong),
+            3 if ui.add(Button::new(tr("Reset Ochre-OS")).icon(icons::ROTATE_LEFT)).clicked => start("recovery", &["reset"], &mut self.wrong),
             _ => {}
         });
         let Some(off) = self.leaving else { return };
@@ -400,8 +401,8 @@ impl System {
     }
 }
 
-fn start(program: &str, wrong: &mut Option<String>) {
-    if let Err(e) = rt::proc::spawn(program, &[]) {
+fn start(program: &str, args: &[&str], wrong: &mut Option<String>) {
+    if let Err(e) = rt::proc::spawn(program, args) {
         *wrong = Some(format!("{}: {}", tr("Cannot start the app"), abi::err::name(e)));
     }
 }

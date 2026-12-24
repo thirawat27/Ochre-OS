@@ -36,7 +36,7 @@ The App Store installs more apps, such as Photos, Paint, Music, Calculator, Cloc
 Every app must be exactly the file that the list names, and a repository that you add must be signed by a key the system trusts; anything else is refused. In the Terminal, pkg does the same: pkg list, pkg install NAME, pkg remove NAME, pkg upgrade, and pkg source add URL for another repository.
 
 # Users and passwords
-The desktop runs as your account. Some tasks need administrator rights: in the Terminal, sudo runs one command as the administrator after asking for your password. passwd sets or changes your password.
+The desktop runs as your account. Some tasks need administrator rights: in the Terminal, admin runs one command as the administrator after asking for your password. passwd sets or changes your password.
 
 # When something goes wrong
 A program that stops working is closed with a message; the rest of the system goes on, and a crash report is kept (System Log shows them).

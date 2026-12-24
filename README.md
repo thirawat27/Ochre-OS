@@ -52,7 +52,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 - **WebAssembly**: `wasm program.wasm` runs what a compiler made for `wasm32-wasip1`, in
   [wasmi](https://github.com/wasmi-labs/wasmi); it uses only the folders named with `-d`.
 - **Text mode**: the system without a desktop, for small machines and servers: terminals on
-  Alt+F1 to Alt+F6 or on the serial port, with a login. `sudo mode text` and `sudo mode desktop`
+  Alt+F1 to Alt+F6 or on the serial port, with a login. `admin mode text` and `admin mode desktop`
   change what starts.
 - **Services**: programs that start with the computer and come back after a crash, controlled with
   `service`; the first one is a small web server. See [docs/SERVICES.md](docs/SERVICES.md).
@@ -64,7 +64,8 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 - **Sandboxes**: `contain` starts a program that reaches only the files, and the network or
   windows, that it is given; `/proc` and `/dev` are there for scripts and ports.
 - **Self-repair**: a Repair & Recovery app (disk check and repair, system file
-  verification, settings reset, crash reports) and a recovery boot entry.
+  verification, settings reset, crash reports) and a recovery boot entry. *Reset Ochre-OS* there,
+  in Settings › About and as `resetos` puts the system back to as if just installed.
 
 ## Apps
 
@@ -72,7 +73,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 |---|---|
 | Files | folders, search, copy / cut / paste, drag and drop (also to the desktop and into other programs), rename, trash, USB drives |
 | Notepad | tabs, undo / redo, find and replace, line numbers, zoom, word wrap, spell check for English |
-| Terminal | shell with tabs, pipes, redirection, variables, aliases and completion (`help` lists the commands; `sudo`, `passwd`, `chmod`, `chown`, `ls -l` for users and permissions); a program typed by name runs in the foreground with live output and input (<kbd>Ctrl</kbd>+<kbd>D</kbd> ends input, <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it) |
+| Terminal | shell with tabs, pipes, redirection, variables, aliases and completion (`help` lists the commands; `admin`, `passwd`, `chmod`, `chown`, `ls -l` for users and permissions); a program typed by name runs in the foreground with live output and input (<kbd>Ctrl</kbd>+<kbd>D</kbd> ends input, <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it) |
 | Command-line tools | `grep`, `sed`, `find`, `sort`, `xargs`, `tar`, `zip`, `gzip`, `curl`, `wget`, `nc`, `less`, `top`, `diff`, `dd`, `expr`, `timeout`, `free`, `ss`, `lsof` and more; `useradd`, `usermod`, `userdel`, `groupadd` and `groupdel` for accounts; in `userland/shell/tools` |
 | Browser | pages laid out and drawn by [Blitz](https://github.com/DioxusLabs/blitz) (grid, flexbox, floats, sticky, gradients, shadows, transforms, web fonts, SVG), forms, cookies, a cache and our own JavaScript (modules, `fetch`, custom elements, storage), over HTTP and HTTPS; tabs, pages that load in the background, select and copy text, find in page, zoom, back / forward, history, bookmarks, suggestions while typing an address, downloads to `/home/Downloads` |
 | Settings, Task Manager | looks, desktop, display, sound, network, time, language, startup, default apps; CPU and memory of each process |
@@ -191,8 +192,8 @@ legacy BIOS). Cancel or <kbd>Esc</kbd> goes on to the live desktop without touch
 disk. From a terminal as root: `installer --list`, `installer --install <disk> --yes`.
 
 *Text only* installs a much smaller system with terminals and no desktop (`--text` on the command
-line; `ochre run --text` tries it). `sudo desktop install` (set a password with `passwd` first) adds the desktop later, from the install medium, a
-folder, an `.iso` file or a web address; `sudo desktop remove` takes it out again and `desktop status`
+line; `ochre run --text` tries it). `admin desktop install` (set a password with `passwd` first) adds the desktop later, from the install medium, a
+folder, an `.iso` file or a web address; `admin desktop remove` takes it out again and `desktop status`
 tells what is there.
 
 Try it in QEMU: `ochre suite --only install` installs on a blank disk and then
@@ -259,7 +260,7 @@ libs/         crates that the kernel and the programs share
   web/        the document and the scripts of a page, history and bookmarks
 userland/     the programs, a workspace of its own
   desktop/    the desktop, Installer, Repair & Recovery
-  shell/      Terminal, BASIC, the command-line tools, wasm, sudo and passwd
+  shell/      Terminal, BASIC, the command-line tools, wasm, admin and passwd
   apps/       Files, Browser, Notepad, Settings, ...
   system/     system (most programs linked into one file), selftest, ctest (in C), hello
   ports/      programs from elsewhere as app files: Player, SVG Viewer, SQLite

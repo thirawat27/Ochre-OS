@@ -1,0 +1,64 @@
+about: The system is reset to as it was after the installation: a wrong password is refused and nothing goes; the right one restarts and empties /home (files, folders, the account's password), the usual folders are back, and what is written afterwards is still there after another start
+fixture: fresh-home
+machine: boot=text
+markers: selftest: PASS | console: ready
+after: expect: ok /home/kept.txt | asked for a reset | resetting the system | entries removed, 0 could not be | expect: ok /home/gone.txt | expect: ok /home/new.txt
+forbidden: panic | expect: FAIL | (console) killed | (sh) killed | the reset failed
+timeout: 300
+script:
+sleep 2500
+type newfolder a/b/c; echo old > a/b/c/old.txt; echo kept > kept.txt; echo secret > .hidden
+key ret
+sleep 800
+type password
+key ret
+sleep 900
+key ret
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+wait password of uid 1000 changed
+sleep 1000
+type resetos
+key ret
+sleep 800
+type delete everything
+key ret
+sleep 800
+type wrong
+key ret
+sleep 2500
+type run selftest expect /home/kept.txt kept
+key ret
+wait expect: ok /home/kept.txt
+type resetos
+key ret
+sleep 800
+type delete everything
+key ret
+sleep 800
+type abc123
+key ret
+waitn 2 console: ready
+sleep 3000
+# No name and no password are asked for: the accounts are as at first.
+type test -e a -o -e kept.txt -o -e .hidden || test -d Documents && echo all gone > gone.txt; run selftest expect /home/gone.txt all gone
+key ret
+wait expect: ok /home/gone.txt
+type echo new > new.txt
+key ret
+sleep 800
+type restart
+key ret
+waitn 3 console: ready
+sleep 3000
+type run selftest expect /home/new.txt new
+key ret
+wait expect: ok /home/new.txt
+
+post:
+e2fsck-clean
+home-file /new.txt new

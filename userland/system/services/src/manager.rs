@@ -386,7 +386,7 @@ impl Manager {
             return Some(Err(if what == Do::Log {
                 "service: only root and the user of the service may read its log"
             } else {
-                "service: only root may do this (try sudo)"
+                "service: only root may do this (try admin)"
             }
             .into()));
         }

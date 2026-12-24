@@ -212,6 +212,31 @@ pub fn sys_elevate(ptr: usize, len: usize) -> Result<isize, isize> {
     Ok(0)
 }
 
+/// `RESET(password, len)`. The next start does it, before anything uses `/home`.
+pub fn sys_reset(ptr: usize, len: usize) -> Result<isize, isize> {
+    let pw = read_password(ptr, len)?;
+    let p = crate::proc::current_process().ok_or(-err::ESRCH)?;
+    let c = p.cred();
+    if !c.is_root() {
+        let is_admin = {
+            let _g = LOCK.lock();
+            load().iter().any(|a| a.uid == c.uid && a.admin)
+        };
+        if !is_admin || !crate::permission::who().is_user() {
+            klog!("system: pid {} ({}) may not reset the system", p.pid, p.name);
+            return Err(-err::EPERM);
+        }
+        if !check_password(c.uid, &pw) {
+            return Err(-err::EACCES);
+        }
+    }
+    let language = crate::config::get(abi::config::LANGUAGE);
+    crate::fs::private::write(crate::fs::private::RESET, alloc::format!("language={language}\n").as_bytes())?;
+    crate::fs::sync_all();
+    klog!("system: pid {} ({}) asked for a reset with the next start", p.pid, p.name);
+    Ok(0)
+}
+
 /// `LOGIN(name, len, password, len)`: a program of root goes on as this account, if the password is
 /// right. An account without one needs none, but nobody comes in as root without a password.
 pub fn sys_login(name: usize, name_len: usize, ptr: usize, len: usize) -> Result<isize, isize> {

@@ -33,7 +33,7 @@ const SYSTEM: usize = 4;
 const STORE: usize = 5;
 
 /// Parts of the system and tools for the Terminal.
-const HIDDEN: [&str; 13] = ["desktop", "selftest", "shot", "sudo", "chmod", "chown", "id", "whoami", "passwd", "pkg", "installer", "hello", "opener"];
+const HIDDEN: [&str; 13] = ["desktop", "selftest", "shot", "admin", "chmod", "chown", "id", "whoami", "passwd", "pkg", "installer", "hello", "opener"];
 
 #[derive(Clone, Debug)]
 pub struct App {

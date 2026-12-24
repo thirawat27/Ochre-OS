@@ -203,7 +203,7 @@ pub mod sys {
     /// `(path, path_len, uid, gid)`: root only; [`user::KEEP`](crate::user::KEEP)
     /// leaves one unchanged.
     pub const CHOWN: usize = 123;
-    /// `(password, len)`: become root, for programs like `sudo`. The password
+    /// `(password, len)`: become root, for programs like `admin`. The password
     /// is the caller's own, and its account must be an administrator.
     /// `EACCES` when wrong or when no password is set; every failure waits a
     /// moment so passwords cannot be tried quickly.
@@ -244,6 +244,11 @@ pub mod sys {
     /// `DRAG_TAKE(window, *mut u8, len)` -> length of what was dropped on a window. The data is
     /// copied and forgotten only when all of it fits; `ENOENT` when there is none.
     pub const DRAG_TAKE: usize = 232;
+    /// `RESET(password, len)`: with the next start `/home` is emptied, so that the system is as
+    /// after its installation; only the language stays. For root, or for an administrator in person:
+    /// `EPERM` for a program that acts for itself, `EACCES` for a wrong password (empty if the
+    /// account has none). `EPERM` also if `/home` cannot keep the wish (FAT).
+    pub const RESET: usize = 240;
     /// `(uid, *mut u8, len)` -> length of the account name of `uid`
     /// (`ENOENT` for an unknown id).
     pub const USER_NAME: usize = 126;

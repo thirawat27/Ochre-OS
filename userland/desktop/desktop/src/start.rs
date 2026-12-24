@@ -346,9 +346,9 @@ mod tests {
 
     #[test]
     fn help_is_asked_once_for_a_search() {
-        let mut s = Start { search: "sudo".into(), ..Start::default() };
+        let mut s = Start { search: "admin".into(), ..Start::default() };
         s.look_up();
-        assert!(!s.pages.is_empty() && s.pages_for.0 == "sudo");
+        assert!(!s.pages.is_empty() && s.pages_for.0 == "admin");
         s.pages.clear();
         s.look_up();
         assert!(s.pages.is_empty(), "nothing changed");

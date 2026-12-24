@@ -132,9 +132,24 @@ Some pages need more than this browser can do, and look different from what you 
 
 # Terminal {terminal}
 
-Type a command and press Enter. The name of any program opens it, with a file after it if you like: `notepad /home/Documents/list.txt`.
+Say what you want in a plain word and press Enter:
 
-- `help` lists the commands, and `help NAME` explains one.
+| To do | Type |
+|---|---|
+| See what is in a folder | `list` |
+| Go to a folder, or one up | `go Documents`, `go ..` |
+| Read a file, or open it with its app | `read notes.txt`, `open photo.png` |
+| Copy, move, rename | `copy a.txt b.txt`, `move a.txt Documents`, `rename a.txt b.txt` |
+| Delete a file, or a whole folder | `delete a.txt`, `delete -r old` |
+| Make a folder | `newfolder work` |
+| Find a word in files | `search milk Documents` |
+| See what runs, and end something | `programs`, `stop notepad` |
+| Do something as the administrator | `admin <command>` |
+
+The name of a folder alone goes there, and the name of a document alone opens it. So does the name of any program, with a file after it if you like: `notepad /home/Documents/list.txt`. Big and small letters are the same for commands, and a word that is nearly right gets a suggestion. The words can be typed in Thai, too.
+
+
+- `help` shows the plain words, `help NAME` explains one, and `help all` lists every command.
 - **Tab** completes a command or the name of a file.
 - **Up** brings back the lines typed before, and **Ctrl+R** finds one of them.
 - **Ctrl+C** stops a program, **Ctrl+D** ends what you type into it.
@@ -223,7 +238,7 @@ In Thai, years are Buddhist (B.E.) unless you choose otherwise. The time zone an
 - **Set a password** in Settings, Account and lock. Without one, everybody who sits at the computer can use it.
 - The password protects the running system. It does not stop somebody who restarts the computer into recovery or takes the disk out: files are not encrypted.
 - **Lock** the computer with Windows key + L. It can also lock by itself after some minutes.
-- The administrator is called `root`. `sudo` in front of a command runs it as the administrator, after it asked for your password.
+- The administrator is called `root`. `admin` in front of a command runs it as the administrator, after it asked for your password.
 - `ls -l` shows who may read and change a file. `chmod` and `chown` change that.
 - **Some things need your agreement.** Before a program first takes a picture of the screen, changes settings, turns the computer off, closes other programs or reads their notifications, Ochre asks you. *Don't allow* is always safe: the program goes on without it. Your answer is kept; change it in Settings, Program permissions. When a program was updated, Ochre asks again.
 - With the keyboard: **Tab**, then **Space** allows; **Enter** or **Esc** does not. Keys count after one second, so that you do not answer by accident.
@@ -272,13 +287,14 @@ In the Terminal: `disks --list`, and `disks --check /home`.
 - **Disks**: checks a disk and repairs it.
 - **Verify system files**: compares every file of the system with what it should be.
 - **Reset settings**: back to the first ones. A backup of yours is kept.
+- **Reset Ochre-OS**: as if it had just been installed. All files, apps, accounts and settings are deleted, only the language stays. In a terminal: `resetos`.
 - **Crash reports**: what happened when a program failed.
 
 If the system does not start, choose *recovery* or *safe mode* in the menu at the start of the computer.
 
 # Without the desktop {text}
 
-Ochre can also start with terminals only, for a server or an old computer. `sudo mode text` chooses that for the next start, and `sudo mode desktop` goes back.
+Ochre can also start with terminals only, for a server or an old computer. `admin mode text` chooses that for the next start, and `admin mode desktop` goes back.
 
 There, Alt+F1, Alt+F2 and so on go to another terminal, and you log in with your name and password.
 

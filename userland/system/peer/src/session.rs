@@ -30,7 +30,7 @@ pub fn run(id: &str) -> Result<(), String> {
         return Err("no command came".into());
     };
     // An account without a password would let everybody in, and root comes in here at no price:
-    // `sudo` is there for that.
+    // `admin` is there for that.
     let entered = !password.is_empty() && user != "root" && rt::user::login(&user, &password).is_ok_and(|uid| uid != user::ROOT);
     drop(password);
     if !entered {

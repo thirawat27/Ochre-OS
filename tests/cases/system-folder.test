@@ -2,7 +2,7 @@ about: The accounts and the start mode in /home/.ochre count only if they are ro
 fixture: system-folder
 markers: /home/.ochre/groups belongs to user 1000: moved aside | /home/.ochre/mode belongs to user 1000: moved aside | selftest: PASS | desktop: ready
 after: name: 1005 is kept
-forbidden: panic | /home/.ochre belongs | passwd belongs
+forbidden: panic | /home/.ochre belongs | passwd belongs | resetting the system
 script:
 key meta_l
 sleep 1500

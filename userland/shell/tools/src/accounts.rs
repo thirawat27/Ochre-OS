@@ -160,7 +160,7 @@ impl Users {
         Ok(())
     }
 
-    /// Somebody has to be left who can become root with `sudo`.
+    /// Somebody has to be left who can become root with `admin`.
     fn keeps_admin(&self, i: usize) -> Result<(), Stop> {
         let others = self.accounts.iter().enumerate().any(|(j, a)| j != i && a.uid != ROOT && a.admin);
         if self.accounts[i].admin && !others { say(format!("{} is the last administrator", self.accounts[i].name)) } else { Ok(()) }
@@ -221,7 +221,7 @@ struct Files {
 impl Files {
     fn open() -> Result<Self, Stop> {
         if rt::user::uid() != ROOT {
-            return say("only root may do this ('sudo' runs it as root)");
+            return say("only root may do this ('admin' runs it as root)");
         }
         // As the kernel makes it, when a password is set.
         if let Err(e) = rt::fs::mkdir(FOLDER)
@@ -316,7 +316,7 @@ fn asked_number(o: &Options, c: char) -> Result<Option<u32>, Stop> {
 
 const USERADD: &str = "useradd [-aM] [-u number] [-g group] name
 Makes an account with a folder in /home. For root.
-  -a an administrator, who may use sudo   -M without a folder
+  -a an administrator, who may use admin   -M without a folder
   -u with this number (1001 to 1099)   -g in this group and not in one of its own
   It has no password: the user sets one with 'passwd' after the first login.";
 
@@ -454,7 +454,7 @@ pub fn groupdel() {
 }
 
 pub fn groups() {
-    let help = "groups [name…]\nWrites the group that you are in. Those of others are only for root ('sudo groups name').";
+    let help = "groups [name…]\nWrites the group that you are in. Those of others are only for root ('admin groups name').";
     run("groups", help, "", |o, out| {
         let called = |gid: u32| rt::user::group_name(gid).unwrap_or_else(|_| gid.to_string());
         if o.rest.is_empty() {
@@ -541,7 +541,7 @@ mod tests {
         }
         assert!(u == users());
         assert!(u.remove("bob", &[0, 1000]).is_ok_and(|a| a.uid == 1001));
-        // The last one who can use sudo.
+        // The last one who can use admin.
         let mut u = Users::read("user:1000:1000:0::\nbob:1001:1001:1::\n", "");
         assert_eq!(code(u.remove("bob", &[])), 1);
         assert_eq!(code(u.change("bob", &Wish { admin: Some(false), ..Wish::default() }, &[])), 1);

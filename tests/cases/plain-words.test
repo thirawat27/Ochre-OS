@@ -1,0 +1,64 @@
+about: The terminal takes plain words in any case: folders and files are made, copied, renamed, found and deleted; the name of a folder alone goes there; a program is stopped by its name; a mistake gets a suggestion; admin takes the words of the terminal, too
+fixture: fresh-home
+markers: selftest: PASS
+after: expect: ok /home/w/r3 | terminal: kill SIGTERM | expect: ok /home/w/r5
+forbidden: panic | expect: FAIL | (terminal) killed
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type newfolder w/one
+key ret
+sleep 500
+type w
+key ret
+sleep 500
+type WHERE > r1; run selftest expect /home/w/r1 /home/w
+key ret
+wait expect: ok /home/w/r1
+type write one/milk.txt buy milk; copy one two; rename two/milk.txt two/more.txt; search MILK . > r2; run selftest expect /home/w/r2 two/more.txt
+key ret
+wait expect: ok /home/w/r2
+type delete one; delete -r one; list > r3; echo end >> r3; run selftest expect /home/w/r3 end
+key ret
+wait expect: ok /home/w/r3
+type cpoy a b
+key ret
+sleep 800
+type help
+key ret
+sleep 1200
+shot plain-words
+type notepad
+key ret
+wait apps/notepad
+sleep 2500
+key alt+tab
+sleep 1500
+type stop notepad
+key ret
+wait terminal: kill SIGTERM
+sleep 1000
+type password
+key ret
+sleep 1200
+key ret
+sleep 700
+type abc123
+key ret
+sleep 700
+type abc123
+key ret
+wait password of uid 1000 changed
+sleep 1000
+type admin newfolder /home/w/root; list -l > r5; run selftest expect /home/w/r5 root root
+key ret
+sleep 1200
+type abc123
+key ret
+wait expect: ok /home/w/r5
+shot plain-words-end

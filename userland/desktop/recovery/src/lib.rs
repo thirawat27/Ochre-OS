@@ -62,6 +62,8 @@ enum Ask {
     Repair(String),
     Settings,
     Crashes,
+    /// Back to the state after the installation.
+    Everything,
 }
 
 struct Recovery {
@@ -74,6 +76,8 @@ struct Recovery {
     disk: Option<VolumeReport>,
     system: Option<ops::SysCheck>,
     temp: (usize, u64),
+    /// For a reset of the whole system.
+    password: String,
     said: Option<(String, bool)>,
     crashes: Vec<ops::CrashReport>,
     crash: usize,
@@ -96,6 +100,7 @@ impl Recovery {
             disk: None,
             system: None,
             temp: (0, 0),
+            password: String::new(),
             said: None,
             crashes: Vec::new(),
             crash: 0,
@@ -192,6 +197,11 @@ impl Recovery {
                 tr("Reset settings"),
             ),
             Ask::Crashes => (tr("Crash reports").into(), tr("Delete all crash reports?"), tr("Delete all")),
+            Ask::Everything => (
+                tr("Delete everything and start again?").into(),
+                tr("Every file, app, account and setting in /home is deleted for good. This cannot be undone. The computer restarts now."),
+                tr("Delete everything"),
+            ),
         };
         if ui.alert(&mut self.asking, &title, text, &[tr("Cancel"), yes]) != Some(1) {
             return;
@@ -208,6 +218,17 @@ impl Recovery {
             Ask::Crashes => {
                 ops::delete_crash_reports();
                 self.enter();
+            }
+            Ask::Everything => {
+                let asked = rt::user::reset_system(&std::mem::take(&mut self.password));
+                // Only a refusal comes back from the restart.
+                let e = asked.err().unwrap_or_else(rt::reboot);
+                let why = match -e {
+                    abi::err::EACCES => tr("the password is wrong").into(),
+                    abi::err::EPERM => tr("only an administrator can do this, and /home has to be an ext4 disk").into(),
+                    _ => reason(e),
+                };
+                self.said = Some((format!("{}: {why}", tr("Cannot reset the system")), false));
             }
         }
     }
@@ -429,6 +450,22 @@ impl Recovery {
                 }
                 News::Said(s, failed == 0)
             });
+        }
+        let mut everything = false;
+        ui.section(tr("Reset Ochre-OS"), |ui| {
+            ui.secondary(tr(
+                "Makes the system as if it had just been installed: all files, apps, accounts and settings in /home are deleted. Only the language stays. Copy what you want to keep to another disk before.",
+            ));
+            ui.enabled(free, |ui| {
+                if rt::user::uid() != rt::user::ROOT {
+                    let r = ui.add(TextField::new(tr("Your password (empty if you have none)"), &mut self.password).password().max_length(abi::user::MAX_PASSWORD));
+                    everything = r.submitted(ui);
+                }
+                everything |= ui.row(|ui| ui.add(Button::new(tr("Delete everything and restart…")).icon(icons::WARNING))).inner.clicked;
+            });
+        });
+        if everything {
+            self.question(Ask::Everything);
         }
     }
 

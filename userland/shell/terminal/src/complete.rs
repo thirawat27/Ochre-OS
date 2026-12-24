@@ -3,7 +3,8 @@
 use crate::builtins::NAMES;
 use crate::edit::Line;
 use crate::lang::{self, World, quote};
-use crate::shell::Shell;
+use crate::shell::{Shell, programs};
+use crate::words;
 
 /// More would not help to find one.
 const MOST: usize = 400;
@@ -76,13 +77,9 @@ fn common(all: &[Candidate]) -> String {
 
 fn commands(word: &str, shell: &Shell) -> Vec<Candidate> {
     let mut names: Vec<String> = NAMES.iter().filter(|n| n.len() > 1).map(|n| (*n).to_owned()).chain(shell.aliases.keys().cloned()).collect();
-    for folder in ["/sys/apps", "/home/apps"] {
-        for (name, is_folder) in shell.list(folder) {
-            if !is_folder {
-                names.push(name.strip_suffix(".oapp").unwrap_or(&name).to_owned());
-            }
-        }
-    }
+    names.extend(programs(shell));
+    // Those in Thai only where one is begun: nobody could type them otherwise.
+    names.extend(words::all().flat_map(|w| w.names.iter().chain(if word.is_empty() { &[] } else { w.thai })).map(|n| (*n).to_owned()));
     for folder in ["", basic::FOLDER] {
         names.extend(shell.list(folder).into_iter().filter(|(n, is_folder)| !is_folder && basic::is_script(n)).map(|(n, _)| n));
     }

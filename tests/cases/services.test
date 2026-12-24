@@ -18,7 +18,7 @@ sleep 1000
 type abc123
 key ret
 sleep 2500
-type sudo selftest service setup
+type admin selftest service setup
 key ret
 sleep 1500
 type abc123
@@ -39,7 +39,7 @@ sleep 2500
 type selftest service user
 key ret
 wait service: user: PASS
-type sudo selftest service root
+type admin selftest service root
 key ret
 sleep 1500
 type abc123
@@ -57,7 +57,7 @@ sleep 1000
 type abc123
 key ret
 sleep 2500
-type sudo selftest service after
+type admin selftest service after
 key ret
 sleep 1500
 type abc123

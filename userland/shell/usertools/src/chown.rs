@@ -1,5 +1,5 @@
 //! `chown USER[:GROUP] FILE...`: give files to another owner (root only, so
-//! usually `sudo chown ...`). Users and groups are numbers or names.
+//! usually `admin chown ...`). Users and groups are numbers or names.
 #![no_std]
 #![no_main]
 

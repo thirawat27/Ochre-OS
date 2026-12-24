@@ -1,4 +1,4 @@
-about: Basic commands in the text mode: dd, tac, expr, strings, hostname, nproc, groups, timeout, mount, free and sync write what they should; ss and lsof show the user's own programs, and those of root only with sudo
+about: Basic commands in the text mode: dd, tac, expr, strings, hostname, nproc, groups, timeout, mount, free and sync write what they should; ss and lsof show the user's own programs, and those of root only with admin
 machine: boot=text
 fixture: fresh-home
 markers: selftest: PASS
@@ -48,7 +48,7 @@ sleep 500
 type abc123
 key ret
 sleep 1500
-type sudo lsof > /tmp/q
+type admin lsof > /tmp/q
 key ret
 sleep 1200
 type abc123

@@ -57,7 +57,7 @@ listed in `Cargo.lock`.
 | `libs/system/permit` | What programs may do only if the user agrees: the rules, the answers, the question |
 | `libs/system/aml`, `libs/net/usbnet`, `libs/system/usbhid`, `libs/storage/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters and input devices, SD cards |
 | `userland/` | The programs, one folder each in `desktop`, `shell`, `apps`, `games` and `system`, on Rust's standard library (a workspace of its own): the desktop, Files, Terminal, Browser, ... `userland/system/system` links those of the system into one file, `userland/shell/tools` has the command-line tools |
-| `userland/system/selftest`, `userland/shell/usertools` | Programs on `rt` alone, built with the kernel: the self-test, and (`sudo`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
+| `userland/system/selftest`, `userland/shell/usertools` | Programs on `rt` alone, built with the kernel: the self-test, and (`admin`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
 | `userland/system/ctest` | The test of the C library, written in C. A folder with C files and no `Cargo.toml` is built as C |
 | `userland/ports/` | Programs from elsewhere as app files |
 | `tools/ochre` | Build, run and test tool (`ochre`) |
@@ -89,13 +89,13 @@ the other CPUs, the window server, and finally `init`: the self-test, then the d
 in text mode, the terminals below).
 
 **Text mode** (`kernel/src/textmode.rs`): with `mode=text` on the kernel command line, with `text`
-in `/home/.ochre/mode` (what `sudo mode text` writes) or where there is no screen, the window server
+in `/home/.ochre/mode` (what `admin mode text` writes) or where there is no screen, the window server
 does not start. The kernel gives the screen, the keys and the serial port as `/dev/screen`,
 `/dev/keys` and `/dev/serial`, only for root, and keeps the program `console` running
 (`userland/shell/terminal/src/console.rs`): six terminals on Alt+F1 to Alt+F6 on the screen, and one of
 80 x 24 on the serial port with `serial` on the command line. Each runs `login`, which asks for a
 password if the user has one, and then the shell `sh`. A program that ends too often gives way to
-the desktop; `sudo mode desktop -n` goes there at once.
+the desktop; `admin mode desktop -n` goes there at once.
 
 **Services** (`kernel/src/services.rs`): after the self-test the kernel keeps the program `services`
 running, which starts and watches the programs that need no screen, and it lets it end them before
@@ -124,13 +124,13 @@ programs of the desktop in `/sys/system` and the shell and the tools in `/sys/sh
 the programs, icons, sounds, wallpapers, the dictionaries, the handbook and the large font. The kernel is the
 same and starts in the text mode if there is no `/sys/system`. The installer writes one of the two, and
 the boot menu names it; `ochre build` makes both, and `--text` boots the smaller one.
-On an installed system the boot partition is mounted on `/boot`, only for root. `sudo desktop install`
+On an installed system the boot partition is mounted on `/boot`, only for root. `admin desktop install`
 (`userland/desktop/installer/src/command.rs`) takes the whole image from the install medium, a folder, an
 `.iso` file or a web address. A signed description beside it (`desktop.txt`, `desktop.sig`) has its
 size, its SHA-256 and that of the kernel it was built with, which has to be the running one. The image
 is written to a new file, read back, renamed, and only then does the boot menu change, with a second
 complete menu in place while it does (`esp.rs`): a stop at any time leaves a system that starts.
-`sudo desktop remove` is the way back: it makes the text-only image from the running one, changes the menu
+`admin desktop remove` is the way back: it makes the text-only image from the running one, changes the menu
 and deletes the whole image. Files in `/home` stay. A desktop of another build is refused: there is
 no update of the kernel through this command.
 
@@ -299,11 +299,18 @@ first program runs, for root only; at every start, foreign files in it, or the w
 is not root's, are renamed to `<name>.aside-<number>` with a line in the log, and only files of
 root that nobody else may write are read. On a FAT `/home`, which has no owners, none of it counts.
 Passwords (PBKDF2-HMAC-SHA256, root-only `/home/.ochre/passwd`) are needed only to become
-root (`ELEVATE`, used by `sudo`); a wrong one costs a second. `useradd` and the like
+root (`ELEVATE`, used by `admin`); a wrong one costs a second. `useradd` and the like
 (`userland/shell/tools/src/accounts.rs`) change that file as root, writing it new and renaming it.
 Groups made by `groupadd` have their names in `/home/.ochre/groups` (`name:gid`); every other
 account is in the group with its own number, and nobody is in more than one. The kernel's own file calls are
 unchecked; what it creates in `/home` belongs to the desktop's account.
+
+**Reset**: the system itself is read-only, so `/home` is all that has to go to have it as after the
+installation. `RESET` (root, or an administrator in person with the password) writes the wish to
+`/home/.ochre/reset`; the next start empties the volume in `kernel/src/fs/ext4.rs` before it is
+mounted, `.ochre` after everything else and the wish last, so that a power cut on the way is made up
+for. Only the language stays. The blocks are given back, not overwritten: this does not make old
+files unreadable for somebody who examines the disk.
 
 ### Asking the user
 

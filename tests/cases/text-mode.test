@@ -45,7 +45,7 @@ sleep 1500
 type run selftest expect /home/said.txt ONE
 key ret
 sleep 1500
-type sudo mode desktop -n
+type admin mode desktop -n
 key ret
 sleep 1200
 type abc123

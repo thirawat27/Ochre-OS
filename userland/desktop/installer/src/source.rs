@@ -46,7 +46,7 @@ impl Source {
         let disks = rt::disks().into_iter().filter(|d| !d.has(disk::BOOT));
         disks.filter_map(|d| cd(rt::disk_open(&d.name, open::READ).ok()?).ok()).find(|c| c.find(TEXT).is_ok()).map(Self::Medium).ok_or(
             "no install medium found. Plug in the one that this system was installed from, or name a folder, an .iso file or a web address: \
-             sudo desktop install <where>"
+             admin desktop install <where>"
                 .into(),
         )
     }

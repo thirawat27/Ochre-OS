@@ -16,7 +16,7 @@ wait desktop command: desktop: only root may do this
 type cat /boot/boot/kernel | wc -c > /home/kernel.txt; run selftest expect /home/kernel.txt 0
 key ret
 wait expect: ok /home/kernel.txt
-# sudo needs a password. The shell of root then needs none.
+# admin needs a password. The shell of root then needs none.
 type passwd
 key ret
 sleep 900
@@ -29,12 +29,12 @@ type abc123
 key ret
 waitn 1 password of uid 1000 changed
 sleep 700
-type sudo sh
+type admin sh
 key ret
 sleep 1200
 type abc123
 key ret
-waitn 1 (sudo) became root
+waitn 1 (admin) became root
 sleep 1500
 type desktop install /usb/forged
 key ret
@@ -64,12 +64,12 @@ sleep 1000
 type abc123
 key ret
 sleep 2000
-type sudo sh
+type admin sh
 key ret
 sleep 1200
 type abc123
 key ret
-waitn 2 (sudo) became root
+waitn 2 (admin) became root
 sleep 1500
 type desktop install /usb/good
 key ret
@@ -114,12 +114,12 @@ type abc123
 key ret
 waitn 2 password of uid 1000 changed
 sleep 700
-type sudo sh
+type admin sh
 key ret
 sleep 1200
 type abc123
 key ret
-waitn 3 (sudo) became root
+waitn 3 (admin) became root
 sleep 1500
 type desktop remove
 key ret

@@ -46,6 +46,42 @@ fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
 }
 
+#[test]
+fn clear_leaves_only_what_was_named() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    let t = TempDir::new("clear");
+    let img = t.path("v.img");
+    mkfs(&img, 16, &[], None);
+    let mut fs = mount(&img);
+    let root = fs.root();
+    let empty = fs.free_bytes();
+    let kept = fs.create(root, "kept", true).unwrap();
+    fs.create(kept, "inside", false).unwrap();
+    let mut at = root;
+    for i in 0..40 {
+        // Deep, and with more files than a block of a folder holds.
+        at = fs.create(at, &format!("deep{i}"), true).unwrap();
+        for k in 0..if i == 20 { 400 } else { 3 } {
+            let f = fs.create(at, &format!("file{k}"), false).unwrap();
+            fs.write(f, 0, &[7; 5000]).unwrap();
+        }
+    }
+    let lost = fs.lookup_path("lost+found").unwrap();
+    fs.create(lost, "#12", false).unwrap();
+    let all = 1 + 40 + 39 * 3 + 400;
+    assert_eq!(fs.clear(root, Some("kept")).unwrap(), (all, 0));
+    let names = |fs: &mut Fs, d| fs.readdir(d).unwrap().into_iter().map(|e| e.name).collect::<Vec<_>>();
+    assert_eq!((names(&mut fs, root), names(&mut fs, kept)), (vec!["lost+found".to_owned(), "kept".to_owned()], vec!["inside".to_owned()]));
+    assert_eq!(fs.clear(root, None).unwrap(), (2, 0));
+    assert_eq!(names(&mut fs, root), ["lost+found"]);
+    assert!(names(&mut fs, lost).is_empty() && fs.free_bytes() >= empty);
+    fs.create(root, "new", false).unwrap();
+    fs.flush().unwrap();
+    unmount(fs, &img);
+}
+
 /// What a volume should hold: folders and files by path.
 #[derive(Default)]
 struct Model {

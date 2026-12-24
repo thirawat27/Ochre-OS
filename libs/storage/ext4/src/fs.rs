@@ -1105,6 +1105,42 @@ impl<D: BlockDev> Ext4Fs<D> {
         self.maybe_commit()
     }
 
+    /// Removes everything in `dir`, whatever is in the folders below, except the entry `keep` of
+    /// `dir` itself. The volume's `lost+found` is emptied and stays. What cannot be removed stays and
+    /// does not stop the rest. Says how many entries went and how many stayed.
+    pub fn clear(&mut self, dir: Node, keep: Option<&str>) -> Result<(usize, usize), Error> {
+        self.check_writable()?;
+        let (mut gone, mut stayed) = (0, 0);
+        // The folders on the way to where it is, with what is left to do in each.
+        let mut way = alloc::vec![(dir, String::new(), self.readdir(dir)?)];
+        while let Some((at, name, left)) = way.last_mut() {
+            let at = *at;
+            let Some(e) = left.pop() else {
+                let name = core::mem::take(name);
+                way.pop();
+                if let Some((above, ..)) = way.last()
+                    && !(above.is_root() && name == "lost+found")
+                {
+                    if self.remove(*above, &name).is_ok() { gone += 1 } else { stayed += 1 }
+                }
+                continue;
+            };
+            if way.len() == 1 && keep == Some(e.name.as_str()) {
+                continue;
+            }
+            // In a damaged volume a folder can be inside of itself.
+            if e.meta.kind == FileKind::Dir && !way.iter().any(|w| w.0 == e.node) {
+                let inside = self.readdir(e.node).unwrap_or_default();
+                way.push((e.node, e.name, inside));
+            } else if self.remove(at, &e.name).is_ok() {
+                gone += 1;
+            } else {
+                stayed += 1;
+            }
+        }
+        Ok((gone, stayed))
+    }
+
     /// Whether `ino` is `anc` or lies below it.
     fn is_inside(&mut self, mut ino: u32, anc: u32) -> Result<bool, Error> {
         for _ in 0..65536 {
