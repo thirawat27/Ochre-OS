@@ -69,7 +69,7 @@ pub fn program_for(path: &str) -> Option<&'static str> {
 }
 
 /// Opens a file with the program for it, or runs it when it is one. An app from outside asks
-/// first. Returns whether that worked.
+/// first, and so does a file that no program here can read. Returns whether that worked.
 pub fn open(path: &str) -> bool {
     use std::io::Read;
     if archive::app::stem(path).is_some() {
@@ -80,12 +80,25 @@ pub fn open(path: &str) -> bool {
         let own = if crate::apps::is_trusted(path) { rt::proc::spawn("terminal", &["--run", path]) } else { rt::proc::spawn("opener", &[path]) };
         return own.is_ok();
     }
-    if let Some(program) = starter(program_for(path), crate::apps::is_installed, || crate::apps::opener_of(path)) {
+    if let Some(program) = starter(program_for(path), crate::apps::is_installed, || crate::apps::openers_of(path).into_iter().next()) {
         return start(&program, &[path]).is_ok();
     }
-    let mut magic = [0u8; 4];
-    let is_program = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && &magic == b"\x7fELF";
-    if is_program { rt::proc::spawn(path, &[]).is_ok() } else { rt::proc::spawn("notepad", &[path]).is_ok() }
+    let mut start = Vec::new();
+    _ = std::fs::File::open(path).and_then(|f| f.take(BEGINNING).read_to_end(&mut start));
+    if start.starts_with(b"\x7fELF") {
+        return rt::proc::spawn(path, &[]).is_ok();
+    }
+    // An app from the App Store may know what it is.
+    rt::proc::spawn(if is_text(&start) { "notepad" } else { "opener" }, &[path]).is_ok()
+}
+
+/// How much of a file tells whether it is a text.
+const BEGINNING: u64 = 4096;
+
+/// Whether a file that begins like this is for people to read as it is. An empty one is.
+fn is_text(start: &[u8]) -> bool {
+    let is_wide = start.starts_with(b"\xff\xfe") || start.starts_with(b"\xfe\xff");
+    (is_wide || !start.contains(&0)) && !start.starts_with(b"{\\rtf")
 }
 
 /// Whether it is a script in BASIC, which runs in a Terminal.
@@ -166,6 +179,16 @@ mod tests {
         assert!(!has_ending("png", &png) && !has_ending(".png", &png) && !has_ending("a.txt", &png));
         assert_eq!(["a", "a.png", "a.BMP", "a.txt"].map(|n| with_ending(n, &png)), ["a.png", "a.png", "a.BMP", "a.txt.png"]);
         assert_eq!(with_ending("notes", &[]), "notes");
+    }
+
+    #[test]
+    fn notepad_only_gets_what_people_can_read() {
+        for text in [&b""[..], b"a,b\n", "\u{e44}\u{e17}\u{e22}".as_bytes(), b"caf\xe9", b"\xff\xfea\0b\0", b"\xfe\xff\0a\0b", b"{\"rtf\": 1}"] {
+            assert!(is_text(text), "{text:?}");
+        }
+        for other in [&b"PK\x03\x04\x14\0\x06\0"[..], b"{\\rtf1\\ansi Hello}", b"\x89HDF\0"] {
+            assert!(!is_text(other), "{other:?}");
+        }
     }
 
     #[test]

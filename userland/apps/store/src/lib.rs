@@ -1,4 +1,5 @@
-//! App Store: finds, installs, updates and removes apps (`store NAME` opens the page of one).
+//! App Store: finds, installs, updates and removes apps (`store NAME` opens the page of one,
+//! `store --search WORDS` what fits them, such as `.svg` for the apps that open these files).
 
 pub mod command;
 mod ops;
@@ -68,7 +69,8 @@ impl Entry {
     fn matches(&self, words: &[String]) -> bool {
         let m = &self.manifest;
         let all = [Some(&m.name), Some(&m.title), Some(&m.summary), m.title_th.as_ref(), m.summary_th.as_ref()];
-        let all = all.into_iter().flatten().map(|t| t.to_lowercase()).collect::<Vec<_>>().join(" ");
+        let files = m.opens.iter().map(|e| format!(".{e}"));
+        let all = all.into_iter().flatten().map(|t| t.to_lowercase()).chain(files).collect::<Vec<_>>().join(" ");
         words.iter().all(|w| all.contains(w.as_str()))
     }
 }
@@ -127,10 +129,10 @@ impl Program for Store {
 }
 
 impl Store {
-    fn new(page: Option<String>) -> Self {
+    fn new(page: Option<String>, search: String) -> Self {
         let mut s = Self {
             section: DISCOVER,
-            search: String::new(),
+            search,
             category: None,
             page,
             all: Vec::new(),
@@ -494,6 +496,25 @@ impl Store {
 }
 
 pub fn main() {
-    let page = rt::args().first().filter(|n| pkg::check_name(n).is_ok()).cloned();
-    App::new("App Store").size(960.0, 640.0).run_program(Store::new(page));
+    let args = rt::args();
+    let (page, search) = match args.split_first() {
+        Some((first, words)) if first == "--search" => (None, words.join(" ")),
+        Some((name, _)) if pkg::check_name(name).is_ok() => (Some(name.clone()), String::new()),
+        _ => (None, String::new()),
+    };
+    App::new("App Store").size(960.0, 640.0).run_program(Store::new(page, search));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apps_are_found_by_the_files_that_they_open() {
+        let text = "name: vectors\nversion: 1.0.0\narch: any\ntitle: Vectors\nsummary: Draws lines\ncategory: graphics\nopens: svg svgz\n";
+        let e = Entry { manifest: pkg::parse_app(text).expect("a manifest"), offer: None, own: None };
+        let finds = |words: &str| e.matches(&words.split(' ').map(String::from).collect::<Vec<_>>());
+        assert!(finds(".svg") && finds("lines .svgz") && finds("vec"));
+        assert!(!finds(".docx") && !finds(".svg games"));
+    }
 }

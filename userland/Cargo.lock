@@ -2838,6 +2838,7 @@ name = "opener"
 version = "0.1.0"
 dependencies = [
  "alovira-ochre",
+ "archive",
  "rt",
 ]
 

@@ -7,7 +7,7 @@ mod file;
 pub mod format;
 pub mod parts;
 pub mod print;
-mod spell;
+pub mod spell;
 pub mod view;
 pub mod words;
 
@@ -17,7 +17,7 @@ use std::time::Duration;
 use abi::{ev, key, mods};
 use alovira::context::Command;
 use alovira::prelude::*;
-use alovira::{FileDialog, Response, drag, files, icons, is_thai, kit, waker};
+use alovira::{FileDialog, Response, choose_all, drag, files, icons, is_thai, kit, waker};
 
 use buffer::{Buffer, Pos, Wanted, pos};
 use file::{File, Stamp};
@@ -845,7 +845,7 @@ impl Notepad {
                 let field = TextField::new(tr("Find"), &mut self.find.text).suffix(count.as_str()).max_length(200);
                 let r = ui.add(field.width((room - 6.0 * (small + 4.0)).max(90.0)));
                 if std::mem::take(&mut self.find.focus) {
-                    ui.ctx.set_focus(Some(r.id));
+                    choose_all(ui.ctx, r.id);
                 }
                 if r.submitted(ui) {
                     step = Some(ui.ctx.input.modifiers.shift);

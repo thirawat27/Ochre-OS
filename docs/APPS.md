@@ -157,7 +157,9 @@ see [BASIC.md](BASIC.md).
 
 An app that opens files says which: `opens = "svg svgz"` in `[package.metadata.ochre]`, or
 `opens: svg svgz` in `PACKAGE`. Once it is among the apps, a double click on such a file starts it
-with the path as its argument. Files that Ochre has a program for keep that program.
+with the path as its argument. Files that Ochre has a program for keep that program, and Files offers
+the app under *Open with*. If nothing here opens a file, Ochre says so and searches the App Store for
+its ending, so an app with the right `opens` is found there.
 
 **Opening one.** A file from outside has no permission to run. Ochre then shows its name, version
 and summary, and says that an app can read and change the files of the user. *Open* starts it and

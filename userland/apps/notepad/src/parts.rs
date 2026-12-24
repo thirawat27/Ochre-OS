@@ -93,3 +93,42 @@ pub fn tool(ui: &mut Ui, icon: Icon, name: &str) -> bool {
 pub fn more<R>(ui: &mut Ui, name: &str, width: f32, menu: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     MenuButton::icon_only(icons::MORE).name(name).menu_width(width).show(ui, menu)
 }
+
+/// Colors to choose from, side by side in a menu. The answer is the one that was clicked.
+pub fn swatches(ui: &mut Ui, colors: &[([u8; 3], &str)], now: Option<[u8; 3]>, columns: usize) -> Option<[u8; 3]> {
+    const SIZE: f32 = 30.0;
+    let area = ui.allocate(vec2(ui.available_width(), SIZE * colors.len().div_ceil(columns) as f32));
+    let gap = area.width() / columns as f32;
+    let ring = ui.surface.text();
+    let mut chosen = None;
+    for (i, (c, name)) in colors.iter().enumerate() {
+        let place =
+            Rect::from_center_size(vec2(area.min.x + gap * ((i % columns) as f32 + 0.5), area.min.y + SIZE * ((i / columns) as f32 + 0.5)), vec2(22.0, 22.0));
+        let id = ui.name(("swatch", i));
+        let r = ui.interact(id, place.expand(3.0), Sense::Click);
+        ui.focusable(&r);
+        let color = color(*c);
+        ui.painter().fill(place, Corners::Capsule, color);
+        ui.painter().stroke(place, Corners::Capsule, 1.0, ring.fade(0.22));
+        if now == Some(*c) || r.hovered {
+            ui.painter().stroke(place.expand(3.0), Corners::Capsule, if now == Some(*c) { 2.0 } else { 1.0 }, ring.fade(0.7));
+        }
+        ui.focus_ring(id, place.expand(3.0), Corners::Capsule);
+        ui.describe(|| AccessNode::new(id, Role::Button, place, tr(name)).selected(now == Some(*c)));
+        if r.tooltip(ui, tr(name)).clicked {
+            chosen = Some(*c);
+        }
+    }
+    chosen
+}
+
+pub fn color(c: [u8; 3]) -> Color {
+    Color::hex(u32::from_be_bytes([0, c[0], c[1], c[2]]))
+}
+
+/// A color for letters that can be read on this ground: the one that is wanted, or one like it.
+pub fn readable(ink: Color, ground: Color) -> Color {
+    const ENOUGH: f32 = 3.0;
+    let away = if ground.relative_luminance() > 0.35 { Color::BLACK } else { Color::WHITE };
+    (0..=8).map(|i| ink.lerp(away, i as f32 / 8.0)).find(|c| c.contrast(ground) >= ENOUGH).unwrap_or(away)
+}

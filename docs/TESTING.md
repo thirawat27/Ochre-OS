@@ -82,6 +82,7 @@ the whole suite.
 | `screenshot` | core | PrintScreen saves a PNG |
 | `app-crash` | incident | an app writing through a null pointer is stopped with a crash report; the system goes on |
 | `app-file` | core | apps in one file: a damaged `.oapp` is refused, one from outside asks before its first start and then starts at once; among the apps, it opens its kind of file |
+| `no-app-for-file` | rest | a file that no program here reads: the window that says so, its button that searches the App Store for the ending; a text with an unknown ending still opens in Notepad |
 | `recovery-boot` | core | the recovery boot entry starts Repair & Recovery |
 | `text-mode` | rest | the text mode: commands and a pipe, a second terminal, login with a password (a wrong one is refused), and the way to the desktop |
 | `reset` | rest | `resetos`: a wrong password changes nothing; the right one restarts and empties `/home`, the password of the account too; the usual folders are back and new files stay |

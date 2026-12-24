@@ -1,6 +1,8 @@
 //! The menu that a click with the secondary button opens on a text field. Alovira has none, and
 //! this one works in every field of every program. It types the shortcuts that the fields know.
 
+use std::cell::RefCell;
+
 use alovira_core::access::{AccessNode, Role};
 use alovira_core::input::{Event, Key, Modifiers};
 use alovira_core::{Context, Id, Rect, Ui, Vec2};
@@ -8,6 +10,25 @@ use alovira_widgets::{MenuItem, popup};
 
 use crate::icons;
 use crate::lang::tr;
+
+thread_local! {
+    /// What [`choose_all`] presses in the next frame.
+    static NEXT: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Gives a text field the keyboard and selects all of its text, so that typing replaces it. The
+/// fields know this only as a shortcut, which comes with the next frame.
+pub fn choose_all(ctx: &mut Context, field: Id) {
+    ctx.set_focus(Some(field));
+    NEXT.with_borrow_mut(|n| *n = pressed('a', ctx.input.modifiers));
+    ctx.request_repaint();
+}
+
+/// A shortcut with Ctrl, and what is held after it.
+fn pressed(key: char, after: Modifiers) -> Vec<Event> {
+    let held = Modifiers { ctrl: true, command: true, ..Modifiers::default() };
+    vec![Event::Modifiers(held), Event::Key(Key::Char(key)), Event::Modifiers(after)]
+}
 
 /// The menu of a window, while it is open.
 #[derive(Default)]
@@ -44,8 +65,15 @@ impl FieldMenu {
         }
     }
 
-    /// Shows the menu above the program. What was chosen comes as input for the next frame.
+    /// Shows the menu above the program. What was chosen comes as input for the next frame, after
+    /// what [`choose_all`] asked for.
     pub fn show(&mut self, ui: &mut Ui) -> Vec<Event> {
+        let mut next = NEXT.take();
+        next.extend(self.chosen(ui));
+        next
+    }
+
+    fn chosen(&mut self, ui: &mut Ui) -> Vec<Event> {
         let Some((field, at, secret)) = self.at else { return Vec::new() };
         let mut chosen = None;
         let shown = popup(ui, id(), Rect::from_center_size(at, Vec2::splat(18.0)), 210.0, |ui| {
@@ -70,8 +98,7 @@ impl FieldMenu {
         if key == 'v' {
             return vec![Event::Paste(rt::win::clip_get())];
         }
-        let held = Modifiers { ctrl: true, command: true, ..Modifiers::default() };
-        vec![Event::Modifiers(held), Event::Key(Key::Char(key)), Event::Modifiers(Modifiers::default())]
+        pressed(key, Modifiers::default())
     }
 
     /// After a frame, with what the widgets told about themselves: opens the menu if a field was
@@ -103,13 +130,22 @@ mod tests {
         time: f64,
         own: bool,
         next: Vec<Event>,
+        /// Chooses all of the field once.
+        all: bool,
     }
 
     impl Page {
         fn new(own: bool) -> Self {
             let font = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/NotoSans-Regular.ttf")).expect("the font");
-            let mut p =
-                Self { ctx: Context::new(TextEngine::from_fonts([font])), menu: FieldMenu::default(), text: "abc".into(), time: 0.0, own, next: Vec::new() };
+            let mut p = Self {
+                ctx: Context::new(TextEngine::from_fonts([font])),
+                menu: FieldMenu::default(),
+                text: "abc".into(),
+                time: 0.0,
+                own,
+                next: Vec::new(),
+                all: false,
+            };
             // What lies under the pointer is known from the frame before.
             p.frames(Vec::new());
             p
@@ -122,11 +158,14 @@ mod tests {
                 self.time += 0.05;
                 events.append(&mut self.next);
                 let view = Viewport { size: vec2(400.0, 300.0), pixels_per_point: 1.0 };
-                let (menu, text, own, next) = (&mut self.menu, &mut self.text, self.own, &mut self.next);
+                let (menu, text, own, next, all) = (&mut self.menu, &mut self.text, self.own, &mut self.next, &mut self.all);
                 let out = self.ctx.run(view, self.time, events.drain(..), |ctx| {
                     menu.begin(ctx);
                     alovira_widgets::run(ctx, |ui| {
                         let r = ui.add(TextField::new("Name", text).width(300.0));
+                        if std::mem::take(all) {
+                            choose_all(ui.ctx, r.id);
+                        }
                         if own {
                             r.context_menu(ui, |_| {});
                         }
@@ -162,6 +201,17 @@ mod tests {
         let commands = p.click(90.0, item(0));
         assert!(commands.iter().any(|c| matches!(c, alovira_core::context::Command::Copy(t) if t == "abc")), "{commands:?}");
         assert_eq!(p.text, "");
+    }
+
+    #[test]
+    fn typing_replaces_what_was_chosen() {
+        let mut p = Page::new(false);
+        p.all = true;
+        p.frames(Vec::new());
+        assert_eq!((p.text.as_str(), p.ctx.input.modifiers), ("abc", Modifiers::default()));
+        p.frames(vec![Event::Text("x".into())]);
+        p.frames(vec![Event::Text("y".into())]);
+        assert_eq!(p.text, "xy");
     }
 
     #[test]
