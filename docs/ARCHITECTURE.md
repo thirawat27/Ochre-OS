@@ -48,7 +48,8 @@ listed in `Cargo.lock`.
 | `libs/system/libc` | The C library (`libc.a` and the headers in `include/`), written from C11 and POSIX on top of `rt`; see [C.md](C.md) |
 | `libs/system/filelock` | Which locks of files stand in the way of which, and who waits for whom: the table behind `FILE_LOCK`, tested on the host |
 | `libs/system/cmath` | The C library's mathematics: plain `no_std` functions, tested on the host against its C library |
-| `libs/net/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider); connections between two machines that know each other's key (`pinned.rs`) |
+| `libs/net/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider), revocation lists, client certificates; connections between two machines that know each other's key (`pinned.rs`) |
+| `libs/net/ip6conf` | What the network says about IPv6: router advertisements, SLAAC, DHCPv6, the choice of a source address |
 | `libs/net/peers` | What two machines say to each other, with its limits, and the pairing code; see [PEERS.md](PEERS.md) |
 | `libs/system/sha256` | SHA-256 (system file manifest), HMAC and PBKDF2 (passwords) |
 | `libs/storage/archive`, `libs/system/pkg` | zip, tar and gzip, and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
@@ -425,7 +426,7 @@ A device whose interrupt cannot be set up is polled.
 | USB | xHCI, hubs (nested), HID keyboard / mouse / tablet (report-descriptor driven), network adapters (CDC-ECM and RNDIS, i.e. phone tethering; framing in the host-tested `libs/net/usbnet`), hot-plug |
 | Input | PS/2, virtio-input, USB HID |
 | Display | virtio-gpu (2D, hardware cursor, mode setting; 3D for programs where the host offers virgl, `virtio/gpu3d.rs`), Bochs/QEMU standard VGA (mode setting), or the firmware framebuffer |
-| Network | Intel e1000 and igb (82576; I350 and I210 are not tried), Realtek RTL8139 and RTL8168/8111, virtio-net, USB (CDC-ECM, RNDIS); TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP, IPv6 SLAAC). One card is in use: the first with a link; the others are spares that take over when it is unplugged or has had no link for 3 s (`net/device.rs`); a change of card starts a new interface (sockets closed, DHCP again) |
+| Network | Intel e1000 and igb (82576; I350 and I210 are not tried), Realtek RTL8139 and RTL8168/8111, virtio-net, USB (CDC-ECM, RNDIS); TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP), IPv6 configured by `libs/net/ip6conf` (SLAAC, DHCPv6). One card is in use: the first with a link; the others are spares that take over when it is unplugged or has had no link for 3 s (`net/device.rs`); a change of card starts a new interface (sockets closed, DHCP again) |
 | Audio | Intel HDA, AC'97 and Sound Blaster 16 (x86), virtio-sound; a mixer thread resamples and mixes up to 16 streams. The PC speaker (x86) sounds single tones through `/dev/speaker` |
 | Entropy | virtio-rng: 64 bytes at start-up, 32 more every minute, mixed into the ChaCha20 generator's key (`random::add_seed`: combined with the secret key and run through ChaCha20, so a device's bytes can add but never weaken); besides it the generator uses RDSEED/RDRAND or RNDR, timer jitter and interrupt timestamps |
 | Guest integration | VirtualBox VMMDev (`vbox.rs`): absolute mouse and display-size hints from the host; QEMU has no VMMDev, so it is untested |
@@ -498,6 +499,41 @@ are capped at 16 MiB and every size from the server is checked before arithmetic
 `rt::net::tls_connect` runs `libs/net/tls` over a socket. Certificates are always
 verified against Mozilla's roots plus `*.pem` / `*.crt` in `/sys/certs` and
 `/home/certs`.
+
+**Sessions** are resumed (TLS 1.3 tickets, TLS 1.2 where the server offers it). They are in the
+memory of the process, at most 8 for each of 32 host names, and never used for another name, with
+another client certificate or after the certificates were read anew. So programs with several
+connections gain (the Browser, the Store); a single `curl` does not, nor does `http get`, which
+reads the certificates every time.
+
+**Revocation** has two parts:
+
+- Lists (`*.crl`, PEM or DER) in the two folders always count, for the whole chain: what one names
+  is refused. What no list speaks of passes, and a list counts after its end, too.
+- A request can ask for a check (`Request::check_revoked`, `curl --check-revoked`): before it goes
+  out, the list that the server's certificate names is fetched over plain HTTP and its signature
+  and dates are checked. No answer, an old, damaged or foreign list, or a certificate that names
+  none: the request fails (`RevocationUnknown`). A certificate for 7 days or less that names no list
+  passes, as authorities do not list those. The authorities between are not asked about.
+
+It is not done unasked because it tells the authority that someone here visits one of the hosts of
+that list, and costs a download. Stapled OCSP answers are not looked at: rustls does not check them,
+the large authorities have given OCSP up, and who has stolen a key would not staple.
+
+**Client certificates** (`rt::net::Identity`, `Request::identity`, `curl --cert`): RSA, ECDSA with
+P-256 or P-384 and Ed25519, keys in PEM without a password. Only a request that names one can show
+it. Such requests have connections and sessions of their own, leave the cache out, need `https`,
+and lose the certificate when they are redirected to another server.
+
+**IPv6** is configured by `libs/net/ip6conf`, which sees the frames before smoltcp does and has no
+socket or clock, so it is tested on the host. It knows up to 4 routers (the best preference wins, the
+one in use stays among equals), 8 prefixes, of which 4 become addresses, one address from a DHCPv6
+server if a router sets the M flag, and name servers from DHCPv6 (also with the O flag alone) and
+from the routers. All of it ends with its lifetime; a prefix cannot be cut below two hours by an
+advertisement. Without a router it asks again, ever less often. TCP connections and datagrams start
+from the address that RFC 6724 prefers: not one about to go, one of the prefix that the router in
+use advertises, then the one most like the destination. For pings and DNS smoltcp chooses, and
+only by likeness. There is no duplicate address detection and no test whether a router still answers.
 
 ## Build tool
 

@@ -291,9 +291,11 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
     println!("{tag}: {} ...", case.about);
     let mut why = Vec::new();
     let result = (|| -> Result<(), String> {
-        let (o, m, boot, wav, vars) = configure(case, arch, base)?;
+        let (o, mut m, boot, wav, vars) = configure(case, arch, base)?;
         let mut fx = fixtures::setup(arch, &case.fixtures)?;
         fx.vars.extend(vars);
+        // A fixture can be the network itself.
+        m.netdev = fx.vars.get("NETDEV").cloned();
         put_apps(arch, &case.apps)?;
         if boot.is_some() || m.cmdline.is_some() {
             // A panic is the end of a case, unless the case is about panics.
@@ -358,6 +360,7 @@ const HOST_CRATES: &[&str] = &[
     "tls",
     "peers",
     "usbnet",
+    "ip6conf",
     "usbhid",
     "permit",
     "sdcard",

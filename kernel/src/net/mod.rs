@@ -14,10 +14,12 @@
 //!
 //! The interface is dual-stack. IPv4 is configured by DHCP (with the QEMU
 //! user-network defaults as a fallback). IPv6 gets a link-local address
-//! derived from the MAC (EUI-64) at start-up, and smoltcp's SLAAC adds a
-//! global address and default route from router advertisements (it sends
-//! router solicitations itself). DNS goes to the DHCP server's resolver; a
-//! name with no A record may resolve to its AAAA record.
+//! derived from the MAC (EUI-64) at start-up; `ip6conf` learns the others,
+//! the default route and name servers from router advertisements and DHCPv6
+//! ([`Stack::apply6`]), and chooses the source address of connections and
+//! datagrams (smoltcp does that for pings and DNS). DNS goes to the DHCP
+//! server's resolver, or one learned with IPv6; a name with no A record may
+//! resolve to its AAAA record.
 //!
 //! What this machine sends to itself (127.0.0.0/8, `::1` and its own addresses) never reaches the
 //! card: the frames go around in memory ([`Phy`]). As everything here belongs to the interface of
@@ -44,8 +46,8 @@ use smoltcp::phy::{self, ChecksumCapabilities, DeviceCapabilities, Medium};
 use smoltcp::socket::{dhcpv4, dns, icmp, tcp, udp};
 use smoltcp::time::Instant;
 use smoltcp::wire::{
-    DnsQueryType, EthernetAddress, HardwareAddress, Icmpv4Packet, Icmpv4Repr, Icmpv6Packet, Icmpv6Repr, IpAddress, IpCidr, IpEndpoint, Ipv4Address, Ipv4Cidr,
-    Ipv6Address, Ipv6Cidr,
+    DnsQueryType, EthernetAddress, HardwareAddress, Icmpv4Packet, Icmpv4Repr, Icmpv6Packet, Icmpv6Repr, IpAddress, IpCidr, IpEndpoint, IpListenEndpoint,
+    Ipv4Address, Ipv4Cidr, Ipv6Address, Ipv6Cidr,
 };
 
 use crate::mm::user;
@@ -53,6 +55,8 @@ use crate::proc::{self, FdObj};
 use crate::sched::WaitQueue;
 use crate::sync::SpinLock;
 use abi::{NetInfo, NetInfo6, err, sys};
+use ip6conf::Conf;
+
 use device::{MAX_FRAME, NET_WQ, NetDevice};
 
 const TCP_RX_BUF: usize = 64 * 1024;
@@ -76,9 +80,9 @@ const LINGER_MS: u64 = 5_000;
 const REST_MS: u64 = 60_000;
 /// Use the QEMU user-network defaults when DHCP has not answered by then.
 const DHCP_FALLBACK_MS: u64 = 5_000;
-/// How long a socket call waits for SLAAC to give the interface an address
+/// How long a socket call waits for the network to give the interface an address
 /// usable for a non-link-local IPv6 destination.
-const SLAAC_WAIT_MS: u64 = 6_000;
+const IPV6_WAIT_MS: u64 = 6_000;
 /// Poll interval for cards without interrupts while traffic is flowing / idle.
 const POLL_BUSY_MS: u64 = 2;
 const POLL_IDLE_MS: u64 = 10;
@@ -159,8 +163,9 @@ struct Stack {
     started_ns: u64,
     /// Time (ns) of the last frame sent or received, for the polling interval.
     last_traffic: u64,
-    /// IPv6 addresses and router as last logged, to report SLAAC changes.
-    v6_seen: (Vec<Ipv6Cidr>, Option<Ipv6Address>),
+    /// What the network says about IPv6, and whether there was a cable to hear it.
+    conf6: Conf,
+    had_link: bool,
     /// Which stack this is: a new one is made when the card changes, and
     /// smoltcp handles (DNS queries, ping sockets) held across calls are
     /// only valid in the stack that made them.
@@ -179,6 +184,10 @@ fn now_ns() -> u64 {
     crate::hal::now_ns()
 }
 
+fn now_ms() -> u64 {
+    now_ns() / 1_000_000
+}
+
 fn now() -> Instant {
     Instant::from_micros((now_ns() / 1000) as i64)
 }
@@ -192,6 +201,7 @@ struct Phy<'a> {
     tx: &'a mut u64,
     around: &'a mut VecDeque<Vec<u8>>,
     own: &'a [IpAddress],
+    conf6: &'a mut Conf,
     /// Ports of listeners, and how many clients each of them has room for.
     room: &'a mut [(u16, usize)],
 }
@@ -256,7 +266,15 @@ impl Phy<'_> {
     }
 
     fn reborrow(&mut self) -> Phy<'_> {
-        Phy { dev: &mut *self.dev, rx: &mut *self.rx, tx: &mut *self.tx, around: &mut *self.around, own: self.own, room: &mut *self.room }
+        Phy {
+            dev: &mut *self.dev,
+            rx: &mut *self.rx,
+            tx: &mut *self.tx,
+            around: &mut *self.around,
+            own: self.own,
+            conf6: &mut *self.conf6,
+            room: &mut *self.room,
+        }
     }
 }
 
@@ -301,6 +319,9 @@ impl phy::Device for Phy<'_> {
         loop {
             let frame = self.dev.receive()?;
             *self.rx += 1;
+            if self.conf6.receive(now_ms(), &frame) {
+                continue;
+            }
             // Nobody else can have these addresses.
             if !v4_ends(&frame).is_some_and(|(from, to)| LOCAL.contains_addr(&from) || LOCAL.contains_addr(&to)) && !self.has_no_room(&frame) {
                 return Some((RxTok(frame), TxTok(self.reborrow())));
@@ -334,20 +355,22 @@ impl Stack {
         let mut config = Config::new(hw);
         let m = u64::from_le_bytes([mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], 0, 0]);
         config.random_seed = now_ns().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ m;
-        config.slaac = true;
+        let rand = || {
+            let mut b = [0; 8];
+            crate::random::fill(&mut b);
+            u64::from_le_bytes(b)
+        };
+        let mut conf6 = Conf::new(mac, rand, now_ms());
         let (mut rx, mut tx, mut around) = (0, 0, VecDeque::new());
-        let mut iface = Interface::new(config, &mut Phy { dev: &mut *dev, rx: &mut rx, tx: &mut tx, around: &mut around, own: &[], room: &mut [] }, now());
+        let mut iface = Interface::new(
+            config,
+            &mut Phy { dev: &mut *dev, rx: &mut rx, tx: &mut tx, around: &mut around, own: &[], conf6: &mut conf6, room: &mut [] },
+            now(),
+        );
         iface.update_ip_addrs(|a| _ = a.push(IpCidr::Ipv4(LOCAL)));
-        // The link-local address (fe80::/64 + EUI-64 of the MAC). SLAAC's
-        // router solicitations are sent from it, so it must exist before
-        // the first poll.
-        let fe80 = Ipv6Cidr::new(Ipv6Address::new(0xfe80, 0, 0, 0, 0, 0, 0, 0), 64);
-        if let Some(ll) = Ipv6Cidr::from_link_prefix(&fe80, hw) {
-            iface.update_ip_addrs(|a| {
-                let _ = a.push(IpCidr::Ipv6(ll));
-            });
-            klog!("net: IPv6 link-local {}/{}", ll.address(), ll.prefix_len());
-        }
+        let ll = Ipv6Cidr::new(conf6.link_local(), 64);
+        iface.update_ip_addrs(|a| _ = a.push(IpCidr::Ipv6(ll)));
+        klog!("net: IPv6 link-local {}/{}", ll.address(), ll.prefix_len());
         let mut sockets = SocketSet::new(Vec::new());
         let dhcp = sockets.add(dhcpv4::Socket::new());
         let queries: Vec<Option<dns::DnsQuery>> = (0..4).map(|_| None).collect();
@@ -369,7 +392,8 @@ impl Stack {
             next_port: 49152 + (t % 16000) as u16,
             started_ns: t,
             last_traffic: t,
-            v6_seen: (Vec::new(), None),
+            conf6,
+            had_link: true,
             generation: GENERATION.fetch_add(1, Ordering::Relaxed),
         }
     }
@@ -394,28 +418,10 @@ impl Stack {
     }
 
     /// Whether IPv6 traffic to `dst` has a suitable source address: any
-    /// link-local one for link-local destinations, otherwise one from SLAAC.
+    /// link-local one for link-local destinations, otherwise one from the network.
     fn v6_ready(&self, dst: Ipv6Address) -> bool {
         let link = dst.is_unicast_link_local() || dst.is_multicast();
         self.v6_addrs().iter().any(|c| link || !c.address().is_unicast_link_local())
-    }
-
-    /// Log IPv6 address and router changes made by SLAAC.
-    fn log_v6_changes(&mut self) -> bool {
-        let now = (self.v6_addrs(), self.v6_router());
-        if now == self.v6_seen {
-            return false;
-        }
-        for c in now.0.iter().filter(|c| !self.v6_seen.0.contains(c)) {
-            if !c.address().is_unicast_link_local() {
-                klog!("net: IPv6 SLAAC address {}/{} router {}", c.address(), c.prefix_len(), now.1.unwrap_or(Ipv6Address::UNSPECIFIED));
-            }
-        }
-        for c in self.v6_seen.0.iter().filter(|c| !now.0.contains(c)) {
-            klog!("net: IPv6 address {}/{} expired", c.address(), c.prefix_len());
-        }
-        self.v6_seen = now;
-        true
     }
 
     fn alloc_port(&mut self) -> u16 {
@@ -481,15 +487,23 @@ impl Stack {
         let listeners = self.socks.values().filter(|s| !s.backlog.is_empty());
         let mut room: Vec<(u16, usize)> = listeners.filter_map(|s| Some((s.local?, free(s)))).collect();
         let r = {
-            let mut phy =
-                Phy { dev: &mut *self.dev, rx: &mut self.rx_packets, tx: &mut self.tx_packets, around: &mut self.around, own: &self.own, room: &mut room };
+            let mut phy = Phy {
+                dev: &mut *self.dev,
+                rx: &mut self.rx_packets,
+                tx: &mut self.tx_packets,
+                around: &mut self.around,
+                own: &self.own,
+                conf6: &mut self.conf6,
+                room: &mut room,
+            };
             self.iface.poll(t, &mut phy, &mut self.sockets)
         };
         let mut changed = r == PollResult::SocketStateChanged || rx0 != self.rx_packets || tx0 != self.tx_packets;
         if changed {
             self.last_traffic = now_ns();
         }
-        changed |= self.log_v6_changes();
+        let next6 = self.poll6();
+        changed |= self.conf6.take_changed() && self.apply6();
 
         // DHCP.
         let ev = match self.sockets.get_mut::<dhcpv4::Socket>(self.dhcp).poll() {
@@ -548,12 +562,13 @@ impl Stack {
 
         // What this machine has sent to itself is there already.
         let delay = if self.around.is_empty() { self.iface.poll_delay(now(), &self.sockets).map(|d| d.total_millis()) } else { Some(0) };
+        let delay = Some(delay.unwrap_or(u64::MAX).min(next6));
         (changed, delay)
     }
 
     fn apply(&mut self, cfg: Option<IpConfig>, how: &str) {
         self.iface.update_ip_addrs(|a| {
-            // IPv6 addresses are managed separately (link-local and SLAAC).
+            // Those of IPv6 are not from here.
             a.retain(|c| !matches!(c, IpCidr::Ipv4(_)));
             if let Some(c) = &cfg {
                 let _ = a.push(IpCidr::Ipv4(c.addr));
@@ -566,8 +581,6 @@ impl Stack {
         if let Some(gw) = cfg.as_ref().and_then(|c| c.gateway) {
             let _ = routes.add_default_ipv4_route(gw);
         }
-        let servers: Vec<IpAddress> = cfg.iter().flat_map(|c| c.dns.iter().map(|&d| IpAddress::Ipv4(d))).collect();
-        self.sockets.get_mut::<dns::Socket>(self.dns).update_servers(&servers);
         if let Some(c) = &cfg {
             let m = self.dev.mac();
             let unspec = Ipv4Address::UNSPECIFIED;
@@ -588,6 +601,78 @@ impl Stack {
             );
         }
         self.cfg = cfg;
+        self.apply_dns();
+    }
+
+    /// The name servers, best first: smoltcp asks the next one only after 10 s.
+    fn apply_dns(&mut self) {
+        let v4 = self.cfg.iter().flat_map(|c| c.dns.iter().map(|&d| IpAddress::Ipv4(d)));
+        let mut servers: Vec<IpAddress> = v4.collect();
+        let v6 = self.conf6.dns().into_iter().map(IpAddress::Ipv6);
+        // The fallback is only a guess.
+        let at = if self.leased { servers.len() } else { 0 };
+        servers.splice(at..at, v6);
+        self.sockets.get_mut::<dns::Socket>(self.dns).update_servers(&servers);
+    }
+
+    /// Sends what IPv6 needs to know the network, and gives the time (ms) until there is more to do.
+    fn poll6(&mut self) -> u64 {
+        let (t, link) = (now_ms(), self.dev.link_up());
+        if link && !self.had_link {
+            self.conf6.link_up(t);
+        }
+        self.had_link = link;
+        loop {
+            let ready = link && self.dev.can_transmit();
+            match self.conf6.poll(t, ready) {
+                Some(f) => self.tx_packets += u64::from(self.dev.transmit(&f)),
+                None if ready => return self.conf6.next().saturating_sub(t),
+                // Until the card can send again.
+                None => return u64::MAX,
+            }
+        }
+    }
+
+    /// Gives the interface the IPv6 addresses, the router and the name servers that are known now.
+    /// Returns whether an address or the router is another.
+    fn apply6(&mut self) -> bool {
+        self.apply_dns();
+        let (old, old_router) = (self.v6_addrs(), self.v6_router());
+        let (addrs, router) = (self.conf6.addrs(), self.conf6.router());
+        let mut new = vec![Ipv6Cidr::new(self.conf6.link_local(), 64)];
+        new.extend(addrs.iter().map(|a| Ipv6Cidr::new(a.addr, a.prefix_len)));
+        if new == old && router == old_router {
+            return false;
+        }
+        self.iface.update_ip_addrs(|a| {
+            a.retain(|c| !matches!(c, IpCidr::Ipv6(_)));
+            new.iter().for_each(|c| _ = a.push(IpCidr::Ipv6(*c)));
+        });
+        let routes = self.iface.routes_mut();
+        routes.remove_default_ipv6_route();
+        if let Some(r) = router {
+            let _ = routes.add_default_ipv6_route(r);
+        }
+        for a in addrs.iter().filter(|a| !old.iter().any(|c| (c.address(), c.prefix_len()) == (a.addr, a.prefix_len))) {
+            let how = if a.dhcp { "DHCPv6" } else { "SLAAC" };
+            klog!("net: IPv6 {} address {}/{} router {}", how, a.addr, a.prefix_len, router.unwrap_or(Ipv6Address::UNSPECIFIED));
+        }
+        for c in old.iter().filter(|c| !new.contains(c)) {
+            klog!("net: IPv6 address {}/{} expired", c.address(), c.prefix_len());
+        }
+        if router != old_router {
+            klog!("net: IPv6 router {}", router.unwrap_or(Ipv6Address::UNSPECIFIED));
+        }
+        true
+    }
+
+    /// The address to talk to `to` from, if this side has to choose it: smoltcp does not know which
+    /// ones are about to go, nor what the router in use has advertised.
+    fn source(&self, to: IpAddress) -> Option<IpAddress> {
+        match to {
+            IpAddress::Ipv6(to) => self.conf6.source(now_ms(), to).map(IpAddress::Ipv6),
+            _ => None,
+        }
     }
 
     /// The caller's socket, checking ownership.
@@ -740,7 +825,7 @@ fn wait_route(dst: IpAddress, until: u64) -> Result<(), isize> {
         IpAddress::Ipv4(ip) if ip.is_loopback() => Ok(()),
         IpAddress::Ipv4(_) => wait_configured(until),
         IpAddress::Ipv6(v6) => {
-            let until = until.min(deadline(SLAAC_WAIT_MS));
+            let until = until.min(deadline(IPV6_WAIT_MS));
             wait_for(until, |s| s.v6_ready(v6).then_some(Ok(()))).map_err(|e| if e == -err::ETIMEDOUT { -err::EHOSTUNREACH } else { e })
         }
     }
@@ -798,6 +883,7 @@ fn connect(id: u32, pid: u32, ip: IpAddress, port: u16) -> Result<(), isize> {
         };
         match kind {
             Kind::Tcp => {
+                let local = IpListenEndpoint { addr: s.source(ip), port: local };
                 let cx = s.iface.context();
                 s.sockets.get_mut::<tcp::Socket>(handle).connect(cx, remote, local).map_err(|e| match e {
                     tcp::ConnectError::InvalidState => -err::EINVAL,
@@ -866,7 +952,8 @@ fn send_buf(id: u32, pid: u32, data: &[u8], timeout_ms: u64) -> Result<usize, is
                 if data.len() > UDP_MAX_PAYLOAD {
                     return Some(Err(-err::EINVAL));
                 }
-                match s.sockets.get_mut::<udp::Socket>(sk.handle).send_slice(data, remote) {
+                let to = udp::UdpMetadata { local_address: s.source(remote.addr), ..remote.into() };
+                match s.sockets.get_mut::<udp::Socket>(sk.handle).send_slice(data, to) {
                     Ok(()) => Some(Ok(data.len())),
                     Err(udp::SendError::BufferFull) => None,
                     Err(udp::SendError::Unaddressable) => Some(Err(-err::EHOSTUNREACH)),
@@ -1088,7 +1175,8 @@ fn send_to(id: u32, pid: u32, data: &[u8], to: IpEndpoint) -> Result<usize, isiz
             Ok(sk) => sk,
             Err(e) => return Some(Err(e)),
         };
-        match s.sockets.get_mut::<udp::Socket>(sk.handle).send_slice(data, to) {
+        let meta = udp::UdpMetadata { local_address: s.source(to.addr), ..to.into() };
+        match s.sockets.get_mut::<udp::Socket>(sk.handle).send_slice(data, meta) {
             Ok(()) => Some(Ok(data.len())),
             Err(udp::SendError::BufferFull) => None,
             Err(udp::SendError::Unaddressable) => Some(Err(-err::EHOSTUNREACH)),
@@ -1482,9 +1570,9 @@ fn info6() -> NetInfo6 {
             i.addrs[n] = c.address().octets();
             i.prefix[n] = c.prefix_len();
             i.count += 1;
-            if !c.address().is_unicast_link_local() {
-                i.flags |= abi::NET6_SLAAC;
-            }
+        }
+        for a in s.conf6.addrs() {
+            i.flags |= if a.dhcp { abi::NET6_DHCP } else { abi::NET6_SLAAC };
         }
         if let Some(r) = s.v6_router() {
             i.router = r.octets();

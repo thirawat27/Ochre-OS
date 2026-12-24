@@ -37,8 +37,8 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 - **Storage**: `/home` on **ext4** (extents, metadata checksums, jbd2 journal replayed
   after a crash), USB sticks on **FAT32** or ext4, a read-only system image, RAM `/tmp`.
   Damaged volumes are checked and repaired at mount.
-- **Network**: DHCP, DNS, TCP, UDP, ping, NTP, IPv6 (SLAAC), and **HTTPS** (TLS 1.3 / 1.2
-  with certificate verification). Programs reach each other over 127.0.0.1.
+- **Network**: DHCP, DNS, TCP, UDP, ping, NTP, IPv6 (SLAAC, DHCPv6), and **HTTPS** (TLS 1.3 / 1.2
+  with certificate verification, revocation lists and client certificates). Programs reach each other over 127.0.0.1.
 - **Drivers**: virtio (block, SCSI, GPU, net, input, sound, entropy), AHCI, NVMe, parallel ATA (IDE),
   SD card readers (SDHCI),
   xHCI USB (keyboard, mouse, tablet, storage, network adapters and phone tethering
@@ -254,7 +254,7 @@ kernel/       kernel: arch, memory, scheduler, VFS, drivers, network, audio, win
 libs/         crates that the kernel and the programs share
   system/     abi, rt, std-ochre (Rust's standard library), libc (the C library), pkg, ...
   storage/    file systems, partition tables, archives
-  net/        TLS, USB network adapters
+  net/        TLS, the configuration of IPv6, USB network adapters
   graphics/   alovira-ochre (windows and widgets), alovira-soft (its renderer), text, pictures
   web/        the document and the scripts of a page, history and bookmarks
 userland/     the programs, a workspace of its own
@@ -278,10 +278,14 @@ How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Tested in QEMU only; real PCs, their ACPI tables and device quirks are untested.
 - Raspberry Pi 4: boots in a QEMU machine shaped like it; no drivers for its USB,
   Ethernet or SD card.
-- No Wi-Fi or Bluetooth. IPv6: one SLAAC prefix, no DHCPv6.
+- No Wi-Fi or Bluetooth. IPv6: nothing looks whether another machine has the same address,
+  and a router that stops answering is used until its lifetime ends.
 - The ext4 repair handles common damage but not everything `e2fsck` does; inline-data,
   quota, bigalloc and encrypted volumes are mounted read-only.
-- HTTPS: no revocation checks, session resumption or client certificates.
+- HTTPS: a revoked certificate is only noticed if a list in `/home/certs` names it or the
+  program asks for the check (`curl --check-revoked`); the Browser does not ask. Sessions are
+  resumed within one program only. Client certificates are for `curl` and programs, not for
+  the Browser.
 - Processes are isolated from each other's memory, and a program has to ask before it takes a
   picture of the screen, changes settings, shuts down, closes other programs or reads their
   notifications. All programs of a user may still read and change all files of that user, unless

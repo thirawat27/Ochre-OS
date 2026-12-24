@@ -1,0 +1,30 @@
+about: A network with IPv6 only: addresses from three prefixes and a DHCPv6 server, one of them for 25 s; names from the server that DHCPv6 names; connections come from the address that fits the router in use, also after this router has gone
+arch: all
+fixture: ipv6-router
+markers: selftest: PASS | net: IPv6 router fe80::1 | net: IPv6 SLAAC address 2001:db8:1:0:5054:ff:fe12:3456/64 router fe80::1 | net: IPv6 SLAAC address 2001:db8:2:0:5054:ff:fe12:3456/64 | net: IPv6 SLAAC address 2001:db8:3:0:5054:ff:fe12:3456/64 | net: IPv6 DHCPv6 address 2001:db8:d::100/128 router fe80::1
+after: net: IPv6 address 2001:db8:2:0:5054:ff:fe12:3456/64 expired | expect: ok /tmp/p | :8080/one -> 200 | :8080/renewed -> 200 | :8080/bye -> 200 | net: IPv6 router fe80::2 | :8080/two -> 200
+forbidden: panic | expect: FAIL | -> 404 | (terminal) killed
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type ping6 router.test 2 > /tmp/p; run selftest expect /tmp/p 2 received
+key ret
+sleep 12000
+type http get http://[2001:db8:3:1::80]:8080/one
+key ret
+sleep 4000
+type http get http://[2001:db8:3:1::80]:8080/renewed
+key ret
+sleep 4000
+type http get http://[2001:db8:3:1::80]:8080/bye
+key ret
+wait net: IPv6 router fe80::2
+type http get http://[2001:db8:3:1::80]:8080/two
+key ret
+sleep 4000
+wait 2001:db8:2:0:5054:ff:fe12:3456/64 expired

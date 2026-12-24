@@ -117,22 +117,28 @@ impl Link for Tcp {
     }
 }
 
+/// To which host, and with which secrecy.
+type Wanted = (String, (u64, bool));
+
 struct Fake {
     port: u16,
     start: Instant,
     /// Milliseconds added to the clocks.
     later: Arc<AtomicU64>,
     connected: Arc<AtomicUsize>,
+    /// Of every connection.
+    secrecy: Arc<Mutex<Vec<Wanted>>>,
 }
 
 const NOW: u64 = 1_800_000_000;
 
 impl System for Fake {
-    fn connect(&self, url: &Url) -> Result<(Box<dyn Link>, Option<SessionInfo>), Error> {
+    fn connect(&self, url: &Url, secrecy: &Secrecy) -> Result<(Box<dyn Link>, Option<SessionInfo>), Error> {
         self.connected.fetch_add(1, SeqCst);
+        self.secrecy.lock().unwrap().push((url.host.clone(), secrecy.key()));
         let s = TcpStream::connect(("127.0.0.1", self.port)).map_err(net)?;
         s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        Ok((Box::new(Tcp(s)), url.https.then_some(SessionInfo { version: "TLS 1.3", suite: "TLS13_AES_128_GCM_SHA256" })))
+        Ok((Box::new(Tcp(s)), url.https.then_some(SessionInfo { version: "TLS 1.3", suite: "TLS13_AES_128_GCM_SHA256", resumed: false })))
     }
     fn uptime_ms(&self) -> u64 {
         self.start.elapsed().as_millis() as u64 + self.later.load(SeqCst)
@@ -150,6 +156,7 @@ struct Web {
     client: Client,
     later: Arc<AtomicU64>,
     connected: Arc<AtomicUsize>,
+    secrecy: Arc<Mutex<Vec<Wanted>>>,
 }
 
 impl Web {
@@ -158,8 +165,9 @@ impl Web {
     }
     fn with(answer: impl Fn(&Seen) -> Reply + Send + Sync + 'static, more: impl FnOnce(Client) -> Client) -> Web {
         let (server, later, connected) = (serve(answer), Arc::new(AtomicU64::new(0)), Arc::new(AtomicUsize::new(0)));
-        let fake = Fake { port: server.port, start: Instant::now(), later: later.clone(), connected: connected.clone() };
-        Web { server, client: more(Client::with_system(Box::new(fake))), later, connected }
+        let fake = Fake { port: server.port, start: Instant::now(), later: later.clone(), connected: connected.clone(), secrecy: Arc::default() };
+        let secrecy = fake.secrecy.clone();
+        Web { server, client: more(Client::with_system(Box::new(fake))), later, connected, secrecy }
     }
     fn get(&self, url: &str) -> Result<Response, Error> {
         self.client.send(&Request::get(url))
@@ -508,7 +516,7 @@ fn files_come_in_parts() {
 #[test]
 fn failures_say_what_happened() {
     let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let fake = Fake { port: free, start: Instant::now(), later: Arc::default(), connected: Arc::default() };
+    let fake = Fake { port: free, start: Instant::now(), later: Arc::default(), connected: Arc::default(), secrecy: Arc::default() };
     let e = Client::with_system(Box::new(fake)).send(&Request::get("http://a.test/")).err().unwrap();
     assert_eq!((e.code(), e.to_string().as_str()), (-abi::err::ECONNREFUSED, "connection refused"));
     assert_eq!(Error::Net(-abi::err::ENOENT).to_string(), "server name not found");
@@ -899,4 +907,57 @@ fn the_cache_stays_small() {
     }
     let kept = (0..8).filter(|i| w.get(&format!("http://a.test/{i}")).unwrap().from_cache).count();
     assert!(kept <= 5, "{kept}");
+}
+
+// ---- certificates --------------------------------------------------------------------
+
+#[test]
+fn an_identity_is_for_the_requests_that_name_it() {
+    let w = Web::with(
+        |r| match r.path.as_str() {
+            "/there" => redirect(302, "https://b.test/x"),
+            "/here" => redirect(302, "/x"),
+            _ => ok("Cache-Control: max-age=100\r\n", b"x"),
+        },
+        |c| c.with_cache(None),
+    );
+    let file = |n: &str| std::fs::read(format!("{}/../../net/tls/tests/data/{n}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let new = || crate::net::Identity::new(&file("p256.pem"), &file("p256.key")).unwrap();
+    let (one, two) = (new(), new());
+    let go = |req: Request| w.client.send(&req).unwrap();
+    let get = |url: &str| Request::get(url);
+    let mut n = 0;
+    // What the connections since the last time were like.
+    let mut since = || {
+        let all = w.secrecy.lock().unwrap()[n..].to_vec();
+        n += all.len();
+        all
+    };
+    let with = |host: &str, id: u64, check: bool| (host.to_owned(), (id, check));
+
+    go(get("https://a.test/x").identity(one.clone()));
+    assert_eq!(since(), [with("a.test", one.id, false)]);
+    // Not the connection, and not what the cache has.
+    assert!(!go(get("https://a.test/x")).from_cache);
+    assert_eq!(since(), [with("a.test", 0, false)]);
+    assert!(go(get("https://a.test/x")).from_cache);
+    assert!(!go(get("https://a.test/x").identity(one.clone())).from_cache);
+    assert_eq!(since(), []);
+    go(get("https://a.test/x").identity(two.clone()));
+    assert_eq!(since(), [with("a.test", two.id, false)]);
+    // A connection that nobody checked is not good enough for who wants it.
+    assert!(!go(get("https://a.test/x").check_revoked()).from_cache);
+    assert_eq!(since(), [with("a.test", 0, true)]);
+
+    go(get("https://a.test/here").identity(one.clone()));
+    assert_eq!(since(), []);
+    // Another server does not get to see it, but is checked like the first.
+    go(get("https://a.test/there").identity(one.clone()).check_revoked());
+    assert_eq!(since(), [with("a.test", one.id, true), with("b.test", 0, true)]);
+
+    let e = w.client.send(&get("http://a.test/x").identity(one.clone()));
+    assert!(matches!(e, Err(Error::BadRequest(_))));
+    assert_eq!(since(), []);
+    // Nothing of the key gets into a log.
+    assert_eq!(format!("{one:?}"), format!("Identity({})", one.id));
 }

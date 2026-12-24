@@ -1904,7 +1904,8 @@ pub struct NetInfo6 {
     pub count: u32,
     /// `NET6_*` flags.
     pub flags: u32,
-    /// Interface addresses: the link-local one first, then SLAAC ones.
+    /// Interface addresses: the link-local one first, then those from the
+    /// network (there can be more than fit).
     pub addrs: [[u8; 16]; 4],
     pub prefix: [u8; 4],
     /// Default router learned from router advertisements (if `NET6_ROUTER`).
@@ -1915,6 +1916,8 @@ pub struct NetInfo6 {
 pub const NET6_ROUTER: u32 = 1;
 /// `NetInfo6::flags`: an address was configured from a router advertisement.
 pub const NET6_SLAAC: u32 = 2;
+/// `NetInfo6::flags`: a DHCPv6 server has given an address.
+pub const NET6_DHCP: u32 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
