@@ -2254,6 +2254,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mail"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "alovira-ochre",
+ "notepad",
+ "notes",
+ "rt",
+ "tls",
+ "zeroize",
+]
+
+[[package]]
 name = "malloc_size_of_derive"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

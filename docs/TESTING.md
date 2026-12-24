@@ -127,6 +127,7 @@ the whole suite.
 | `everyday-apps` | core | Clock, Calendar, Archives, System Log and Characters by their command-line modes: right and wrong times, dates, archives and code points |
 | `small-tools` | rest | To-do, Focus Timer, Password Maker, Colour Picker, Hex Viewer and Markdown Reader by their command-line modes |
 | `weather` | rest | Weather with a host server in place of the real service: a city is looked up, its forecast is read, an unknown city and a missing server are told; the window keeps a city |
+| `mail` | rest | Mail against a host server: the messages of a mailbox with TLS and with STARTTLS, one in Thai and TIS-620, one with a file; a wrong password and a wrong certificate are refused, a message is sent and comes back; the window sets up an account and shows it |
 | `fonts-keys` | rest | Fonts reads the fonts of the system and refuses a file that is none; the On-Screen Keyboard types a command into the Terminal, by its command-line mode and with clicks, and never takes the focus |
 | `units` | rest | conversions by the command-line mode of Unit Converter, and that impossible ones are refused |
 | `pdfview` | rest | a page of a document becomes a picture, damaged and missing files are named, a document opens in its window |
@@ -337,6 +338,7 @@ failed post check fails the case.
 | `ipv6-router` | `tests/fixtures/ipv6_router.py` is the network of the first card: two IPv6 routers, a DHCPv6 and a name server, a web server that checks where a request comes from; no IPv4 | `NETDEV` (used by the suite in place of QEMU's own network) |
 | `burst` | `tests/fixtures/burst.py` is the network of the first card: it answers a ping of the guest with 200 at once, and itself only when all of them have been answered | `NETDEV` |
 | `tls` | `tests/fixtures/tls_server.py` (makes a test CA, certificates and revocation lists); the CA and its list are copied to `/home/certs`, a client certificate with its key to `/home/client.pem` | `TLS13_PORT`, `TLS12_PORT`, `EXPIRED_PORT`, `WRONGNAME_PORT`, `SELFSIGNED_PORT`, `REVOKED_PORT`, `LISTED_PORT`, `UNLISTED_PORT`, `NOLIST_PORT`, `CLIENT_PORT` |
+| `mail` | `tests/fixtures/mail_server.py`: a mailbox with IMAP and SMTP, whose messages stay on the host (`me@example.com`, password `ochre-mail`); its test CA is copied to `/home/certs` | `IMAPS_PORT`, `IMAP_PORT` and `SMTP_PORT` (both STARTTLS), `SMTPS_PORT`, `BADMAIL_PORT` (a certificate of nobody) |
 | `usb-stick` | a FAT32 stick with `/hello.txt` (`hello-from-usb`) | |
 | `usb-stick-dirty` | the same, damaged by `tests/fixtures/damage_fat.py` | |
 | `sd-card` | a 64 MiB FAT32 SD card image with `/hello.txt` (`hello-from-sd`), used by the `sdcard` machine option | `SD_IMG_JSON` (its path, escaped for QMP JSON) |

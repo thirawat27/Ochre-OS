@@ -36,6 +36,7 @@ programs! {
     json = json::main,
     ledger = ledger::main,
     logs = logs::main,
+    mail = mail::main,
     magnifier = magnifier::main,
     manual = manual::main,
     mdview = mdview::main,

@@ -112,6 +112,12 @@ pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
                 crate::image::put_files(arch, &[dir.join("ca.crl")], "/certs/ochre-test-ca.crl");
                 crate::image::put_files(arch, &[dir.join("client.pem")], "/client.pem");
             }
+            "mail" => {
+                let dir = build_dir().join("mail");
+                a.start_server("mail_server.py", &["--certs".into(), dir.display().to_string()])?;
+                make_data_disk(arch, false);
+                crate::image::put_files(arch, &[dir.join("ca.pem")], "/certs/ochre-test-ca.pem");
+            }
             "usb-stick" => usb_stick(arch, false)?,
             "usb-stick-dirty" => usb_stick(arch, true)?,
             // A stick that the image of the install medium was written to.
