@@ -13,7 +13,7 @@ use notepad::{parts::Row, print, words};
 const ENGLISH: &str = include_str!("en.md");
 const THAI: &str = include_str!("th.md");
 /// The name of each page, in their order, and its icon. A page about a program has the name of it.
-const PAGES: [(&str, Icon); 24] = [
+const PAGES: [(&str, Icon); 25] = [
     ("start", icons::STAR),
     ("keyboard", icons::KEYBOARD),
     ("mouse", icons::MOUSE),
