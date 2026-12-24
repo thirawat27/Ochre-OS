@@ -57,6 +57,8 @@ pub const RO_COMPAT_GDT_CSUM: u32 = 0x10;
 pub const RO_COMPAT_DIR_NLINK: u32 = 0x20;
 pub const RO_COMPAT_EXTRA_ISIZE: u32 = 0x40;
 pub const RO_COMPAT_METADATA_CSUM: u32 = 0x400;
+/// The orphan file may hold entries.
+pub const RO_COMPAT_ORPHAN_PRESENT: u32 = 0x10000;
 /// Read-only compat features that can be written.
 pub const RO_COMPAT_WRITE: u32 = RO_COMPAT_SPARSE_SUPER
     | RO_COMPAT_LARGE_FILE
@@ -65,7 +67,8 @@ pub const RO_COMPAT_WRITE: u32 = RO_COMPAT_SPARSE_SUPER
     | RO_COMPAT_GDT_CSUM
     | RO_COMPAT_DIR_NLINK
     | RO_COMPAT_EXTRA_ISIZE
-    | RO_COMPAT_METADATA_CSUM;
+    | RO_COMPAT_METADATA_CSUM
+    | RO_COMPAT_ORPHAN_PRESENT;
 
 // bg_flags
 pub const BG_INODE_UNINIT: u16 = 0x1;

@@ -461,36 +461,58 @@ impl<D: BlockDev> Ext4Fs<D> {
         }
     }
 
-    /// Free all blocks of an indirect-mapped file.
-    pub(crate) fn indirect_free_all(&mut self, ind: &mut Inode) -> Result<(), Error> {
-        let ib = ind.i_block().to_vec();
-        for i in 0..15 {
-            let b = le32(&ib, i * 4) as u64;
-            if b == 0 {
-                continue;
+    /// Free the blocks of an indirect-mapped file from logical block `from`
+    /// on.
+    pub(crate) fn indirect_truncate(&mut self, ind: &mut Inode, from: u32) -> Result<(), Error> {
+        let per = (self.bs / 4) as u64;
+        let mut ib = ind.i_block().to_vec();
+        let mut freed = 0;
+        for i in 0..15usize {
+            let (level, base) = match i {
+                0..=11 => (0, i as u64),
+                12 => (1, 12),
+                13 => (2, 12 + per),
+                _ => (3, 12 + per + per * per),
+            };
+            let p = le32(&ib, i * 4) as u64;
+            if p != 0 && self.free_indirect_rec(p, level, base, from as u64, &mut freed)? {
+                set_le32(&mut ib, i * 4, 0);
             }
-            let level = i.saturating_sub(11);
-            self.free_indirect_rec(b, level as u32)?;
         }
-        ind.i_block_mut().fill(0);
-        let huge = self.sb.has_ro_compat(crate::sb::RO_COMPAT_HUGE_FILE);
-        ind.set_blocks512(0, self.bs, huge);
+        ind.i_block_mut().copy_from_slice(&ib);
+        self.add_inode_blocks(ind, -freed);
         Ok(())
     }
 
-    fn free_indirect_rec(&mut self, blk: u64, level: u32) -> Result<(), Error> {
+    /// Free what `blk` (the first of its data is logical block `base`) maps
+    /// from `from` on; returns whether nothing is left and it was freed too.
+    fn free_indirect_rec(&mut self, blk: u64, level: u32, base: u64, from: u64, freed: &mut i64) -> Result<bool, Error> {
+        let per = (self.bs / 4) as u64;
         if blk >= self.sb.blocks_count() || level > 3 {
             return Err(Error::Corrupt);
         }
+        if base + per.pow(level) <= from {
+            return Ok(false);
+        }
         if level > 0 {
-            let ptrs: Vec<u64> = {
-                let b = self.cache.get(&self.dev, blk)?;
-                (0..self.bs / 4).map(|i| le32(b, i * 4) as u64).filter(|&p| p != 0).collect()
-            };
-            for p in ptrs {
-                self.free_indirect_rec(p, level - 1)?;
+            let mut b = self.cache.get(&self.dev, blk)?.to_vec();
+            let mut changed = false;
+            for i in 0..per as usize {
+                let p = le32(&b, i * 4) as u64;
+                if p != 0 && self.free_indirect_rec(p, level - 1, base + i as u64 * per.pow(level - 1), from, freed)? {
+                    set_le32(&mut b, i * 4, 0);
+                    changed = true;
+                }
+            }
+            if base < from {
+                if changed {
+                    self.cache.get_new(&self.dev, blk, Kind::Meta)?.copy_from_slice(&b);
+                }
+                return Ok(false);
             }
         }
-        self.free_blocks(blk, 1)
+        self.free_blocks(blk, 1)?;
+        *freed += 1;
+        Ok(true)
     }
 }

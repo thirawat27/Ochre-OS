@@ -5,7 +5,9 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::bytes::{le32, set_le32};
 use crate::cache::{Cache, Kind};
+use crate::crc::crc32c_le;
 use crate::dir::{FT_DIR, FT_REG, ftype_of_mode};
 use crate::extent::{Map, init_root};
 use crate::inode::{FL_EXTENTS, Inode, ROOT_INO, S_IFDIR, S_IFLNK, S_IFREG};
@@ -19,6 +21,11 @@ pub const DEFAULT_CACHE_BLOCKS: usize = 512;
 const LINK_MAX: u16 = 65000;
 /// Largest transfer handed to the device in one call.
 const MAX_IO_BYTES: usize = 256 * 1024;
+
+/// Magic at the end of every orphan file block.
+const ORPHAN_BLOCK_MAGIC: u32 = 0x0B10_CA04;
+/// Size of an orphan file block's tail (magic + checksum).
+const ORPHAN_TAIL: usize = 8;
 
 /// Options for [`Ext4Fs::mount_with`].
 #[derive(Debug, Clone, Copy)]
@@ -112,7 +119,7 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// unless the volume is read-only.
     pub fn mount_with(dev: D, opts: MountOptions) -> Result<Self, Error> {
         let mut fs = Self::open(dev, opts, false)?;
-        if fs.ro_reason.is_none() && fs.sb.last_orphan() != 0 {
+        if fs.ro_reason.is_none() && (fs.sb.last_orphan() != 0 || fs.sb.has_ro_compat(RO_COMPAT_ORPHAN_PRESENT)) {
             fs.process_orphans()?;
         }
         if fs.ro_reason.is_none() {
@@ -700,9 +707,6 @@ impl<D: BlockDev> Ext4Fs<D> {
                 self.inline_to_blocks(&mut ind)?;
             }
         } else if size < cur {
-            if !ind.has_extents() && size != 0 {
-                return Err(Error::Unsupported);
-            }
             // Zero the tail of the new last block.
             if !size.is_multiple_of(bs)
                 && let Map::Mapped { pblk, unwritten: false, .. } = self.map_block(&ind, (size / bs) as u32)?
@@ -714,7 +718,7 @@ impl<D: BlockDev> Ext4Fs<D> {
             if ind.has_extents() {
                 self.extent_truncate(&mut ind, from)?;
             } else {
-                self.indirect_free_all(&mut ind)?;
+                self.indirect_truncate(&mut ind, from)?;
             }
         }
         if size != cur {
@@ -936,7 +940,7 @@ impl<D: BlockDev> Ext4Fs<D> {
         } else if ind.has_extents() {
             self.extent_truncate(ind, 0)?;
         } else if matches!(ind.kind(), FileKind::File | FileKind::Dir | FileKind::Symlink) {
-            self.indirect_free_all(ind)?;
+            self.indirect_truncate(ind, 0)?;
         }
         self.release_xattr_block(ind)?;
         ind.set_links(0);
@@ -957,19 +961,19 @@ impl<D: BlockDev> Ext4Fs<D> {
             return Err(Error::Corrupt);
         }
         let mut b = self.cache.get(&self.dev, blk)?.to_vec();
-        if crate::bytes::le32(&b, 0) != 0xEA02_0000 {
+        if le32(&b, 0) != 0xEA02_0000 {
             return Err(Error::Corrupt);
         }
-        let refs = crate::bytes::le32(&b, 4);
+        let refs = le32(&b, 4);
         if refs <= 1 {
             self.free_blocks(blk, 1)?;
         } else {
-            crate::bytes::set_le32(&mut b, 4, refs - 1);
+            set_le32(&mut b, 4, refs - 1);
             if self.sb.metadata_csum() {
-                crate::bytes::set_le32(&mut b, 0x10, 0);
-                let c = crate::crc::crc32c_le(self.csum_seed, &blk.to_le_bytes());
-                let c = crate::crc::crc32c_le(c, &b);
-                crate::bytes::set_le32(&mut b, 0x10, c);
+                set_le32(&mut b, 0x10, 0);
+                let c = crc32c_le(self.csum_seed, &blk.to_le_bytes());
+                let c = crc32c_le(c, &b);
+                set_le32(&mut b, 0x10, c);
             }
             self.cache.get_new(&self.dev, blk, Kind::Meta)?.copy_from_slice(&b);
         }
@@ -1109,32 +1113,107 @@ impl<D: BlockDev> Ext4Fs<D> {
 
     // ---- orphans ---------------------------------------------------------------------
 
-    /// Process the orphan inode list left by an interrupted session:
-    /// inodes without links are freed, the others truncated to their size.
+    /// Finish what an interrupted session left on the orphan inode list and
+    /// in the orphan file: inodes without links are freed, the others
+    /// truncated to their size. Each one leaves the list as it is done, so a
+    /// commit in between is fine.
     fn process_orphans(&mut self) -> Result<(), Error> {
-        let mut ino = self.sb.last_orphan();
         let mut guard = 0;
-        while ino != 0 && guard < 100_000 {
+        while self.sb.last_orphan() != 0 && guard < 100_000 {
             guard += 1;
-            let Ok(mut ind) = self.read_inode(ino) else { break };
+            let ino = self.sb.last_orphan();
+            let Ok(ind) = self.read_inode(ino) else { break };
             let next = ind.dtime();
-            if ind.mode() != 0 {
-                if ind.links() == 0 {
-                    self.release_inode(&mut ind)?;
-                } else {
-                    if ind.has_extents() {
-                        let from = ind.size().div_ceil(self.bs as u64).min(u32::MAX as u64) as u32;
-                        self.extent_truncate(&mut ind, from)?;
-                    }
-                    ind.set_dtime(0);
-                    self.write_inode(&mut ind)?;
-                }
-            }
-            ino = if next <= self.sb.inodes_count() { next } else { 0 };
+            self.finish_orphan(ind)?;
+            self.sb.set_last_orphan(if next <= self.sb.inodes_count() { next } else { 0 });
+            self.sb_dirty = true;
+            self.maybe_commit()?;
         }
         self.sb.set_last_orphan(0);
+        if self.sb.has_ro_compat(RO_COMPAT_ORPHAN_PRESENT) {
+            for (of, blk) in self.orphan_file_blocks()? {
+                let Some(list) = self.orphan_block(&of, blk)? else {
+                    self.ro_reason = Some("orphan file checksum mismatch");
+                    return Ok(());
+                };
+                for ino in list {
+                    if let Ok(ind) = self.read_inode(ino) {
+                        self.finish_orphan(ind)?;
+                        self.maybe_commit()?;
+                    }
+                }
+                self.clear_orphan_block(&of, blk)?;
+            }
+            let f = self.sb.feature_ro_compat() & !RO_COMPAT_ORPHAN_PRESENT;
+            self.sb.set_feature_ro_compat(f);
+        }
         self.sb_dirty = true;
         self.commit()
+    }
+
+    fn finish_orphan(&mut self, mut ind: Inode) -> Result<(), Error> {
+        if ind.mode() == 0 || (ind.ino < self.sb.first_ino()) {
+            return Ok(());
+        }
+        if ind.links() == 0 {
+            return self.release_inode(&mut ind);
+        }
+        if ind.kind() == FileKind::File && !ind.is_inline() {
+            let from = ind.size().div_ceil(self.bs as u64).min(u32::MAX as u64) as u32;
+            if ind.has_extents() { self.extent_truncate(&mut ind, from)? } else { self.indirect_truncate(&mut ind, from)? }
+        }
+        ind.set_dtime(0);
+        self.write_inode(&mut ind)
+    }
+
+    /// The orphan file's inode with each of its blocks.
+    pub(crate) fn orphan_file_blocks(&mut self) -> Result<Vec<(Inode, u64)>, Error> {
+        let ino = self.sb.orphan_file_inum();
+        if !self.sb.has_compat(COMPAT_ORPHAN_FILE) || ino == 0 {
+            return Ok(Vec::new());
+        }
+        let of = self.read_inode(ino)?;
+        let n = of.size() / self.bs as u64;
+        // Other systems make at most 512 blocks.
+        if n > 1 << 16 {
+            return Err(Error::Corrupt);
+        }
+        let mut v = Vec::new();
+        for l in 0..n as u32 {
+            if let Map::Mapped { pblk, unwritten: false, .. } = self.map_block(&of, l)? {
+                v.push((of.clone(), pblk));
+            }
+        }
+        Ok(v)
+    }
+
+    /// The inode numbers in a block of the orphan file; `None` if the block
+    /// is damaged.
+    pub(crate) fn orphan_block(&mut self, of: &Inode, blk: u64) -> Result<Option<Vec<u32>>, Error> {
+        let tail = self.bs - ORPHAN_TAIL;
+        if blk >= self.sb.blocks_count() {
+            return Err(Error::Corrupt);
+        }
+        let b = self.cache.get(&self.dev, blk)?.to_vec();
+        if le32(&b, tail) != ORPHAN_BLOCK_MAGIC || (self.sb.metadata_csum() && le32(&b, tail + 4) != self.orphan_csum(of, blk, &b[..tail])) {
+            return Ok(None);
+        }
+        Ok(Some((0..tail / 4).map(|i| le32(&b, i * 4)).filter(|&i| i != 0).collect()))
+    }
+
+    fn orphan_csum(&self, of: &Inode, blk: u64, entries: &[u8]) -> u32 {
+        crc32c_le(crc32c_le(of.csum_seed(self.csum_seed), &blk.to_le_bytes()), entries)
+    }
+
+    /// Write a block of the orphan file without entries.
+    pub(crate) fn clear_orphan_block(&mut self, of: &Inode, blk: u64) -> Result<(), Error> {
+        let tail = self.bs - ORPHAN_TAIL;
+        let sum = if self.sb.metadata_csum() { self.orphan_csum(of, blk, &alloc::vec![0; tail]) } else { 0 };
+        let b = self.cache.get_new(&self.dev, blk, Kind::Meta)?;
+        b.fill(0);
+        set_le32(b, tail, ORPHAN_BLOCK_MAGIC);
+        set_le32(b, tail + 4, sum);
+        Ok(())
     }
 
     // ---- commit ----------------------------------------------------------------------

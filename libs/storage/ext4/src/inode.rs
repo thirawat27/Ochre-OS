@@ -14,10 +14,12 @@ pub const S_IFREG: u16 = 0o100000;
 pub const S_IFDIR: u16 = 0o040000;
 pub const S_IFLNK: u16 = 0o120000;
 
+pub const FL_ENCRYPT: u32 = 0x800;
 pub const FL_INDEX: u32 = 0x1000;
 pub const FL_HUGE_FILE: u32 = 0x40000;
 pub const FL_EXTENTS: u32 = 0x80000;
 pub const FL_INLINE_DATA: u32 = 0x1000_0000;
+pub const FL_CASEFOLD: u32 = 0x4000_0000;
 
 /// Root directory inode number.
 pub const ROOT_INO: u32 = 2;

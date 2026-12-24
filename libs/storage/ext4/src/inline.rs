@@ -47,6 +47,20 @@ impl Attr {
     fn is_data(&self) -> bool {
         self.index == INDEX_SYSTEM && self.name == DATA_NAME
     }
+    /// Whether the stored hash fits the name and value. Names were once
+    /// hashed as signed characters; both ways are in use.
+    pub fn hash_ok(&self) -> bool {
+        self.inum != 0 || self.hash == self.compute_hash(false) || self.hash == self.compute_hash(true)
+    }
+    fn compute_hash(&self, signed: bool) -> u32 {
+        let name = self.name.iter().map(|&b| if signed { b as i8 as u32 } else { b as u32 });
+        let h = name.fold(0u32, |h, b| h.rotate_left(5) ^ b);
+        self.value.chunks(4).fold(h, |h, c| {
+            let mut w = [0; 4];
+            w[..c.len()].copy_from_slice(c);
+            h.rotate_left(16) ^ u32::from_le_bytes(w)
+        })
+    }
     fn space(&self) -> usize {
         pad4(ENTRY + self.name.len()) + pad4(self.value.len())
     }
@@ -109,6 +123,25 @@ impl Inode {
             Some(at) if le32(&self.raw, at) == XATTR_MAGIC => parse_attrs(&self.raw, at + 4, at + 4),
             _ => (Vec::new(), true),
         }
+    }
+
+    /// Make the attribute list right: only the first valid entries, no values
+    /// in other inodes if the volume has none (`ea_inode`), and no wrong
+    /// hashes (an inode's attributes may go without). Returns whether it was
+    /// already.
+    pub fn repair_attrs(&mut self, ea_inode: bool) -> bool {
+        let (mut attrs, ok) = self.attrs();
+        let n = attrs.len();
+        attrs.retain(|a| a.inum == 0 || ea_inode);
+        let mut good = ok && n == attrs.len();
+        for a in attrs.iter_mut().filter(|a| a.hash != 0 && !a.hash_ok()) {
+            a.hash = 0;
+            good = false;
+        }
+        if !good {
+            self.set_attrs(&attrs);
+        }
+        good
     }
 
     /// Store `attrs` as the inode's attributes; false (and no change) if
