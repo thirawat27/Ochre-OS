@@ -1,0 +1,9 @@
+[package]
+name = "permit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The rules for asking the user before a program does something sensitive, and the answers"
+
+[dependencies]
+abi = { path = "../abi" }
