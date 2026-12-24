@@ -237,11 +237,16 @@ impl Weather {
             ui.ctx.set_focus(Some(r.id));
         }
         self.typing |= r.focused;
-        if r.changed && self.words.is_empty() {
+        if r.changed {
             self.found = None;
         }
         if r.submitted(ui) {
-            self.look_up();
+            // Enter again takes the first one.
+            let first = self.found.as_ref().and_then(|f| f.as_ref().ok()?.first().cloned());
+            match first {
+                Some(c) => self.keep(ui, c),
+                None => self.look_up(),
+            }
         }
     }
 

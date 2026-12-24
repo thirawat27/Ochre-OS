@@ -29,13 +29,14 @@ type weather --from http://${HOST_IP}:1 --now Bangkok
 key ret
 wait weather: cannot look it up
 sleep 1000
-# The window: Ctrl+F goes to the search, Enter keeps the first city.
+# The window: Ctrl+F goes to the search, Enter looks it up, and Enter again keeps the first city.
 type weather --from http://${HOST_IP}:${HTTP_PORT}
 key ret
 sleep 4000
 key ctrl+f
 sleep 500
 type Bangkok
+key ret
 sleep 3000
 key ret
 wait weather: 1 cities kept
