@@ -20,6 +20,8 @@ use crate::{Program, frame, pictures, theme_of};
 
 /// Time between two frames while something moves.
 const FRAME_NS: u64 = 16_000_000;
+/// After so long without a frame, the memory for painting goes back. Less than a cursor takes to blink.
+const REST_MS: u64 = 300;
 
 /// The timer that wakes the loop for another thread.
 const WAKE_TIMER: u32 = 0x414c_4f56;
@@ -445,6 +447,18 @@ impl<P: Program> Host<P> {
             let now = rt::time::uptime_ns();
             let next = self.windows.iter().filter_map(Shown::next).min();
             let mut wait = next.map(|t| Duration::from_nanos(t.saturating_sub(now)).as_micros().div_ceil(1000) as u64);
+            if alovira_soft::holds_memory() && wait.is_none_or(|w| w > REST_MS) {
+                match rt::win::event_wait(Some(REST_MS)) {
+                    Some(e) => {
+                        self.event(&e);
+                        wait = Some(0);
+                    }
+                    None => {
+                        alovira_soft::rest();
+                        continue;
+                    }
+                }
+            }
             // Everything that is there already belongs to the same frame.
             while let Some(e) = rt::win::event_wait(wait) {
                 self.event(&e);
