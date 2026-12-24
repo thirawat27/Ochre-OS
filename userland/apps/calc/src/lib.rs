@@ -1,7 +1,8 @@
 //! Calculator: mouse or keyboard, memory, Ctrl+C / Ctrl+V.
 
+use alovira::access::{AccessNode, Role};
 use alovira::prelude::*;
-use alovira::{Command, Key, icons};
+use alovira::{Command, Key, icons, kit};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Op {
@@ -289,25 +290,60 @@ impl Program for Calc {
                 }
             });
             let width = (ui.available_width() - 3.0 * gap) / 4.0;
+            // Six rows share what is left.
+            let height = ((ui.available_height() - 5.0 * ui.spacing) / 6.0).floor().max(24.0);
             for row in KEYS.chunks(4) {
                 ui.grid(4, gap, |ui, i| {
                     let name = row[i];
-                    let b = match name {
-                        "⌫" => Button::icon_only(icons::BACKSPACE),
-                        _ => Button::new(name),
-                    };
-                    let b = match name {
-                        "=" => b.prominent(),
-                        "÷" | "×" | "−" | "+" => b.selected(self.fresh && self.op.is_some_and(|o| sym(o) == name)),
-                        _ => b,
-                    };
-                    if ui.add(b.large().corners(Corners::Smooth(14.0)).width(width)).clicked {
+                    let waits = self.fresh && self.op.is_some_and(|o| sym(o) == name);
+                    if key(ui, name, vec2(width, height), waits) {
                         self.press(name);
                     }
                 });
             }
         });
     }
+}
+
+/// One key. What it does shows in its ground: white for the numbers, the accent for the sums, and
+/// quiet for all others. `waits` marks the sum that wants its second number.
+fn key(ui: &mut Ui, name: &'static str, size: Vec2, waits: bool) -> bool {
+    let id = ui.name(("key", name));
+    let r = ui.allocate_response(id, size, Sense::Click);
+    ui.focusable(&r);
+    if r.hovered {
+        ui.ctx.set_cursor(Cursor::Hand);
+    }
+    let round = ui.ctx.theme.corners(14.0, r.rect.size());
+    let (s, accent) = (ui.surface, ui.ctx.theme.accent);
+    let number = name == "." || name == "±" || name.bytes().all(|b| b.is_ascii_digit());
+    let sum = matches!(name, "÷" | "×" | "−" | "+");
+    let ink = if number {
+        kit::plate(ui, r.rect, 14.0);
+        s.text()
+    } else if name == "=" || waits {
+        ui.painter().fill(r.rect, round, accent);
+        accent.contrasting()
+    } else if sum {
+        ui.painter().fill(r.rect, round, accent.alpha(0.16));
+        accent.lerp(s.text(), 0.25)
+    } else {
+        ui.painter().fill(r.rect, round, s.fill());
+        s.text()
+    };
+    if r.held || r.hovered {
+        ui.painter().fill(r.rect, round, s.fill().fade(if r.held { 1.4 } else { 0.7 }));
+    }
+    if name == "⌫" {
+        ui.painter().icon(r.rect.center(), 20.0, icons::BACKSPACE, ink);
+    } else {
+        let style = TextStyle::new(if number || sum || name == "=" { 19.0 } else { 15.0 }).weight(Weight::Semibold);
+        let text = ui.layout_text(name, &style, None);
+        ui.painter().text(r.rect.center() - text.size * 0.5, &text, ink);
+    }
+    ui.focus_ring(id, r.rect, round);
+    ui.describe(|| AccessNode::new(id, Role::Button, r.rect, name).selected(waits));
+    r.clicked
 }
 
 impl Calc {
