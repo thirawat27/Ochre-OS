@@ -19,9 +19,10 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 
 - **Kernel**: SMP with per-CPU run queues and preemption, processes and threads,
   futexes, pipes, W^X everywhere, SMEP/SMAP (x86) and PAN/PXN/UXN (ARM), guard-paged
-  kernel stacks, a crash in one app never takes the system down.
+  kernel stacks; a crash in one app does not take the system down, one in the kernel or a driver does:
+  the system then restarts by itself and keeps a report.
 - **Window server** in the kernel: blurred glass, shadows, 3D window animations, edge
-  snapping, notifications, a lock screen. Colour is 16 bits per channel end to end,
+  snapping, notifications, a lock screen, several screens (virtio-gpu). Colour is 16 bits per channel end to end,
   dithered for 8-bit displays.
 - **Desktop**: a bar along the lower edge, and three sheets that stand on it: the programs
   with a search, what is going on now (notifications, month, volume, switches), and the open
@@ -38,10 +39,10 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   Damaged volumes are checked and repaired at mount.
 - **Network**: DHCP, DNS, TCP, UDP, ping, NTP, IPv6 (SLAAC), and **HTTPS** (TLS 1.3 / 1.2
   with certificate verification). Programs reach each other over 127.0.0.1.
-- **Drivers**: virtio (block, GPU, net, input, sound, entropy), AHCI, NVMe, parallel ATA (IDE),
+- **Drivers**: virtio (block, SCSI, GPU, net, input, sound, entropy), AHCI, NVMe, parallel ATA (IDE),
   SD card readers (SDHCI),
   xHCI USB (keyboard, mouse, tablet, storage, network adapters and phone tethering
-  through CDC-ECM / RNDIS, nested hubs, hot-plug), e1000, Realtek
+  through CDC-ECM / RNDIS, nested hubs, hot-plug), Intel e1000 and igb, Realtek
   RTL8139 and RTL8168, Bochs/QEMU VGA mode setting, Intel HDA, AC'97, Sound Blaster 16, the PC speaker, PS/2, VirtualBox
   guest integration (mouse, display size).
 - **C programs**: a C library written from the C standard and POSIX (`stdio`,
@@ -74,7 +75,8 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Settings, Task Manager | looks, desktop, display, sound, network, time, language, startup, default apps; CPU and memory of each process |
 | Screenshot | <kbd>PrintScreen</kbd> saves a 16-bit PNG to `/home/Pictures` |
 | Disks, Repair & Recovery | disks and volumes with a check; see above |
-| Help | 22 pages with search (English and Thai): <kbd>F1</kbd> opens the one about the program in front, the search for apps finds them, `help NAME` prints them in Terminal |
+| BASIC | scripts with blocks, functions, files, programs, HTTP and windows: `backup.bas` in Terminal or a double click in Files runs one, `basic` alone runs lines as they are typed; see [docs/BASIC.md](docs/BASIC.md) |
+| Help | 23 pages with search (English and Thai): <kbd>F1</kbd> opens the one about the program in front, the search for apps finds them, `help NAME` prints them in Terminal |
 | App Store, `pkg` | install, update and remove apps from the [registry](https://github.com/thirawat27/ochre-registry) and from signed repositories (`http://` / `https://`) |
 
 The system comes with these only. Everything else is in the App Store: Photos, Paint, Music,
@@ -155,8 +157,8 @@ ochre new-app ../hello               # a new app; then preview, app (docs/APPS.m
 ochre cc     --arch x86_64 hello.c   # compile a C program (docs/C.md)
 ```
 
-Options for `run` / `test`: `--gpu std|virtio`, `--disk virtio|ahci|nvme|ide`,
-`--net none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`, `usb`; e.g. `--net usb`), `--audio hda|ac97|sb16|virtio|none`, `--headless`, `--timeout <s>`. Environment variables such as
+Options for `run` / `test`: `--gpu std|virtio`, `--disk virtio|ahci|nvme|ide|scsi`,
+`--net none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`, `igb`, `usb`; e.g. `--net usb`), `--audio hda|ac97|sb16|virtio|none`, `--headless`, `--timeout <s>`. Environment variables such as
 `OCHRE_USB_HID=1`, `OCHRE_ACCEL=auto|kvm|whpx|hvf|tcg` and the boot-test variables are listed in
 `tools/ochre/src/main.rs`.
 
@@ -184,6 +186,11 @@ with a 256 MiB EFI system partition (Limine, the kernel and the system image) an
 an ext4 `/home` on the rest. The installed disk starts with **UEFI** firmware (not
 legacy BIOS). Cancel or <kbd>Esc</kbd> goes on to the live desktop without touching any
 disk. From a terminal as root: `installer --list`, `installer --install <disk> --yes`.
+
+*Text only* installs a much smaller system with terminals and no desktop (`--text` on the command
+line; `ochre run --text` tries it). `sudo desktop install` (set a password with `passwd` first) adds the desktop later, from the install medium, a
+folder, an `.iso` file or a web address; `sudo desktop remove` takes it out again and `desktop status`
+tells what is there.
 
 Try it in QEMU: `ochre suite --only install` installs on a blank disk and then
 starts that disk on its own.
@@ -249,16 +256,16 @@ libs/         crates that the kernel and the programs share
   web/        the document and the scripts of a page, history and bookmarks
 userland/     the programs, a workspace of its own
   desktop/    the desktop, Installer, Repair & Recovery
-  shell/      Terminal, the command-line tools, wasm, sudo and passwd
+  shell/      Terminal, BASIC, the command-line tools, wasm, sudo and passwd
   apps/       Files, Browser, Notepad, Settings, ...
   system/     system (most programs linked into one file), selftest, ctest (in C), hello
   ports/      programs from elsewhere as app files: Player, SVG Viewer, SQLite
-assets/       fonts, dictionaries, translations, icons, wallpapers, sounds; in source/ the
+assets/       fonts, dictionaries, translations, icons, wallpapers, sounds, example scripts; in source/ the
               drawings that the icons are made from
 tools/        ochre (the build / run / test tool), hostcmd (image tools, natively or through
               WSL), the Limine bootloader, generators for icons, boot art, wallpapers and sounds
 tests/        boot test cases and their fixtures
-docs/         apps, architecture, design, testing, roadmap, screenshots
+docs/         apps, architecture, BASIC, design, testing, roadmap, screenshots
 ```
 
 How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

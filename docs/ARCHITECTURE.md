@@ -44,13 +44,14 @@ listed in `Cargo.lock`.
 | `libs/storage/fat` | FAT12/16/32 with long names, formatter, checker/repairer |
 | `libs/storage/ext4` | ext4 with extents, `metadata_csum`, jbd2 journal, checker/repairer, formatter (`format`) |
 | `libs/storage/gpt` | GUID partition tables (UEFI specification) and the installer's disk layout |
+| `libs/system/basiclang` | The script language: compiles BASIC to small steps and runs them within limits; the system behind a trait; see [BASIC.md](BASIC.md) |
 | `libs/system/libc` | The C library (`libc.a` and the headers in `include/`), written from C11 and POSIX on top of `rt`; see [C.md](C.md) |
 | `libs/system/cmath` | The C library's mathematics: plain `no_std` functions, tested on the host against its C library |
 | `libs/net/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider) |
 | `libs/system/sha256` | SHA-256 (system file manifest), HMAC and PBKDF2 (passwords) |
 | `libs/storage/archive`, `libs/system/pkg` | zip, tar and gzip, and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
 | `libs/web/web`, `libs/web/js`, `libs/web/browserdata` | The document that the scripts of a page see, the JavaScript engine, history and bookmarks of the Browser. Layout and drawing are Blitz's (`userland/apps/browser/src/page.rs`) |
-| `libs/system/aml`, `libs/net/usbnet`, `libs/storage/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters, SD cards |
+| `libs/system/aml`, `libs/net/usbnet`, `libs/system/usbhid`, `libs/storage/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters and input devices, SD cards |
 | `userland/` | The programs, one folder each in `desktop`, `shell`, `apps`, `games` and `system`, on Rust's standard library (a workspace of its own): the desktop, Files, Terminal, Browser, ... `userland/system/system` links those of the system into one file, `userland/shell/tools` has the command-line tools |
 | `userland/system/selftest`, `userland/shell/usertools` | Programs on `rt` alone, built with the kernel: the self-test, and (`sudo`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
 | `userland/system/ctest` | The test of the C library, written in C. A folder with C files and no `Cargo.toml` is built as C |
@@ -109,8 +110,24 @@ loader, its menu (without the install entry) and artwork from `/sys/boot`, check
 everything it can before the first write, then writes a GPT (`libs/storage/gpt`), formats a
 256 MiB FAT32 EFI system partition (`OCHRE BOOT`), copies and reads back the files, and
 formats the rest as ext4 (`OCHRE HOME`, `ext4::format`). At the next start the boot volume
-is recognised and not mounted, and the ext4 volume becomes `/home`. Only UEFI starts an
+is recognised and mounted on `/boot`, and the ext4 volume becomes `/home`. Only UEFI starts an
 installed disk; there is no legacy BIOS boot code on it.
+
+**A system without the desktop.** There are two system images. The whole one (`boot/initrd.tar`) has the
+programs of the desktop in `/sys/system` and the shell and the tools in `/sys/shell`. The text-only one
+(`boot/text.tar`) is made out of it by leaving out what `/sys/desktop.txt` lists (`pkg::image::text_only`):
+the programs, icons, sounds, wallpapers, the dictionaries, the handbook and the large font. The kernel is the
+same and starts in the text mode if there is no `/sys/system`. The installer writes one of the two, and
+the boot menu names it; `ochre build` makes both, and `--text` boots the smaller one.
+On an installed system the boot partition is mounted on `/boot`, only for root. `sudo desktop install`
+(`userland/desktop/installer/src/command.rs`) takes the whole image from the install medium, a folder, an
+`.iso` file or a web address. A signed description beside it (`desktop.txt`, `desktop.sig`) has its
+size, its SHA-256 and that of the kernel it was built with, which has to be the running one. The image
+is written to a new file, read back, renamed, and only then does the boot menu change, with a second
+complete menu in place while it does (`esp.rs`): a stop at any time leaves a system that starts.
+`sudo desktop remove` is the way back: it makes the text-only image from the running one, changes the menu
+and deletes the whole image. Files in `/home` stay. A desktop of another build is refused: there is
+no update of the kernel through this command.
 
 ## Hardware abstraction
 
@@ -132,13 +149,20 @@ The four-level page-table walker is shared (`kernel/src/mm/paging.rs`).
 ## Memory
 
 - **Frames** (`mm/frame.rs`): a bitmap over the usable memory map.
-- **Heap** (`mm/heap.rs`): per-CPU slab caches in front of a multi-region allocator.
+- **Heap** (`mm/heap.rs`): per-CPU slab caches in front of a multi-region allocator, which begins
+  with 16 MiB and grows by as much. Blocks of 256 KiB and more (pictures, files) are frames of
+  their own and go back when they are freed.
 - **Kernel virtual area** (`mm/kvm.rs`, from `0xffff_c000_0000_0000`): guard-paged kernel
   stacks, MMIO, window buffers.
 - **User address spaces** (`mm/vmm.rs`): areas (`Vma`) are anonymous (zero-filled on
   first touch) or shared (window buffers). Every page is writable or executable, never
   both. `munmap` and `mprotect` act on exactly the pages they name, splitting areas;
   lengths are checked for overflow before any arithmetic.
+  `munmap` first makes the entries invalid, then lets the processors that have this address
+  space loaded forget them, and only then gives the pages back. On x86 that is an interrupt to
+  exactly those processors, so none for a program that runs on one; ARM does it in hardware. If
+  a processor does not answer within seconds the pages are never used again (a line in the log).
+  The last page of user space stays empty.
 - **User memory access** (`mm/user.rs`): the kernel never dereferences a user pointer.
   Each page is checked against the areas, faulted in if needed, translated and copied
   through the direct map; SMAP/PAN stay on. A bad pointer is `EFAULT` and kills the
@@ -165,6 +189,13 @@ User layout (`libs/system/abi`, `layout`): programs from `0x40_0000`, `mmap` are
   ends the wait with `EINTR`.
 - A crashing app (fault or Rust panic) is ended, with a notification and a report in
   `/home/logs`; the rest of the system continues (`kernel/src/recovery.rs`).
+- A kernel panic (`kernel/src/panic.rs`) stops all processors, shows the reason and restarts the
+  system after 10 s; after three in a row (each within 5 minutes of its start) it stays halted.
+  The end of the log stays in 32 KiB of memory that nobody else gets (`kernel/src/kept.rs`), and
+  the next start writes it to `/home/logs/crash-<time>-kernel.txt`. After a power cut, or if the
+  memory map has changed, there is no report. The word `restart=off` on the kernel command line
+  turns the restart off. Every processor watches that the next one goes on handling its timer: one
+  that hangs for 20 s with interrupts off is a panic too (with one processor nobody watches).
 - `kernel/src/signal.rs`: POSIX signals (the usual numbering). Handlers and pending
   signals per process, a blocked set per thread. Delivery happens on the way back
   to user mode: registers and FPU state go into a frame on the user stack and the
@@ -226,7 +257,7 @@ from `GETENV` and uses its defaults. Rust's `Command` always passes its variable
 A TCP socket has 96 KiB of buffers from the start, and so has each place in the queue of a listener:
 16 usually (1.5 MiB), 64 at most (6 MiB). All of them together get an eighth of the memory, 128 MiB
 at most; past that `SOCKET`, `NET_LISTEN` and `NET_ACCEPT` give `ENOMEM`. A client that finds the
-queue full is refused. A descriptor costs 16 bytes, once the table has grown to it.
+queue full gets no answer, and asks again after a second or so. A descriptor costs 16 bytes, once the table has grown to it.
 
 Only root may listen on local names that begin with `ochre.` (`EPERM`).
 
@@ -253,6 +284,11 @@ permission, creating, removing and renaming need write permission on the directo
 sticky directory (`/tmp`, `/home`) only an entry's owner may remove or rename it. Running a
 program needs an execute bit (root too). Root passes every other check. Signals and kills
 go only to one's own processes unless root. `CHOWN` is root-only, `CHMOD` owner-only.
+What the system believes without asking is in `/home/.ochre` (`kernel/src/fs/private.rs`):
+accounts, names of groups, the mode to start in, root's services. The folder is made before the
+first program runs, for root only; at every start, foreign files in it, or the whole folder if it
+is not root's, are renamed to `<name>.aside-<number>` with a line in the log, and only files of
+root that nobody else may write are read. On a FAT `/home`, which has no owners, none of it counts.
 Passwords (PBKDF2-HMAC-SHA256, root-only `/home/.ochre/passwd`) are needed only to become
 root (`ELEVATE`, used by `sudo`); a wrong one costs a second. `useradd` and the like
 (`userland/shell/tools/src/accounts.rs`) change that file as root, writing it new and renaming it.
@@ -308,11 +344,11 @@ A device whose interrupt cannot be set up is polled.
 
 | Area | Drivers (`kernel/src/drivers`) |
 |---|---|
-| Storage | virtio-blk, AHCI, NVMe, parallel ATA / IDE (PIO, LBA28/48, x86 I/O ports), USB mass storage, SD cards in SD host controllers (`sdhci.rs`: programmed I/O, card detect and removal polled, standard and high capacity; removable, so a FAT card mounts on `/usb`); every request is range-checked by the block layer (`block::in_range`), and each disk is probed with out-of-range reads when it is registered |
+| Storage | virtio-blk, virtio-scsi (disks are looked for at boot; sectors of 512 bytes), AHCI, NVMe, parallel ATA / IDE (PIO, LBA28/48, x86 I/O ports), USB mass storage, SD cards in SD host controllers (`sdhci.rs`: programmed I/O, card detect and removal polled, standard and high capacity; removable, so a FAT card mounts on `/usb`); every request is range-checked by the block layer (`block::in_range`), and each disk is probed with out-of-range reads when it is registered |
 | USB | xHCI, hubs (nested), HID keyboard / mouse / tablet (report-descriptor driven), network adapters (CDC-ECM and RNDIS, i.e. phone tethering; framing in the host-tested `libs/net/usbnet`), hot-plug |
 | Input | PS/2, virtio-input, USB HID |
 | Display | virtio-gpu (2D, hardware cursor, mode setting; 3D for programs where the host offers virgl, `virtio/gpu3d.rs`), Bochs/QEMU standard VGA (mode setting), or the firmware framebuffer |
-| Network | e1000, Realtek RTL8139 and RTL8168/8111, virtio-net, USB (CDC-ECM, RNDIS); TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP, IPv6 SLAAC). One card is in use: the first with a link; the others are spares that take over when it is unplugged or has had no link for 3 s (`net/device.rs`); a change of card starts a new interface (sockets closed, DHCP again) |
+| Network | Intel e1000 and igb (82576; I350 and I210 are not tried), Realtek RTL8139 and RTL8168/8111, virtio-net, USB (CDC-ECM, RNDIS); TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP, IPv6 SLAAC). One card is in use: the first with a link; the others are spares that take over when it is unplugged or has had no link for 3 s (`net/device.rs`); a change of card starts a new interface (sockets closed, DHCP again) |
 | Audio | Intel HDA, AC'97 and Sound Blaster 16 (x86), virtio-sound; a mixer thread resamples and mixes up to 16 streams. The PC speaker (x86) sounds single tones through `/dev/speaker` |
 | Entropy | virtio-rng: 64 bytes at start-up, 32 more every minute, mixed into the ChaCha20 generator's key (`random::add_seed`: combined with the secret key and run through ChaCha20, so a device's bytes can add but never weaken); besides it the generator uses RDSEED/RDRAND or RNDR, timer jitter and interrupt timestamps |
 | Guest integration | VirtualBox VMMDev (`vbox.rs`): absolute mouse and display-size hints from the host; QEMU has no VMMDev, so it is untested |
@@ -336,9 +372,19 @@ are clamped to 4096 pixels per side; a process has at most 64 timers.
 | `mod.rs` | windows, focus, input routing, timers, compositor, system calls |
 | `draw.rs` | where the buttons of a title bar are, the pointer |
 | `anim.rs` | 3D open / close / minimise transitions |
-| `display.rs` | firmware framebuffer / virtio-gpu, dithering to the scan-out format |
+| `display.rs` | what a display offers (its outputs, showing a picture, the size, the pointer); the firmware framebuffer; dithering to the scan-out format |
+| `libs/graphics/gfx/src/screens.rs` | where several screens are, and which one a point or a window belongs to (host tests) |
 | `wallpaper.rs`, `bootscreen.rs` | wallpapers and the blurred backdrop; boot and power screens |
 | `notify.rs`, `lock.rs`, `shade.rs` | the list of notifications; the locked state and the password check; brightness and warm colours |
+
+With several outputs (virtio-gpu) the screens stand side by side as one desktop, their upper edges
+at y = 0. The main one, with the bar, begins at (0, 0), so a program that knows of one screen only
+finds it there; what is left of it has negative places. Each screen has its own size, picture,
+wallpaper and damaged areas. When a monitor is plugged in or pulled out, the display's interrupt
+handler calls `wm::screens_changed`, and the thread of the window server lays the screens out again:
+windows stay on their screens, and those whose screen is gone come to the main one. `SCREENS` tells
+programs the places, `SCREEN_PART` gives a picture over several screens; `SCREEN_INFO`,
+`SCREEN_CAPTURE` and the setting `RESOLUTION` mean the main screen, as before.
 
 The window server draws no controls. A window's title bar is the top of its own buffer, drawn by
 the program (`libs/graphics/alovira-ochre/src/frame.rs`); the server knows where its buttons are, so moving,

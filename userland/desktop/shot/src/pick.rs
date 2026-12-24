@@ -1,4 +1,4 @@
-//! The picture of the screen over the whole screen, to pick a part of it.
+//! The picture of all screens over them, to pick a part of it.
 
 use abi::Rect as Part;
 use alovira::prelude::*;
@@ -9,16 +9,18 @@ use crate::wish::between;
 /// Something smaller was a click, and no area.
 const LEAST: i32 = 4;
 
-/// Lets the user pick. `windows` are those that can be picked, from front to back; without them
+/// Lets the user pick. The picture begins at `origin` on the desktop. `windows` are those that can be picked, from front to back; without them
 /// the user drags over an area.
-pub fn pick(screen: &mut Option<Picture>, windows: Option<Vec<Part>>) -> Option<Part> {
+pub fn pick(screen: &mut Option<Picture>, origin: (i32, i32), windows: Option<Vec<Part>>) -> Option<Part> {
     let Some((width, height)) = screen.as_ref().map(|p| (p.width as i32, p.height as i32)) else { return None };
+    // What to do is written on the main screen.
+    let middle = 0.5 * rt::win::screen_info().width as f32 - origin.0 as f32;
     let mut image = None;
     let mut chosen: Option<Part> = None;
     let mut from: Option<(i32, i32)> = None;
     let mut taken = None;
     let flags = abi::win::TOPMOST | abi::win::NO_TASKBAR;
-    App::new("Screenshot").size(width as f32, height as f32).position(0, 0).frameless().flags(flags).run(|ui| {
+    App::new("Screenshot").size(width as f32, height as f32).position(origin.0, origin.1).frameless().flags(flags).run(|ui| {
         if let Some(p) = screen.take() {
             image = p.upload(ui.ctx);
         }
@@ -90,7 +92,7 @@ pub fn pick(screen: &mut Option<Picture>, windows: Option<Vec<Part>>) -> Option<
         } else {
             (c.max.y - size.y - 8.0).max(8.0)
         };
-        let x = if chosen.is_none() { all.center().x } else { c.center().x }.clamp(0.5 * size.x + 8.0, all.max.x - 0.5 * size.x - 8.0);
+        let x = if chosen.is_none() { middle } else { c.center().x }.clamp(0.5 * size.x + 8.0, all.max.x - 0.5 * size.x - 8.0);
         let plate = rect((x - 0.5 * size.x).round(), y, size.x, size.y);
         ui.painter().fill(plate, Corners::Round(0.5 * size.y), Color::hex(0x1e1a21));
         ui.painter().text_centered(plate, &text, Color::hex(0xf4f0f2), 1.0);

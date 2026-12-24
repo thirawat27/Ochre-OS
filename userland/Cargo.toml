@@ -2,7 +2,7 @@
 # <arch>-unknown-ochre; built by `ochre std` / `ochre build`).
 [workspace]
 resolver = "3"
-members = ["apps/*", "desktop/*", "shell/terminal", "shell/tools", "shell/wasm", "system/hello", "system/httpd", "system/services", "system/system"]
+members = ["apps/*", "desktop/*", "shell/basic", "shell/terminal", "shell/tools", "shell/wasm", "system/hello", "system/httpd", "system/services", "system/shell", "system/system"]
 # Every app in ports is on its own; the other two are built with the kernel.
 exclude = ["ports", "shell/usertools", "system/selftest"]
 

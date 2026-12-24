@@ -1,0 +1,16 @@
+[package]
+name = "shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+basic = { path = "../../shell/basic" }
+httpd = { path = "../httpd" }
+installer = { path = "../../desktop/installer" }
+rt = { workspace = true }
+services = { path = "../services" }
+store = { path = "../../apps/store" }
+terminal = { path = "../../shell/terminal" }
+tools = { path = "../../shell/tools" }
+wasm = { path = "../../shell/wasm" }

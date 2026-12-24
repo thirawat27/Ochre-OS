@@ -7,9 +7,13 @@
 //! desktop without touching any disk.
 //!
 //! From a terminal (as root, e.g. with `sudo`): `installer --list` shows the disks and why one
-//! cannot be used; `installer --install <disk> --yes` installs without asking.
+//! cannot be used; `installer --install <disk> --yes` installs without asking, with `--text` a system
+//! that has only the text mode. `desktop` adds the desktop to it later (see `command`).
 
+pub mod command;
+mod esp;
 mod ops;
+mod source;
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -18,6 +22,7 @@ use alovira::prelude::*;
 use alovira::{AccessNode, Role};
 use alovira::{Key, icons, kit, waker};
 
+use esp::System;
 use ops::Refusal;
 use rt::Disk;
 
@@ -55,6 +60,7 @@ struct Failure {
 struct Installer {
     disks: Vec<Disk>,
     chosen: Option<usize>,
+    system: System,
     stage: Stage,
     failure: Option<Failure>,
     /// The desktop comes after this program, and not the one below it.
@@ -92,7 +98,7 @@ fn log(s: &str) {
 
 impl Installer {
     fn new(boot: bool) -> Self {
-        let mut a = Self { disks: Vec::new(), chosen: None, stage: Stage::Choose, failure: None, boot, enter: Enter::default() };
+        let mut a = Self { disks: Vec::new(), chosen: None, system: System::Desktop, stage: Stage::Choose, failure: None, boot, enter: Enter::default() };
         a.look();
         a
     }
@@ -140,7 +146,7 @@ impl Installer {
         log(&format!("installing on {}", disk.name));
         self.failure = None;
         let (send, news) = channel();
-        let agreed = disk.clone();
+        let (agreed, system) = (disk.clone(), self.system);
         let work = move || {
             let wake = waker();
             let mut progress = |step: &str, percent: u32| {
@@ -149,7 +155,7 @@ impl Installer {
                 wake.wake();
             };
             let end = if ops::is_same(&agreed, &rt::disks()) {
-                ops::install(&agreed.name, &mut progress)
+                ops::install(&agreed.name, system, &mut progress)
             } else {
                 Err("the disk is not the one that was chosen any more".to_owned())
             };
@@ -236,8 +242,26 @@ impl Installer {
         if self.selected().is_none() {
             Banner::info(tr("None of these disks can be used")).text(tr("Connect another disk, then look again.")).show(ui);
         }
+        ui.heading(tr("Choose what to install"));
+        let mut text = usize::from(self.system == System::Text);
+        if ui.add(Segmented::new(&mut text, &[tr("With the desktop"), tr("Text only")]).fit()).changed {
+            self.choose_system([System::Desktop, System::Text][text]);
+        }
+        ui.secondary(self.about_system());
         if let Some(d) = open {
             self.go(ui, Stage::Agree(d));
+        }
+    }
+
+    fn choose_system(&mut self, system: System) {
+        self.system = system;
+        log(&format!("system: {}", system.image()));
+    }
+
+    fn about_system(&self) -> &'static str {
+        match self.system {
+            System::Desktop => tr("The whole system, with windows and apps."),
+            System::Text => tr("Only terminals and their tools, much smaller. The command 'sudo desktop install' adds the desktop later."),
         }
     }
 
@@ -251,6 +275,7 @@ impl Installer {
                     .icon(icons::WARNING)
                     .text(tr("Ochre-OS is then installed on it. This cannot be undone."))
                     .show(ui);
+                ui.secondary(self.about_system());
                 ui.secondary(tr("Other disks stay as they are."));
             }
             Stage::Work { disk, step, percent, .. } => {
@@ -323,6 +348,11 @@ impl Installer {
                 for (key, back) in [(Key::Up, true), (Key::Down, false)] {
                     if ui.ctx.input.take_key(key) {
                         self.choose_next(back);
+                    }
+                }
+                for (key, system) in [(Key::Left, System::Desktop), (Key::Right, System::Text)] {
+                    if ui.ctx.focus().is_none() && ui.ctx.input.take_key(key) {
+                        self.choose_system(system);
                     }
                 }
                 if ui.ctx.input.take_shortcut('r') {
@@ -490,7 +520,7 @@ fn cli(args: &[String]) -> i32 {
         return 0;
     }
     let Some(i) = args.iter().position(|a| a == "--install") else {
-        println!("usage: installer [--list | --install <disk> --yes]");
+        println!("usage: installer [--list | --install <disk> [--text] --yes]");
         return 2;
     };
     let Some(name) = args.get(i + 1).filter(|a| !a.starts_with("--")) else {
@@ -505,7 +535,9 @@ fn cli(args: &[String]) -> i32 {
         println!("{percent:3}% {step}");
         log(&format!("{percent}% {step}"));
     };
-    match ops::install(name, &mut progress) {
+    // A system without the desktop can only install itself.
+    let text = args.iter().any(|a| a == "--text") || !rt::fs::exists("/sys/system");
+    match ops::install(name, if text { System::Text } else { System::Desktop }, &mut progress) {
         Ok(()) => {
             println!("installer: installed on {name}");
             log(&format!("installed on {name}"));
@@ -517,6 +549,11 @@ fn cli(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// The installer of a system without the desktop: only the command line.
+pub fn text_main() {
+    std::process::exit(cli(&rt::args()));
 }
 
 pub fn main() {
@@ -550,6 +587,7 @@ mod tests {
         Installer {
             disks: flags.into_iter().enumerate().map(disk).collect(),
             chosen: None,
+            system: System::Desktop,
             stage: Stage::Choose,
             failure: None,
             boot: false,

@@ -14,7 +14,7 @@ Every window has one bar on top, with the name, the tools of the program, and th
 2. Set a password in *Settings*, Account and lock.
 3. Get the programs that you need from the *App Store*.
 
-Press **F1** in any window to open the page of this help about it.
+Press **F1** in a program of the system to open the page of this help about it.
 
 # Keyboard {keyboard}
 
@@ -89,7 +89,7 @@ What you delete goes to the **Trash**, from where it can be put back until you e
 
 **Archives** such as `.zip` and `.tar.gz` open in Archives, an app from the App Store. In the Terminal `unzip` and `tar` do it.
 
-If no program on this computer opens a kind of file, the App Store shows the one that does.
+If the program for a picture, a sound or an archive is not on this computer, the App Store opens and shows it.
 
 # Writing {notepad}
 
@@ -151,7 +151,36 @@ Type a command and press Enter. The name of any program opens it, with a file af
 
 Commands can be joined: `ls /home | sort`, `ls > list.txt`, `cd work && ls`.
 
-Every tool shows its options with `--help`.
+Most tools show their options with `--help`. For what the Terminal does itself, such as `ls`, `ps` and `df`, write `help ls`.
+
+# BASIC {basic}
+
+A script does for you what you would do again and again. Write it in Notepad, save it with the ending `.bas`, and type its name in the Terminal:
+
+- `backup.bas /home/Documents` runs a script of the current folder, or of `/home/scripts`.
+- `basic` alone runs every line as you type it. `HELP` there explains all words.
+- `basic --check FILE.bas` only looks for mistakes.
+
+A double click in Files runs a script, too. The first time Ochre asks; *Edit* opens it in Notepad.
+
+| To do | Written |
+|---|---|
+| Show something | `PRINT "Hello"; name$` |
+| Ask for something | `INPUT "Your name"; name$` |
+| Do it only if | `IF x > 5 THEN` … `ELSE` … `END IF` |
+| Repeat and count | `FOR i = 1 TO 10` … `NEXT` |
+| Repeat as long as | `WHILE x < 5` … `WEND` |
+| A command of your own | `SUB hello(name$)` … `END SUB` |
+| What was typed behind the name | `ARG$(1)`, `ARGC` |
+| Read and write files | `READFILE$(file$)`, `WRITEFILE file$, text$` |
+| Run a program | `RUN "tar", "-czf", "all.tar.gz", "folder"` |
+| Run a line of the Terminal | `SHELL "ls > list.txt"` |
+| Show a window | `MSGBOX "Done"` |
+| Go on after a mistake | `TRY` … `CATCH` … `END TRY` |
+
+A mistake tells the file and the line. **Ctrl+C** stops a script.
+
+There are examples in `/sys/basic`: `/sys/basic/guess.bas` is a game, and `backup.bas` packs a folder. Copy one to `/home/scripts` to change it.
 
 # App Store {store}
 
@@ -172,7 +201,7 @@ Settings opens with **Windows key + I**. The search at its side finds a single s
 - **Display**, **Sound**: size of the screen, night light, volume.
 - **Default apps**: which program opens a kind of file.
 - **Startup**: programs that start with the computer.
-- **Save and restore**: takes your settings to another computer, or back to the first ones.
+- **Save and restore**: takes your settings to another computer. *Reset this page* at the end of a page brings back its first settings.
 
 # Language and time {language}
 
@@ -183,6 +212,7 @@ In Thai, years are Buddhist (B.E.) unless you choose otherwise. The time zone an
 # Accounts and safety {accounts}
 
 - **Set a password** in Settings, Account and lock. Without one, everybody who sits at the computer can use it.
+- The password protects the running system. It does not stop somebody who restarts the computer into recovery or takes the disk out: files are not encrypted.
 - **Lock** the computer with Windows key + L. It can also lock by itself after some minutes.
 - The administrator is called `root`. `sudo` in front of a command runs it as the administrator, after it asked for your password.
 - `ls -l` shows who may read and change a file. `chmod` and `chown` change that.
@@ -257,6 +287,7 @@ Apps for Ochre are written in Rust or C, on another computer, with the tools in 
 |---|---|
 | A program does not answer | Ctrl+Alt+Delete, choose it, *End task* |
 | A program closed by itself | The rest goes on. The report is in Repair & Recovery, Crash reports |
+| The whole system stopped and started again | The report is in the same place, for "the kernel". After three times in a row it stays stopped: start it with *safe mode* or *recovery* from the boot menu |
 | No sound | Look at the volume in *Now*, and in Settings, Sound |
 | No network | See the page *Network* |
 | The disk is full | `du -sh /home/*` shows what takes the space. Empty the Trash in Files |

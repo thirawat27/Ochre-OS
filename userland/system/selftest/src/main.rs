@@ -11,6 +11,7 @@ mod edge;
 mod env;
 mod files;
 mod fonts;
+mod guard;
 mod locals;
 mod memory;
 mod netcalls;
@@ -18,6 +19,7 @@ mod notes;
 mod perms;
 mod polls;
 mod ptys;
+mod screens;
 mod server;
 mod services;
 mod shm;
@@ -34,7 +36,8 @@ pub(crate) fn check_all(name: &str, checks: &[bool]) -> bool {
     match checks.iter().position(|ok| !ok) {
         None => true,
         Some(i) => {
-            rt::println!("selftest: {}: check {} failed", name, i);
+            // On the log, also when it was started in a terminal.
+            rt::log(&alloc::format!("selftest: {}: check {} failed", name, i));
             false
         }
     }
@@ -100,8 +103,10 @@ fn main() -> i32 {
                 }
             };
         }
+        Some(n) if n.starts_with("guard-") => return guard::child(n, args.get(1).map(|a| a.as_str())),
         Some("edge") => return edge::run_all(),
         Some("wmstats") => return wm_stats_report(),
+        Some("screens") => return screens::report(),
         Some("idle") => return idle_report(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10)),
         Some(n) if n.starts_with("sig-") => return signals::child(n),
         Some(n) if n.starts_with("poll-") => return polls::child(n),
@@ -110,6 +115,12 @@ fn main() -> i32 {
         Some("perm-user") => {
             let number = |i: usize| args.get(i).and_then(|n| n.parse().ok()).unwrap_or(0);
             return perms::user_child(number(1), number(2) as usize);
+        }
+        // `selftest name UID`: for scripts, which can only read the log.
+        Some("name") => {
+            let uid = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+            println!("name: {} is {}", uid, rt::user::name_of(uid).as_deref().unwrap_or("nobody"));
+            return 0;
         }
         Some("perm-as") => return perms::as_child(),
         Some("server") => return server::main(),
@@ -479,7 +490,7 @@ fn audio_tone() -> bool {
     let w = 2.0 * core::f64::consts::PI * 440.0 / RATE as f64;
     let (cw, sw) = (1.0 - w * w / 2.0 + w * w * w * w / 24.0, w - w * w * w / 6.0 + w * w * w * w * w / 120.0);
     let (mut c, mut sn) = (1.0f64, 0.0f64);
-    let n = RATE as usize / 2;
+    let n = RATE as usize;
     let mut buf: Vec<i16> = Vec::with_capacity(n);
     for _ in 0..n {
         buf.push((sn * 12000.0) as i16);
@@ -496,8 +507,11 @@ fn audio_tone() -> bool {
     let ms = rt::time::uptime_ms() - t;
     drop(s); // the queued tail plays out after close
     println!("selftest: audio {} {} Hz {} ch: wrote {}/{} frames in {} ms", name, info.rate, info.channels, done, n, ms);
-    // 500 ms of audio through a 250 ms buffer takes at least ~200 ms to write.
-    done == n && (150..3000).contains(&ms)
+    // Of the second of sound, 250 ms stay in the stream's buffer and 40 ms in the device's, so about
+    // 710 ms have to be played before all is written. An emulated card also takes some into buffers
+    // of its own, at once when it was late: 557 ms were seen on a busy computer. One that plays
+    // twice too fast needs 355 ms at most.
+    done == n && (400..3500).contains(&ms)
 }
 
 fn run(args: &[&str]) -> i32 {
@@ -543,6 +557,9 @@ fn orchestrate() -> i32 {
     check("getrandom returns fresh bytes", r1 != r2 && r1.iter().any(|&b| b != 0));
     check("pipes as a child's stdio", pipe_roundtrip());
     for (name, ok) in edge::checks() {
+        check(name, ok);
+    }
+    for (name, ok) in guard::checks() {
         check(name, ok);
     }
     for (name, ok) in env::checks() {

@@ -109,7 +109,9 @@ impl Drop for KStack {
                 pt.unmap(self.base + i * PAGE_SIZE);
             }
         });
-        crate::arch::tlb_shootdown_kernel();
+        if !crate::arch::tlb_shootdown_kernel() {
+            return;
+        }
         for &f in &self.frames {
             frame::free(f);
         }
@@ -123,20 +125,26 @@ pub fn map_frames(frames: &[usize], fl: usize) -> Option<usize> {
     let va = reserve(frames.len())?;
     let mapped = with_kernel_pt(|pt| frames.iter().enumerate().try_for_each(|(i, &pa)| pt.map(va + i * PAGE_SIZE, pa, fl | flags::GLOBAL)));
     if mapped.is_err() {
-        unmap_frames(va, frames.len());
+        // Nobody knew the address, so no processor remembers it.
+        let _ = unmap_frames(va, frames.len());
         return None;
     }
     Some(va)
 }
 
-pub fn unmap_frames(va: usize, n: usize) {
+/// False if a processor may still use the mapping: the frames must then stay as they are.
+#[must_use]
+pub fn unmap_frames(va: usize, n: usize) -> bool {
     with_kernel_pt(|pt| {
         for i in 0..n {
             pt.unmap(va + i * PAGE_SIZE);
         }
     });
-    crate::arch::tlb_shootdown_kernel();
-    release(va, n);
+    let forgotten = crate::arch::tlb_shootdown_kernel();
+    if forgotten {
+        release(va, n);
+    }
+    forgotten
 }
 
 /// Map device memory into the direct map region (idempotent).

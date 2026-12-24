@@ -27,6 +27,9 @@ pub struct Start {
     /// Bring the chosen one into view.
     reveal: bool,
     fresh: bool,
+    /// The pages of Help for a search in a language, by name and title.
+    pages: Vec<(&'static str, &'static str)>,
+    pages_for: (String, bool),
 }
 
 /// A program or a page of Help and its place, or the title of a group.
@@ -49,6 +52,16 @@ impl Start {
         (width as i32, height as i32)
     }
 
+    /// Looks for pages of Help when the search or the language is another one.
+    fn look_up(&mut self) {
+        let search = self.search.trim();
+        let wanted = (search, alovira::is_thai());
+        if (self.pages_for.0.as_str(), self.pages_for.1) != wanted {
+            self.pages = if search.chars().count() < 3 { Vec::new() } else { manual::about(search) };
+            self.pages_for = (search.to_owned(), wanted.1);
+        }
+    }
+
     /// Where everything goes, and how high it is.
     fn lay_out<'a>(&self, state: &'a State, width: f32) -> (Vec<Place<'a>>, f32) {
         let search = self.search.trim().to_lowercase();
@@ -62,7 +75,7 @@ impl Start {
                 places.push(Place { at, app: Some(*app), page: None, title: "" });
             }
             let mut end = found.len().div_ceil(columns) as f32 * LINE;
-            let pages = if search.chars().count() < 3 { Vec::new() } else { manual::about(&search) };
+            let pages = &self.pages;
             if !pages.is_empty() {
                 places.push(Place { at: rect(EDGE, end, COLUMN, TITLE), app: None, page: None, title: "Help" });
                 end += TITLE;
@@ -99,6 +112,7 @@ impl Start {
             if ui.ctx.input.take_key(Key::Escape) {
                 close_window(START);
             }
+            self.look_up();
             let (places, height) = self.lay_out(state, all.width());
             let apps: Vec<&Place> = places.iter().filter(|p| p.app.is_some() || p.page.is_some()).collect();
             self.keys(ui, &apps, &mut wants);
@@ -238,8 +252,7 @@ impl Start {
 
 /// How well a program fits what was typed: the lower the better.
 fn rank(app: &App, search: &str) -> Option<u8> {
-    let title = app.title.to_lowercase();
-    let english = alovira::programs::title(&app.name, false).unwrap_or_default().to_lowercase();
+    let (title, english) = (app.title.to_lowercase(), app.english.to_lowercase());
     if title.starts_with(search) || english.starts_with(search) {
         Some(0)
     } else if title.contains(search) || english.contains(search) {
@@ -317,5 +330,30 @@ fn leave_with(end: fn()) {
     };
     if std::thread::Builder::new().spawn(farewell).is_err() {
         end();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_app_is_found_by_its_english_title_in_thai() {
+        let app =
+            App { name: "calc".into(), path: String::new(), title: "เครื่องคิดเลข".into(), english: "Calculator".into(), group: 0 };
+        assert_eq!(["calculator", "เครื่อง", "culator", "calc", "clock"].map(|s| rank(&app, s)), [Some(0), Some(0), Some(1), Some(0), None]);
+    }
+
+    #[test]
+    fn help_is_asked_once_for_a_search() {
+        let mut s = Start { search: "sudo".into(), ..Start::default() };
+        s.look_up();
+        assert!(!s.pages.is_empty() && s.pages_for.0 == "sudo");
+        s.pages.clear();
+        s.look_up();
+        assert!(s.pages.is_empty(), "nothing changed");
+        s.search = "su".into();
+        s.look_up();
+        assert!(s.pages.is_empty() && s.pages_for.0 == "su");
     }
 }

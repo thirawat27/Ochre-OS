@@ -36,10 +36,18 @@ pub fn choice(kind: &str, chosen: Option<&str>) -> Option<&'static str> {
     choose(kind, chosen, crate::apps::is_installed)
 }
 
-fn choose(kind: &str, chosen: Option<&str>, has: impl Fn(&str) -> bool) -> Option<&'static str> {
+/// The same for somebody who knows already what is installed.
+pub fn choose(kind: &str, chosen: Option<&str>, has: impl Fn(&str) -> bool) -> Option<&'static str> {
     let (_, programs) = KINDS.iter().find(|k| k.0 == kind)?;
     let own = chosen.and_then(|c| programs.iter().find(|p| **p == c && has(p)));
     own.or_else(|| programs.iter().find(|p| has(p))).or(programs.first()).copied()
+}
+
+/// What starts for a file: the program for its kind, and if that is not here an app that opens such
+/// files.
+fn starter(program: Option<&str>, has: impl Fn(&str) -> bool, own: impl FnOnce() -> Option<String>) -> Option<String> {
+    let here = program.filter(|p| has(p)).map(str::to_owned);
+    here.or_else(own).or_else(|| program.map(str::to_owned))
 }
 
 /// Starts a program by its name. One that is not installed is shown in the App Store.
@@ -64,15 +72,21 @@ pub fn open(path: &str) -> bool {
         let own = if crate::apps::is_trusted(path) { rt::proc::spawn(path, &[]) } else { rt::proc::spawn("opener", &[path]) };
         return own.is_ok();
     }
-    if let Some(program) = program_for(path) {
-        return start(program, &[path]).is_ok();
+    if is_script(path) {
+        let own = if crate::apps::is_trusted(path) { rt::proc::spawn("terminal", &["--run", path]) } else { rt::proc::spawn("opener", &[path]) };
+        return own.is_ok();
     }
-    if let Some(app) = crate::apps::opener_of(path) {
-        return rt::proc::spawn(&app, &[path]).is_ok();
+    if let Some(program) = starter(program_for(path), crate::apps::is_installed, || crate::apps::opener_of(path)) {
+        return start(&program, &[path]).is_ok();
     }
     let mut magic = [0u8; 4];
     let is_program = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && &magic == b"\x7fELF";
     if is_program { rt::proc::spawn(path, &[]).is_ok() } else { rt::proc::spawn("notepad", &[path]).is_ok() }
+}
+
+/// Whether it is a script in BASIC, which runs in a Terminal.
+pub fn is_script(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, end)| end.eq_ignore_ascii_case("bas"))
 }
 
 /// What [`crate::program_icon`] shows for the file at a path: app files have an icon of their own.
@@ -160,6 +174,16 @@ mod tests {
     }
 
     #[test]
+    fn an_app_that_is_here_goes_before_one_that_is_not() {
+        let own = || Some("/home/apps/tunes.oapp".to_owned());
+        let of = |program, has: bool, own: Option<String>| starter(program, |_| has, || own);
+        assert_eq!(of(Some("wavplay"), true, own()).as_deref(), Some("wavplay"));
+        assert_eq!(of(Some("wavplay"), false, own()), own());
+        assert_eq!(of(Some("wavplay"), false, None).as_deref(), Some("wavplay"), "to be found in the App Store");
+        assert_eq!((of(None, false, own()), of(None, false, None)), (own(), None));
+    }
+
+    #[test]
     fn a_file_is_replaced_whole_or_not_at_all() {
         let folder = std::env::temp_dir().join(format!("ochre-replace-{}", std::process::id()));
         let place = |n: &str| folder.join(n).to_str().expect("a plain name").replace('\\', "/");
@@ -176,10 +200,11 @@ mod tests {
 
     #[test]
     fn a_wrong_setting_starts_nothing_else() {
-        assert_eq!(choice("text", None), Some("notepad"));
-        assert_eq!(choice("text", Some("browser")), Some("browser"));
-        assert_eq!(choice("text", Some("/home/evil")), Some("notepad"));
-        assert_eq!(choice("nothing", Some("notepad")), None);
+        let of = |kind, chosen| choose(kind, chosen, |_| true);
+        assert_eq!(of("text", None), Some("notepad"));
+        assert_eq!(of("text", Some("browser")), Some("browser"));
+        assert_eq!(of("text", Some("/home/evil")), Some("notepad"));
+        assert_eq!(of("nothing", Some("notepad")), None);
     }
 
     #[test]

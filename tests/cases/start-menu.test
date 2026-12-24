@@ -14,14 +14,14 @@ shot sheet
 rclick 290 589
 sleep 1000
 shot pin-menu
-click PIN
+click 350 645
 wait desktop: pinned manual
 sleep 1500
 shot pinned
 changed sheet pinned 382 850 40 40
 rclick 290 589
 sleep 1000
-click PIN
+click 350 645
 wait desktop: unpinned manual
 sleep 1500
 shot unpinned

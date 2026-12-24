@@ -7,6 +7,7 @@ pub mod devfs;
 pub mod ext4;
 pub mod fat;
 pub mod initrd;
+pub mod private;
 pub mod procfs;
 pub mod ramfs;
 
@@ -479,21 +480,20 @@ fn kernel_owner(path: &str, dir: bool) -> Option<Owner> {
 fn open_inner(path: &str, flags: usize, cred: Option<Cred>) -> FsResult<Arc<OpenFile>> {
     use abi::open::*;
     let owner = cred.map(|c| Owner::of(c, false));
+    let check = |i: &Arc<dyn Inode>| {
+        // Without READ or WRITE a file is opened for reading.
+        let mut want = 0;
+        if flags & READ != 0 || flags & (READ | WRITE) == 0 {
+            want |= R;
+        }
+        if flags & WRITE != 0 {
+            want |= W;
+        }
+        if cred.is_some_and(|c| !users::may(c, &i.stat(), want)) { Err(-err::EACCES) } else { Ok(()) }
+    };
     let ino = match resolve(path, true, cred, flags & (WRITE | TRUNCATE) != 0) {
         Ok(i) => {
-            if let Some(c) = cred {
-                // Without READ or WRITE a file is opened for reading.
-                let mut want = 0;
-                if flags & READ != 0 || flags & (READ | WRITE) == 0 {
-                    want |= R;
-                }
-                if flags & WRITE != 0 {
-                    want |= W;
-                }
-                if !users::may(c, &i.stat(), want) {
-                    return Err(-err::EACCES);
-                }
-            }
+            check(&i)?;
             if flags & CREATE != 0 && flags & DIRECTORY == 0 && i.stat().is_dir != 0 && flags & WRITE != 0 {
                 return Err(-err::EISDIR);
             }
@@ -509,7 +509,13 @@ fn open_inner(path: &str, flags: usize, cred: Option<Cred>) -> FsResult<Arc<Open
                 return Err(-err::EACCES);
             }
             match dir.lookup(n) {
-                Ok(i) => i,
+                // A link that leads nowhere.
+                Ok(i) if i.stat().is_link != 0 => return Err(-err::ENOENT),
+                // Somebody made it a moment ago: its rights count like those of any other file.
+                Ok(i) => {
+                    check(&i)?;
+                    i
+                }
                 Err(_) => dir.create(n, false, owner.or(kernel_owner(path, false)))?,
             }
         }

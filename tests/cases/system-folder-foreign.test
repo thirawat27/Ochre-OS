@@ -1,0 +1,6 @@
+about: A folder /home/.ochre of another user is moved aside as a whole, whatever is in it, and the system starts with one of its own
+fixture: foreign-system-folder
+markers: /home/.ochre belongs to user 1000: moved aside | selftest: PASS | desktop: ready
+forbidden: panic | selftest: perm ids | selftest: perm home
+post:
+e2fsck-clean

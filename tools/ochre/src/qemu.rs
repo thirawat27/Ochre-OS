@@ -159,6 +159,10 @@ pub struct Machine {
     /// slot when that exists. (QEMU refuses read-only SD cards, so a
     /// write-protected card cannot be emulated.)
     pub sdcard: bool,
+    /// The outputs of a virtio-gpu with several of them: for each a VNC server on this port of
+    /// 127.0.0.1. Only that tells QEMU, without a window, that a monitor is plugged in
+    /// ([`qmp::plug_monitor`]). At the start only the first output has one.
+    pub monitors: Vec<u16>,
 }
 
 impl Machine {
@@ -191,6 +195,7 @@ impl Machine {
             cmdline: None,
             rng: var("OCHRE_RNG"),
             sdcard: var("OCHRE_SDCARD").is_some(),
+            monitors: Vec::new(),
         }
     }
 
@@ -386,6 +391,13 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
             push("-device");
             push("nvme,drive=hd0,serial=ochre0");
         }
+        // The disk is not the first unit, and there is an empty CD drive that is no disk.
+        "scsi" => {
+            for d in ["virtio-scsi-pci,id=scsi0", "scsi-cd,bus=scsi0.0,scsi-id=0", "scsi-hd,drive=hd0,bus=scsi0.0,scsi-id=3,lun=1"] {
+                push("-device");
+                push(d);
+            }
+        }
         // Parallel ATA on a PIIX3 IDE controller (x86_64; the driver uses I/O ports).
         "ide" => {
             push("-device");
@@ -410,7 +422,15 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
                 push("none");
             }
             push("-device");
-            push("virtio-gpu-pci,xres=1600,yres=900");
+            if m.monitors.is_empty() {
+                push("virtio-gpu-pci,xres=1600,yres=900");
+            } else {
+                push(&format!("virtio-gpu-pci,xres=1600,yres=900,id=gpu0,max_outputs={}", m.monitors.len()));
+            }
+            for (head, port) in m.monitors.iter().enumerate() {
+                push("-vnc");
+                push(&format!("127.0.0.1:{},id=monitor{head},display=gpu0,head={head}", port - qmp::VNC_PORT));
+            }
         }
         (_, Arch::X86_64) => {
             push("-vga");
@@ -529,7 +549,7 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
 }
 
 /// The QEMU network devices for `--net` / the suite's `net=`: `none`, or
-/// one or more of `e1000`, `virtio`, `rtl8139` and `usb` (QEMU's `usb-net`:
+/// one or more of `e1000`, `virtio`, `rtl8139`, `igb` and `usb` (QEMU's `usb-net`:
 /// RNDIS and CDC-ECM) joined by `+`, the first one on `net0`. `user` (the
 /// default) and `e1000` are the architecture's usual PCI card: an e1000 on
 /// x86_64, virtio-net on AArch64.
@@ -543,8 +563,9 @@ pub fn nic_devices(net: &str, arch: Arch) -> Result<Vec<&'static str>, String> {
             "user" | "e1000" if arch == Arch::X86_64 => "e1000",
             "user" | "e1000" | "virtio" => "virtio-net-pci",
             "rtl8139" => "rtl8139",
+            "igb" => "igb",
             "usb" => "usb-net",
-            _ => return Err(format!("bad network card '{part}' in '{net}' (none, or e1000, virtio, rtl8139, usb joined by +)")),
+            _ => return Err(format!("bad network card '{part}' in '{net}' (none, or e1000, virtio, rtl8139, igb, usb joined by +)")),
         });
     }
     if v.len() > 4 {
@@ -630,6 +651,8 @@ pub struct Check {
     pub markers_after: Vec<String>,
     /// Serial text that must never appear.
     pub forbidden: Vec<String>,
+    /// How many times the kernel panics, with a restart in between. Any other number is a failure.
+    pub panics: usize,
     /// UI script (see [`qmp::run_script`]).
     pub script: Option<String>,
     /// Expect the Repair & Recovery app instead of the desktop.
@@ -646,7 +669,7 @@ pub struct Check {
 }
 
 impl Check {
-    pub fn from_env() -> Check {
+    pub fn from_env(text_only: bool) -> Check {
         let list = |k: &str| -> Vec<String> {
             std::env::var(k).map(|s| s.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()).unwrap_or_default()
         };
@@ -654,9 +677,10 @@ impl Check {
             markers: list("OCHRE_TEST_MARKERS"),
             markers_after: list("OCHRE_TEST_MARKERS_AFTER"),
             forbidden: Vec::new(),
+            panics: 0,
             script: std::env::var("OCHRE_TEST_SCRIPT").ok().map(|p| fs::read_to_string(&p).unwrap_or_else(|_| p.replace(';', "\n"))),
             recovery_boot: std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "recovery"),
-            text_mode: std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "text"),
+            text_mode: text_only || std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "text"),
             install_boot: std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "install"),
             boot_shots: list("OCHRE_BOOT_SHOTS"),
             hang_dump: std::env::var("OCHRE_HANG_DUMP").is_ok(),
@@ -675,14 +699,16 @@ pub struct Outcome {
 
 /// Text on the serial log when the kernel panics.
 const PANIC_TEXT: &str = "KERNEL PANIC";
+/// After so many in a row the kernel stays halted.
+const STOP_AFTER: usize = 3;
 /// Marker of a finished kernel boot.
 const BOOT_MARKER: &str = "Ochre boot OK";
 
-fn wait_markers(log: &Path, markers: &[String], child: &mut Child, timeout: Duration) -> bool {
+fn wait_markers(log: &Path, markers: &[String], panics: usize, child: &mut Child, timeout: Duration) -> bool {
     let start = Instant::now();
     loop {
         let s = fs::read_to_string(log).unwrap_or_default();
-        if s.contains(PANIC_TEXT) {
+        if s.matches(PANIC_TEXT).count() > panics {
             return false;
         }
         if markers.iter().all(|m| s.contains(m.as_str())) {
@@ -756,7 +782,7 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
         markers.push("console: ready".into());
     } else if check.install_boot {
         markers.push("installer: ready".into());
-    } else if crate::stdport::linked_names().iter().any(|a| a == "desktop") {
+    } else if check.panics < STOP_AFTER && crate::stdport::links_to(crate::stdport::SYSTEM).iter().any(|a| a == "desktop") {
         markers.push("desktop: ready".into());
     }
     markers.extend(check.markers.iter().cloned());
@@ -766,7 +792,7 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
         let log = log.clone();
         std::thread::spawn(move || boot_shots(port, &items, &log))
     });
-    let booted = wait_markers(&log, &markers, &mut child, timeout);
+    let booted = wait_markers(&log, &markers, check.panics, &mut child, timeout);
     if let Some(h) = boot_shots {
         let _ = h.join();
     }
@@ -775,13 +801,13 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
     if let Some(mut q) = qmp {
         if booted {
             if let Some(script) = &check.script {
-                let env = ScriptEnv { log: &log, home: &data_disk_path(arch), shots: &b };
+                let env = ScriptEnv { log: &log, home: &data_disk_path(arch), shots: &b, monitors: &m.monitors };
                 failures.extend(qmp::run_script(&mut q, script, &env).into_iter().map(|f| format!("script step failed: {f}")));
                 // Give jobs started by the script time to report.
                 let after_deadline = Instant::now() + timeout;
                 while Instant::now() < after_deadline {
                     let t = fs::read_to_string(&log).unwrap_or_default();
-                    if check.markers_after.iter().all(|m| t.contains(m.as_str())) || t.contains(PANIC_TEXT) {
+                    if check.markers_after.iter().all(|m| t.contains(m.as_str())) || t.matches(PANIC_TEXT).count() > check.panics {
                         break;
                     }
                     std::thread::sleep(Duration::from_secs(1));
@@ -820,8 +846,11 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
     let _ = child.wait();
 
     let text = fs::read_to_string(&log).unwrap_or_default();
-    if text.contains(PANIC_TEXT) {
+    let panics = text.matches(PANIC_TEXT).count();
+    if panics > check.panics {
         failures.push("kernel panic".into());
+    } else if panics < check.panics {
+        failures.push(format!("{panics} kernel panics instead of {}", check.panics));
     }
     for m in &markers {
         let found = text.contains(m.as_str());
@@ -886,7 +915,7 @@ fn boot_shots(port: u16, items: &[String], log: &Path) {
 
 /// `ochre test`: one boot test configured from the environment.
 pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
-    let out = boot_test(arch, o, &Machine::from_opts(o), &Check::from_env());
+    let out = boot_test(arch, o, &Machine::from_opts(o), &Check::from_env(o.text));
     println!("[{}] smoke test {}", arch.name(), if out.pass { "PASSED" } else { "FAILED" });
     for f in &out.failures {
         println!("[{}]   {f}", arch.name());
@@ -949,6 +978,7 @@ mod tests {
         assert_eq!(nic_devices("usb", Arch::Aarch64).unwrap(), ["usb-net"]);
         assert_eq!(nic_devices("e1000+usb", Arch::X86_64).unwrap(), ["e1000", "usb-net"]);
         assert_eq!(nic_devices("rtl8139+usb", Arch::Aarch64).unwrap(), ["rtl8139", "usb-net"]);
+        assert_eq!(nic_devices("igb", Arch::X86_64).unwrap(), ["igb"]);
         for bad in ["", "usb+", "+usb", "wifi", "usb+none", "none+usb", "USB", "e1000+e1000+e1000+e1000+usb"] {
             assert!(nic_devices(bad, Arch::X86_64).is_err(), "{bad}");
         }

@@ -1,6 +1,6 @@
 //! Raw window-system calls (programs with windows use `alovira-ochre` instead).
 
-use abi::{Event, Rect, ScreenInfo, WinCreate, WinInfo};
+use abi::{Event, Rect, ScreenInfo, ScreenPlace, WinCreate, WinInfo};
 
 use crate::sys::{self, call0, call1, call2, call3, check};
 
@@ -81,7 +81,27 @@ pub fn screen_info() -> ScreenInfo {
     s
 }
 
-/// Copy the composed screen into `buf` (width*height 64-bit pixels).
+/// All screens, the main one first.
+pub fn screens() -> alloc::vec::Vec<ScreenPlace> {
+    let mut all = alloc::vec![ScreenPlace::default(); abi::config::MAX_SCREENS];
+    let n = call2(sys::SCREENS, all.as_mut_ptr() as usize, all.len());
+    all.truncate(n.max(0) as usize);
+    all
+}
+
+/// The screen at a place on the desktop, or the main one.
+pub fn screen_at(x: i32, y: i32) -> ScreenPlace {
+    let all = screens();
+    all.iter().find(|s| s.rect.contains(x, y)).or(all.first()).copied().unwrap_or_default()
+}
+
+/// Copy a part of the desktop, over several screens if it is so large, into `buf` (width*height
+/// 64-bit pixels).
+pub fn screen_part(r: Rect, buf: &mut [u64]) -> Result<usize, isize> {
+    check(call3(sys::SCREEN_PART, &r as *const Rect as usize, buf.as_mut_ptr() as usize, buf.len()))
+}
+
+/// Copy the composed main screen into `buf` (width*height 64-bit pixels).
 pub fn screen_capture(buf: &mut [u64]) -> Result<usize, isize> {
     check(call2(sys::SCREEN_CAPTURE, buf.as_mut_ptr() as usize, buf.len()))
 }

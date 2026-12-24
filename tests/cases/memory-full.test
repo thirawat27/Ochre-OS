@@ -1,7 +1,7 @@
 about: Programs that take all the memory (pages, shared memory, files in /tmp): each is ended or refused, the kernel keeps its reserve and the desktop goes on
 markers: selftest: PASS | desktop: ready
 after: memory: PASS | apps/files
-forbidden: panic | memory: FAIL | (desktop) killed
+forbidden: panic | memory: FAIL | (desktop) killed | cannot open a window
 timeout: 240
 script:
 sleep 2000

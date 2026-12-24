@@ -9,7 +9,7 @@ pub mod port;
 pub mod serial;
 
 use core::arch::{asm, global_asm};
-use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub use context::KContext;
 pub use idt::TrapFrame;
@@ -90,6 +90,7 @@ impl Cpu for Arch {
 
 impl Mmu for Arch {
     const SHARED_KERNEL_ROOT: bool = true;
+    const PTE_VALID: u64 = paging::P;
     fn pte_table(pa: usize, user: bool) -> u64 {
         paging::pte_table(pa, user)
     }
@@ -337,8 +338,12 @@ unsafe extern "C" fn ap_entry(info: *const crate::boot::limine::MpInfo) -> ! {
 
 // ---- traps -------------------------------------------------------------------------
 
-static TLB_PENDING: [AtomicBool; percpu::MAX_CPUS] = [const { AtomicBool::new(false) }; percpu::MAX_CPUS];
-static TLB_ACKS: AtomicUsize = AtomicUsize::new(0);
+/// How often a processor was asked to forget its translations, and up to which of these requests
+/// it has done so.
+static TLB_ASKED: [AtomicU64; percpu::MAX_CPUS] = [const { AtomicU64::new(0) }; percpu::MAX_CPUS];
+static TLB_DONE: [AtomicU64; percpu::MAX_CPUS] = [const { AtomicU64::new(0) }; percpu::MAX_CPUS];
+/// Did not answer in time; nobody waits for it again until it does.
+static TLB_SILENT: [AtomicBool; percpu::MAX_CPUS] = [const { AtomicBool::new(false) }; percpu::MAX_CPUS];
 static TLB_LOCK: crate::sync::SpinLock<()> = crate::sync::SpinLock::named("tlb", ());
 
 /// Called from every busy-wait loop: acknowledge pending TLB shootdowns even
@@ -352,38 +357,59 @@ pub fn spin_hook() {
 
 fn service_tlb() {
     let me = hal::cpu_id();
-    if TLB_PENDING[me].load(Ordering::Relaxed) && TLB_PENDING[me].swap(false, Ordering::AcqRel) {
+    let asked = TLB_ASKED[me].load(Ordering::Acquire);
+    if asked != TLB_DONE[me].load(Ordering::Relaxed) {
         paging::flush_all();
-        TLB_ACKS.fetch_sub(1, Ordering::AcqRel);
+        // An interrupt in between may have answered a later request already.
+        TLB_DONE[me].fetch_max(asked, Ordering::Release);
+        TLB_SILENT[me].store(false, Ordering::Relaxed);
     }
 }
 
-/// Flush all TLBs on all other online CPUs and wait for them.
-fn shootdown() {
+/// Let the other online CPUs flush their TLBs, all or those that have the page table `root`
+/// loaded, and wait for them. False if one did not answer in time: it may still use what it
+/// remembers, so nothing of that may be given to somebody else.
+fn shootdown(root: Option<usize>) -> bool {
     let n = percpu::count();
-    if percpu::online_count() <= 1 {
-        return;
+    // For a user table the caller holds the lock of the address space, so it stays on this CPU.
+    let _g = if root.is_none() { Some(TLB_LOCK.lock()) } else { None };
+    if root.is_none() {
+        paging::flush_all();
     }
     let me = hal::cpu_id();
-    let _g = TLB_LOCK.lock();
-    let mut targets = 0;
-    for (c, pending) in TLB_PENDING.iter().enumerate().take(n) {
-        if c != me && percpu::get(c).online.load(Ordering::Relaxed) {
-            pending.store(true, Ordering::Release);
-            targets += 1;
+    let is_target = |c: usize| c != me && percpu::get(c).online.load(Ordering::Relaxed) && root.is_none_or(|r| paging::ACTIVE[c].load(Ordering::Acquire) == r);
+    if !(0..n).any(is_target) {
+        return true;
+    }
+    let _g = _g.or_else(|| Some(TLB_LOCK.lock()));
+    let mut waits = [0u64; percpu::MAX_CPUS];
+    for c in (0..n).filter(|&c| is_target(c)) {
+        waits[c] = TLB_ASKED[c].fetch_add(1, Ordering::AcqRel) + 1;
+        if root.is_some() {
+            apic::send_ipi(percpu::get(c).hw_id.load(Ordering::Relaxed) as u32, apic::IPI_TLB);
         }
     }
-    TLB_ACKS.store(targets, Ordering::Release);
-    apic::send_ipi_others(apic::IPI_TLB);
+    if root.is_none() {
+        apic::send_ipi_others(apic::IPI_TLB);
+    }
     let start = rdtsc();
-    while TLB_ACKS.load(Ordering::Acquire) != 0 {
-        service_tlb();
-        core::hint::spin_loop();
-        if rdtsc() - start > 10_000_000_000 {
-            klog!("tlb: shootdown timeout");
-            break;
+    let mut all = true;
+    for (c, &wanted) in waits.iter().enumerate().take(n) {
+        while TLB_DONE[c].load(Ordering::Acquire) < wanted {
+            service_tlb();
+            core::hint::spin_loop();
+            let silent = TLB_SILENT[c].load(Ordering::Relaxed);
+            if silent || rdtsc() - start > 10_000_000_000 {
+                if !silent {
+                    TLB_SILENT[c].store(true, Ordering::Relaxed);
+                    klog!("tlb: cpu {} does not answer: what is unmapped is not used again until it does", c);
+                }
+                all = false;
+                break;
+            }
         }
     }
+    all
 }
 
 /// A hardware random number (RDSEED, else RDRAND), if the CPU has one.
@@ -415,17 +441,24 @@ pub fn hw_random() -> Option<u64> {
     if c1 & (1 << 30) != 0 { try_insn(false) } else { None }
 }
 
+/// Out of the caches into the memory, for what has to be there after a restart.
+pub fn write_back(_of: &[u8]) {
+    unsafe { asm!("wbinvd", options(nostack, preserves_flags)) };
+}
+
 /// x86 keeps instruction and data caches coherent.
 pub fn sync_icache(_kva: usize, _len: usize) {}
 
-pub fn tlb_shootdown_user(_asid: u16) {
-    paging::flush_all();
-    shootdown();
+/// After entries of the user page table `root` were changed and flushed here. Only processors that
+/// run a thread of that program remember some of them: loading another table makes them forget.
+#[must_use]
+pub fn tlb_shootdown_user(root: usize) -> bool {
+    shootdown(Some(root))
 }
 
-pub fn tlb_shootdown_kernel() {
-    paging::flush_all();
-    shootdown();
+#[must_use]
+pub fn tlb_shootdown_kernel() -> bool {
+    shootdown(None)
 }
 
 #[unsafe(no_mangle)]

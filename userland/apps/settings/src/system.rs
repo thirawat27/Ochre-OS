@@ -7,7 +7,7 @@ use alovira::{Ringing, files, icons, is_thai, programs, sound};
 use crate::about;
 use crate::account::{MESSAGE, Person};
 use crate::find::group;
-use crate::{Section, choose, choose_long, fact, get, row, set, slide, switch, switch_bit, times, wide_row};
+use crate::{Section, backup, choose, choose_long, fact, get, row, set, slide, switch, switch_bit, times, wide_row};
 
 const TIMEZONES: [(i64, &str); 24] = [
     (-600, "Honolulu"),
@@ -42,6 +42,36 @@ const RESOLUTIONS: [(u32, u32); 10] =
     [(1024, 768), (1280, 720), (1280, 800), (1360, 768), (1440, 900), (1600, 900), (1680, 1050), (1920, 1080), (1920, 1200), (2560, 1440)];
 const RECOMMENDED: (u32, u32) = (1600, 900);
 
+/// What a screen is called, by its output.
+fn screen_name(output: u32) -> String {
+    format!("{} {}", tr("Screen"), output + 1)
+}
+
+/// The value of `config::SCREEN_ORDER` after the screen at a place went one to the left.
+fn moved_left(mut outputs: Vec<u32>, place: usize) -> i64 {
+    outputs.swap(place - 1, place);
+    outputs.iter().enumerate().fold(0, |all, (i, o)| all | i64::from(o + 1) << (4 * i))
+}
+
+/// Which screen is the main one, and how they stand. `screens` go from left to right.
+fn arrange(ui: &mut Ui, screens: &[abi::ScreenPlace]) {
+    ui.secondary(tr("From left to right. The bar is on the main screen."));
+    for (i, s) in screens.iter().enumerate() {
+        let title = format!("{}  ·  {} × {}", screen_name(s.output), s.rect.w, s.rect.h);
+        ui.keyed(("screen", s.output), |ui| {
+            wide_row(ui, &title, 260.0, |ui| {
+                if ui.enabled(i > 0, |ui| ui.add(Button::new(tr("Move left")).small()).clicked) {
+                    set("screen_order", moved_left(screens.iter().map(|s| s.output).collect(), i));
+                }
+                let name = if s.main == 1 { tr("Main screen") } else { tr("Make it the main screen") };
+                if ui.enabled(s.main == 0, |ui| ui.add(Button::new(name).small()).clicked) {
+                    set("screen_main", i64::from(s.output));
+                }
+            })
+        });
+    }
+}
+
 /// Minutes until the screen locks.
 const LOCK_AFTER: [i64; 7] = [0, 1, 5, 10, 15, 30, 60];
 
@@ -50,6 +80,22 @@ struct Volume {
     name: String,
     /// Used and all of it, in bytes, where the file system can tell.
     space: Option<(u64, u64)>,
+}
+
+/// The programs for files: which are installed, and what was chosen for each of [`files::KINDS`].
+struct Openers {
+    installed: Vec<&'static str>,
+    chosen: Vec<Option<String>>,
+}
+
+impl Openers {
+    fn read() -> Self {
+        let mut installed: Vec<_> = files::KINDS.iter().flat_map(|k| k.1).copied().collect();
+        installed.sort_unstable();
+        installed.dedup();
+        installed.retain(|p| alovira::apps::is_installed(p));
+        Self { installed, chosen: files::KINDS.iter().map(|k| rt::settings::get_str(&format!("default.{}", k.0))).collect() }
+    }
 }
 
 #[derive(Default)]
@@ -65,6 +111,9 @@ pub struct System {
     message: Option<String>,
     leaving: Option<bool>,
     ringing: Option<Ringing>,
+    openers: Option<Openers>,
+    /// The output whose resolution is shown.
+    output: u32,
     pub wrong: Option<String>,
 }
 
@@ -77,6 +126,21 @@ impl System {
     pub fn read_again(&mut self, ctx: &mut Context) {
         self.message = None;
         self.person.forget(ctx);
+        self.look_again();
+    }
+
+    /// Programs may have come or gone.
+    pub fn look_again(&mut self) {
+        self.openers = None;
+    }
+
+    fn openers(&mut self) -> &mut Openers {
+        self.openers.get_or_insert_with(Openers::read)
+    }
+
+    /// Whether nobody has chosen another program for a kind of file.
+    pub fn has_first_openers(&mut self) -> bool {
+        self.openers().chosen.iter().zip(files::KINDS).all(|(chosen, (_, all))| backup::is_first(all, chosen.as_deref()))
     }
 
     pub fn page(&mut self, ui: &mut Ui, section: Section) {
@@ -89,14 +153,21 @@ impl System {
             Section::Input => input(ui),
             Section::Account => self.account(ui),
             Section::Storage => self.storage(ui),
-            Section::Programs => programs_for_files(ui),
+            Section::Programs => programs_for_files(ui, self.openers()),
             _ => self.about(ui),
         }
     }
 
     fn display(&mut self, ui: &mut Ui) {
-        let s = rt::win::screen_info();
-        let now = (s.width, s.height);
+        // From left to right.
+        let mut screens = rt::win::screens();
+        screens.sort_by_key(|s| s.rect.x);
+        if screens.len() > 1 {
+            ui.section(tr("Screens"), |ui| arrange(ui, &screens));
+        }
+        let place = screens.iter().position(|s| s.output == self.output).or(screens.iter().position(|s| s.main == 1)).unwrap_or(0);
+        let Some(screen) = screens.get(place) else { return };
+        let (output, now) = (screen.output, (screen.rect.w as u32, screen.rect.h as u32));
         let mut sizes = RESOLUTIONS.to_vec();
         if !sizes.contains(&now) {
             sizes.insert(0, now);
@@ -110,6 +181,14 @@ impl System {
         group(ui, tr("Resolution"));
         ui.section(tr("Resolution"), |ui| {
             ui.secondary(tr("How many pixels the screen shows. More of them leave more room for windows."));
+            if screens.len() > 1 {
+                let names: Vec<String> = screens.iter().map(|s| screen_name(s.output)).collect();
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                let mut shown = place;
+                if ui.add(Segmented::new(&mut shown, &names).fit()).changed {
+                    self.output = screens[shown].output;
+                }
+            }
             let mut chosen = sizes.iter().position(|s| *s == now).unwrap_or(0);
             for (i, size) in sizes.iter().enumerate() {
                 let mut name = format!("{} × {}", size.0, size.1);
@@ -117,9 +196,10 @@ impl System {
                     name = format!("{name}  ·  {}", tr("Recommended"));
                 }
                 if ui.radio(name, &mut chosen, i).clicked && *size != now {
-                    let value = i64::from(size.0) << 16 | i64::from(size.1);
-                    match rt::config_set(config::RESOLUTION, value) {
-                        Ok(()) => rt::settings::store("resolution", value),
+                    let value = config::screen_size(output, size.0, size.1);
+                    let name = if output == 0 { "resolution".to_owned() } else { format!("screen_size_{output}") };
+                    match rt::config_set(config::SCREEN_SIZE, value) {
+                        Ok(()) => rt::settings::store(&name, value),
                         Err(_) => {
                             let what = tr("This display cannot use {size}.").replace("{size}", &format!("{} × {}", size.0, size.1));
                             self.wrong = Some(format!("{what} {}", tr("Choose another size. (A plain firmware framebuffer cannot change size at all.)")));
@@ -429,10 +509,11 @@ fn input(ui: &mut Ui) {
     });
 }
 
-fn programs_for_files(ui: &mut Ui) {
+fn programs_for_files(ui: &mut Ui, openers: &mut Openers) {
     group(ui, tr("Open files with"));
     ui.section(tr("Open files with"), |ui| {
-        for (kind, all) in files::KINDS {
+        let installed = &openers.installed;
+        for ((kind, all), choice) in files::KINDS.into_iter().zip(&mut openers.chosen) {
             let title = match kind {
                 "text" => tr("Text (.txt, .md, .csv, …)"),
                 "web" => tr("Web pages (.html)"),
@@ -442,14 +523,14 @@ fn programs_for_files(ui: &mut Ui) {
                 "contact" => tr("Contacts (.vcf)"),
                 _ => tr("Archives (.zip, .tar, .gz)"),
             };
-            let key = format!("default.{kind}");
-            let chosen = files::choice(kind, rt::settings::get_str(&key).as_deref());
-            let all: Vec<&str> = all.iter().copied().filter(|p| Some(*p) == chosen || alovira::apps::is_installed(p)).collect();
+            let chosen = files::choose(kind, choice.as_deref(), |p| installed.contains(&p));
+            let all: Vec<&str> = all.iter().copied().filter(|p| Some(*p) == chosen || installed.contains(p)).collect();
             let names: Vec<_> = all.iter().map(|p| programs::title(p, is_thai()).unwrap_or(p)).collect();
             let mut now = all.iter().position(|p| Some(*p) == chosen).unwrap_or(0);
             row(ui, title, |ui| {
                 if ui.combo_sized(title, &mut now, &names, 170.0) {
-                    _ = rt::settings::store_str(&key, all[now]);
+                    _ = rt::settings::store_str(&format!("default.{kind}"), all[now]);
+                    *choice = Some(all[now].into());
                 }
             });
         }
@@ -471,4 +552,15 @@ fn volumes() -> Vec<Volume> {
 /// Text that ends at the first zero.
 pub fn word(b: &[u8]) -> String {
     String::from_utf8_lossy(b.split(|b| *b == 0).next().unwrap_or(&[])).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_screen_moves_left_in_the_order() {
+        // The number of each output and one, the left one in the lowest bits.
+        assert_eq!(super::moved_left(vec![0, 1], 1), 0x12);
+        assert_eq!(super::moved_left(vec![0, 1, 2], 2), 0x231);
+        assert_eq!(super::moved_left(vec![2, 0, 1], 1), 0x231);
+    }
 }

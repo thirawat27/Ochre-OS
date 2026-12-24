@@ -91,10 +91,6 @@ fn valid(s: u32) -> bool {
     (1..=sig::MAX).contains(&s)
 }
 
-fn user_addr(a: usize) -> bool {
-    (abi::layout::USER_MIN..abi::layout::USER_MAX).contains(&a)
-}
-
 /// `SIG_ACTION(signal, handler, restorer)` -> previous handler.
 pub fn action(s: u32, handler: usize, restorer: usize) -> Result<usize, isize> {
     let p = crate::proc::current_process().ok_or(-err::EINVAL)?;
@@ -103,7 +99,7 @@ pub fn action(s: u32, handler: usize, restorer: usize) -> Result<usize, isize> {
     }
     let custom = handler != sig::DFL && handler != sig::IGN;
     // EINVAL, not EFAULT: the dispatcher treats EFAULT as a bad pointer and ends the caller.
-    if custom && (!user_addr(handler) || !user_addr(restorer)) {
+    if custom && (!user::is_addr(handler) || !user::is_addr(restorer)) {
         return Err(-err::EINVAL);
     }
     let old = core::mem::replace(&mut p.sig.handlers.lock()[s as usize], handler);
@@ -218,8 +214,8 @@ pub fn deliver(f: &mut TrapFrame) -> Option<i32> {
     let at = (sp.wrapping_sub(RED_ZONE).wrapping_sub(core::mem::size_of::<SigFrame>())) & !0x3f;
     // x86: the handler is entered as if called, with the restorer as its return address.
     let entry_sp = if cfg!(target_arch = "x86_64") { at - 8 } else { at };
-    let ok = user_addr(at)
-        && user_addr(entry_sp)
+    let ok = user::is_addr(at)
+        && user::is_addr(entry_sp)
         && user::write_val(at, &frame).is_ok()
         && (!cfg!(target_arch = "x86_64") || user::write_val(entry_sp, &(restorer as u64)).is_ok());
     if !ok {
@@ -238,7 +234,7 @@ pub fn sigreturn(f: &mut TrapFrame) -> Result<usize, i32> {
     // x86: the handler's `ret` popped the restorer address; ARM: sp is unchanged.
     let at = user_sp(f);
     let frame: SigFrame = match user::read_val::<SigFrame>(at) {
-        Ok(fr) if user_addr(at) && fr.magic == MAGIC => fr,
+        Ok(fr) if user::is_addr(at) && fr.magic == MAGIC => fr,
         _ => {
             if let Some(p) = &t.process {
                 klog!("proc: pid {} ({}): SIG_RETURN without a valid signal frame at {:#x}", p.pid, p.name, at);
@@ -292,7 +288,7 @@ fn enter_handler(f: &mut TrapFrame, handler: usize, s: usize, sp: usize, restore
 #[cfg(target_arch = "x86_64")]
 fn restore_regs(f: &mut TrapFrame, r: &TrapFrame) -> bool {
     use crate::arch::x86_64::gdt::{UCODE, UDATA};
-    if !user_addr(r.rip as usize) || !user_addr(r.rsp as usize) {
+    if !user::is_addr(r.rip as usize) || !user::is_addr(r.rsp as usize) {
         return false;
     }
     let (vector, error) = (f.vector, f.error);
@@ -310,7 +306,7 @@ fn restore_regs(f: &mut TrapFrame, r: &TrapFrame) -> bool {
 
 #[cfg(target_arch = "aarch64")]
 fn restore_regs(f: &mut TrapFrame, r: &TrapFrame) -> bool {
-    if !user_addr(r.elr as usize) || !user_addr(r.sp_el0 as usize) {
+    if !user::is_addr(r.elr as usize) || !user::is_addr(r.sp_el0 as usize) {
         return false;
     }
     let (esr, far) = (f.esr, f.far);
