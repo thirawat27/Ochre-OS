@@ -180,6 +180,17 @@ impl AddressSpace {
         Ok(())
     }
 
+    /// Put other frames, each given with its page, into the area at `addr` that
+    /// [`map_shared`](Self::map_shared) has made.
+    pub fn change_shared(&mut self, addr: usize, new: &[(usize, usize)]) {
+        let Some(fl) = self.find(addr).filter(|v| v.start == addr && v.kind == VmaKind::Shared).map(|v| v.flags) else { return };
+        // A thread that comes here in between waits for this in `handle_fault`.
+        new.iter().for_each(|(page, _)| _ = self.pt.unmap(addr + page * PAGE_SIZE));
+        crate::arch::tlb_shootdown_user(self.asid);
+        // The tables are there, so mapping needs no memory and cannot fail.
+        new.iter().for_each(|(page, pa)| _ = self.pt.map(addr + page * PAGE_SIZE, *pa, fl));
+    }
+
     /// Change the permissions of [start, start+len) inside one anonymous area
     /// (splitting it as needed). Still enforces W^X. Pages made executable
     /// get their instruction cache synchronised.
@@ -275,14 +286,14 @@ impl AddressSpace {
         if (write && v.flags & flags::WRITE == 0) || (exec && v.flags & flags::EXEC == 0) {
             return false;
         }
-        if v.kind != VmaKind::Anon {
-            return false;
-        }
         let page = va & !(PAGE_SIZE - 1);
         if self.pt.translate(page).is_some() {
             // Already present: spurious (another CPU raced us) or a real
             // permission problem already checked above.
             return true;
+        }
+        if v.kind != VmaKind::Anon {
+            return false;
         }
         let fl = v.flags;
         let Some(pa) = frame::alloc_zeroed() else { return false };

@@ -315,7 +315,8 @@ rectangle it starts at the topmost opaque window that covers it (no wallpaper or
 under it are drawn). Pixels are converted to the display's 32-bit format with SSE2/NEON.
 
 It runs in the kernel as a thread (`kernel/src/wm`). Apps create windows (`WIN_CREATE`),
-draw into a shared 64-bit-per-pixel buffer and call `WIN_PRESENT` for the changed
+draw into a shared 64-bit-per-pixel buffer (its address space is for the whole screen if the window
+can grow, its memory only for the size it has or had) and call `WIN_PRESENT` for the changed
 rectangle; the compositor redraws damaged areas at up to 60 Hz, only while something
 changes. Application rectangles are clipped with saturating arithmetic; window sizes
 are clamped to 4096 pixels per side; a process has at most 64 timers.

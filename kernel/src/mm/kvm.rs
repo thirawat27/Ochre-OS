@@ -129,6 +129,14 @@ pub fn map_frames(frames: &[usize], fl: usize) -> Option<usize> {
     Some(va)
 }
 
+/// Put other frames, each given with its page, into what [`map_frames`] has mapped.
+pub fn change_frames(va: usize, new: &[(usize, usize)], fl: usize) {
+    // The tables are there, so mapping needs no memory and cannot fail.
+    with_kernel_pt(|pt| new.iter().for_each(|(page, _)| _ = pt.unmap(va + page * PAGE_SIZE)));
+    crate::arch::tlb_shootdown_kernel();
+    with_kernel_pt(|pt| new.iter().for_each(|(page, pa)| _ = pt.map(va + page * PAGE_SIZE, *pa, fl | flags::GLOBAL)));
+}
+
 pub fn unmap_frames(va: usize, n: usize) {
     with_kernel_pt(|pt| {
         for i in 0..n {

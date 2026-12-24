@@ -67,7 +67,12 @@ pub struct Window {
     pub cw: i32,
     pub ch: i32,
     pub stride: i32,
+    /// The pages of the buffer. Those that the window is too small to show are all `spare`.
     frames: Vec<usize>,
+    /// Memory for the pages that the window does not need yet (0: it needs all).
+    spare: usize,
+    /// What a page holds until the program has drawn there.
+    plain: Px,
     kva: usize,
     pub minimized: bool,
     pub maximized: Option<Rect>,
@@ -102,10 +107,6 @@ impl Window {
     }
     fn pixels(&self) -> &[Px] {
         unsafe { core::slice::from_raw_parts(self.kva as *const Px, self.frames.len() * PAGE_SIZE / 8) }
-    }
-    #[allow(clippy::mut_from_ref)]
-    fn pixels_mut(&self) -> &mut [Px] {
-        unsafe { core::slice::from_raw_parts_mut(self.kva as *mut Px, self.frames.len() * PAGE_SIZE / 8) }
     }
     fn is_listed(&self) -> bool {
         self.flags & (win::NO_TASKBAR | win::DESKTOP | win::POPUP | win::LOCK) == 0 && self.framed()
@@ -177,6 +178,17 @@ impl Window {
         } else {
             self.rect
         }
+    }
+}
+
+/// Tells whether a page of a buffer with rows of `stride` pixels holds any of
+/// the first `w` pixels of the first `h` rows.
+fn shown_pages(stride: i32, w: i32, h: i32) -> impl Fn(usize) -> bool {
+    const PIXELS: usize = PAGE_SIZE / 8;
+    let (stride, w, h) = (stride as usize, w as usize, h as usize);
+    move |page| {
+        let (row, column) = (page * PIXELS / stride, page * PIXELS % stride);
+        row < h && (column < w || (column + PIXELS > stride && row + 1 < h))
     }
 }
 
@@ -1148,25 +1160,69 @@ impl Wm {
         }
     }
 
-    fn alloc_buffer(bytes: usize) -> Option<(Vec<usize>, usize)> {
+    /// A frame full of pixels of one color.
+    fn alloc_plain(plain: Px) -> Option<usize> {
+        let f = frame::alloc()?;
+        // SAFETY: the frame is nobody else's yet, and the direct map holds all of it.
+        unsafe { core::slice::from_raw_parts_mut(crate::mm::p2v(f) as *mut Px, PAGE_SIZE / 8) }.fill(plain);
+        Some(f)
+    }
+
+    /// Memory for a window's buffer: its pages, the one that stands for those
+    /// that are not `shown`, and where the kernel sees them.
+    fn alloc_buffer(bytes: usize, plain: Px, shown: impl Fn(usize) -> bool) -> Option<(Vec<usize>, usize, usize)> {
         let pages = bytes.div_ceil(PAGE_SIZE).max(1);
+        let spare = if (0..pages).all(&shown) { 0 } else { Self::alloc_plain(plain)? };
         let mut frames = Vec::with_capacity(pages);
-        for _ in 0..pages {
-            match frame::alloc_zeroed() {
+        for page in 0..pages {
+            match if shown(page) { Self::alloc_plain(plain) } else { Some(spare) } {
                 Some(f) => frames.push(f),
                 None => {
-                    for f in frames {
-                        frame::free(f);
-                    }
+                    Self::free_buffer(&frames, spare);
                     return None;
                 }
             }
         }
         let Some(kva) = kvm::map_frames(&frames, flags::WRITE) else {
-            frames.into_iter().for_each(frame::free);
+            Self::free_buffer(&frames, spare);
             return None;
         };
-        Some((frames, kva))
+        Some((frames, spare, kva))
+    }
+
+    fn free_buffer(frames: &[usize], spare: usize) {
+        frames.iter().filter(|f| **f != spare).for_each(|f| frame::free(*f));
+        if spare != 0 {
+            frame::free(spare);
+        }
+    }
+
+    /// Gives a window the pages that it needs to show `cw` x `ch` pixels.
+    fn grow_buffer(&mut self, id: u32, cw: i32, ch: i32) -> Result<(), isize> {
+        let win = self.get_mut(id).ok_or(-err::EBADF)?;
+        if win.spare == 0 {
+            return Ok(());
+        }
+        let shown = shown_pages(win.stride, cw, ch + win.bar());
+        let mut new = Vec::new();
+        for page in (0..win.frames.len()).filter(|&p| win.frames[p] == win.spare && shown(p)) {
+            match Self::alloc_plain(win.plain) {
+                Some(f) => new.push((page, f)),
+                None => {
+                    new.iter().for_each(|n| frame::free(n.1));
+                    return Err(-err::ENOMEM);
+                }
+            }
+        }
+        if new.is_empty() {
+            return Ok(());
+        }
+        new.iter().for_each(|&(page, f)| win.frames[page] = f);
+        kvm::change_frames(win.kva, &new, flags::WRITE);
+        if let Some(p) = proc::get(win.pid) {
+            p.aspace.lock().change_shared(win.user_va, &new);
+        }
+        Ok(())
     }
 
     #[allow(clippy::type_complexity)]
@@ -1195,15 +1251,17 @@ impl Wm {
         let (stride, rows) = if resizable { (cw.max(self.w), ch.max(self.h)) } else { (cw, ch) };
         let framed = flags & (win::BORDERLESS | win::DESKTOP) == 0;
         let bytes = (stride * (rows + if framed { TITLE_H } else { 0 })) as usize * 8;
-        let (frames, kva) = Self::alloc_buffer(bytes).ok_or(-err::ENOMEM)?;
+        // What a growing window shows until its program has drawn it again.
+        let plain = if self.dark { color::hex(0x1c1c1e) } else { color::hex(0xd9d9d9) };
+        let plain = if framed && flags & win::GLASS == 0 { plain | color::OPAQUE } else { 0 };
+        let shown = shown_pages(stride, cw, ch + if framed { TITLE_H } else { 0 });
+        let (frames, spare, kva) = Self::alloc_buffer(bytes, plain, shown).ok_or(-err::ENOMEM)?;
         let user_va = match p {
             Some(p) => match p.aspace.lock().map_shared(&frames, flags::WRITE) {
                 Ok(v) => v,
                 Err(_) => {
                     kvm::unmap_frames(kva, frames.len());
-                    for f in frames {
-                        frame::free(f);
-                    }
+                    Self::free_buffer(&frames, spare);
                     return Err(-err::ENOMEM);
                 }
             },
@@ -1230,6 +1288,8 @@ impl Wm {
             ch,
             stride,
             frames,
+            spare,
+            plain,
             kva,
             minimized: false,
             maximized: None,
@@ -1241,9 +1301,6 @@ impl Wm {
             icon: None,
         };
         let cap = w.frames.len() * PAGE_SIZE;
-        // What a growing window shows until its program has drawn it again.
-        let plain = if self.dark { color::hex(0x1c1c1e) } else { color::hex(0xd9d9d9) };
-        w.pixels_mut().fill(if framed && flags & win::GLASS == 0 { plain | color::OPAQUE } else { 0 });
         self.windows.push(w);
         self.sort_layers();
         if flags & (win::NO_FOCUS | win::DESKTOP) == 0 {
@@ -1301,9 +1358,7 @@ impl Wm {
             let _ = p.aspace.lock().unmap(w.user_va, w.frames.len() * PAGE_SIZE);
         }
         kvm::unmap_frames(w.kva, w.frames.len());
-        for &f in &w.frames {
-            frame::free(f);
-        }
+        Self::free_buffer(&w.frames, w.spare);
         self.add_damage(w.paint_rect());
         if self.capture == Some(id) {
             self.capture = None;
@@ -1506,6 +1561,8 @@ impl Wm {
         if (win.stride * (ch + win.bar())) as usize > cap_px {
             return Err(-err::ENOMEM);
         }
+        self.grow_buffer(id, cw, ch)?;
+        let win = self.get_mut(id).unwrap();
         win.cw = cw;
         win.ch = ch;
         if win.framed() {
