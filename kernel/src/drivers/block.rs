@@ -250,6 +250,11 @@ pub fn partitions(d: &Arc<dyn BlockDevice>) -> Vec<Arc<dyn BlockDevice>> {
         out.push(d.clone());
         return out;
     }
+    // So does an exFAT one, where the numbers looked at below are code.
+    if &s[3..11] == b"EXFAT   " {
+        out.push(d.clone());
+        return out;
+    }
     // A FAT boot sector at LBA 0 means "superfloppy" (no partition table).
     let looks_fat = (&s[82..87] == b"FAT32" || &s[54..57] == b"FAT") && s[11] == 0 && s[12] == 2;
     if s[450] == 0xee {

@@ -93,7 +93,7 @@ Your files are in `/home`: Documents, Pictures, Music and folders of your own. `
 
 What you delete goes to the **Trash**, from where it can be put back until you empty it.
 
-**Sticks and cards** show up at the side when they are plugged in. Wait until copying has ended before you pull one out.
+**Sticks and cards** (FAT32, exFAT or ext4) show up at the side when they are plugged in. Wait until copying has ended before you pull one out.
 
 **Archives** such as `.zip`, `.tar.gz` and `.7z` open in **Archives**. In the Terminal `unzip` and `tar` do it, and also read `.tar.xz`, `.tar.zst` and `.7z`.
 

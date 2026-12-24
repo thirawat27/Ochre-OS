@@ -114,6 +114,8 @@ pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
             }
             "usb-stick" => usb_stick(arch, false)?,
             "usb-stick-dirty" => usb_stick(arch, true)?,
+            "usb-stick-exfat" => fs::write(usb_stick_path(arch), exfat_image(false)?).map_err(|e| e.to_string())?,
+            "usb-stick-exfat-dirty" => fs::write(usb_stick_path(arch), exfat_image(true)?).map_err(|e| e.to_string())?,
             // A stick that the image of the install medium was written to.
             "medium-stick" => {
                 fs::copy(crate::image::boot_image(arch), usb_stick_path(arch)).map_err(|e| e.to_string())?;
@@ -191,6 +193,54 @@ fn usb_stick(arch: Arch, dirty: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// An image of a stick in memory.
+struct Image(std::cell::RefCell<Vec<u8>>);
+
+impl exfat::BlockDev for Image {
+    fn read(&self, lba: u64, buf: &mut [u8]) -> Result<(), ()> {
+        let at = usize::try_from(lba).map_err(drop)?.checked_mul(512).ok_or(())?;
+        buf.copy_from_slice(self.0.borrow().get(at..).and_then(|d| d.get(..buf.len())).ok_or(())?);
+        Ok(())
+    }
+    fn write(&self, lba: u64, buf: &[u8]) -> Result<(), ()> {
+        let at = usize::try_from(lba).map_err(drop)?.checked_mul(512).ok_or(())?;
+        self.0.borrow_mut().get_mut(at..).and_then(|d| d.get_mut(..buf.len())).ok_or(())?.copy_from_slice(buf);
+        Ok(())
+    }
+    fn sectors(&self) -> u64 {
+        self.0.borrow().len() as u64 / 512
+    }
+}
+
+/// The image of an exFAT USB stick with `/hello.txt`; `dirty`: as left when it was pulled out (marked as in use,
+/// clusters of nobody, and a file with the time of one write and the checksum of another).
+fn exfat_image(dirty: bool) -> Result<Vec<u8>, String> {
+    let text = |e: exfat::Error| format!("exFAT: {e}");
+    let dev = Image(vec![0; (USB_STICK_MB << 20) as usize].into());
+    exfat::format(&dev, "OCHREUSB", 0, 0x0C4E_0001).map_err(text)?;
+    let mut fs = exfat::ExFat::mount(dev).map_err(text)?;
+    let hello = fs.create(fs.root(), "hello.txt", false).map_err(text)?;
+    fs.write(hello, 0, b"hello-from-usb\n").map_err(text)?;
+    fs.set_dirty_mark(dirty).map_err(text)?;
+    let mut d = fs.into_inner().0.into_inner();
+    if dirty {
+        // The map of clusters is the first thing after the FAT; the entry of the file is in the root.
+        let number = |at: usize| u32::from_le_bytes(d[at..at + 4].try_into().unwrap()) as usize;
+        let (map, cluster) = (number(88) * 512, 512 << d[109]);
+        let root = map + (number(96) - 2) * cluster;
+        d[map + 1000] = 0x0F;
+        let entry = (root..root + cluster).step_by(32).find(|at| d[*at] == 0x85).ok_or("no entry for hello.txt")?;
+        d[entry + 12] ^= 1;
+    }
+    Ok(d)
+}
+
+/// The exFAT stick after the guest has stopped.
+fn exfat_after(arch: Arch) -> Result<exfat::ExFat<Image>, String> {
+    let d = fs::read(usb_stick_path(arch)).map_err(|e| e.to_string())?;
+    exfat::ExFat::mount(Image(d.into())).map_err(|e| format!("the exFAT stick: {e}"))
 }
 
 /// The files that `desktop install` takes, as they are on the install medium.
@@ -378,6 +428,9 @@ fn home_path(arch: Arch, path: &str) -> Result<String, String> {
 /// - `e2fsck-clean`: e2fsck finds nothing to fix on /home
 /// - `home-file PATH TEXT`: the file in /home contains TEXT
 /// - `usb-fsck-clean`: fsck.fat finds nothing to fix on the USB stick
+/// - `usb-exfat-clean`: nothing to fix on the exFAT stick, for `libs/storage/exfat` and, if it is
+///   there, for fsck.exfat
+/// - `usb-exfat-file PATH TEXT`: the file on the exFAT stick contains TEXT
 /// - `sd-fsck-clean`: the same for the SD card
 /// - `sd-file PATH TEXT`: the file on the SD card contains TEXT
 /// - `wav-sound`: the recorded sound output is not silent
@@ -410,6 +463,28 @@ pub fn post_check(arch: Arch, check: &str, wav: Option<&Path>) -> Result<(), Str
         "usb-fsck-clean" => {
             let out = hostcmd::command("fsck.fat").arg("-n").arg(hostcmd::path(&usb_stick_path(arch))).output().map_err(|e| e.to_string())?;
             if out.status.success() { Ok(()) } else { Err(format!("fsck.fat: {}", String::from_utf8_lossy(&out.stdout).trim())) }
+        }
+        "usb-exfat-clean" => {
+            let mut fs = exfat_after(arch)?;
+            let r = fs.check(false).map_err(|e| e.to_string())?;
+            if r.was_dirty || !r.is_clean() {
+                return Err(format!("the exFAT stick: {}", r.to_text()));
+            }
+            if !hostcmd::available("fsck.exfat") {
+                return Ok(());
+            }
+            let out = hostcmd::command("fsck.exfat").arg("-n").arg(hostcmd::path(&usb_stick_path(arch))).output().map_err(|e| e.to_string())?;
+            if out.status.success() { Ok(()) } else { Err(format!("fsck.exfat: {}", String::from_utf8_lossy(&out.stdout).trim())) }
+        }
+        "usb-exfat-file" => {
+            let (path, text) = rest.split_once(' ').ok_or("usage: usb-exfat-file PATH TEXT")?;
+            let mut fs = exfat_after(arch)?;
+            let root = fs.root();
+            let n = path.split('/').filter(|p| !p.is_empty()).try_fold(root, |n, p| fs.lookup(n, p)).map_err(|e| format!("{path}: {e}"))?;
+            let mut buf = vec![0; 4096];
+            let len = fs.read(n, 0, &mut buf).map_err(|e| format!("{path}: {e}"))?;
+            let got = String::from_utf8_lossy(&buf[..len]);
+            if got.contains(text) { Ok(()) } else { Err(format!("{path} on the exFAT stick: {:?}", got.trim())) }
         }
         "sd-fsck-clean" => {
             let out = hostcmd::command("fsck.fat").arg("-n").arg(hostcmd::path(&sd_card_path(arch))).output().map_err(|e| e.to_string())?;
@@ -522,6 +597,16 @@ mod tests {
         let mut truncated = wav(&[5; 10]);
         truncated.truncate(40);
         assert_eq!(wav_rms(&truncated), None);
+    }
+
+    /// The damage of `usb-stick-exfat-dirty` is found, and all of it can be repaired.
+    #[test]
+    fn a_dirty_exfat_stick() {
+        for dirty in [false, true] {
+            let mut fs = exfat::ExFat::mount(Image(exfat_image(dirty).unwrap().into())).unwrap();
+            let r = fs.check(true).unwrap();
+            assert_eq!((r.was_dirty, r.problems(), r.fixed()), if dirty { (true, 2, 2) } else { (false, 0, 0) }, "{}", r.to_text());
+        }
     }
 
     #[test]

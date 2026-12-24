@@ -43,6 +43,7 @@ listed in `Cargo.lock`.
 | `libs/graphics/text` | Glyph rasterizer (TrueType and CFF outlines read on demand), font fallback (Latin/Greek/Cyrillic, Thai, CJK loaded on first use), Thai shaping; for the kernel's own screens |
 | `libs/graphics/image` | PNG (8/16-bit, interlaced), JPEG, GIF and BMP decoders, PNG encoders, scaling |
 | `libs/storage/fat` | FAT12/16/32 with long names, formatter, checker/repairer |
+| `libs/storage/exfat` | exFAT, reading and writing, formatter, checker that repairs what a sudden end leaves behind; the cache of sectors is that of `fat` |
 | `libs/storage/ext4` | ext4 with extents, `metadata_csum`, inline data, quota, clusters, jbd2 journal, checker/repairer, formatter (`format`) |
 | `libs/storage/gpt` | GUID partition tables (UEFI specification) and the installer's disk layout |
 | `libs/system/basiclang` | The script language: compiles BASIC to small steps and runs them within limits; the system behind a trait; see [BASIC.md](BASIC.md) |
@@ -403,7 +404,7 @@ never calls into a file system while holding its mount-table spin lock.
 |---|---|
 | `/sys` | read-only initrd (tar): `system` (the programs in one file), `apps/` (links to it, and programs of their own), fonts, dictionaries, translations, icons, wallpapers, sounds, the built-in package repository, `manifest.txt` |
 | `/home` | ext4 volume labelled `OCHRE HOME` on a fixed disk (RAM-backed if there is none) |
-| `/usb` | FAT32 or ext4 on removable USB storage, mounted and unmounted on hot-plug |
+| `/usb` | FAT32, exFAT or ext4 on removable USB storage, mounted and unmounted on hot-plug |
 | `/tmp` | RAM file system |
 | `/proc` | what the kernel knows, as text (`fs/procfs.rs`): `version`, `cmdline`, `uptime`, `meminfo`, `cpuinfo`, `loadavg` (what is ready to run now, not an average), `stat`, `mounts`, `filesystems`, `sockets` (a line `kind state local remote pid` for each network socket of the reader's own processes, of all for root), and for each process `cmdline`, `comm`, `status`, `environ`, `maps`, `cwd`, `exe`, `fd` (links to what is open; only for the owner and root) |
 | `/dev` | `null`, `zero`, `full`, `random`, `urandom`, and `speaker` on x86_64 (`fs/devfs.rs`) |
@@ -426,6 +427,11 @@ sector.
   that a repair could make worse. It restores the superblock, the group descriptors and the
   journal's inode from their copies, makes the copies, the journal's superblock and the quota
   files anew, and fills missing folder blocks.
+- **exFAT** (`libs/storage/exfat`, mounted by the same `kernel/src/fs/fat.rs`): from the published
+  specification; sectors of 512 to 4096 bytes, clusters of up to 32 MB, entries of other systems
+  stay with their file. A volume that was not unmounted cleanly is checked at mount: the map of
+  clusters is made right, half-written entries are mended, contents that lost their name become
+  `lost-<number>` in the root. Not supported: TexFAT (two FATs)
 - **FAT** (`libs/storage/fat`, `kernel/src/fs/fat.rs`): FAT12/16/32 with long names, a
   write-back cache and the "in use" mark; a volume that was not unmounted cleanly is
   checked and repaired at mount.

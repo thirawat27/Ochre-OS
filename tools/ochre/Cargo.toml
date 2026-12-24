@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 archive = { path = "../../libs/storage/archive" }
+exfat = { path = "../../libs/storage/exfat" }
 sha256 = { path = "../../libs/system/sha256" }
 pkg = { path = "../../libs/system/pkg" }
 hostcmd = { workspace = true }

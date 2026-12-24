@@ -35,7 +35,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 - **Other scripts**: Latin, Greek, Cyrillic and Vietnamese (Noto Sans), Chinese,
   Japanese and Korean (Noto Sans CJK).
 - **Storage**: `/home` on **ext4** (extents, metadata checksums, jbd2 journal replayed
-  after a crash), USB sticks on **FAT32** or ext4, a read-only system image, RAM `/tmp`.
+  after a crash), USB sticks on **FAT32**, **exFAT** or ext4, a read-only system image, RAM `/tmp`.
   Damaged volumes are checked and repaired at mount.
 - **Network**: DHCP, DNS, TCP, UDP, ping, NTP, IPv6 (SLAAC, DHCPv6), and **HTTPS** (TLS 1.3 / 1.2
   with certificate verification, revocation lists and client certificates). Programs reach each other over 127.0.0.1.
