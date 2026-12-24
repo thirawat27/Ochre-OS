@@ -182,6 +182,7 @@ In Thai, years are Buddhist (B.E.) unless you choose otherwise. The time zone an
 # Accounts and safety {accounts}
 
 - **Set a password** in Settings, Account and lock. Without one, everybody who sits at the computer can use it.
+- The password protects the running system. It does not stop somebody who restarts the computer into recovery or takes the disk out: files are not encrypted.
 - **Lock** the computer with Windows key + L. It can also lock by itself after some minutes.
 - The administrator is called `root`. `sudo` in front of a command runs it as the administrator, after it asked for your password.
 - `ls -l` shows who may read and change a file. `chmod` and `chown` change that.
