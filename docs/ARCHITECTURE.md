@@ -253,6 +253,11 @@ permission, creating, removing and renaming need write permission on the directo
 sticky directory (`/tmp`, `/home`) only an entry's owner may remove or rename it. Running a
 program needs an execute bit (root too). Root passes every other check. Signals and kills
 go only to one's own processes unless root. `CHOWN` is root-only, `CHMOD` owner-only.
+What the system believes without asking is in `/home/.ochre` (`kernel/src/fs/private.rs`):
+accounts, names of groups, the mode to start in, root's services. The folder is made before the
+first program runs, for root only; at every start, foreign files in it, or the whole folder if it
+is not root's, are renamed to `<name>.aside-<number>` with a line in the log, and only files of
+root that nobody else may write are read. On a FAT `/home`, which has no owners, none of it counts.
 Passwords (PBKDF2-HMAC-SHA256, root-only `/home/.ochre/passwd`) are needed only to become
 root (`ELEVATE`, used by `sudo`); a wrong one costs a second. `useradd` and the like
 (`userland/shell/tools/src/accounts.rs`) change that file as root, writing it new and renaming it.
