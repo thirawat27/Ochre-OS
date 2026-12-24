@@ -106,7 +106,7 @@ pub fn is_boot_disk(name: &str) -> bool {
 
 /// Whether the boot loader says the kernel came from this disk (its GPT
 /// disk GUID or MBR signature).
-fn loaded_from(d: &dyn BlockDevice) -> bool {
+pub fn loaded_from(d: &dyn BlockDevice) -> bool {
     let Some(k) = BOOT_FILES.lock().0 else { return false };
     let mut s = alloc::vec![0u8; 1024];
     if d.read(0, &mut s).is_err() {
@@ -131,10 +131,17 @@ pub fn disks() -> Vec<Arc<dyn BlockDevice>> {
     DISKS.lock().clone()
 }
 
+/// Whether a disk has a file system for CDs, as the install medium does. Nothing writes to one, so
+/// it can be read while the small volume with its boot loader is mounted.
+fn is_medium(d: &dyn BlockDevice) -> bool {
+    let mut s = [0u8; 512];
+    d.read(64, &mut s).is_ok() && &s[1..6] == b"CD001"
+}
+
 /// Raw access to a whole disk (root has been checked by the caller).
 pub fn open_raw(name: &str, write: bool) -> Result<Arc<dyn crate::fs::Inode>, isize> {
     let d = DISKS.lock().iter().find(|d| d.name() == name).cloned().ok_or(-abi::err::ENOENT)?;
-    if is_boot_disk(name) || has_mounted_volume(name, &crate::fs::mounts()) {
+    if is_boot_disk(name) || (has_mounted_volume(name, &crate::fs::mounts()) && (write || !is_medium(&*d))) {
         return Err(-abi::err::EBUSY);
     }
     if write {

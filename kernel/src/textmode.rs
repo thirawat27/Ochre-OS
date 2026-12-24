@@ -5,8 +5,9 @@
 //! `console` (see `userland/shell/terminal`) in place of the desktop.
 //!
 //! The mode is chosen with `mode=text` or `mode=desktop` on the kernel's command line, else by
-//! the file that `mode` writes. A computer without a screen has only the text mode. `serial` on
-//! the command line adds a login on the serial port.
+//! the file that `mode` writes. A computer without a screen has only the text mode, and so has a
+//! system that was installed without the desktop. `serial` on the command line adds a login on the
+//! serial port.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -46,8 +47,13 @@ pub fn configure(cmdline: &str) {
     let saved = || crate::fs::read_file(FILE).is_ok_and(|b| b.trim_ascii() == b"text");
     // Repairing and installing are done in windows.
     let windows = word("mode=desktop") || word("recovery") || word("install");
-    ON.store(!windows && (word("mode=text") || saved()), Ordering::Relaxed);
+    ON.store(!has_desktop() || !windows && (word("mode=text") || saved()), Ordering::Relaxed);
     SERIAL.store(word("serial"), Ordering::Relaxed);
+}
+
+/// Whether the desktop is in this system.
+fn has_desktop() -> bool {
+    crate::fs::stat("/sys/system").is_ok()
 }
 
 pub fn active() -> bool {
@@ -80,6 +86,10 @@ pub fn run() {
         return;
     }
     keep("--screen");
+    while !has_desktop() {
+        // There is nothing else to go on with.
+        keep("--screen");
+    }
     ON.store(false, Ordering::Relaxed);
     if let Some(screen) = SCREEN.lock().take() {
         klog!("text mode: the desktop takes the screen");
