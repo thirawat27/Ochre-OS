@@ -47,7 +47,7 @@ impl Told {
     }
 
     fn tell(&mut self, p: Progress) -> bool {
-        let now = (p.stage, if p.all > 0 { p.bytes.saturating_mul(100) / p.all } else { p.bytes >> 24 });
+        let now = (p.stage, p.bytes.saturating_mul(100).checked_div(p.all).unwrap_or(p.bytes >> 24));
         if self.0 && self.1 != Some(now) {
             self.1 = Some(now);
             let what = match p.stage {
