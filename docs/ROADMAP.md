@@ -69,6 +69,7 @@ Status: ✅ done · 🔨 in progress · ⬜ not started
 | `munmap` gave pages back before the other processors had forgotten them | threads of the program could for a moment still write to memory that another program had got | invalid first, then the flush, then free; a processor that does not answer: the pages stay unused | self-test `guard.rs`, `selftest guard-long` |
 | Threads and programs could start at any address | on x86 some addresses fault while the processor is still in the kernel | checked at `THREAD_CREATE` and when a program is loaded; the last page of user space stays empty | self-test `guard.rs` |
 | `open(CREATE)` did not check the rights of a file made since its first look | in `/tmp` a user could open a file that root was just making | the same check on both ways | self-test `guard.rs` |
+| Every program could take pictures of the screen, change settings, shut down and close other programs | nothing stood between a program and what concerns the whole computer | the user is asked once for each program and kind (`kernel/src/permission.rs`, `libs/system/permit`) | `permissions`, self-test `asks.rs`, `cargo test -p permit` |
 | The entry size of a partition table and the fields of a USB report descriptor were taken as they came | a damaged disk or a strange device stopped the kernel | limits, checked before anything is read | `cargo test -p gpt -p usbhid` |
 
 ## After the core

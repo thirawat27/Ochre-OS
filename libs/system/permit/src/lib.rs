@@ -518,6 +518,10 @@ mod tests {
             let book = Book::read(&format!("{FIRST_LINE}\n{bad}\n"));
             assert!(book.asks && book.entries.is_empty(), "{bad:?}");
         }
+        // A file from before there were so many kinds: nothing was said about the new ones.
+        let older = Book::read(&format!("{FIRST_LINE}\n-+ 1000 {sum} /home/snake\n"));
+        let states = [0, 1, COUNT - 1].map(|k| older.state(ME, &program("/home/snake", 1), k));
+        assert_eq!(states, [State::Refuse, State::Allow, State::Ask]);
         // The first of two lines about the same program counts.
         let twice = Book::read(&format!("{FIRST_LINE}\n-???? 1000 {sum} /home/snake\n{good}\n"));
         assert_eq!(twice.state(ME, &program("/home/snake", 1), SCREEN), State::Refuse);

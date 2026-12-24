@@ -160,6 +160,14 @@ and summary, and says that an app can read and change the files of the user. *Op
 does not ask again, *Add to the apps* copies it to `/home/apps`. On a USB stick it asks every time.
 There is no sandbox: an app has the rights of the user who starts it.
 
+**Asking the user.** The first time that an app takes a picture of the screen, changes a setting of
+the system, shuts down, ends a program that it did not start, or reads the notifications of others,
+Ochre asks the user. The call waits for the answer. If it is no, now or at some time before, the call
+gives `EPERM`; say what does not work then, and go on. Nothing has to be declared or asked for. The
+volume, the clipboard and notifications of the app itself need no answer. A new version of the app
+is asked about again. A program that runs scripts calls `rt::permission::act_for` first, so that
+the question is about the script.
+
 ## Publishing
 
 Put the project on GitHub with a licence. The libraries of Ochre that an app is built with are under

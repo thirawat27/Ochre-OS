@@ -8,7 +8,7 @@ ochre suite --arch all
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
    `text`, `image`, `fat`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
-   `web`, `js`, `tls`, `usbnet`, `usbhid`, `sdcard`, `browserdata`, `rt`, `virgl`,
+   `web`, `js`, `tls`, `usbnet`, `usbhid`, `permit`, `sdcard`, `browserdata`, `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
@@ -153,6 +153,7 @@ the whole suite.
 | `server-limits` | core | `selftest server`: 220 sockets in one program, 64 clients at once, clients that vanish before they are accepted, listeners until the memory for them is used up; logs what a socket costs |
 | `start-menu` | core | a right click on an app pins it to the bar and unpins it; the arrow keys choose an app, also when they are pressed faster than the screen is drawn, and Enter opens it |
 | `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; one appears on the screen and a click on it opens Notepad; Do not disturb keeps a post without showing it |
+| `permissions` | security | a program that is not of the system asks before a picture of the screen: refused with Enter, not asked again, also not for the `shot` that it starts, while a typed `shot` works; settings are allowed with Tab and Space; both answers are there after a restart; Settings changes one; a changed file is asked about again |
 | `lock-screen` | security | Win+L locks over the session; nothing of the windows shows and keys reach no window; three wrong passwords are refused (each delayed), the right one unlocks; the password is removed again |
 
 ### What the self-test covers
@@ -208,6 +209,12 @@ a file without execute permission (root too), removing or renaming root's file i
 wait) and over-long input, `PASSWD` refusals, programs started as another user (only by root, and only
 ones that this user may run), the names of the system's sockets, the account file unreadable; `/home` owners.
 It never sets a password: the `users` boot case does that on the test disk.
+What needs the user's agreement (`userland/system/selftest/src/asks.rs`): while it acts for a script the
+self-test is refused settings, pictures of the screen, notifications of others, ending and signalling
+programs that it did not start and taking a terminal away, and so are its threads, a program of the system that
+it starts, and one that claims to be typed; its own children and the volume stay free; it can neither read
+nor change answers; afterwards everything works again. A program in `/tmp` is refused in the background and allowed
+when typed. If the user has switched the questions off, only the refused changes of answers are checked.
 Disks for the installer (`userland/system/selftest/src/disks.rs`): the disk list; `DISK_OPEN` refuses
 an empty, over-long or non-UTF-8 name, bad flags, an unknown disk, the disk with `/home`
 and the boot disk (`EBUSY`), and every disk to an ordinary user (`EPERM`); on a free disk
@@ -393,6 +400,9 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
 - `libs/system/usbhid`: the reports of a mouse and a tablet; every change of one byte in their
   descriptors, sizes and counts that overflow, and random descriptors with random reports never
   panic, and the number of fields has a limit.
+- `libs/system/permit`: who needs whose yes, one no in a chain, no desktop, a console, everything allowed; the
+  file with the answers there and back, damaged lines, paths with odd characters, an older file with
+  fewer kinds; a changed file and its new answer; one question at a time.
 - `libs/net/usbnet`: CDC-ECM and RNDIS functions found in configuration descriptors (the three
   RNDIS class codes, a data interface without a union descriptor); ACM modems, mass
   storage, HID and vendor interfaces, missing or wrong-class data interfaces, interrupt
