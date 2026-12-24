@@ -168,7 +168,9 @@ impl System {
         let place = screens.iter().position(|s| s.output == self.output).or(screens.iter().position(|s| s.main == 1)).unwrap_or(0);
         let Some(screen) = screens.get(place) else { return };
         let (output, now) = (screen.output, (screen.rect.w as u32, screen.rect.h as u32));
-        let mut sizes = RESOLUTIONS.to_vec();
+        // The framebuffer of the firmware has one size.
+        let fixed = rt::win::screen_info().flags & 2 != 0;
+        let mut sizes = if fixed { Vec::new() } else { RESOLUTIONS.to_vec() };
         if !sizes.contains(&now) {
             sizes.insert(0, now);
         }
@@ -189,6 +191,9 @@ impl System {
                     self.output = screens[shown].output;
                 }
             }
+            if fixed {
+                ui.caption(tr("This screen has only one size: Ochre has no driver for the graphics card and uses what the firmware set up."));
+            }
             let mut chosen = sizes.iter().position(|s| *s == now).unwrap_or(0);
             for (i, size) in sizes.iter().enumerate() {
                 let mut name = format!("{} × {}", size.0, size.1);
@@ -202,7 +207,7 @@ impl System {
                         Ok(()) => rt::settings::store(&name, value),
                         Err(_) => {
                             let what = tr("This display cannot use {size}.").replace("{size}", &format!("{} × {}", size.0, size.1));
-                            self.wrong = Some(format!("{what} {}", tr("Choose another size. (A plain firmware framebuffer cannot change size at all.)")));
+                            self.wrong = Some(format!("{what} {}", tr("Choose another size.")));
                         }
                     }
                 }

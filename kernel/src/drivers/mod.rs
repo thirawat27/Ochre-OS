@@ -25,6 +25,8 @@ pub mod usb;
 #[cfg(target_arch = "x86_64")]
 pub mod vbox;
 pub mod virtio;
+#[cfg(target_arch = "x86_64")]
+pub mod vmsvga;
 
 /// Spin until `cond` holds or `ms` milliseconds pass (for controller
 /// handshakes before interrupts or the scheduler can be relied on).

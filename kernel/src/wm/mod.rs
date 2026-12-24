@@ -440,6 +440,8 @@ pub fn screen_size() -> (u32, u32) {
 
 pub fn panic_takeover() {
     PANICKED.store(true, Ordering::SeqCst);
+    #[cfg(target_arch = "x86_64")]
+    crate::drivers::vmsvga::show_writes();
     if let Some((p, stride, w, h)) = unsafe { *PANIC_FB.get_unchecked() } {
         crate::console::set_fb(p as *mut u32, w, h, stride);
     }
@@ -749,7 +751,14 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
         sys::SCREEN_INFO => {
             let g = WM.lock();
             let wm = g.as_ref().ok_or(-err::ENODEV)?;
-            let i = abi::ScreenInfo { width: wm.w as u32, height: wm.h as u32, cursor_x: wm.cx, cursor_y: wm.cy, flags: wm.hw_cursor as u32, refresh: 60 };
+            let i = abi::ScreenInfo {
+                width: wm.w as u32,
+                height: wm.h as u32,
+                cursor_x: wm.cx,
+                cursor_y: wm.cy,
+                flags: wm.hw_cursor as u32 | (wm.display.is_fixed() as u32) << 1,
+                refresh: 60,
+            };
             drop(g);
             user::write_val(a[0], &i)?;
             return Ok(0);

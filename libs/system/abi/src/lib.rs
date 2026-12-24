@@ -1529,7 +1529,7 @@ pub struct ScreenInfo {
     pub height: u32,
     pub cursor_x: i32,
     pub cursor_y: i32,
-    /// Bit 0: hardware GPU (virtio-gpu) active
+    /// Bit 0: hardware GPU (virtio-gpu) active. Bit 1: the size cannot be changed.
     pub flags: u32,
     pub refresh: u32,
 }

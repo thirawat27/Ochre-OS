@@ -135,6 +135,10 @@ fn find_display(fb: Option<&boot::Framebuffer>) -> Option<Box<dyn wm::display::D
     if let Some(bga) = drivers::bga::wrap(fb) {
         return Some(Box::new(bga));
     }
+    #[cfg(target_arch = "x86_64")]
+    if let Some(vmware) = drivers::vmsvga::wrap(fb) {
+        return Some(Box::new(vmware));
+    }
     Some(Box::new(wm::display::LinearFb {
         base: fb.virt as *mut u32,
         width: fb.width as u32,

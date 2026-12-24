@@ -185,7 +185,8 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>> {
     Ok(out)
 }
 
-/// Copy a file (or directory tree). Symbolic links are copied as links.
+/// Copy a file (or directory tree). Symbolic links are copied as links. A copy of a program can still
+/// be started: the permissions are those of the source, where the file system knows any.
 pub fn copy(from: &str, to: &str) -> Result<()> {
     let st = lstat(from)?;
     if st.is_link != 0 {
@@ -196,6 +197,7 @@ pub fn copy(from: &str, to: &str) -> Result<()> {
         for e in read_dir(from)? {
             copy(&join(from, e.name()), &join(to, e.name()))?;
         }
+        keep_mode(to, st.mode);
         return Ok(());
     }
     let src = File::open_read(from)?;
@@ -208,7 +210,14 @@ pub fn copy(from: &str, to: &str) -> Result<()> {
         }
         dst.write_all(&buf[..n])?;
     }
+    keep_mode(to, st.mode);
     dst.sync()
+}
+
+fn keep_mode(path: &str, mode: u16) {
+    if mode != 0 && stat(path).is_ok_and(|s| s.mode != mode) {
+        let _ = crate::user::chmod(path, mode & 0o777);
+    }
 }
 
 /// Status of `path` without following a symbolic link at its end.

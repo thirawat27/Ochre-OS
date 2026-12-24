@@ -43,7 +43,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   SD card readers (SDHCI),
   xHCI USB (keyboard, mouse, tablet, storage, network adapters and phone tethering
   through CDC-ECM / RNDIS, nested hubs, hot-plug), Intel e1000 and igb, Realtek
-  RTL8139 and RTL8168, Bochs/QEMU VGA mode setting, Intel HDA, AC'97, Sound Blaster 16, the PC speaker, PS/2, VirtualBox
+  RTL8139 and RTL8168, Bochs/QEMU VGA and VMware SVGA mode setting, Intel HDA, AC'97, Sound Blaster 16, the PC speaker, PS/2, VirtualBox
   guest integration (mouse, display size).
 - **C programs**: a C library written from the C standard and POSIX (`stdio`,
   `stdlib`, `string`, `math`, `time`, `setjmp`, `signal`, files, directories,
