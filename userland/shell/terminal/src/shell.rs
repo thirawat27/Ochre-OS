@@ -122,6 +122,8 @@ pub struct Job {
     pids: Vec<u32>,
     /// Lines typed while nobody could take them yet.
     ahead: VecDeque<String>,
+    /// What a program was given and did not read. It belongs to the prompt.
+    left: String,
 }
 
 /// What the window and the shell share.
@@ -243,6 +245,11 @@ impl Session {
         }
         let mode = job.keys.as_ref().and_then(|k| rt::pty::mode(k.0).ok()).unwrap_or(rt::pty::DEFAULT_MODE);
         if mode & rt::pty::ICANON == 0 { Keys::Raw } else { Keys::Lines { shown: mode & rt::pty::ECHO != 0 } }
+    }
+
+    /// What was typed for the last program, which did not read it.
+    pub fn left(&self) -> String {
+        std::mem::take(&mut lock(&self.job).left)
     }
 
     /// Sends bytes to the program. Returns whether it took them.
@@ -479,9 +486,28 @@ impl<'a> Runner<'a> {
     }
 }
 
+/// The text at the beginning of what waits in a terminal: no control keys, and nothing after them.
+fn unread(terminal: &Fd) -> String {
+    let mut all = Vec::new();
+    let mut look = [abi::PollFd { fd: terminal.0 as i32, events: abi::poll::IN, revents: 0 }];
+    let mut buf = [0; 1024];
+    while rt::fs::poll(&mut look, Some(0)) == Ok(1) && look[0].revents & abi::poll::IN != 0 {
+        match rt::fs::read_fd(terminal.0, &mut buf) {
+            Ok(n) if n > 0 && all.len() < 4096 => all.extend_from_slice(&buf[..n]),
+            _ => break,
+        }
+    }
+    String::from_utf8_lossy(&all).chars().take_while(|c| !c.is_control()).collect()
+}
+
 impl Drop for Runner<'_> {
     fn drop(&mut self) {
+        let left = match &self.terminal {
+            Some(t) if self.typed && !self.session.stopped() => unread(&t.theirs),
+            _ => String::new(),
+        };
         let mut job = lock(&self.session.job);
+        job.left = left;
         job.keys = None;
         job.pids.clear();
     }

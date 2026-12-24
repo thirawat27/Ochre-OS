@@ -59,8 +59,8 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 - **Other machines**: computers with Ochre find each other on the network; paired ones send files,
   share a folder and run commands on each other (`peer`, `remote`). Off until it is switched on. See
   [docs/PEERS.md](docs/PEERS.md).
-- **At a glance**: `info` shows the computer and its system beside the logo, `beep` sounds the
-  speaker of a PC.
+- **At a glance**: `info` shows the computer and its system beside the logo, with numbers that
+  stay up to date until a key is pressed; `beep` sounds the speaker of a PC.
 - **Sandboxes**: `contain` starts a program that reaches only the files, and the network or
   windows, that it is given; `/proc` and `/dev` are there for scripts and ports.
 - **Self-repair**: a Repair & Recovery app (disk check and repair, system file
