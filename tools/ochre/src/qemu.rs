@@ -708,6 +708,7 @@ impl Check {
             script: std::env::var("OCHRE_TEST_SCRIPT").ok().map(|p| fs::read_to_string(&p).unwrap_or_else(|_| p.replace(';', "\n"))),
             recovery_boot: std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "recovery"),
             text_mode: text_only || std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "text"),
+            starts: None,
             install_boot: std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "install"),
             boot_shots: list("OCHRE_BOOT_SHOTS"),
             hang_dump: std::env::var("OCHRE_HANG_DUMP").is_ok(),
