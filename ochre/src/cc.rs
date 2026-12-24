@@ -3,12 +3,15 @@
 //! the headers in `libs/libc/include`). See docs/C.md.
 //!
 //! Every folder `capps/<name>/` holding `.c` files becomes the program
-//! `/sys/apps/<name>`. `cargo gom cc` compiles programs of one's own.
-//! Without clang and ld.lld on the host (in WSL on Windows) the C programs
-//! are left out of the build with a warning.
+//! `/sys/apps/<name>`. `ochre cc` compiles programs of one's own.
+//! Without clang and ld.lld on the host the C programs are left out of the
+//! build with a warning. On Windows those of LLVM for Windows are used, or
+//! else the ones in WSL.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 use crate::image::profile;
 use crate::{Arch, build_dir, root, target_dir};
@@ -22,9 +25,34 @@ fn clang_target(arch: Arch) -> &'static str {
     }
 }
 
+/// The folder with clang and ld.lld for Windows, if they are installed ("" when they are in PATH).
+fn native() -> Option<&'static Path> {
+    static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
+    let runs = |dir: &Path, tool: &str| {
+        Command::new(dir.join(tool)).arg("--version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    };
+    FOUND
+        .get_or_init(|| {
+            let installed = std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("LLVM").join("bin"));
+            let mut dirs = [Some(PathBuf::new()), installed].into_iter().flatten().filter(|_| cfg!(windows));
+            dirs.find(|d| runs(d, "clang") && runs(d, "ld.lld"))
+        })
+        .as_deref()
+}
+
+/// A command running clang or ld.lld.
+fn tool(name: &str) -> Command {
+    native().map_or_else(|| hostcmd::command(name), |dir| Command::new(dir.join(name)))
+}
+
+/// `p` as the tool sees it.
+fn path(p: &Path) -> String {
+    if native().is_some() { p.to_string_lossy().replace('\\', "/") } else { hostcmd::path(p) }
+}
+
 /// Whether clang and ld.lld can be run.
 pub fn available() -> bool {
-    hostcmd::available("clang") && hostcmd::available("ld.lld")
+    native().is_some() || (hostcmd::available("clang") && hostcmd::available("ld.lld"))
 }
 
 pub fn include_dir() -> PathBuf {
@@ -50,6 +78,9 @@ pub fn cflags(arch: Arch) -> Vec<String> {
         // math.h reports errors in errno (math_errhandling is MATH_ERRNO);
         // clang's default for bare-metal targets assumes it does not.
         "-fmath-errno",
+        // `_Thread_local` variables are found with a call (`__emutls_get_address`):
+        // the kernel keeps no thread pointer for programs.
+        "-femulated-tls",
         "-nostdlibinc",
         "-D__ochre__",
         "-Wall",
@@ -58,10 +89,10 @@ pub fn cflags(arch: Arch) -> Vec<String> {
     .map(|s| s.to_string())
     .collect();
     v.push("-isystem".into());
-    v.push(hostcmd::path(&include_dir()));
+    v.push(path(&include_dir()));
     // Source paths in programs (`assert` messages) relative to the repository,
     // not the build machine's folders.
-    v.push(format!("-ffile-prefix-map={}/=", hostcmd::path(&root())));
+    v.push(format!("-ffile-prefix-map={}/=", path(&root())));
     v
 }
 
@@ -70,7 +101,7 @@ pub fn cflags(arch: Arch) -> Vec<String> {
 pub fn build(arch: Arch, release: bool, sources: &[PathBuf], out: &Path, extra: &[String]) -> Result<(), String> {
     let libc = libc_archive(arch, release);
     if !libc.exists() {
-        return Err(format!("{} is missing (cargo gom build builds it)", libc.display()));
+        return Err(format!("{} is missing (ochre build builds it)", libc.display()));
     }
     // Objects under build/, whatever `out` is.
     let objdir = build_dir().join(format!("c-{}", arch.name())).join("obj").join(out.file_name().unwrap_or_default());
@@ -83,8 +114,8 @@ pub fn build(arch: Arch, release: bool, sources: &[PathBuf], out: &Path, extra: 
             continue;
         }
         let obj = objdir.join(format!("{}.o", src.file_stem().and_then(|s| s.to_str()).unwrap_or("x")));
-        let mut c = hostcmd::command("clang");
-        c.args(cflags(arch)).args(extra).arg("-c").arg(hostcmd::path(src)).arg("-o").arg(hostcmd::path(&obj));
+        let mut c = tool("clang");
+        c.args(cflags(arch)).args(extra).arg("-c").arg(path(src)).arg("-o").arg(path(&obj));
         let st = c.status().map_err(|e| format!("cannot run clang: {e}"))?;
         if !st.success() {
             return Err(format!("clang failed on {}", src.display()));
@@ -92,12 +123,12 @@ pub fn build(arch: Arch, release: bool, sources: &[PathBuf], out: &Path, extra: 
         objs.push(obj);
     }
     let ld = root().join(format!("libs/rt/link-{}.ld", arch.name()));
-    let mut c = hostcmd::command("ld.lld");
-    c.args(["-static", "-nostdlib", "--gc-sections", "-z", "noexecstack"]).arg(format!("-T{}", hostcmd::path(&ld))).arg("-o").arg(hostcmd::path(out));
+    let mut c = tool("ld.lld");
+    c.args(["-static", "-nostdlib", "--gc-sections", "-z", "noexecstack"]).arg(format!("-T{}", path(&ld))).arg("-o").arg(path(out));
     for o in &objs {
-        c.arg(hostcmd::path(o));
+        c.arg(path(o));
     }
-    c.arg(hostcmd::path(&libc));
+    c.arg(path(&libc));
     let st = c.status().map_err(|e| format!("cannot run ld.lld: {e}"))?;
     if !st.success() {
         return Err(format!("linking {} failed", out.display()));

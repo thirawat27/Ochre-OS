@@ -133,7 +133,7 @@ pub struct Machine {
     /// Host ports forwarded into the guest by user networking, as QEMU's
     /// `hostfwd` values (`tcp:127.0.0.1:HOST-:GUEST`).
     pub hostfwd: Vec<String>,
-    /// Sound card: `hda`, `ac97`, `virtio` or `none` (default: hda on x86_64, virtio on AArch64).
+    /// Sound card: `hda`, `ac97`, `sb16`, `virtio` or `none` (default: hda on x86_64, virtio on AArch64).
     pub audio_dev: Option<String>,
     /// Record the guest's sound output to this WAV file.
     pub audio_wav: Option<PathBuf>,
@@ -504,6 +504,10 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
             push("-device");
             push("AC97,audiodev=snd0");
         }
+        "sb16" => {
+            push("-device");
+            push("sb16,audiodev=snd0");
+        }
         _ => {
             push("-device");
             push("intel-hda");
@@ -594,7 +598,7 @@ pub fn usb_stick_path(arch: Arch) -> PathBuf {
     crate::image_path(&format!("usb-{}.img", arch.name()))
 }
 
-/// `cargo gom run` / `debug`: QEMU with a window and the serial port on stdio.
+/// `ochre run` / `debug`: QEMU with a window and the serial port on stdio.
 pub fn run(arch: Arch, o: &Opts, debug: bool) {
     let (bin, mut args) = qemu_args(arch, o, &Machine::from_opts(o), o.headless);
     args.push("-serial".into());
@@ -875,7 +879,7 @@ fn boot_shots(port: u16, items: &[String], log: &Path) {
     }
 }
 
-/// `cargo gom test`: one boot test configured from the environment.
+/// `ochre test`: one boot test configured from the environment.
 pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
     let out = boot_test(arch, o, &Machine::from_opts(o), &Check::from_env());
     println!("[{}] smoke test {}", arch.name(), if out.pass { "PASSED" } else { "FAILED" });
@@ -890,7 +894,7 @@ mod tests {
     use super::*;
 
     fn write_ppm(name: &str, w: usize, h: usize, f: impl Fn(usize) -> [u8; 3]) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("gom-test-{}-{name}.ppm", std::process::id()));
+        let p = std::env::temp_dir().join(format!("ochre-test-{}-{name}.ppm", std::process::id()));
         let mut d = format!("P6\n{w} {h}\n255\n").into_bytes();
         for i in 0..w * h {
             d.extend_from_slice(&f(i));
@@ -913,7 +917,7 @@ mod tests {
 
     #[test]
     fn ppm_rejects_garbage() {
-        let p = std::env::temp_dir().join(format!("gom-test-{}-bad.ppm", std::process::id()));
+        let p = std::env::temp_dir().join(format!("ochre-test-{}-bad.ppm", std::process::id()));
         fs::write(&p, b"P5\n1 1\n255\n\0").unwrap();
         assert_eq!(analyse_ppm(&p), None);
         fs::write(&p, b"P6\n").unwrap();

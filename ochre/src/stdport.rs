@@ -4,7 +4,7 @@
 //! imitation of another system: `libs/std-ochre/sys` holds the platform
 //! modules (system calls, entry, heap, stdio, arguments, clocks, errors,
 //! sleeping) and `PATCHES` the few lines that select them in std's
-//! dispatch files. `cargo gom std` copies the toolchain's library sources
+//! dispatch files. `ochre std` copies the toolchain's library sources
 //! (rust-src) to `build/std-src`, adds those modules and a copy of
 //! libs/abi (so system-call numbers always match the kernel), and builds the
 //! programs under `stdapps/` with `-Z build-std` for
@@ -159,7 +159,7 @@ fn fingerprint(lib: &Path) -> String {
     walk(&root().join("libs/std-ochre/sys"), &mut files);
     walk(&root().join("libs/std-ochre/os"), &mut files);
     files.push(root().join("libs/abi/src/lib.rs"));
-    files.push(root().join("gom/src/stdport.rs"));
+    files.push(root().join("ochre/src/stdport.rs"));
     files.sort();
     for f in files {
         s.push_str(&sha256::hex(&sha256::digest(&fs::read(&f).unwrap_or_default())));
@@ -198,6 +198,12 @@ pub fn prepare() -> PathBuf {
         let s = fs::read_to_string(&p).unwrap();
         assert!(s.contains(find), "{file}: {find}");
         fs::write(&p, s.replace(find, with)).unwrap();
+    }
+    // Cargo takes the library for one that never changes, and would go on with what it built from the old one.
+    for triple in fs::read_dir(root().join("target/std")).into_iter().flatten().flatten() {
+        for profile in ["release", "debug"] {
+            let _ = fs::remove_dir_all(triple.path().join(profile).join("build/std"));
+        }
     }
     fs::write(&stamp, fp).unwrap();
     println!("prepared std sources for Ochre in {}", out.display());

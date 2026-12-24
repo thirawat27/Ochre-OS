@@ -1,5 +1,5 @@
-//! `cargo gom new-app`: a new app to start from. A name alone makes a program of the system in
-//! `stdapps/`; a folder (`../stars`) makes a project of its own, which `cargo gom app` turns into
+//! `ochre new-app`: a new app to start from. A name alone makes a program of the system in
+//! `stdapps/`; a folder (`../stars`) makes a project of its own, which `ochre app` turns into
 //! one file for everybody.
 
 use std::fs;
@@ -29,15 +29,15 @@ pub fn command(arg: &str) -> Result<(), String> {
     }
     println!("made {}", dir.display());
     if own {
-        println!("  cargo gom preview {arg}  shows what it looks like, without Ochre");
-        println!("  cargo gom app {arg}      builds it as one file (.oapp) that every Ochre can run");
+        println!("  ochre preview {arg}  shows what it looks like, without Ochre");
+        println!("  ochre app {arg}      builds it as one file (.oapp) that every Ochre can run");
     } else {
         let workspace = root().join("stdapps/Cargo.toml");
         let toml = fs::read_to_string(&workspace).map_err(|e| e.to_string())?;
         fs::write(&workspace, with_member(&toml, &name).ok_or("stdapps/Cargo.toml has no members")?).map_err(|e| e.to_string())?;
-        println!("  cargo gom preview {name} shows what it looks like, without Ochre");
-        println!("  cargo gom build          puts it into the system, among the other apps");
-        println!("  cargo gom app {name}     builds it as one file (.oapp) that every Ochre can run");
+        println!("  ochre preview {name} shows what it looks like, without Ochre");
+        println!("  ochre build          puts it into the system, among the other apps");
+        println!("  ochre app {name}     builds it as one file (.oapp) that every Ochre can run");
     }
     Ok(())
 }

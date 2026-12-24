@@ -91,7 +91,7 @@ pub fn signing_seed() -> [u8; 32] {
 }
 
 /// 32 bytes from the operating system's random source (/dev/urandom; on
-/// Windows, where gom also runs, hashes of fresh random states and time).
+/// Windows, where ochre also runs, hashes of fresh random states and time).
 fn random_seed() -> [u8; 32] {
     let mut seed = [0u8; 32];
     if fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut seed)).is_ok() {
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn repository_verifies() {
-        let dir = std::env::temp_dir().join(format!("gom-repo-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ochre-repo-test-{}", std::process::id()));
         let mut elf = vec![0u8; 128];
         elf[..4].copy_from_slice(b"\x7fELF");
         elf[4] = 2;

@@ -22,7 +22,7 @@ jobs:
           path: {{ochre}}
       - name: Build {{name}}
         working-directory: {{ochre}}
-        run: cargo gom app ../{{name}}
+        run: cargo run -q -p ochre -- app ../{{name}}
       - name: Release
         working-directory: {{ochre}}
         env:

@@ -1,5 +1,5 @@
 [package]
-name = "gom"
+name = "ochre"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,3 +11,5 @@ sha256 = { path = "../libs/sha256" }
 pkg = { path = "../libs/pkg" }
 hostcmd = { workspace = true }
 serde_json = { version = "1.0", features = ["preserve_order"] }
+# Which line of the kernel an address in a crash report is (`ochre trace`).
+addr2line = { version = "0.27.1", default-features = false, features = ["loader", "rustc-demangle", "fallible-iterator", "smallvec"] }

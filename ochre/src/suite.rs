@@ -1,4 +1,4 @@
-//! `cargo gom suite`: the whole test suite.
+//! `ochre suite`: the whole test suite.
 //!
 //! 1. Host unit tests (`cargo test` of the host-buildable crates).
 //! 2. Boot cases: every `tests/cases/*.test` file, on each selected
@@ -298,7 +298,7 @@ const HOST_CRATES: [&str; 26] = [
     "alovira-virgl",
     "alovira-ochre",
     "hostcmd",
-    "gom",
+    "ochre",
 ];
 
 fn host_tests() -> CaseResult {

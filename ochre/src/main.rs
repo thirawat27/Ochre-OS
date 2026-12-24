@@ -1,9 +1,13 @@
-//! Build tooling for Ochre: `cargo gom <command>`.
+//! Build tooling for Ochre: `ochre <command>`.
+//!
+//! `cargo install --path ochre --debug --locked` puts the command where cargo has its own. The
+//! installed one only finds the project (from the folder it is started in upwards, else the one it
+//! was installed from) and runs the tool from its source there, so it is never out of date.
 //!
 //! Commands:
 //!   build   [--arch A|all] [--debug]         kernel + apps + initrd + boot image
 //!   run     [--arch A] [--smp N] [--mem M] [--headless] [--gpu std|virtio] [--disk virtio|ahci|nvme|ide]
-//!           [--net none|CARD[+CARD..]] (CARD: e1000|virtio|rtl8139|usb) [--audio hda|ac97|virtio|none]
+//!           [--net none|CARD[+CARD..]] (CARD: e1000|virtio|rtl8139|usb) [--audio hda|ac97|sb16|virtio|none]
 //!   debug   [--arch A]                       like run, with a GDB stub on :1234, CPU halted
 //!   test    [--arch A|all] [--board rpi4]    one headless boot test (serial markers + screenshot)
 //!   suite   [--arch A|all] [--only a,b] [--skip a,b] [--list] [--no-build]
@@ -20,6 +24,7 @@
 //!   app     [--arch A] [-o OUT] NAME|FOLDER  build a program as an app in one file (.oapp, docs/APPS.md)
 //!   pack    [-o OUT] FOLDER                  make an .oapp from programs that something else built
 //!   registry check|try|review|refresh|verify the registry of apps (its own repository)
+//!   trace   [--arch A] [LOG | ADDRESS...]   the functions and lines in a kernel crash report
 //!   clean
 //!
 //! Environment for `run` / `test` (see `qemu::Machine` and `qemu::Check`):
@@ -45,6 +50,7 @@ mod repo;
 mod stdport;
 mod suite;
 mod tar;
+mod trace;
 
 use std::path::PathBuf;
 use std::process::{Command, exit};
@@ -102,7 +108,7 @@ pub struct Opts {
     pub headless: bool,
     pub gpu: String,
     pub disk: String,
-    /// Sound card (`hda`, `ac97`, `virtio`, `none`); empty: `OCHRE_AUDIO_DEV` or the default.
+    /// Sound card (`hda`, `ac97`, `sb16`, `virtio`, `none`); empty: `OCHRE_AUDIO_DEV` or the default.
     pub audio: String,
     pub force: bool,
     pub net: String,
@@ -209,7 +215,7 @@ fn json_string_field(json: &str, key: &str) -> Option<String> {
 static SUITE_IMAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The test suite uses its own writable images (`suite-…`), so a machine
-/// started with `cargo gom run` can stay open while the suite runs: two QEMUs
+/// started with `ochre run` can stay open while the suite runs: two QEMUs
 /// writing one ext4 image corrupt it.
 pub fn use_suite_images() {
     SUITE_IMAGES.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -228,7 +234,7 @@ pub fn build_dir() -> PathBuf {
 }
 
 /// Run a command; exit with an error message if it cannot start or fails.
-/// `cargo gom lint`: the checks CI runs before anything is built, so a push
+/// `ochre lint`: the checks CI runs before anything is built, so a push
 /// does not fail on them.
 fn lint() {
     let mut c = Command::new("cargo");
@@ -242,10 +248,10 @@ fn lint() {
     println!("lint: ok (rustfmt, clippy on the kernel for x86_64 and aarch64)");
 }
 
-/// `cargo gom cc`: build the C library, then compile and link the files.
+/// `ochre cc`: build the C library, then compile and link the files.
 fn cc_command(o: &Opts) {
     if o.positional.is_empty() {
-        eprintln!("usage: cargo gom cc [--arch A] [-o OUT] FILE.c... [-- clang options]");
+        eprintln!("usage: ochre cc [--arch A] [-o OUT] FILE.c... [-- clang options]");
         exit(2);
     }
     if !cc::available() {
@@ -270,7 +276,7 @@ fn cc_command(o: &Opts) {
             eprintln!("{e}");
             exit(1);
         }
-        println!("built {} ({}); copy it to /home/apps with: cargo gom put --arch {} {} /apps/", out.display(), a.name(), a.name(), out.display());
+        println!("built {} ({}); copy it to /home/apps with: ochre put --arch {} {} /apps/", out.display(), a.name(), a.name(), out.display());
     }
 }
 
@@ -356,11 +362,40 @@ fn parse_opts(args: &[String]) -> Opts {
     o
 }
 
+/// The folder that the installed command was started in, for the tool that it runs.
+const STARTED_IN: &str = "OCHRE_STARTED_IN";
+
+/// The installed command: runs the tool of the project around the current folder.
+fn launch(args: &[String]) -> ! {
+    let here = std::env::current_dir().unwrap_or_default();
+    let is_project = |d: &&std::path::Path| d.join("ochre/Cargo.toml").exists() && d.join("kernel/Cargo.toml").exists();
+    let project = here.ancestors().find(is_project).map_or_else(root, PathBuf::from);
+    if !is_project(&project.as_path()) {
+        eprintln!("ochre: start it in the folder of Ochre OS ({} is gone)", project.display());
+        exit(1);
+    }
+    let run = Command::new("cargo").args(["run", "--quiet", "--package", "ochre", "--"]).args(args).current_dir(project).env(STARTED_IN, here).status();
+    match run {
+        Ok(s) => exit(s.code().unwrap_or(1)),
+        Err(e) => {
+            eprintln!("ochre: cannot run cargo: {e}");
+            exit(1)
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Cargo sets this for what it runs.
+    if std::env::var_os("CARGO").is_none() {
+        launch(&args);
+    }
+    if let Some(folder) = std::env::var_os(STARTED_IN) {
+        let _ = std::env::set_current_dir(folder);
+    }
     let Some(cmd) = args.first().cloned() else {
-        println!("usage: cargo gom <build|run|debug|test|suite|lint|image|disk|put|cat|cc|app|pack|registry|new-app|preview|clean> [options]");
-        println!("see gom/src/main.rs for options");
+        println!("usage: ochre <build|run|debug|test|suite|lint|image|disk|put|cat|cc|app|pack|registry|new-app|preview|trace|clean> [options]");
+        println!("see ochre/src/main.rs for options");
         exit(0)
     };
     // It has options of its own.
@@ -402,7 +437,7 @@ fn main() {
         "lint" => lint(),
         "put" => {
             let Some((dst, srcs)) = opts.positional.split_last().filter(|(_, s)| !s.is_empty()) else {
-                eprintln!("usage: cargo gom put [--arch A] FILE... DEST");
+                eprintln!("usage: ochre put [--arch A] FILE... DEST");
                 exit(2)
             };
             let srcs: Vec<PathBuf> = srcs.iter().map(PathBuf::from).collect();
@@ -413,7 +448,7 @@ fn main() {
         }
         "cat" => {
             let Some(p) = opts.positional.first() else {
-                eprintln!("usage: cargo gom cat [--arch A] PATH");
+                eprintln!("usage: ochre cat [--arch A] PATH");
                 exit(2)
             };
             if !image::cat_file(opts.arch, p) {
@@ -454,7 +489,7 @@ fn main() {
         }
         "new-app" => {
             let Some(name) = opts.positional.first() else {
-                eprintln!("usage: cargo gom new-app NAME|FOLDER");
+                eprintln!("usage: ochre new-app NAME|FOLDER");
                 exit(2)
             };
             finish(newapp::command(name));
@@ -462,6 +497,7 @@ fn main() {
         "app" => finish(appfile::app_command(&opts)),
         "registry" => finish(registry::command(&opts)),
         "pack" => finish(appfile::pack_command(&opts)),
+        "trace" => finish(trace::command(&opts)),
         "clean" => {
             let _ = std::fs::remove_dir_all(root().join("build"));
             run_cmd(Command::new("cargo").arg("clean").current_dir(root()));

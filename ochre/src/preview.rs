@@ -1,4 +1,4 @@
-//! `cargo gom preview`: draws a program of `stdapps/`, or an app in a folder of its own, on this
+//! `ochre preview`: draws a program of `stdapps/`, or an app in a folder of its own, on this
 //! computer and without booting. The program is built for this computer; `libs/rt/src/host.rs`
 //! stands in for the kernel, plays a script of input and takes the pictures.
 //!
@@ -15,7 +15,7 @@ use archive::app::{ENDING, FILES, ICON};
 
 use crate::{appfile, build_dir, cc, image, root, run_cmd, target_dir};
 
-const USAGE: &str = "usage: cargo gom preview NAME|FOLDER [options] [-- arguments of the program]
+const USAGE: &str = "usage: ochre preview NAME|FOLDER [options] [-- arguments of the program]
 
 Builds a program for this computer, runs it without Ochre and takes pictures of its window.
 
@@ -215,7 +215,7 @@ fn app_file(dir: &Path, name: &str, home: &Path) -> Result<Option<String>, Strin
     Ok(Some(format!("/home/{file}")))
 }
 
-/// `cargo gom preview`
+/// `ochre preview`
 pub fn command(args: &[String]) -> Result<(), String> {
     if args.iter().take_while(|a| *a != "--").any(|a| a == "--help" || a == "-h") {
         println!("{USAGE}");
@@ -313,7 +313,7 @@ mod place {
         fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
     }
 
-    /// Ctrl+C ends the program, which gets it too, but not gom: the drive has to go away.
+    /// Ctrl+C ends the program, which gets it too, but not ochre: the drive has to go away.
     extern "system" fn stay(_: u32) -> i32 {
         1
     }

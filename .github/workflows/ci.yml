@@ -22,7 +22,7 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Unit and interoperability tests
-        run: cargo test -p abi -p gfx -p text -p image -p fat -p ext4 -p gpt -p sha256 -p aml -p cmath -p archive -p pkg -p chess-rules -p js -p web -p tls -p usbnet -p sdcard -p browserdata -p rt -p virgl -p alovira-soft -p alovira-virgl -p alovira-ochre -p hostcmd -p gom
+        run: cargo test -p abi -p gfx -p text -p image -p fat -p ext4 -p gpt -p sha256 -p aml -p cmath -p archive -p pkg -p chess-rules -p js -p web -p tls -p usbnet -p sdcard -p browserdata -p rt -p virgl -p alovira-soft -p alovira-virgl -p alovira-ochre -p hostcmd -p ochre
 
   boot:
     name: Boot cases (${{ matrix.arch }}, ${{ matrix.part }})
@@ -48,7 +48,7 @@ jobs:
       # Apart from the suite, so that a slow build does not take the time of the cases.
       - name: Build
         timeout-minutes: 60
-        run: cargo gom build --arch ${{ matrix.arch }}
+        run: cargo run -q -p ochre -- build --arch ${{ matrix.arch }}
       - name: Suite
         # A hang fails the step (logs are still uploaded) instead of running for hours.
         timeout-minutes: 90
@@ -56,7 +56,7 @@ jobs:
           OCHRE_ACCEL: tcg
           CORE: boot,edge-runtime,stress,power-cut,home-repair,home-owners,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc,everyday-apps,settings-pages,store,chess,std,std-net,idle,window-drag,switcher,browser-css,browser-hostile,std-server,no-network,browser-js,net-usb,net-usb-rndis,net-usb-unplug,net-usb-spare,rng-virtio,rng-slow,sd-card,sd-card-hc,sd-empty,sd-eject
         run: >
-          cargo gom suite --arch ${{ matrix.arch }} --timeout 240
+          cargo run -q -p ochre -- suite --arch ${{ matrix.arch }} --timeout 240
           --no-build
           ${{ matrix.part == 'core' && '--skip host-unit-tests --only "$CORE"' || '--skip "host-unit-tests,$CORE"' }}
       - name: Upload logs and screenshots
@@ -95,7 +95,7 @@ jobs:
         timeout-minutes: 70
         env:
           OCHRE_ACCEL: kvm
-        run: cargo gom suite --arch x86_64 --timeout 180 --skip host-unit-tests --only boot
+        run: cargo run -q -p ochre -- suite --arch x86_64 --timeout 180 --skip host-unit-tests --only boot
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v5

@@ -493,7 +493,7 @@ fn host_step(command: &str, home: &Path) -> bool {
 mod tests {
     #[test]
     fn ppm_areas() {
-        let dir = std::env::temp_dir().join(format!("gom-ppm-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ochre-ppm-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("a.ppm");
         let mut d = b"P6\n4 3\n255\n".to_vec();

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
-    "gom",
+    "ochre",
     "kernel",
     "libs/*",
     "apps/*",
@@ -10,8 +10,8 @@ members = [
 # std-ochre holds platform files for the standard library, not a crate;
 # stdapps is its own workspace (built for <arch>-unknown-ochre), and every app in ports is on its own.
 exclude = ["libs/std-ochre", "ports", "stdapps"]
-# Members that build and test on the host (the rest are cross-compiled by gom).
-default-members = ["gom", "libs/abi", "tools/hostcmd"]
+# Members that build and test on the host (the rest are cross-compiled by `ochre`).
+default-members = ["ochre", "libs/abi", "tools/hostcmd"]
 
 [workspace.package]
 version = "0.1.0"

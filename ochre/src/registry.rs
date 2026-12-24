@@ -404,7 +404,7 @@ pub fn verify(dir: &Path, web: Option<&dyn Web>) -> Vec<String> {
     if let Ok(l) = listing(dir)
         && !list.is_ok_and(|t| t.unwrap_or_default().replace("\r\n", "\n") == l)
     {
-        wrong.push("packages.txt is not what the index says (cargo gom registry refresh writes it)".into());
+        wrong.push("packages.txt is not what the index says (ochre registry refresh writes it)".into());
     }
     wrong
 }
@@ -593,9 +593,9 @@ fn source_file(path: &Path) -> Result<(String, String), String> {
     Ok((name.into(), text))
 }
 
-/// `cargo gom registry check|try|review|refresh|verify`
+/// `ochre registry check|try|review|refresh|verify`
 pub fn command(o: &Opts) -> Result<(), String> {
-    const USAGE: &str = "usage: cargo gom registry check sources/NAME.txt | try sources/NAME.txt|FILE.oapp | review OLD-REGISTRY | refresh | verify   [--only NAME] [--deep] [-o REPORT.md] [--dir REGISTRY]";
+    const USAGE: &str = "usage: ochre registry check sources/NAME.txt | try sources/NAME.txt|FILE.oapp | review OLD-REGISTRY | refresh | verify   [--only NAME] [--deep] [-o REPORT.md] [--dir REGISTRY]";
     let dir = || folder(&o.dir);
     let report = |text: &str| if o.out.is_empty() { Ok(()) } else { fs::write(&o.out, text).map_err(|e| format!("{}: {e}", o.out)) };
     match o.positional.first().map(String::as_str) {
@@ -694,7 +694,7 @@ mod tests {
 
     impl Dir {
         fn new(what: &str) -> Self {
-            let d = std::env::temp_dir().join(format!("gom-registry-{what}-{}", std::process::id()));
+            let d = std::env::temp_dir().join(format!("ochre-registry-{what}-{}", std::process::id()));
             _ = fs::remove_dir_all(&d);
             fs::create_dir_all(d.join("sources")).unwrap();
             Self(d)

@@ -209,7 +209,7 @@ fn foreign_owners(arch: Arch) -> Result<(), String> {
     Ok(())
 }
 
-/// Two app files in a fresh /home: `/hello.oapp`, made from `stdapps/hello` as `cargo gom app` does
+/// Two app files in a fresh /home: `/hello.oapp`, made from `stdapps/hello` as `ochre app` does
 /// it, and `/broken.oapp`, the same cut off in the middle. Neither has the permission to run, like
 /// every file that comes from outside.
 fn app_files(arch: Arch) -> Result<(), String> {

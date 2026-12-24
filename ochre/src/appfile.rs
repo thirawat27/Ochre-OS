@@ -1,5 +1,5 @@
-//! Apps in one file (`.oapp`): `cargo gom app` builds one from the source of a program, and
-//! `cargo gom pack` makes one from a folder with programs of any origin. What is in such a file:
+//! Apps in one file (`.oapp`): `ochre app` builds one from the source of a program, and
+//! `ochre pack` makes one from a folder with programs of any origin. What is in such a file:
 //! `libs/archive/src/app.rs`. How to write an app: `docs/APPS.md`.
 
 use std::fs;
@@ -156,9 +156,9 @@ fn build(dir: &Path, name: &str, arch: Arch, release: bool) -> Result<Vec<u8>, S
     image::strip(&program).or_else(|| fs::read(&program).ok()).ok_or(format!("cannot read {}", program.display()))
 }
 
-/// `cargo gom app`
+/// `ochre app`
 pub fn app_command(o: &Opts) -> Result<(), String> {
-    let arg = o.positional.first().ok_or("usage: cargo gom app NAME|FOLDER [--arch A] [-o OUT.oapp]")?;
+    let arg = o.positional.first().ok_or("usage: ochre app NAME|FOLDER [--arch A] [-o OUT.oapp]")?;
     let dir = folder_of(arg)?.canonicalize().map(plain).map_err(|e| e.to_string())?;
     let manifest = manifest_of(&dir)?;
     let own = root().join(format!("assets/icons/{}-128.png", manifest.name));
@@ -169,9 +169,9 @@ pub fn app_command(o: &Opts) -> Result<(), String> {
     save(o, &Contents { files: tree(&dir.join("files")), manifest, programs, icon })
 }
 
-/// `cargo gom pack`: a folder that looks like the inside of the file.
+/// `ochre pack`: a folder that looks like the inside of the file.
 pub fn pack_command(o: &Opts) -> Result<(), String> {
-    let dir = PathBuf::from(o.positional.first().ok_or("usage: cargo gom pack FOLDER [-o OUT.oapp]")?);
+    let dir = PathBuf::from(o.positional.first().ok_or("usage: ochre pack FOLDER [-o OUT.oapp]")?);
     let manifest = manifest_of(&dir)?;
     let program = |a: Arch| Some((a, fs::read(dir.join(PROGRAMS).join(a.name())).ok()?));
     let programs = Arch::ALL.into_iter().filter_map(program).collect();

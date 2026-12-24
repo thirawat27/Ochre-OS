@@ -20,6 +20,11 @@ pub fn build_kernel(arch: Arch, release: bool) -> PathBuf {
         c.args(["--features", "kernel/debug-checks"]);
     }
     run_cmd(&mut c);
+    kernel_elf(arch, release)
+}
+
+/// Where the kernel is built, with its debug information.
+pub fn kernel_elf(arch: Arch, release: bool) -> PathBuf {
     target_dir().join(arch.kernel_target()).join(profile(release)).join("kernel")
 }
 
@@ -403,7 +408,7 @@ you must add the community UEFI firmware to the same FAT32 partition.
    bcm2711-rpi-4-b.dtb, overlays/, firmware/ ...). Keep the EFI/ and boot/
    folders that are already here.
    (Or set OCHRE_RPI4_FIRMWARE=<extracted folder> when running
-   `cargo gom image --board rpi4` and the files are copied for you.)
+   `ochre image --board rpi4` and the files are copied for you.)
 3. Write the image to the card (e.g. `dd if=ochre-rpi4.img of=/dev/sdX bs=4M`,
    or balenaEtcher / Raspberry Pi Imager \"Use custom\"), or copy the files
    from build/rpi4-sd/ onto any FAT32-formatted card.
@@ -722,7 +727,7 @@ pub fn make_data_disk(arch: Arch, force: bool) {
     println!("created data disk {} (ext4)", p.display());
 }
 
-/// `cargo gom put`: copy host files into the ext4 /home data disk with
+/// `ochre put`: copy host files into the ext4 /home data disk with
 /// debugfs. `dst` is a path in /home (e.g. `/certs/testca.pem`); with several
 /// sources, or a `dst` ending in `/`, it is a directory. Missing parent
 /// directories are created and existing files replaced.
@@ -782,7 +787,7 @@ pub fn put_files(arch: Arch, srcs: &[PathBuf], dst: &str) {
     }
 }
 
-/// `cargo gom cat`: print a file of the ext4 /home data disk (debugfs).
+/// `ochre cat`: print a file of the ext4 /home data disk (debugfs).
 pub fn cat_file(arch: Arch, path: &str) -> bool {
     let disk = data_disk_path(arch);
     let path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
@@ -798,7 +803,7 @@ mod tests {
 
     #[test]
     fn bin_names_lists_bin_targets_or_the_crate() {
-        let d = std::env::temp_dir().join(format!("gom-bins-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("ochre-bins-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         let toml =
             "[package]\nname = \"tools\"\n\n[[bin]]\nname = \"sudo\"\npath = \"src/sudo.rs\"\n\n[[bin]]\nname=\"id\"\n\n[dependencies]\nname = \"not-a-bin\"\n";
