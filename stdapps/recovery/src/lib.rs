@@ -387,7 +387,7 @@ impl Recovery {
         }
         ui.section(tr("How to fix damaged system files"), |ui| {
             ui.secondary(tr(
-                "System files live in the read-only boot image, so they cannot be repaired here. Rebuild the image (cargo gom build) or write it to the boot disk again. Your files in /home are not affected. If only your settings cause problems, use Reset & clean up.",
+                "System files live in the read-only boot image, so they cannot be repaired here. Rebuild the image (ochre build) or write it to the boot disk again. Your files in /home are not affected. If only your settings cause problems, use Reset & clean up.",
             ));
         });
     }

@@ -31,7 +31,7 @@ pub const DATA_TYPE: [u8; 16] = [0xAF, 0x3D, 0xC6, 0x0F, 0x83, 0x84, 0x72, 0x47,
 /// Partitions start on 1 MiB boundaries.
 pub const ALIGN: u64 = 2048;
 /// Size of the EFI system partition the installer makes.
-pub const ESP_BYTES: u64 = 128 << 20;
+pub const ESP_BYTES: u64 = 256 << 20;
 /// Smallest `/home` partition the installer accepts.
 pub const MIN_HOME_BYTES: u64 = 128 << 20;
 
@@ -172,7 +172,7 @@ pub fn min_disk_bytes() -> u64 {
     (ALIGN + (ESP_BYTES + MIN_HOME_BYTES) / SECTOR + ALIGN) * SECTOR
 }
 
-/// The installer's layout for a disk of `sectors` sectors: a 128 MiB EFI
+/// The installer's layout for a disk of `sectors` sectors: a 256 MiB EFI
 /// system partition at 1 MiB, then `/home` up to the last whole MiB before
 /// the backup table.
 pub fn layout(sectors: u64) -> Result<Layout, Error> {

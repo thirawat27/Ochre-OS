@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(unusable(&disk(4096, &disk::MOUNTED.to_string())), Some(Refusal::InUse));
         assert_eq!(unusable(&disk(0, "")), Some(Refusal::TooSmall(0)));
         // The test of the whole system waits for these words.
-        assert_eq!(unusable(&disk(64, "")).unwrap().to_string(), "it is too small (64 MiB, needs at least 258 MiB)");
+        assert_eq!(unusable(&disk(64, "")).unwrap().to_string(), "it is too small (64 MiB, needs at least 386 MiB)");
     }
 
     #[test]

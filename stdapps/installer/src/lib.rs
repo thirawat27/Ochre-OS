@@ -214,7 +214,7 @@ impl Installer {
             Banner::error(what).text(format!("{}. {then}", sentence(tr(&f.text)))).show(ui);
         }
         if self.disks.is_empty() {
-            let again = Banner::warning(tr("No disk found")).text(tr("Connect a disk of at least 258 MiB, then look again.")).action(tr("Look again")).show(ui);
+            let again = Banner::warning(tr("No disk found")).text(tr("Connect a disk of at least 386 MiB, then look again.")).action(tr("Look again")).show(ui);
             if again {
                 self.look();
             }
