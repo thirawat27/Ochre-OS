@@ -654,6 +654,18 @@ pub fn sync_icache(kva: usize, len: usize) {
     unsafe { core::arch::asm!("dsb ish", "ic ialluis", "dsb ish", "isb") };
 }
 
+/// Out of the caches into the memory, for what has to be there after a restart.
+pub fn write_back(of: &[u8]) {
+    let ctr: u64;
+    unsafe { core::arch::asm!("mrs {}, ctr_el0", out(reg) ctr) };
+    let line = 4usize << ((ctr >> 16) & 0xf);
+    let start = of.as_ptr() as usize;
+    for a in (start & !(line - 1)..start + of.len()).step_by(line) {
+        unsafe { core::arch::asm!("dc cvac, {}", in(reg) a) };
+    }
+    unsafe { core::arch::asm!("dsb sy") };
+}
+
 /// Busy-wait hook (TLB maintenance is broadcast in hardware on ARM).
 #[inline]
 pub fn spin_hook() {}

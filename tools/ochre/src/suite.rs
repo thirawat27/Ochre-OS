@@ -19,6 +19,7 @@
 //! markers: selftest: PASS | net: IPv6 link-local
 //! after: edge: PASS               (must appear after the script)
 //! forbidden: killed               (must never appear)
+//! panics: 1                       (the kernel fails this often, on purpose; else never)
 //! timeout: 240
 //! script:
 //! key meta_l
@@ -49,6 +50,7 @@ pub struct Case {
     pub markers: Vec<String>,
     pub after: Vec<String>,
     pub forbidden: Vec<String>,
+    pub panics: usize,
     pub timeout: Option<u64>,
     pub script: String,
     pub post: Vec<String>,
@@ -110,6 +112,7 @@ pub fn parse_case(name: &str, text: &str) -> Result<Case, String> {
                     "markers" => c.markers = list(v, '|'),
                     "after" => c.after = list(v, '|'),
                     "forbidden" => c.forbidden = list(v, '|'),
+                    "panics" => c.panics = v.parse().map_err(|_| format!("{name}.test:{}: bad number of panics", n + 1))?,
                     "timeout" => c.timeout = Some(v.parse().map_err(|_| format!("{name}.test:{}: bad timeout", n + 1))?),
                     other => return Err(format!("{name}.test:{}: unknown key `{other}`", n + 1)),
                 }
@@ -211,6 +214,9 @@ fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Opt
     Ok((o, m, boot, wav, vars))
 }
 
+/// Kernel command line of the suite: a panic stays on the screen and in the log.
+const NO_RESTART: &str = "restart=off";
+
 /// Result of one case on one architecture.
 struct CaseResult {
     case: String,
@@ -254,7 +260,9 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
         fx.vars.extend(vars);
         put_apps(arch, &case.apps)?;
         if boot.is_some() || m.cmdline.is_some() {
-            image::make_boot_image_with(arch, boot.clone(), m.cmdline.as_deref());
+            // A panic is the end of a case, unless the case is about panics.
+            let words = [m.cmdline.as_deref().unwrap_or(""), if case.panics == 0 { NO_RESTART } else { "" }].join(" ");
+            image::make_boot_image_with(arch, boot.clone(), Some(words.trim()));
         }
         image::make_data_disk(arch, false);
         let check = Check {
@@ -262,6 +270,7 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
             markers_after: case.after.iter().map(|s| fx.expand(s)).collect(),
             // Every case: the kernel's own report of a sleeping lock taken inside a spin lock.
             forbidden: case.forbidden.iter().map(|s| fx.expand(s)).chain(core::iter::once(String::from("BUG: sleeping lock"))).collect(),
+            panics: case.panics,
             script: (!case.script.trim().is_empty()).then(|| fx.expand(&case.script)),
             recovery_boot: boot.as_deref() == Some("recovery"),
             text_mode: boot.as_deref() == Some("text"),
@@ -270,7 +279,7 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
         };
         let out = qemu::boot_test(arch, &o, &m, &check);
         if boot.is_some() || m.cmdline.is_some() {
-            image::make_boot_image(arch, None); // back to the normal default entry
+            image::make_boot_image_with(arch, None, Some(NO_RESTART)); // back to the normal default entry
         }
         // Keep the log of every case for the report.
         let _ = fs::write(build_dir().join(format!("suite-{}-{}.log", arch.name(), case.name)), &out.log);
@@ -382,6 +391,9 @@ pub fn run(o: &Opts) -> bool {
             image::build_all(a, o);
         }
     }
+    for &a in &arches {
+        image::make_boot_image_with(a, None, Some(NO_RESTART));
+    }
     // One thread per architecture.
     let per_arch: Vec<Vec<CaseResult>> = std::thread::scope(|s| {
         let handles: Vec<_> = arches
@@ -394,6 +406,10 @@ pub fn run(o: &Opts) -> bool {
         handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
     });
     results.extend(per_arch.into_iter().flatten());
+    // The boot images are also those of `ochre run` and of a release.
+    for &a in &arches {
+        image::make_boot_image(a, None);
+    }
     report(&results, t0.elapsed().as_secs())
 }
 
@@ -462,6 +478,8 @@ home-file /a.txt hi there
         assert!(parse_case("e", "about: x\narch: riscv\n").unwrap_err().contains("arch must be"));
         assert!(parse_case("e", "about: x\ncolour: red\n").unwrap_err().contains("unknown key"));
         assert!(parse_case("e", "about: x\ntimeout: soon\n").unwrap_err().contains("bad timeout"));
+        assert_eq!(parse_case("p", "about: x\npanics: 2\n").unwrap().panics, 2);
+        assert!(parse_case("e", "about: x\npanics: many\n").unwrap_err().contains("bad number of panics"));
         assert!(parse_case("e", "about x\n").unwrap_err().contains("expected `key: value`"));
     }
 

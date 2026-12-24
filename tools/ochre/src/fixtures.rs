@@ -306,6 +306,19 @@ fn host_ok(c: &mut Command, what: &str) -> Result<(), String> {
 
 // ---- checks after the guest stopped ---------------------------------------------------
 
+/// A path in /home whose name may have one `*` for what the host cannot know, like a time.
+fn home_path(arch: Arch, path: &str) -> Result<String, String> {
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let Some((start, end)) = name.split_once('*') else { return Ok(path.into()) };
+    let ls =
+        hostcmd::command("debugfs").arg("-R").arg(format!("ls -p \"{dir}/\"")).arg(ext4_spec(&data_disk_path(arch))).output().map_err(|e| e.to_string())?;
+    // Lines like `/12/100644/0/0/name/345/`.
+    let list = String::from_utf8_lossy(&ls.stdout).into_owned();
+    let mut names = list.lines().filter_map(|l| l.split('/').nth(5));
+    let found = names.find(|n| n.len() >= start.len() + end.len() && n.starts_with(start) && n.ends_with(end));
+    found.map(|n| format!("{dir}/{n}")).ok_or(format!("no {path}"))
+}
+
 /// Run one `post:` check of a case. Checks:
 /// - `e2fsck-clean`: e2fsck finds nothing to fix on /home
 /// - `home-file PATH TEXT`: the file in /home contains TEXT
@@ -329,6 +342,7 @@ pub fn post_check(arch: Arch, check: &str, wav: Option<&Path>) -> Result<(), Str
         }
         "home-file" => {
             let (path, text) = rest.split_once(' ').ok_or("usage: home-file PATH TEXT")?;
+            let path = &home_path(arch, path)?;
             let out = hostcmd::command("debugfs")
                 .arg("-R")
                 .arg(format!("cat \"{path}\""))

@@ -170,6 +170,13 @@ User layout (`libs/system/abi`, `layout`): programs from `0x40_0000`, `mmap` are
   ends the wait with `EINTR`.
 - A crashing app (fault or Rust panic) is ended, with a notification and a report in
   `/home/logs`; the rest of the system continues (`kernel/src/recovery.rs`).
+- A kernel panic (`kernel/src/panic.rs`) stops all processors, shows the reason and restarts the
+  system after 10 s; after three in a row (each within 5 minutes of its start) it stays halted.
+  The end of the log stays in 32 KiB of memory that nobody else gets (`kernel/src/kept.rs`), and
+  the next start writes it to `/home/logs/crash-<time>-kernel.txt`. After a power cut, or if the
+  memory map has changed, there is no report. The word `restart=off` on the kernel command line
+  turns the restart off. Every processor watches that the next one goes on handling its timer: one
+  that hangs for 20 s with interrupts off is a panic too (with one processor nobody watches).
 - `kernel/src/signal.rs`: POSIX signals (the usual numbering). Handlers and pending
   signals per process, a blocked set per thread. Delivery happens on the way back
   to user mode: registers and FPU state go into a frame on the user stack and the

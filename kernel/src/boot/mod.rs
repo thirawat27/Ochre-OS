@@ -65,10 +65,17 @@ pub fn init() -> BootInfo {
             total += e.length as usize;
         }
     }
+    if nu < MAX_REGIONS
+        && let Some(rest) = crate::kept::reserve(&mut usable[..nu])
+    {
+        usable[nu] = rest;
+        nu += 1;
+    }
     mm::frame::init(&usable[..nu]);
     // Initial heap: 1/8 of RAM, between 16 and 128 MiB.
     let heap = (total / 8).clamp(16 << 20, 128 << 20);
     mm::heap::init(heap);
+    crate::kept::load();
 
     // Build our own kernel page tables.
     let root = mm::frame::alloc_zeroed().expect("oom");
