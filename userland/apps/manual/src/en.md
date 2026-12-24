@@ -146,7 +146,7 @@ Say what you want in a plain word and press Enter:
 | See what runs, and end something | `programs`, `stop notepad` |
 | Do something as the administrator | `admin <command>` |
 
-The name of a folder alone goes there, and the name of a document alone opens it. So does the name of any program, with a file after it if you like: `notepad /home/Documents/list.txt`. Big and small letters are the same for commands, and a word that is nearly right gets a suggestion. The words can be typed in Thai, too.
+The name of a folder alone goes there, and the name of a document alone opens it. So does the name of any program, with a file after it if you like: `notepad /home/Documents/list.txt`. A program with a window of its own leaves the Terminal free for the next command. Big and small letters are the same for commands, and a word that is nearly right gets a suggestion. The words can be typed in Thai, too.
 
 
 - `help` shows the plain words, `help NAME` explains one, and `help all` lists every command.

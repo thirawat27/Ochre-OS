@@ -477,11 +477,13 @@ pub struct Runner<'a> {
     depth: usize,
     /// The user has typed what runs.
     typed: bool,
+    /// What was typed ahead for a program that went on without the terminal.
+    left: Option<String>,
 }
 
 impl<'a> Runner<'a> {
     pub fn new(session: &'a Arc<Session>) -> Self {
-        Self { session, terminal: None, depth: 0, typed: false }
+        Self { session, terminal: None, depth: 0, typed: false, left: None }
     }
 
     /// For a line that the user has typed.
@@ -510,7 +512,7 @@ impl Drop for Runner<'_> {
     fn drop(&mut self) {
         let left = match &self.terminal {
             Some(t) if self.typed && !self.session.stopped() => unread(&t.theirs),
-            _ => String::new(),
+            _ => self.left.take().unwrap_or_default(),
         };
         let mut job = lock(&self.session.job);
         job.left = left;
@@ -727,6 +729,14 @@ impl Runner<'_> {
                 return 1;
             }
         };
+        // One that was typed alone by its name. A script or a program under test may still write.
+        let alone = match ready.as_slice() {
+            [Ready { args, streams: [Stream::Terminal, Stream::Terminal, Stream::Terminal], .. }] => {
+                let is_app = |n: &String| !n.contains('/') && !basic::is_script(n) && !["basic", "selftest"].contains(&n.as_str());
+                self.typed && self.depth == 0 && self.terminal.is_some() && args.first().is_some_and(is_app)
+            }
+            _ => false,
+        };
         let mut all: Vec<Part> = Vec::new();
         for Ready { args, streams, vars } in ready {
             if args.is_empty() {
@@ -750,8 +760,12 @@ impl Runner<'_> {
             }
             // Its files are closed here: a pipe only ends when nobody holds it any more.
         }
-        self.wait(&mut all);
+        let has_window = self.wait(&mut all, alone);
         lock(&self.session.job).pids.clear();
+        if has_window && let [Part::Program(name, pid)] = all.as_slice() {
+            self.let_go(name, *pid);
+            return 0;
+        }
         match all.last() {
             Some(Part::Ended(status, _)) => *status,
             _ => 1,
@@ -775,19 +789,48 @@ impl Runner<'_> {
         }
     }
 
-    /// Shows what the programs write until all have ended.
-    fn wait(&self, all: &mut [Part]) {
-        let mut quiet = 0u64;
+    /// A program with a window of its own goes on, and the next line can be typed.
+    fn let_go(&mut self, name: &str, pid: u32) {
+        let Some(terminal) = self.terminal.take() else { return };
+        self.left = Some(unread(&terminal.theirs));
+        lock(&self.session.job).keys = None;
+        // It does not end with this terminal.
+        let _ = rt::pty::set_foreground(terminal.ours.0, rt::proc::getpid());
+        self.session.print(&format!("{name} has its own window\n"), DIM);
+        let read = move || {
+            let mut buf = [0; 1024];
+            while rt::proc::wait_timeout(pid, 250).is_err_and(|e| e == -err::ETIMEDOUT || e == -err::EINTR) {
+                // Nobody looks at what it still writes, but it must not wait for somebody to.
+                while rt::fs::read_fd(terminal.ours.0, &mut buf).is_ok_and(|n| n > 0) {}
+            }
+        };
+        let _ = std::thread::Builder::new().name("window".into()).stack_size(64 << 10).spawn(read);
+    }
+
+    /// Shows what the programs write until all have ended. With `alone` true comes back as soon as
+    /// the program has a window and has written nothing.
+    fn wait(&self, all: &mut [Part], alone: bool) -> bool {
+        let (mut quiet, mut silent) = (0u64, true);
         loop {
             if self.session.closed.load(Relaxed) {
-                return;
+                return false;
             }
             // Look at who is left before reading: what they wrote before they ended is there.
             let busy = all.iter_mut().fold(false, |busy, p| p.is_busy() | busy);
             let some = self.show();
             if !busy {
                 while self.show() {}
-                return self.tell(all);
+                self.tell(all);
+                return false;
+            }
+            silent &= !some;
+            if alone
+                && silent
+                && quiet >= 20
+                && let [Part::Program(_, pid)] = all
+                && rt::win::windows().iter().any(|w| w.pid == *pid)
+            {
+                return true;
             }
             quiet = if some { 0 } else { (quiet + 1).min(60) };
             if let Some(t) = &self.terminal {

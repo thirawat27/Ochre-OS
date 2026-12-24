@@ -334,9 +334,9 @@ fn help(topic: Option<&str>, c: &mut Context) -> i32 {
         }
     }
     let more = if thai {
-        "พิมพ์ชื่อโฟลเดอร์หรือไฟล์เพื่อไปที่นั่นหรือเปิดได้เลย กด Tab เพื่อเติมชื่อ และ F1 เปิดหน้าช่วยเหลือ"
+        "พิมพ์ชื่อโฟลเดอร์หรือไฟล์เพื่อไปที่นั่นหรือเปิดได้เลย\nกด Tab เพื่อเติมชื่อ และ F1 เปิดหน้าช่วยเหลือ"
     } else {
-        "The name of a folder or a file alone goes there or opens it. Tab completes names, F1 opens the pages of Help."
+        "The name of a folder alone goes there, that of a file opens it.\nTab completes names, and F1 opens the pages of Help."
     };
     c.out.styled(more, DIM);
     0
