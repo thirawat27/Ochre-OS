@@ -46,6 +46,7 @@ listed in `Cargo.lock`.
 | `libs/storage/gpt` | GUID partition tables (UEFI specification) and the installer's disk layout |
 | `libs/system/basiclang` | The script language: compiles BASIC to small steps and runs them within limits; the system behind a trait; see [BASIC.md](BASIC.md) |
 | `libs/system/libc` | The C library (`libc.a` and the headers in `include/`), written from C11 and POSIX on top of `rt`; see [C.md](C.md) |
+| `libs/system/filelock` | Which locks of files stand in the way of which, and who waits for whom: the table behind `FILE_LOCK`, tested on the host |
 | `libs/system/cmath` | The C library's mathematics: plain `no_std` functions, tested on the host against its C library |
 | `libs/net/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider); connections between two machines that know each other's key (`pinned.rs`) |
 | `libs/net/peers` | What two machines say to each other, with its limits, and the pairing code; see [PEERS.md](PEERS.md) |
@@ -243,7 +244,7 @@ subsystems.
 |---|---|
 | process | `EXIT` 1, `SPAWN` 2, `KILL` 3, `WAIT` 4, `GETPID` 5, `YIELD` 6, `SLEEP` 7, `THREAD_CREATE` 8, `THREAD_EXIT` 9, `PS` 10, `FUTEX_WAIT` 11, `FUTEX_WAKE` 12, `GETARGS` 13, `GETTID` 14, `PROC_FLAGS` 15, `SPAWN_EX` 16, `SIG_ACTION` 17, `SIG_MASK` 18, `SIG_RETURN` 19, `PROGRAM_FILE` 156, `GETENV` 158 |
 | memory | `MMAP` 20, `MUNMAP` 21, `MPROTECT` 22 |
-| files | `OPEN` 30, `READ` 31, `WRITE` 32, `CLOSE` 33, `SEEK` 34, `READDIR` 35, `MKDIR` 36, `UNLINK` 37, `RENAME` 38, `STAT` 39, `FSYNC` 40, `MOUNTS` 41, `PIPE` 42, `DUP2` 43, `POLL` 44, `DUP` 45, `FCNTL` 46, `FTRUNCATE` 47, `FSTAT` 48, `CHDIR` 49, and `GETCWD` 105, `SYMLINK` 106, `READLINK` 107, `LSTAT` 108, `SHM_CREATE` 109, `MMAP_FD` 110, `DISK_SPACE` 157 |
+| files | `OPEN` 30, `READ` 31, `WRITE` 32, `CLOSE` 33, `SEEK` 34, `READDIR` 35, `MKDIR` 36, `UNLINK` 37, `RENAME` 38, `STAT` 39, `FSYNC` 40, `MOUNTS` 41, `PIPE` 42, `DUP2` 43, `POLL` 44, `DUP` 45, `FCNTL` 46, `FTRUNCATE` 47, `FSTAT` 48, `CHDIR` 49, and `GETCWD` 105, `SYMLINK` 106, `READLINK` 107, `LSTAT` 108, `SHM_CREATE` 109, `MMAP_FD` 110, `DISK_SPACE` 157, `FILE_INFO` 200, `FD_INFO` 201, `SET_TIMES` 202, `FD_SET_TIMES` 203, `LINK` 204, `FILE_LOCK` 205 |
 | local sockets, terminals | `LOCAL_LISTEN` 111, `LOCAL_CONNECT` 112, `LOCAL_ACCEPT` 113, `SOCKETPAIR` 114, `LOCAL_PEER` 115, `PTY_OPEN` 116, `PTY_CTL` 117 |
 | users | `GETUID` 118, `GETGID` 119, `SETUID` 120, `SETGID` 121, `CHMOD` 122, `CHOWN` 123, `ELEVATE` 124, `PASSWD` 125, `USER_NAME` 126, `GROUP_NAME` 127 |
 | power | `POWER_INFO` 130 |
@@ -253,7 +254,7 @@ subsystems.
 | audio | `AUDIO_OPEN` 80 … `AUDIO_VOLUME` 83 |
 | disks | `DISK_LIST` 131, `DISK_OPEN` 132, `BOOT_FILE` 133 |
 | 3D | `GPU_OPEN` 160 … `GPU_COPY` 164 |
-| system | `TIME` 90 … `BOOT_MODE` 103 (time, uptime, info, power, log, settings, CPU statistics, random, disk check), `SIG_SEND` 104 |
+| system | `TIME` 90 … `BOOT_MODE` 103 (time, uptime, info, power, log, settings, CPU statistics, random, disk check), `SIG_SEND` 104, `ITIMER` 206 |
 
 Environment variables go to a new process with `SPAWN_EX` when the flag `spawn::ENV` is set
 (the block is then a `SpawnEnv`), as UTF-8 text of `NAME=value` with a NUL after each, 32 KiB

@@ -14,11 +14,14 @@
 #pragma clang diagnostic ignored "-Wnon-power-of-two-alignment"
 #include <arpa/inet.h>
 #include <assert.h>
+#include <complex.h>
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <fenv.h>
 #include <inttypes.h>
+#include <langinfo.h>
 #include <limits.h>
 #include <locale.h>
 #include <math.h>
@@ -27,10 +30,12 @@
 #include <setjmp.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/socket.h>
@@ -39,9 +44,12 @@
 #include <sys/time.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <threads.h>
 #include <time.h>
+#include <uchar.h>
 #include <unistd.h>
+#include <utime.h>
 #include <wchar.h>
 #include <wctype.h>
 #include <libgen.h>
@@ -343,8 +351,6 @@ static void posix_files(void) {
     CHECK(REFUSED(lseek(fd, LLONG_MAX, SEEK_END), -1, EINVAL) && REFUSED(lseek(fd, LLONG_MIN, SEEK_CUR), -1, EINVAL));
     CHECK(REFUSED(write(fd, "x", 1), -1, EBADF) && REFUSED(ftruncate(fd, -1), -1, EINVAL));
     CHECK(REFUSED(fcntl(fd, 12345), -1, EINVAL) && REFUSED(dup2(fd, -1), -1, EBADF));
-    struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
-    CHECK(REFUSED(fcntl(fd, F_SETLK, &lock), -1, EINVAL) && REFUSED(fcntl(fd, F_GETLK, &lock), -1, EINVAL));
     struct winsize size;
     CHECK(REFUSED(ioctl(fd, TIOCGWINSZ, &size), -1, ENOTTY) && REFUSED(ioctl(fd, 12345), -1, ENOTTY));
     CHECK(REFUSED(ioctl(-1, TIOCGWINSZ, &size), -1, EBADF) && REFUSED(ioctl(9999, TIOCGWINSZ, &size), -1, EBADF));
@@ -533,8 +539,15 @@ static void environment(void) {
     for (char **e = environ; *e; e++) found |= strncmp(*e, "CTEST2=", 7) == 0;
     CHECK(found);
     CHECK(REFUSED(setenv("A=B", "x", 1), -1, EINVAL) && REFUSED(setenv("", "x", 1), -1, EINVAL) && REFUSED(unsetenv(NULL), -1, EINVAL));
-    CHECK(str_is(setlocale(LC_ALL, ""), "C") && str_is(setlocale(LC_NUMERIC, "C"), "C") && setlocale(LC_ALL, "th_TH") == NULL);
-    CHECK(str_is(localeconv()->decimal_point, "."));
+    CHECK(str_is(setlocale(LC_ALL, NULL), "C") && setlocale(LC_ALL, "th_TH") == NULL && setlocale(99, "C") == NULL);
+    CHECK(setenv("LANG", "C", 1) == 0 && str_is(setlocale(LC_ALL, ""), "C") && setenv("LC_TIME", "th_TH", 1) == 0 && !setlocale(LC_ALL, ""));
+    CHECK(unsetenv("LANG") == 0 && unsetenv("LC_TIME") == 0 && str_is(setlocale(LC_ALL, ""), "C.UTF-8"));
+    CHECK(str_is(setlocale(LC_NUMERIC, "POSIX"), "C") && str_is(setlocale(LC_CTYPE, NULL), "C.UTF-8"));
+    char mixed[100];
+    CHECK(strlcpy(mixed, setlocale(LC_ALL, NULL), sizeof mixed) < sizeof mixed && str_is(setlocale(LC_ALL, "C"), "C"));
+    CHECK(setlocale(LC_ALL, mixed) && str_is(setlocale(LC_NUMERIC, NULL), "C") && str_is(setlocale(LC_TIME, NULL), "C.UTF-8"));
+    CHECK(setlocale(LC_ALL, "C") && str_is(localeconv()->decimal_point, "."));
+    CHECK(str_is(nl_langinfo(CODESET), "UTF-8") && str_is(nl_langinfo(DAY_1), "Sunday") && str_is(nl_langinfo(ABMON_12), "Dec") && str_is(nl_langinfo(-1), ""));
     char *argv[] = {"prog", "-a", "-b", "val", "-cxyz", "-q", "rest", NULL};
     int argc = 7, c, seen_a = 0;
     const char *b = NULL, *cx = NULL;
@@ -826,6 +839,29 @@ static void wide(void) {
     if (f) rewind(f);
     CHECK(f && fgetws(w, 32, f) && wcscmp(w, L"ไทย\n") == 0 && fgetwc(f) == L'ก' && ungetwc(L'ข', f) == L'ข' && fgetwc(f) == L'ข' && fgetwc(f) == WEOF);
     if (f) fclose(f);
+    /* wscanf: widths and sets are of characters. */
+    wchar_t x[8], y[8], z;
+    int i = 0;
+    double d = 0;
+    CHECK(swscanf(L"แมว 42 2.5ขคง!", L"%7ls %d %lf%2l[ก-ฮ]%lc", x, &i, &d, y, &z) == 5 && wcscmp(x, L"แมว") == 0 && i == 42 && d == 2.5 && wcscmp(y, L"ขค") == 0 && z == L'ง');
+    CHECK(swscanf(L"แมว", L"%s%n", b, &i) == 1 && str_is(b, "แมว") && i == 3 && swscanf(L"", L"%d", &i) == EOF && swscanf(L"x", L"%d", &i) == 0);
+    CHECK(sscanf("แมว ก", "%7ls %lc", x, &z) == 2 && wcscmp(x, L"แมว") == 0 && z == L'ก' && REFUSED(sscanf("\xff", "%7ls", x), EOF, EILSEQ));
+    f = tmpfile();
+    CHECK(f && fputws(L"12ก34", f) == 0);
+    if (f) rewind(f);
+    int k = 0;
+    CHECK(f && fwscanf(f, L"%d", &i) == 1 && i == 12 && fgetwc(f) == L'ก' && fwscanf(f, L"%d", &k) == 1 && k == 34 && fwscanf(f, L"%d", &k) == EOF);
+    if (f) fclose(f);
+    /* uchar.h: a character beyond 16 bits is two units. */
+    const char *smile = "\xf0\x9f\x98\x80";
+    char16_t half;
+    char32_t whole;
+    mbstate_t s = {0};
+    CHECK(mbrtoc16(&half, smile, 4, &s) == 4 && half == 0xd83d && mbrtoc16(&half, "z", 1, &s) == (size_t)-3 && half == 0xde00);
+    CHECK(mbrtoc16(&half, "z", 1, &s) == 1 && half == 'z' && mbrtoc16(&half, "", 1, &s) == 0 && mbrtoc16(&half, smile, 2, &s) == (size_t)-2);
+    memset(&s, 0, sizeof s);
+    CHECK(c16rtomb(b, 0xd83d, &s) == 0 && c16rtomb(b, 0xde00, &s) == 4 && memcmp(b, smile, 4) == 0 && c16rtomb(b, u'ก', &s) == 3);
+    CHECK(REFUSED(c16rtomb(b, 0xde00, &s), (size_t)-1, EILSEQ) && mbrtoc32(&whole, smile, 4, &s) == 4 && whole == 0x1f600 && c32rtomb(b, whole, &s) == 4);
 }
 
 /* ---- pictures and text ---- */
@@ -916,7 +952,265 @@ static void processes(void) {
     CHECK(posix_spawn(&pid, "/sys/apps/no-such-program", NULL, NULL, argv, NULL) == ENOENT);
     CHECK(posix_spawnp(&pid, "", NULL, NULL, argv, NULL) == ENOENT);
     CHECK(REFUSED(fork(), -1, ENOSYS) && REFUSED(execv(self, argv), -1, ENOSYS));
-    CHECK(system(NULL) == 0 && REFUSED(system("ls"), -1, ENOSYS));
+}
+
+/* ---- locks, file times and names, timers, the shell ---- */
+
+static struct flock span(int type, off_t start, off_t len) {
+    return (struct flock){.l_type = type, .l_whence = SEEK_SET, .l_start = start, .l_len = len};
+}
+
+static int lock_at(int fd, int cmd, int type, off_t start, off_t len) {
+    struct flock l = span(type, start, len);
+    return fcntl(fd, cmd, &l);
+}
+
+static const char *const shared = "/tmp/ctest.lock";
+
+/* What another program sees of the parent's lock on bytes 10 to 19; 0: all as it should be. */
+static int other_locks(void) {
+    int fd = open(shared, O_RDWR);
+    struct flock l = span(F_WRLCK, 0, 0);
+    if (fd < 0 || fcntl(fd, F_GETLK, &l) != 0) return 1;
+    if (l.l_type != F_WRLCK || l.l_start != 10 || l.l_len != 10 || l.l_pid != getppid() || l.l_whence != SEEK_SET) return 2;
+    if (!REFUSED(lock_at(fd, F_SETLK, F_RDLCK, 19, 1), -1, EAGAIN)) return 3;
+    if (lock_at(fd, F_SETLK, F_WRLCK, 0, 10) != 0 || lock_at(fd, F_SETLK, F_WRLCK, 20, 0) != 0) return 4;
+    if (lseek(fd, 15, SEEK_SET) != 15 || !REFUSED(lockf(fd, F_TLOCK, 1), -1, EAGAIN) || !REFUSED(lockf(fd, F_TEST, -2), -1, EACCES)) return 5;
+    return 0;
+}
+
+/* Takes byte 1 and then byte 0, which the parent has. */
+static int crosses(void) {
+    int fd = open(shared, O_RDWR);
+    if (fd < 0 || lock_at(fd, F_SETLK, F_WRLCK, 1, 1) != 0) return 1;
+    return lock_at(fd, F_SETLKW, F_WRLCK, 0, 1) == 0 ? 0 : errno;
+}
+
+static volatile sig_atomic_t rings;
+static void on_alarm(int s) { rings += s == SIGALRM; }
+
+static void timer(long first_ms, long every_ms) {
+    struct itimerval t = {{0, every_ms * 1000}, {0, first_ms * 1000}};
+    CHECK(setitimer(ITIMER_REAL, &t, NULL) == 0);
+}
+
+static void locks(void) {
+    int fd = open(shared, O_RDWR | O_CREAT | O_TRUNC, 0600), st = -1;
+    CHECK(fd >= 0 && write(fd, "0123456789", 10) == 10);
+    CHECK(lock_at(fd, F_SETLK, F_WRLCK, 10, 10) == 0 && run("locks", NULL, &st) == 0 && st == 0);
+    /* One's own locks are not in the way; a part can be given back. */
+    struct flock l = span(F_RDLCK, 0, 0);
+    CHECK(fcntl(fd, F_GETLK, &l) == 0 && l.l_type == F_UNLCK && lock_at(fd, F_SETLK, F_RDLCK, 12, 2) == 0);
+    /* Any close of the file gives them all back. */
+    CHECK(close(dup(fd)) == 0 && run("locks", NULL, &st) == 0 && WEXITSTATUS(st) == 2);
+    CHECK(REFUSED(lock_at(fd, F_SETLK, 9, 0, 0), -1, EINVAL) && REFUSED(lock_at(fd, F_SETLK, F_WRLCK, -1, 0), -1, EINVAL));
+    CHECK(REFUSED(lock_at(fd, F_SETLK, F_WRLCK, 5, -6), -1, EINVAL) && REFUSED(lock_at(-1, F_SETLK, F_WRLCK, 0, 0), -1, EBADF));
+    int only = open(shared, O_RDONLY);
+    CHECK(REFUSED(lock_at(only, F_SETLK, F_WRLCK, 0, 0), -1, EBADF) && lock_at(only, F_SETLK, F_RDLCK, 0, 0) == 0 && close(only) == 0);
+    CHECK(REFUSED(lockf(fd, 77, 0), -1, EINVAL) && REFUSED(flock(fd, 77), -1, EINVAL) && REFUSED(flock(-1, LOCK_EX), -1, EBADF));
+    /* Two programs that each wait for the other: one of them is told. */
+    pid_t pid;
+    char *argv[] = {"ctest", "crosses", NULL};
+    CHECK(lock_at(fd, F_SETLK, F_WRLCK, 0, 1) == 0 && posix_spawn(&pid, self, NULL, NULL, argv, environ) == 0);
+    for (int i = 0; i < 500; i++) {
+        l = span(F_WRLCK, 1, 1);
+        if (fcntl(fd, F_GETLK, &l) != 0 || l.l_type != F_UNLCK) break;
+        usleep(10000);
+    }
+    CHECK(l.l_type == F_WRLCK && l.l_pid == pid);
+    errno = 0;
+    int mine = lock_at(fd, F_SETLKW, F_WRLCK, 1, 1), told = errno;
+    CHECK(lock_at(fd, F_SETLK, F_UNLCK, 0, 0) == 0 && waitpid(pid, &st, 0) == pid && WIFEXITED(st));
+    CHECK(mine == 0 ? WEXITSTATUS(st) == EDEADLK : told == EDEADLK && st == 0);
+    /* flock: for the open file and its copies; a signal ends the wait. */
+    int copy = dup(fd), other = open(shared, O_RDWR);
+    CHECK(flock(fd, LOCK_EX) == 0 && flock(copy, LOCK_EX | LOCK_NB) == 0 && REFUSED(flock(other, LOCK_SH | LOCK_NB), -1, EWOULDBLOCK));
+    rings = 0;
+    signal(SIGALRM, on_alarm);
+    timer(30, 30);
+    CHECK(REFUSED(flock(other, LOCK_EX), -1, EINTR) && rings > 0);
+    timer(0, 0);
+    CHECK(close(fd) == 0 && REFUSED(flock(other, LOCK_EX | LOCK_NB), -1, EWOULDBLOCK) && close(copy) == 0 && flock(other, LOCK_EX | LOCK_NB) == 0);
+    close(other);
+    unlink(shared);
+}
+
+static void timers(void) {
+    CHECK(alarm(100) == 0 && alarm(0) == 100 && alarm(0) == 0);
+    rings = 0;
+    signal(SIGALRM, on_alarm);
+    timer(20, 20);
+    for (int i = 0; i < 100 && rings < 3; i++) usleep(20000);
+    CHECK(rings >= 3);
+    struct itimerval t, off = {{0, 0}, {0, 0}}, bad = {{0, 0}, {0, 1000000}};
+    CHECK(getitimer(ITIMER_REAL, &t) == 0 && t.it_interval.tv_usec == 20000 && t.it_value.tv_usec <= 20000);
+    CHECK(setitimer(ITIMER_REAL, &off, &t) == 0 && getitimer(ITIMER_REAL, &t) == 0 && t.it_value.tv_sec == 0 && t.it_value.tv_usec == 0);
+    int before = rings;
+    usleep(60000);
+    CHECK(rings == before && REFUSED(setitimer(ITIMER_REAL, &bad, NULL), -1, EINVAL) && REFUSED(setitimer(1, &off, NULL), -1, EINVAL));
+    signal(SIGALRM, SIG_DFL);
+    /* Without a handler it ends the program. */
+    int st = 0;
+    CHECK(run("alarm", NULL, &st) == 0 && WIFSIGNALED(st) && WTERMSIG(st) == SIGALRM);
+}
+
+static void *only_one(void *made) {
+    for (int i = 0; i < 50; i++) {
+        char name[40];
+        snprintf(name, sizeof name, "/tmp/ctest-once-%d", i);
+        int fd = open(name, O_WRONLY | O_CREAT | O_EXCL, 0600);
+        if (fd < 0) continue;
+        close(fd);
+        atomic_fetch_add((atomic_int *)made, 1);
+    }
+    return NULL;
+}
+
+static void names_in(const char *dir) {
+    char a[64], b[64], c[64];
+    snprintf(a, sizeof a, "%s/ctest-a", dir);
+    snprintf(b, sizeof b, "%s/ctest-b", dir);
+    snprintf(c, sizeof c, "%s/ctest-c", dir);
+    unlink(a), unlink(b), unlink(c);
+    struct stat s, t;
+    int fd = open(a, O_RDWR | O_CREAT | O_EXCL, 0600);
+    CHECK(fd >= 0 && write(fd, "abc", 3) == 3 && link(a, b) == 0 && REFUSED(link(a, b), -1, EEXIST) && REFUSED(link(c, b), -1, ENOENT));
+    CHECK(stat(a, &s) == 0 && stat(b, &t) == 0 && s.st_ino == t.st_ino && s.st_dev == t.st_dev && s.st_nlink == 2 && t.st_size == 3);
+    CHECK(REFUSED(link(dir, c), -1, EPERM));
+    /* Two names of one file stay two; a name that goes leaves the file. */
+    CHECK(rename(a, b) == 0 && access(a, F_OK) == 0 && access(b, F_OK) == 0);
+    CHECK(unlink(a) == 0 && stat(b, &t) == 0 && t.st_nlink == 1 && t.st_ino == s.st_ino && fstat(fd, &t) == 0 && t.st_ino == s.st_ino);
+    /* Times, set and left as they are. */
+    struct timespec two[2] = {{1000000000, 5}, {1234567890, 0}};
+    CHECK(utimensat(AT_FDCWD, b, two, 0) == 0 && stat(b, &t) == 0 && t.st_atime == 1000000000 && t.st_mtime == 1234567890);
+    CHECK(llabs(t.st_ctime - time(NULL)) < 100);
+    two[0].tv_nsec = UTIME_OMIT, two[1].tv_nsec = UTIME_NOW;
+    CHECK(futimens(fd, two) == 0 && fstat(fd, &t) == 0 && t.st_atime == 1000000000 && llabs(t.st_mtime - time(NULL)) < 100);
+    two[0].tv_nsec = 1000000000;
+    CHECK(REFUSED(utimensat(AT_FDCWD, b, two, 0), -1, EINVAL) && REFUSED(utimensat(AT_FDCWD, b, NULL, 1), -1, EINVAL));
+    CHECK(REFUSED(utimensat(AT_FDCWD, a, NULL, 0), -1, ENOENT) && REFUSED(futimens(-1, NULL), -1, EBADF));
+    CHECK(utime(b, &(struct utimbuf){1, 2}) == 0 && stat(b, &t) == 0 && t.st_atime == 1 && t.st_mtime == 2);
+    CHECK(utimes(b, (struct timeval[2]){{3, 0}, {4, 999999}}) == 0 && stat(b, &t) == 0 && t.st_atime == 3 && t.st_mtime == 4);
+    CHECK(REFUSED(utimes(b, (struct timeval[2]){{3, 0}, {4, 1000000}}), -1, EINVAL));
+    /* A link and what it leads to have their own; a path from an open folder. */
+    CHECK(symlink(b, c) == 0 && utimensat(AT_FDCWD, c, NULL, AT_SYMLINK_NOFOLLOW) == 0 && stat(c, &t) == 0 && t.st_mtime == 4);
+    int d = open(dir, O_RDONLY | O_DIRECTORY);
+    CHECK(d >= 0 && utimensat(d, "ctest-b", NULL, 0) == 0 && stat(b, &t) == 0 && t.st_mtime > 1000000000);
+    CHECK(REFUSED(utimensat(fd, "ctest-b", NULL, 0), -1, ENOTDIR) && close(d) == 0);
+    CHECK(close(fd) == 0 && unlink(b) == 0 && unlink(c) == 0);
+}
+
+static void names(void) {
+    names_in("/tmp");
+    if (access("/home", W_OK) == 0) names_in("/home");
+    /* What a program may only read keeps its times. */
+    if (getuid() != 0) CHECK(utimensat(AT_FDCWD, "/sys/apps/ctest", NULL, 0) == -1);
+    /* Of those that make a file with O_EXCL at the same time, one does. */
+    atomic_int made = 0;
+    pthread_t t[4];
+    for (int i = 0; i < 4; i++) CHECK(pthread_create(&t[i], NULL, only_one, &made) == 0);
+    for (int i = 0; i < 4; i++) pthread_join(t[i], NULL);
+    CHECK(made == 50);
+    for (int i = 0; i < 50; i++) {
+        char name[40];
+        snprintf(name, sizeof name, "/tmp/ctest-once-%d", i);
+        unlink(name);
+    }
+    /* F_SETFL. */
+    int p[2];
+    char c[8];
+    CHECK(pipe(p) == 0 && fcntl(p[0], F_SETFL, O_NONBLOCK) == 0 && (fcntl(p[0], F_GETFL) & O_NONBLOCK));
+    CHECK(REFUSED(read(p[0], c, 1), -1, EAGAIN) && !(fcntl(p[1], F_GETFL) & O_NONBLOCK));
+    CHECK(fcntl(p[0], F_SETFL, 0) == 0 && !(fcntl(p[0], F_GETFL) & O_NONBLOCK) && write(p[1], "x", 1) == 1 && read(p[0], c, 1) == 1);
+    close(p[0]), close(p[1]);
+    int fd = open(shared, O_RDWR | O_CREAT | O_TRUNC, 0600);
+    CHECK(fd >= 0 && write(fd, "abc", 3) == 3 && fcntl(fd, F_SETFL, O_APPEND) == 0 && lseek(fd, 0, SEEK_SET) == 0 && write(fd, "d", 1) == 1);
+    CHECK((fcntl(fd, F_GETFL) & (O_APPEND | O_ACCMODE)) == (O_APPEND | O_RDWR) && fcntl(fd, F_SETFL, 0) == 0);
+    CHECK(lseek(fd, 0, SEEK_SET) == 0 && write(fd, "A", 1) == 1 && pread(fd, c, 8, 0) == 4 && memcmp(c, "Abcd", 4) == 0);
+    close(fd);
+    unlink(shared);
+}
+
+static void shell(void) {
+    CHECK(system(NULL) != 0);
+    int st = system("exit 3");
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 3 && system("/sys/apps/ctest child 0") == 0);
+    st = system("/no/such/program");
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) != 0);
+    char line[64] = "";
+    FILE *f = popen("echo hello; exit 4", "r");
+    CHECK(f && fgets(line, sizeof line, f) && str_is(line, "hello\n") && !fgets(line, sizeof line, f));
+    CHECK(f && (st = pclose(f)) >= 0 && WEXITSTATUS(st) == 4);
+    f = popen("/sys/apps/ctest count", "w");
+    CHECK(f && fputs("12345", f) >= 0 && (st = pclose(f)) >= 0 && WEXITSTATUS(st) == 5);
+    CHECK(REFUSED(popen("echo", "x"), NULL, EINVAL) && REFUSED(pclose(stdout), -1, ECHILD));
+}
+
+/* ---- terminals, the floating-point environment, complex numbers ---- */
+
+/* In the Terminal: raw keys with a time limit, and everything as it was afterwards. */
+static const char *raw_keys(void) {
+    struct termios was, t, now;
+    char c;
+    if (tcgetattr(0, &was) != 0 || !(was.c_lflag & ICANON) || !(was.c_lflag & ECHO)) return "tcgetattr failed";
+    t = was;
+    cfmakeraw(&t);
+    t.c_cc[VMIN] = 0, t.c_cc[VTIME] = 2;
+    if (tcsetattr(0, TCSAFLUSH, &t) != 0 || tcgetattr(0, &now) != 0) return "tcsetattr failed";
+    if (now.c_lflag & (ICANON | ECHO | ISIG) || now.c_oflag & OPOST || now.c_cc[VTIME] != 2) return "not raw";
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    ssize_t n = read(0, &c, 1);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    long ms = (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000;
+    if (tcsetattr(0, TCSANOW, &was) != 0 || tcgetattr(0, &now) != 0 || memcmp(&was, &now, sizeof was) != 0) return "not as it was";
+    return n == 0 && ms >= 190 && ms < 1500 ? "ok" : "no time limit";
+}
+
+static void terminals(void) {
+    struct termios t = {0};
+    int p[2];
+    CHECK(pipe(p) == 0 && REFUSED(tcgetattr(p[0], &t), -1, ENOTTY) && REFUSED(tcsetattr(p[0], TCSANOW, &t), -1, ENOTTY));
+    CHECK(REFUSED(tcgetattr(-1, &t), -1, EBADF) && REFUSED(tcsetattr(p[0], 9, &t), -1, EINVAL) && REFUSED(tcflush(p[0], TCIFLUSH), -1, ENOTTY));
+    close(p[0]), close(p[1]);
+    t.c_lflag = ICANON | ECHO | ISIG;
+    cfmakeraw(&t);
+    CHECK(t.c_lflag == 0 && t.c_cc[VMIN] == 1 && cfsetospeed(&t, B9600) == 0 && cfgetospeed(&t) == B9600);
+}
+
+static void rounding(void) {
+    fenv_t was, e;
+    CHECK(fegetround() == FE_TONEAREST && fegetenv(&was) == 0);
+    CHECK(fesetround(FE_UPWARD) == 0 && fegetround() == FE_UPWARD);
+    double up = v(1) / v(3);
+    CHECK(rint(v(2.1)) == 3 && lrint(v(-2.9)) == -2 && fesetround(FE_DOWNWARD) == 0);
+    double down = v(1) / v(3);
+    CHECK(up > down && nearbyint(v(-2.1)) == -3 && fesetround(FE_TOWARDZERO) == 0 && rint(v(-2.9)) == -2);
+    CHECK(fesetround(12345) != 0 && fegetround() == FE_TOWARDZERO && fesetenv(FE_DFL_ENV) == 0 && fegetround() == FE_TONEAREST && rint(v(2.5)) == 2);
+    feclearexcept(FE_ALL_EXCEPT);
+    CHECK(fetestexcept(FE_ALL_EXCEPT) == 0);
+    volatile double r = v(1) / v(0);
+    CHECK(fetestexcept(FE_ALL_EXCEPT) == FE_DIVBYZERO);
+    r = v(0) / v(0);
+    CHECK(fetestexcept(FE_INVALID | FE_OVERFLOW) == FE_INVALID && feclearexcept(FE_INVALID) == 0 && fetestexcept(FE_ALL_EXCEPT) == FE_DIVBYZERO);
+    fexcept_t flags;
+    CHECK(fegetexceptflag(&flags, FE_ALL_EXCEPT) == 0 && feholdexcept(&e) == 0 && fetestexcept(FE_ALL_EXCEPT) == 0);
+    CHECK(feraiseexcept(FE_OVERFLOW) == 0 && feupdateenv(&e) == 0 && fetestexcept(FE_ALL_EXCEPT) == (FE_OVERFLOW | FE_DIVBYZERO));
+    CHECK(fesetexceptflag(&flags, FE_ALL_EXCEPT) == 0 && fetestexcept(FE_ALL_EXCEPT) == FE_DIVBYZERO && fesetenv(&was) == 0);
+    (void)r;
+}
+
+static int close_to(double complex a, double complex b) { return cabs(a - b) <= 1e-14 * (cabs(b) + 1); }
+
+static void complex_numbers(void) {
+    double complex z = CMPLX(v(3), v(4)), w = CMPLX(v(1), v(-2));
+    CHECK(creal(z) == 3 && cimag(z) == 4 && cabs(z) == 5 && z * w == 11 - 2 * I && close_to(z / w, -1 + 2 * I) && conj(z) == 3 - 4 * I);
+    CHECK(csqrt(CMPLX(v(-4), 0.0)) == 2 * I && csqrt(CMPLX(v(-4), -0.0)) == -2 * I && close_to(cexp(I * v(M_PI)), -1) && close_to(clog(-1), I * M_PI));
+    CHECK(close_to(cpow(z, 2), z * z) && close_to(csin(casin(w)), w) && close_to(ctanh(catanh(w)), w) && close_to(cacos(ccos(w)), w));
+    float complex f = CMPLXF((float)v(3), (float)v(4));
+    CHECK(cabsf(f) == 5 && f * f == -7 + 24 * I && crealf(f / f) == 1 && csqrtf(-4) == 2 * I && cabsl((long double complex)z) == 5);
+    /* An infinity stays one. */
+    CHECK(isinf(cabs(CMPLX(v(INFINITY), v(NAN)) * w)) && isinf(creal(cproj(CMPLX(v(1), v(-INFINITY))))) && carg(CMPLX(v(-1), -0.0)) == -M_PI);
 }
 
 static int child(int argc, char **argv) {
@@ -930,6 +1224,18 @@ static int child(int argc, char **argv) {
         printf("hello from the child\n");
         return 0;
     }
+    if (str_is(m, "locks")) return other_locks();
+    if (str_is(m, "crosses")) return crosses();
+    if (str_is(m, "count")) {
+        int n = 0;
+        while (getchar() != EOF) n++;
+        return n;
+    }
+    if (str_is(m, "alarm")) {
+        alarm(1);
+        sleep(10);
+        return 0;
+    }
     if (str_is(m, "crash")) {
         ochre_expect_crash();
         volatile int *p = NULL;
@@ -939,6 +1245,7 @@ static int child(int argc, char **argv) {
     if (str_is(m, "abort")) abort();
     if (str_is(m, "tty")) {
         openlog("ctest", LOG_PID, LOG_USER);
+        syslog(LOG_INFO, "tty: raw keys %s", raw_keys());
         printf("Type a word: ");
         char line[64] = "";
         char *got = fgets(line, sizeof line, stdin);
@@ -971,6 +1278,8 @@ int main(int argc, char **argv) {
         {"scanning", scanning}, {"files", files}, {"posix files", posix_files}, {"time", times},
         {"mathematics", mathematics}, {"control", control}, {"environment", environment}, {"processes", processes},
         {"threads", threads}, {"sockets", sockets}, {"wide text", wide}, {"pictures", pictures},
+        {"locks", locks}, {"timers", timers}, {"names", names}, {"shell", shell},
+        {"terminals", terminals}, {"rounding", rounding}, {"complex", complex_numbers},
     };
     for (size_t i = 0; i < sizeof parts / sizeof parts[0]; i++) {
         int before = fails;

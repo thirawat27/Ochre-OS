@@ -57,7 +57,7 @@ limits to the compiler's.
   `fgets`, `getline`, `ungetc`, `fseek`/`ftell`, `setvbuf`, `tmpfile`, ...),
   the whole `printf` family (also `snprintf`, `asprintf`, `dprintf`, `%a`,
   `%n`, `*` widths, `long double`) and the `scanf` family (also `%[...]`,
-  `%n`, `*`). A program started without a descriptor 1 (from the desktop,
+  `%n`, `*`, and `%ls`, `%lc`, `%l[...]`); `popen` runs a command with `sh`. A program started without a descriptor 1 (from the desktop,
   or by another program without one) has its `stdout`/`stderr` in the
   kernel log, line by line, as Rust programs' `println!` does.
 - `stdlib.h`: `malloc` and friends (`calloc`, `realloc`, `aligned_alloc`,
@@ -65,14 +65,18 @@ limits to the compiler's.
   rounded decimal conversion, hexadecimal floats, `ERANGE`), `qsort`,
   `bsearch`, `rand` (the C standard's example generator), `atexit`, `exit`,
   `abort`, `getenv`/`setenv`/`unsetenv`/`putenv`, `mkstemp`, `mkdtemp`,
-  `realpath`.
+  `realpath`, and `system`, which runs a command with the system's shell `sh`.
 - `string.h`, `strings.h`, `ctype.h` (the "C" locale), `errno.h`,
-  `assert.h`, `locale.h` (the "C" locale), `inttypes.h`, `limits.h`.
+  `assert.h`, `inttypes.h`, `limits.h`.
+- `locale.h`, `langinfo.h`: the locales "C" and "C.UTF-8", which differ only in
+  name. `setlocale(LC_ALL, "")` takes the one that `LC_ALL`, `LC_...` or `LANG`
+  names, and "C.UTF-8" without them; other names are refused.
 - `wchar.h`, `wctype.h`, and the multibyte functions of `stdlib.h`: a
   `wchar_t` is a Unicode character and multibyte text is UTF-8, in every
   locale. Classes and case cover all of Unicode (`iswalpha(L'ก')`), and
-  `wcwidth` knows Thai marks and wide characters. `wprintf` and its relatives
-  are there; `wscanf` is not.
+  `wcwidth` knows Thai marks and wide characters. The `wprintf` and `wscanf`
+  families are there; the widths of `wscanf` count characters. `uchar.h` converts
+  to and from UTF-16 and UTF-32.
 - `pthread.h`, `semaphore.h`, `threads.h`: threads, mutexes (normal,
   recursive, error-checking), condition variables, read-write locks, barriers,
   `pthread_once`, thread-specific data, `_Thread_local`, unnamed semaphores.
@@ -87,12 +91,27 @@ limits to the compiler's.
   within 2) and the others within 3 ulps of the correctly rounded result,
   also for huge arguments of `sin`/`cos`/`tan` (Payne-Hanek reduction);
   `erf`, `erfc`, `tgamma`, `lgamma` to about 1e-14.
+- `complex.h`: every C11 function in `double` and `float` (and `long double`
+  through `double`), with the branch cuts and signed zeros of the standard;
+  `errno` is not set.
+- `fenv.h`: the rounding and the exception flags of each thread. Arithmetic,
+  `rint`, `nearbyint` and `lrint` follow the rounding, the other functions of
+  `math.h` do not. Exceptions only set flags.
 - `time.h`, `sys/time.h`: `time`, `clock`, `clock_gettime` (realtime,
   monotonic, CPU time), `nanosleep`, `gmtime`, `localtime` (UTC plus the
   offset set in Settings), `mktime`, `timegm`, `strftime` (all C and POSIX
   conversions), `asctime`, `ctime`.
 - `setjmp.h` (`setjmp`/`longjmp`, `sigsetjmp`/`siglongjmp`), `signal.h`
-  (`signal`, `sigaction`, `sigprocmask`, `raise`, `kill`, signal sets).
+  (`signal`, `sigaction`, `sigprocmask`, `raise`, `kill`, signal sets), `alarm`
+  and `setitimer(ITIMER_REAL)`: one timer for each program, at least 1 ms.
+- `termios.h`: `ICANON`, `ECHO`, `ISIG`, `ICRNL` and `ONLCR` do something, and so
+  does `VMIN` 0 with `VTIME`, for `read` of the program that set it. The other
+  flags and the control characters cannot be changed.
+- Files: `F_SETLK`, `F_SETLKW`, `F_GETLK` and `lockf` (locks of the process, gone
+  when it closes any descriptor of the file), `flock` (locks of the open file).
+  Waiting ends with `EINTR` at a signal and with `EDEADLK` if record locks wait in
+  a circle. A process has 256 locks at most and the system 2048 (`ENOLCK`).
+  `link`, `utimensat`, `futimens`, `utime`, `utimes`; `O_EXCL` is atomic.
 - POSIX files and processes: `unistd.h`, `fcntl.h`, `sys/stat.h`,
   `dirent.h`, `poll.h`, `sys/uio.h`, `sys/wait.h`, `spawn.h`, `libgen.h`,
   `sys/utsname.h`, `sys/ioctl.h` (the size of a terminal), `getopt`,
@@ -128,8 +147,7 @@ int main(void) {
 
 - **Programs are started with `posix_spawn`**, Ochre's way of starting
   programs. `fork`, `vfork` and the `exec` family fail with `ENOSYS`;
-  `system` has no command interpreter (`system(NULL)` is 0, any command
-  fails with `ENOSYS`); `popen` fails the same way. A spawned program gets
+  `system` and `popen` start `/sys/apps/sh`. A spawned program gets
   descriptors 0, 1 and 2 (after the file actions `adddup2`, `addclose`,
   `addopen`, which may only target those three) and the working
   directory. `waitpid(-1, ...)` waits for the children this program
@@ -140,31 +158,38 @@ int main(void) {
 - **Exit statuses** are 0..255; a program ended by a signal or a fault has
   `WIFSIGNALED` with the signal (`SIGSEGV` for memory faults, `SIGILL`,
   `SIGFPE`, `SIGABRT` for a crash of the runtime).
-- **Files:** there are no hard links (`link` fails with `EPERM`); `st_ino`
-  is derived from the path; access and change times are the modification
-  time; `O_CLOEXEC`/`FD_CLOEXEC` change nothing (only descriptors 0..2
-  reach a new program anyway); `F_SETFL` cannot change `O_NONBLOCK` or
-  `O_APPEND`. There are no record locks: `F_SETLK` and its relatives are
-  declared and fail with `EINVAL`. `O_EXCL` is checked before the file is
-  created, not atomically.
+- **Files:** times are whole seconds, and reading a file does not change its
+  access time. FAT keeps only the time of the last change and has no hard
+  links (`link` fails with `EPERM`, as it does for a directory). `st_ino` is the
+  file's number on ext4 and in memory, and derived from the path in `/proc`; `d_ino` of
+  `readdir` is only a position. Files in `/proc` and whole disks cannot be
+  locked (`EINVAL`). `O_CLOEXEC`/`FD_CLOEXEC` change nothing (only
+  descriptors 0..2 reach a new program anyway).
 - **Signals:** `sa_mask` and the `SA_*` flags are ignored (the handled
-  signal is blocked while its handler runs); there is no `alarm` timer and
-  no job control.
-- **Threads:** there is no `pthread_cancel`. A thread has a stack of 1 MiB
+  signal is blocked while its handler runs). `ITIMER_VIRTUAL` and
+  `ITIMER_PROF` are missing.
+- **Job control:** there is none (`setpgid`, `tcsetpgrp`, `SIGTSTP`): a terminal
+  knows one foreground process, not a group. It needs process groups and
+  sessions in the kernel, a stopped state that the scheduler and `waitpid` know,
+  and signals to a whole group from the terminal.
+- **Threads:** there is no `pthread_cancel`. It would have to end waits for
+  locks, conditions and semaphores, which nothing interrupts, and signals go to
+  the process, not to one of its threads. A thread has a stack of 1 MiB
   unless its attributes say otherwise. `_Thread_local` variables are reached
   through a call (`-femulated-tls`), which is slower than elsewhere.
 - **Sockets:** `connect` waits also on a non-blocking socket; `MSG_PEEK`,
   `sendmsg`, `recvmsg`, `SO_LINGER` and the options of TCP are refused. The only
   local sockets are those of `socketpair`. The loopback address needs a
   network card. `select` takes descriptors below 256.
-- **Not there yet:** `uchar.h`, `termios.h`, `fenv.h`, `complex.h`, locales
-  other than "C". `long double` arithmetic is the compiler's (80-bit x87
+- **`long double`** arithmetic is the compiler's (80-bit x87
   on x86_64, 128-bit software on AArch64); the library's `long double`
-  functions compute in `double`.
+  functions compute in `double`. Products and quotients of two
+  `long double _Complex` do not link.
+- **C++:** the headers are for C.
 
 ## Tests
 
-- `userland/system/ctest/ctest.c` (about 360 checks) runs at every boot from the
+- `userland/system/ctest/ctest.c` (about 460 checks) runs at every boot from the
   self-test (`selftest: C library (ctest) ok`): strings, conversions with
   overflow and bad bases, memory with impossible sizes and alignments,
   formatting and scanning, streams, POSIX files and directories with
@@ -172,7 +197,8 @@ int main(void) {
   time, mathematics with `EDOM`/`ERANGE`, `setjmp`, signals, the
   environment, `getopt`, child programs that exit, crash, abort or
   fail an assertion, threads and every kind of lock, sockets over loopback,
-  wide characters, pictures. `tests/cases/libc.test` checks its result on both
+  wide characters, pictures, locks between programs, timers, hard links and
+  file times, the shell, terminals, rounding, complex numbers. `tests/cases/libc.test` checks its result on both
   architectures.
 - `cargo test -p cmath` measures the mathematics against the host's C
   library over millions of arguments and checks the special values of C11

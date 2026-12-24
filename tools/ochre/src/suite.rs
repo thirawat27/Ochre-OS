@@ -346,6 +346,7 @@ const HOST_CRATES: &[&str] = &[
     "image",
     "fat",
     "ext4",
+    "filelock",
     "gpt",
     "sha256",
     "aml",

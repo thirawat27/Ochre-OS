@@ -1599,6 +1599,15 @@ fn set_opt(id: u32, pid: u32, opt: usize, value: usize) -> Result<(), isize> {
     })?
 }
 
+/// `O_NONBLOCK` of a socket of the caller.
+pub fn nonblock(id: u32) -> bool {
+    limits(id, proc::current_pid()).is_ok_and(|l| l.2)
+}
+
+pub fn set_nonblock(id: u32, on: bool) -> Result<(), isize> {
+    set_opt(id, proc::current_pid(), abi::sock::OPT_NONBLOCK, on as usize)
+}
+
 /// `NET_SHUTDOWN`: stop reading (reads give end of stream), writing (the
 /// peer gets end of stream; sends fail) or both, on a connected TCP socket.
 fn shutdown(id: u32, pid: u32, how: usize) -> Result<(), isize> {

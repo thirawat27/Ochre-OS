@@ -33,7 +33,7 @@ use super::{FileSystem, FsResult, Inode, dirent};
 use crate::drivers::block::BlockDevice;
 use crate::sched::Mutex;
 use crate::sync::SpinLock;
-use abi::{DirEntry, Stat, err};
+use abi::{DirEntry, FileInfo, Stat, err};
 use ext4::{CheckOptions, Ext4Fs, Node, Report};
 
 struct Dev(Arc<dyn BlockDevice>);
@@ -58,6 +58,7 @@ pub struct Ext4Volume {
     pub label: String,
     pub dev_name: String,
     part: Arc<dyn BlockDevice>,
+    dev: u64,
     dirty: AtomicBool,
 }
 
@@ -113,6 +114,27 @@ impl Inode for Ext4Inode {
             },
             Err(_) => Stat::default(),
         }
+    }
+    /// With the generation: a new file may get the number of a deleted one that is still open.
+    fn id(&self) -> Option<(u64, u64)> {
+        Some((self.vol.dev, self.node.id()))
+    }
+    fn info(&self) -> FileInfo {
+        let info = super::info_of(&self.stat(), (self.vol.dev, self.node.ino() as u64));
+        match self.vol.op(|fs| fs.meta(self.node)) {
+            Ok(m) => FileInfo { atime: m.atime, mtime: m.mtime, ctime: m.ctime, allocated: m.allocated, links: m.links, ..info },
+            // Deleted while it was open.
+            Err(_) => FileInfo { links: 0, ..info },
+        }
+    }
+    fn set_times(&self, atime: Option<i64>, mtime: Option<i64>) -> FsResult<()> {
+        self.dirty();
+        self.vol.op(|fs| fs.set_times(self.node, atime, mtime)).map_err(map_err)
+    }
+    fn link(&self, name: &str, file: &Arc<dyn Inode>) -> FsResult<()> {
+        let file = file.as_any().downcast_ref::<Ext4Inode>().filter(|f| Arc::ptr_eq(&f.vol, &self.vol)).ok_or(-err::EXDEV)?;
+        self.dirty();
+        self.vol.op(|fs| fs.link(self.node, name, file.node)).map_err(map_err)
     }
     fn read_at(&self, off: u64, buf: &mut [u8]) -> FsResult<usize> {
         // Reads may update atime (relatime).
@@ -405,7 +427,14 @@ pub fn partition_added(part: &Arc<dyn BlockDevice>, removable: bool) -> bool {
         klog!("ext4: {}: mounted read-only: {}", name, why);
     }
     let label = fs.label();
-    let vol = Arc::new(Ext4Volume { fs: Mutex::new(fs), label: label.clone(), dev_name: name.clone(), part: part.clone(), dirty: AtomicBool::new(true) });
+    let vol = Arc::new(Ext4Volume {
+        fs: Mutex::new(fs),
+        label: label.clone(),
+        dev_name: name.clone(),
+        part: part.clone(),
+        dev: super::new_dev(),
+        dirty: AtomicBool::new(true),
+    });
     if let Some(t) = target {
         let src = alloc::format!("{} '{}'", name, label);
         {

@@ -52,6 +52,11 @@ void sync(void);
 int unlink(const char *path);
 int rmdir(const char *path);
 int link(const char *from, const char *to);
+#define F_ULOCK 0
+#define F_LOCK 1
+#define F_TLOCK 2
+#define F_TEST 3
+int lockf(int fd, int command, off_t length);
 int symlink(const char *target, const char *path);
 ssize_t readlink(const char *restrict path, char *restrict buf, size_t n);
 int chdir(const char *path);

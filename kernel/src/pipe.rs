@@ -160,6 +160,9 @@ impl PipeEnd {
     }
 
     /// Make waiting calls on this end return `EAGAIN` instead (or wait again).
+    pub fn nonblock(&self) -> bool {
+        self.nonblock.load(Ordering::Relaxed)
+    }
     pub fn set_nonblock(&self, on: bool) {
         self.nonblock.store(on, Ordering::Relaxed);
     }

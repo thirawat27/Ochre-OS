@@ -173,6 +173,9 @@ impl Process {
             f[fd].replace(obj)
         };
         // With the table unlocked: this may be the last reference.
+        if let Some(o) = &old {
+            crate::filelock::closed(self, o);
+        }
         drop(old);
         Ok(())
     }
@@ -388,6 +391,8 @@ fn finalize(p: Arc<Process>) {
     crate::wm::process_exited(p.pid);
     crate::audio::process_exited(p.pid);
     crate::futex::process_exited(p.pid);
+    crate::filelock::process_exited(p.pid);
+    crate::itimer::process_exited(p.pid);
     // Before `wait` returns, so that the next program can have the memory.
     p.aspace.lock().clear();
     // Tell the parent first: once `wait` can see the exit code (on another

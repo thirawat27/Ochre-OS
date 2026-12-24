@@ -287,7 +287,7 @@ How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
   notifications. All programs of a user may still read and change all files of that user, unless
   they run in a sandbox.
 - Only programs built for Ochre run (Rust, or C with Ochre's C library); the C library has no
-  threads, sockets or wide characters yet.
+  `fork`, `exec`, `pthread_cancel` or job control ([docs/C.md](docs/C.md)).
 
 ## Licence
 

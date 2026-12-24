@@ -1,6 +1,9 @@
-//! The `scanf` family (C11 7.21.6.2): white space, literal characters and
+//! The `scanf` family (C11 7.21.6.2) and `wscanf` (7.29.2): white space, literal characters and
 //! the conversions `d i u o x X p f F e E g G a A s c [ n %`, with `*`,
 //! widths and the length modifiers `hh h l ll j z t L q`.
+//!
+//! Both read units: bytes in the one, characters in the other, which are also what widths, `%n`
+//! and the sets of `%[` count and have. `%s`, `%c` and `%[` store bytes, and with `l` characters.
 //!
 //! Like every `scanf`, a stream can give back only one character that did
 //! not fit, so a failed match may have used up input before it.
@@ -8,15 +11,22 @@
 use alloc::vec::Vec;
 use core::ffi::{VaList, c_char, c_int, c_void};
 
-use crate::ctype::space;
 use crate::stdio::{EOF, FILE, stdin, stream};
 use crate::stdlib::{parse_float, parse_int};
+use crate::wide::{WEOF, encode, get_char, iswspace, wchar, wide};
 use crate::{EINVAL, cstr, set_errno};
 
+const EILSEQ: c_int = 84;
+
 trait Input {
-    fn peek(&mut self) -> Option<u8>;
+    /// Whether the units are characters.
+    const WIDE: bool;
+    fn peek(&mut self) -> Option<u32>;
     fn bump(&mut self);
     fn used(&self) -> usize;
+    fn is_space(c: u32) -> bool {
+        if Self::WIDE { iswspace(c) != 0 } else { u8::try_from(c).is_ok_and(crate::ctype::space) }
+    }
 }
 
 struct Str<'a> {
@@ -25,7 +35,26 @@ struct Str<'a> {
 }
 
 impl Input for Str<'_> {
-    fn peek(&mut self) -> Option<u8> {
+    const WIDE: bool = false;
+    fn peek(&mut self) -> Option<u32> {
+        self.s.get(self.i).map(|&b| b as u32)
+    }
+    fn bump(&mut self) {
+        self.i += 1;
+    }
+    fn used(&self) -> usize {
+        self.i
+    }
+}
+
+struct WideStr<'a> {
+    s: &'a [wchar],
+    i: usize,
+}
+
+impl Input for WideStr<'_> {
+    const WIDE: bool = true;
+    fn peek(&mut self) -> Option<u32> {
         self.s.get(self.i).copied()
     }
     fn bump(&mut self) {
@@ -42,13 +71,14 @@ struct Stream<'a> {
 }
 
 impl Input for Stream<'_> {
-    fn peek(&mut self) -> Option<u8> {
+    const WIDE: bool = false;
+    fn peek(&mut self) -> Option<u32> {
         let c = self.f.getc();
         if c == EOF {
             return None;
         }
         self.f.ungetc(c);
-        Some(c as u8)
+        Some(c as u32)
     }
     fn bump(&mut self) {
         self.f.getc();
@@ -56,6 +86,41 @@ impl Input for Stream<'_> {
     }
     fn used(&self) -> usize {
         self.n
+    }
+}
+
+struct WideStream<'a> {
+    f: &'a mut FILE,
+    n: usize,
+    /// Read from the stream and not used yet.
+    next: Option<u32>,
+}
+
+impl Input for WideStream<'_> {
+    const WIDE: bool = true;
+    fn peek(&mut self) -> Option<u32> {
+        if self.next.is_none() {
+            self.next = Some(get_char(self.f)).filter(|&c| c != WEOF);
+        }
+        self.next
+    }
+    fn bump(&mut self) {
+        self.next = None;
+        self.n += 1;
+    }
+    fn used(&self) -> usize {
+        self.n
+    }
+}
+
+impl Drop for WideStream<'_> {
+    fn drop(&mut self) {
+        let mut b = [0; 4];
+        if let Some(n) = self.next.and_then(|c| encode(c, &mut b)) {
+            b[..n].iter().rev().for_each(|&b| {
+                self.f.ungetc(b as c_int);
+            });
+        }
     }
 }
 
@@ -70,19 +135,19 @@ enum Len {
     BigL,
 }
 
-fn skip_space(inp: &mut dyn Input) {
-    while inp.peek().is_some_and(space) {
+fn skip_space<I: Input>(inp: &mut I) {
+    while inp.peek().is_some_and(I::is_space) {
         inp.bump();
     }
 }
 
-/// Take the next byte if `ok` accepts it and the width allows.
-fn take(inp: &mut dyn Input, tok: &mut Vec<u8>, width: usize, ok: impl Fn(u8) -> bool) -> bool {
+/// Take the next unit if it is ASCII, `ok` accepts it and the width allows.
+fn take<I: Input>(inp: &mut I, tok: &mut Vec<u8>, width: usize, ok: impl Fn(u8) -> bool) -> bool {
     if tok.len() >= width {
         return false;
     }
-    match inp.peek() {
-        Some(b) if ok(b) => {
+    match inp.peek().and_then(|c| u8::try_from(c).ok()) {
+        Some(b) if b < 0x80 && ok(b) => {
             tok.push(b);
             inp.bump();
             true
@@ -95,7 +160,7 @@ fn digit_of(b: u8, base: u32) -> bool {
     (b as char).is_digit(base)
 }
 
-fn int_token(inp: &mut dyn Input, width: usize, base: u32) -> Vec<u8> {
+fn int_token<I: Input>(inp: &mut I, width: usize, base: u32) -> Vec<u8> {
     let mut t = Vec::new();
     take(inp, &mut t, width, |b| b == b'+' || b == b'-');
     let mut base = base;
@@ -112,11 +177,12 @@ fn int_token(inp: &mut dyn Input, width: usize, base: u32) -> Vec<u8> {
     t
 }
 
-fn float_token(inp: &mut dyn Input, width: usize) -> Vec<u8> {
+fn float_token<I: Input>(inp: &mut I, width: usize) -> Vec<u8> {
     let mut t = Vec::new();
     take(inp, &mut t, width, |b| b == b'+' || b == b'-');
-    if matches!(inp.peek(), Some(b'i' | b'I' | b'n' | b'N')) {
-        let word: &[u8] = if matches!(inp.peek(), Some(b'i' | b'I')) { b"infinity" } else { b"nan" };
+    let first = inp.peek().and_then(char::from_u32);
+    if matches!(first, Some('i' | 'I' | 'n' | 'N')) {
+        let word: &[u8] = if matches!(first, Some('i' | 'I')) { b"infinity" } else { b"nan" };
         for (k, &w) in word.iter().enumerate() {
             if !take(inp, &mut t, width, |b| b.eq_ignore_ascii_case(&w)) {
                 // "inf" is complete on its own.
@@ -145,38 +211,91 @@ fn float_token(inp: &mut dyn Input, width: usize) -> Vec<u8> {
     t
 }
 
-/// The set of a `%[...]` conversion; returns (set, index after `]`).
-fn scanset(f: &[u8], mut i: usize) -> Option<([bool; 256], usize)> {
-    let mut set = [false; 256];
-    let neg = f.get(i) == Some(&b'^');
-    if neg {
+/// The set of a `%[...]` conversion: ranges, and whether it is all but those.
+struct Set {
+    ranges: Vec<(u32, u32)>,
+    not: bool,
+}
+
+impl Set {
+    fn has(&self, c: u32) -> bool {
+        self.ranges.iter().any(|&(a, b)| (a..=b).contains(&c)) != self.not
+    }
+}
+
+/// Returns (set, index after `]`).
+fn scanset(f: &[u32], mut i: usize) -> Option<(Set, usize)> {
+    const END: u32 = b']' as u32;
+    let mut set = Set { ranges: Vec::new(), not: f.get(i) == Some(&(b'^' as u32)) };
+    if set.not {
         i += 1;
     }
     let mut first = true;
     loop {
         let c = *f.get(i)?;
-        if c == b']' && !first {
-            i += 1;
-            break;
+        if c == END && !first {
+            return Some((set, i + 1));
         }
         first = false;
-        if f.get(i + 1) == Some(&b'-') && f.get(i + 2).is_some_and(|&e| e != b']') {
+        if f.get(i + 1) == Some(&(b'-' as u32)) && f.get(i + 2).is_some_and(|&e| e != END) {
             let e = f[i + 2];
-            for x in c.min(e)..=c.max(e) {
-                set[x as usize] = true;
-            }
+            set.ranges.push((c.min(e), c.max(e)));
             i += 3;
         } else {
-            set[c as usize] = true;
+            set.ranges.push((c, c));
             i += 1;
         }
     }
-    if neg {
-        for x in set.iter_mut() {
-            *x = !*x;
+}
+
+/// Where `%s`, `%c` and `%[` store what they read.
+struct Text {
+    /// NULL with `*`.
+    to: *mut u8,
+    /// `wchar_t` rather than bytes.
+    chars: bool,
+    n: usize,
+}
+
+impl Text {
+    unsafe fn put(&mut self, b: &[u8]) {
+        if !self.to.is_null() {
+            unsafe { core::ptr::copy_nonoverlapping(b.as_ptr(), self.to.add(self.n), b.len()) };
         }
+        self.n += b.len();
     }
-    Some((set, i))
+    /// The next unit, which has been looked at. False: it is no character.
+    unsafe fn store<I: Input>(&mut self, inp: &mut I, c: u32) -> bool {
+        inp.bump();
+        if I::WIDE == self.chars {
+            unsafe { if self.chars { self.put(&c.to_ne_bytes()) } else { self.put(&[c as u8]) } };
+            return true;
+        }
+        let mut b = [c as u8, 0, 0, 0];
+        if I::WIDE {
+            let Some(n) = encode(c, &mut b) else { return false };
+            unsafe { self.put(&b[..n]) };
+            return true;
+        }
+        // The other bytes of the character.
+        let mut n = 1;
+        loop {
+            match core::str::from_utf8(&b[..n]) {
+                Ok(t) => {
+                    unsafe { self.put(&t.chars().next().map_or(0, |c| c as u32).to_ne_bytes()) };
+                    return true;
+                }
+                Err(e) if e.error_len().is_none() && n < 4 => {}
+                Err(_) => break,
+            }
+            let Some(c) = inp.peek() else { break };
+            b[n] = c as u8;
+            inp.bump();
+            n += 1;
+        }
+        set_errno(EILSEQ);
+        false
+    }
 }
 
 unsafe fn store_int(p: *mut c_void, len: Len, v: i64) {
@@ -202,12 +321,9 @@ unsafe fn store_float(p: *mut c_void, len: Len, v: f64) {
 
 /// Returns the number of assignments, or EOF if the input ended before the
 /// first conversion.
-unsafe fn scan(inp: &mut dyn Input, fmt: *const c_char, ap: &mut VaList) -> c_int {
-    if fmt.is_null() {
-        set_errno(EINVAL);
-        return EOF;
-    }
-    let f = unsafe { cstr(fmt) };
+unsafe fn scan<I: Input>(inp: &mut I, f: &[u32], ap: &mut VaList) -> c_int {
+    // What the format has at `i` if that is ASCII, which all but text and sets is.
+    let at = |i: usize| f.get(i).map(|&c| if c < 0x80 { c as u8 } else { 0xff });
     let mut assigned = 0;
     let mut converted = false;
     let mut i = 0;
@@ -215,12 +331,12 @@ unsafe fn scan(inp: &mut dyn Input, fmt: *const c_char, ap: &mut VaList) -> c_in
     let input_end = |converted: bool, assigned: c_int| if converted { assigned } else { EOF };
     while i < f.len() {
         let c = f[i];
-        if space(c) {
+        if I::is_space(c) {
             skip_space(inp);
             i += 1;
             continue;
         }
-        if c != b'%' {
+        if c != b'%' as u32 {
             match inp.peek() {
                 Some(b) if b == c => {
                     inp.bump();
@@ -232,16 +348,16 @@ unsafe fn scan(inp: &mut dyn Input, fmt: *const c_char, ap: &mut VaList) -> c_in
             }
         }
         i += 1;
-        let suppress = f.get(i) == Some(&b'*');
+        let suppress = at(i) == Some(b'*');
         if suppress {
             i += 1;
         }
         let mut width = 0usize;
-        while i < f.len() && f[i].is_ascii_digit() {
-            width = width.saturating_mul(10).saturating_add((f[i] - b'0') as usize);
+        while let Some(d) = at(i).filter(u8::is_ascii_digit) {
+            width = width.saturating_mul(10).saturating_add((d - b'0') as usize);
             i += 1;
         }
-        let len = match (f.get(i), f.get(i + 1)) {
+        let len = match (at(i), at(i + 1)) {
             (Some(b'h'), Some(b'h')) => {
                 i += 2;
                 Len::Hh
@@ -272,7 +388,7 @@ unsafe fn scan(inp: &mut dyn Input, fmt: *const c_char, ap: &mut VaList) -> c_in
             }
             _ => Len::None,
         };
-        let Some(&conv) = f.get(i) else {
+        let Some(conv) = at(i) else {
             set_errno(EINVAL);
             return if converted { assigned } else { EOF };
         };
@@ -283,7 +399,7 @@ unsafe fn scan(inp: &mut dyn Input, fmt: *const c_char, ap: &mut VaList) -> c_in
         }
         match conv {
             b'%' => match inp.peek() {
-                Some(b'%') => inp.bump(),
+                Some(c) if c == b'%' as u32 => inp.bump(),
                 Some(_) => return assigned,
                 None => return input_end(converted, assigned),
             },
@@ -353,31 +469,31 @@ unsafe fn scan(inp: &mut dyn Input, fmt: *const c_char, ap: &mut VaList) -> c_in
                 if inp.peek().is_none() {
                     return input_end(converted, assigned);
                 }
-                let dst = if suppress { core::ptr::null_mut() } else { unsafe { ap.next_arg::<*mut u8>() } };
+                let to = if suppress { core::ptr::null_mut() } else { unsafe { ap.next_arg::<*mut u8>() } };
+                let mut text = Text { to, chars: len == Len::L, n: 0 };
                 let mut n = 0;
                 while n < w {
-                    let Some(b) = inp.peek() else { break };
+                    let Some(c) = inp.peek() else { break };
                     let ok = match conv {
-                        b's' => !space(b),
+                        b's' => !I::is_space(c),
                         b'c' => true,
-                        _ => set.is_some_and(|s| s[b as usize]),
+                        _ => set.as_ref().is_some_and(|s| s.has(c)),
                     };
                     if !ok {
                         break;
                     }
-                    if !dst.is_null() {
-                        unsafe { *dst.add(n) = b };
+                    if !unsafe { text.store(inp, c) } {
+                        return input_end(converted, assigned);
                     }
-                    inp.bump();
                     n += 1;
                 }
                 if n == 0 || (conv == b'c' && n < w) {
                     return if n == 0 && inp.peek().is_none() { input_end(converted, assigned) } else { assigned };
                 }
                 converted = true;
-                if !dst.is_null() {
+                if !suppress {
                     if conv != b'c' {
-                        unsafe { *dst.add(n) = 0 };
+                        unsafe { text.put(if text.chars { &[0; 4] } else { &[0] }) };
                     }
                     assigned += 1;
                 }
@@ -391,14 +507,31 @@ unsafe fn scan(inp: &mut dyn Input, fmt: *const c_char, ap: &mut VaList) -> c_in
     assigned
 }
 
+/// The format of a `scanf` as units.
+unsafe fn format(f: *const c_char) -> Option<Vec<u32>> {
+    if f.is_null() {
+        set_errno(EINVAL);
+        return None;
+    }
+    Some(unsafe { cstr(f) }.iter().map(|&b| b as u32).collect())
+}
+
+unsafe fn wide_format<'a>(f: *const wchar) -> Option<&'a [u32]> {
+    if f.is_null() {
+        set_errno(EINVAL);
+        return None;
+    }
+    Some(unsafe { wide(f) })
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vsscanf(s: *const c_char, fmt: *const c_char, mut ap: VaList) -> c_int {
     if s.is_null() {
         set_errno(EINVAL);
         return EOF;
     }
-    let mut inp = Str { s: unsafe { cstr(s) }, i: 0 };
-    unsafe { scan(&mut inp, fmt, &mut ap) }
+    let Some(f) = (unsafe { format(fmt) }) else { return EOF };
+    unsafe { scan(&mut Str { s: cstr(s), i: 0 }, &f, &mut ap) }
 }
 
 #[unsafe(no_mangle)]
@@ -408,9 +541,8 @@ pub unsafe extern "C" fn sscanf(s: *const c_char, fmt: *const c_char, args: ...)
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vfscanf(f: *mut FILE, fmt: *const c_char, mut ap: VaList) -> c_int {
-    let Some(mut st) = stream(f) else { return EOF };
-    let mut inp = Stream { f: &mut st, n: 0 };
-    unsafe { scan(&mut inp, fmt, &mut ap) }
+    let (Some(fmt), Some(mut st)) = (unsafe { format(fmt) }, stream(f)) else { return EOF };
+    unsafe { scan(&mut Stream { f: &mut st, n: 0 }, &fmt, &mut ap) }
 }
 
 #[unsafe(no_mangle)]
@@ -426,4 +558,40 @@ pub unsafe extern "C" fn vscanf(fmt: *const c_char, ap: VaList) -> c_int {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn scanf(fmt: *const c_char, args: ...) -> c_int {
     unsafe { vfscanf(stdin, fmt, args) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vswscanf(s: *const wchar, fmt: *const wchar, mut ap: VaList) -> c_int {
+    if s.is_null() {
+        set_errno(EINVAL);
+        return EOF;
+    }
+    let Some(f) = (unsafe { wide_format(fmt) }) else { return EOF };
+    unsafe { scan(&mut WideStr { s: wide(s), i: 0 }, f, &mut ap) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swscanf(s: *const wchar, fmt: *const wchar, args: ...) -> c_int {
+    unsafe { vswscanf(s, fmt, args) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vfwscanf(f: *mut FILE, fmt: *const wchar, mut ap: VaList) -> c_int {
+    let (Some(fmt), Some(mut st)) = (unsafe { wide_format(fmt) }, stream(f)) else { return EOF };
+    unsafe { scan(&mut WideStream { f: &mut st, n: 0, next: None }, fmt, &mut ap) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fwscanf(f: *mut FILE, fmt: *const wchar, args: ...) -> c_int {
+    unsafe { vfwscanf(f, fmt, args) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vwscanf(fmt: *const wchar, ap: VaList) -> c_int {
+    unsafe { vfwscanf(stdin, fmt, ap) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wscanf(fmt: *const wchar, args: ...) -> c_int {
+    unsafe { vfwscanf(stdin, fmt, args) }
 }

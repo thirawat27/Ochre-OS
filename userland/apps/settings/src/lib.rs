@@ -294,8 +294,6 @@ impl Program for Settings {
         let (search, hit, seeks, finding) = (&mut self.search, &mut self.hit, &mut self.seeks, &mut self.finding);
         let (look, desk, system, startup) = (&mut self.look, &mut self.desktop, &mut self.system, &mut self.startup);
         let (machines, backup, resets) = (&mut self.machines, &mut self.backup, &mut self.resets);
-        let (look, desk, system, startup, backup, resets) =
-            (&mut self.look, &mut self.desktop, &mut self.system, &mut self.startup, &mut self.backup, &mut self.resets);
         let permissions = &mut self.permissions;
         kit::beside(
             ui,

@@ -1,8 +1,8 @@
 /* Starting programs (POSIX posix_spawn). The new program gets this one's
  * descriptors 0, 1 and 2 (after the file actions, which may only target
  * those three) and its working directory. Bare names are looked up in
- * /sys/apps and /home/apps. envp is not passed on: programs do not share
- * an environment. No attribute flags are supported. */
+ * /sys/apps and /home/apps. With envp NULL the program gets
+ * the default environment. No attribute flags are supported. */
 #ifndef _SPAWN_H
 #define _SPAWN_H
 #include <_ochre.h>

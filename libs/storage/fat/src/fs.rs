@@ -867,6 +867,17 @@ impl<D: BlockDev> FatFs<D> {
         r
     }
 
+    /// Set the modification time (unix seconds; FAT keeps two of them as one, from 1980 to 2107).
+    pub fn set_modified(&mut self, n: Node, t: u64) -> Result<(), Error> {
+        // The root has no entry that could keep it.
+        if n.is_root() {
+            return Err(Error::Unsupported);
+        }
+        let mut e = self.load(n)?;
+        e.set_modified(crate::time::to_fat(t));
+        self.write_ent(n.dir, n.index, &e)
+    }
+
     fn store_modified(&mut self, n: Node, e: &mut RawEnt) -> Result<(), Error> {
         e.set_modified(self.now());
         e.set_attr(e.attr() | ATTR_ARCHIVE);

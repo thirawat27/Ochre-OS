@@ -12,7 +12,7 @@
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use abi::{err, local};
 
@@ -48,7 +48,10 @@ impl core::fmt::Debug for Conn {
 }
 
 impl Conn {
-    fn set_nonblock(&self, on: bool) {
+    pub fn nonblock(&self) -> bool {
+        self.rx.nonblock()
+    }
+    pub fn set_nonblock(&self, on: bool) {
         self.rx.set_nonblock(on);
         self.tx.set_nonblock(on);
     }
@@ -82,6 +85,8 @@ pub struct Listener {
     name: String,
     queue: SpinLock<VecDeque<Arc<Conn>>>,
     backlog: usize,
+    /// `accept` does not wait.
+    pub nonblock: AtomicBool,
     /// Woken when a connection arrives.
     wq: WaitQueue,
 }
@@ -143,7 +148,7 @@ pub fn sys_listen(name: usize, len: usize, backlog: usize) -> Result<isize, isiz
     if name.starts_with(local::SYSTEM) && !p.cred().is_root() {
         return Err(-err::EPERM);
     }
-    let l = Arc::new(Listener { name: name.clone(), queue: SpinLock::new(VecDeque::new()), backlog, wq: WaitQueue::new() });
+    let l = Arc::new(Listener { name: name.clone(), queue: SpinLock::new(VecDeque::new()), backlog, nonblock: AtomicBool::new(false), wq: WaitQueue::new() });
     {
         let mut names = NAMES.lock();
         if names.get(&name).is_some_and(|w| w.strong_count() > 0) {
@@ -197,7 +202,7 @@ pub fn sys_accept(fd: usize, flags: usize) -> Result<isize, isize> {
         got = l.queue.lock().pop_front();
         got.is_some()
     };
-    if flags & local::NONBLOCK != 0 {
+    if flags & local::NONBLOCK != 0 || l.nonblock.load(Ordering::Relaxed) {
         if !take() {
             return Err(-err::EAGAIN);
         }
