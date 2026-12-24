@@ -20,13 +20,14 @@ function tag(proto, name) {
     defineProperty(proto, Symbol.toStringTag, { value: name, configurable: true });
 }
 // A global that scripts can test with `instanceof` but not construct.
-function face(name, proto) {
-    const C = { [name]: function () { throw new TypeError("Illegal constructor"); } }[name];
-    if (proto) {
-        defineProperty(C, "prototype", { value: proto, writable: false });
-        hide(proto, "constructor", C);
-        tag(proto, name);
-    }
+function face(name, proto = {}, make = () => { throw new TypeError("Illegal constructor"); }) {
+    const C = { [name]: function () { return make(new.target); } }[name];
+    defineProperty(C, "prototype", { value: proto, writable: false });
+    hide(proto, "constructor", C);
+    tag(proto, name);
+    // Like the prototypes, the constructors inherit from each other.
+    const up = Object.getPrototypeOf(proto)?.constructor;
+    if (up && up !== Object && up !== Array) Object.setPrototypeOf(C, up);
     hide(g, name, C);
     return C;
 }
@@ -38,6 +39,8 @@ function guard(f) {
         h.report(x);
     }
 }
+// The parts of an address, in the order of `h.url`.
+const PARTS = ["href", "protocol", "username", "password", "host", "hostname", "port", "pathname", "search", "hash", "origin"];
 const kebab = (s) => s.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
 
 // ---- events ----
@@ -115,13 +118,31 @@ add(MouseEvent.prototype, {
     get y() { return this.clientY; },
     get pageX() { return this.clientX + g.scrollX; },
     get pageY() { return this.clientY + g.scrollY; },
+    get offsetX() { return this.clientX - (this.target?.getBoundingClientRect?.().left ?? 0); },
+    get offsetY() { return this.clientY - (this.target?.getBoundingClientRect?.().top ?? 0); },
+    get movementX() { return 0; },
+    get movementY() { return 0; },
+    getModifierState(k) { return !!this[{ Control: "ctrlKey", Shift: "shiftKey", Alt: "altKey", Meta: "metaKey" }[k]]; },
 });
 event("PointerEvent", MouseEvent, { pointerId: 0, width: 1, height: 1, pressure: 0, pointerType: "", isPrimary: false });
 event("WheelEvent", MouseEvent, { deltaX: 0, deltaY: 0, deltaZ: 0, deltaMode: 0 });
 event("KeyboardEvent", UIEvent, { ...keys, key: "", code: "", location: 0, repeat: false, isComposing: false, keyCode: 0, charCode: 0, which: 0 });
+add(g.KeyboardEvent.prototype, { getModifierState: MouseEvent.prototype.getModifierState });
 event("InputEvent", UIEvent, { data: null, inputType: "", isComposing: false });
 event("FocusEvent", UIEvent, { relatedTarget: null });
+event("CompositionEvent", UIEvent, { data: "" });
+event("DragEvent", MouseEvent, { dataTransfer: null });
 event("SubmitEvent", Event, { submitter: null });
+event("AnimationEvent", Event, { animationName: "", elapsedTime: 0, pseudoElement: "" });
+event("TransitionEvent", Event, { propertyName: "", elapsedTime: 0, pseudoElement: "" });
+event("ClipboardEvent", Event, { clipboardData: null });
+event("CloseEvent", Event, { wasClean: false, code: 0, reason: "" });
+event("PageTransitionEvent", Event, { persisted: false });
+event("PromiseRejectionEvent", Event, { promise: null, reason: undefined });
+event("ToggleEvent", Event, { oldState: "", newState: "" });
+event("MediaQueryListEvent", Event, { media: "", matches: false });
+event("BeforeUnloadEvent", Event, {});
+event("FormDataEvent", Event, { formData: null });
 event("PopStateEvent", Event, { state: null });
 event("HashChangeEvent", Event, { oldURL: "", newURL: "" });
 event("MessageEvent", Event, { data: null, origin: "", lastEventId: "", source: null });
@@ -210,8 +231,22 @@ const data = {
     get length() { return this.nodeValue.length; },
     appendData(s) { this.nodeValue += s; },
 };
-add(h.Text, data);
-add(h.Comment, data);
+Object.assign(data, {
+    insertData(i, s) { this.replaceData(i, 0, s); },
+    deleteData(i, n) { this.replaceData(i, n, ""); },
+    substringData(i, n) { return this.data.slice(i, i + n); },
+    replaceData(i, n, s) {
+        if (i > this.length) throw new DOMException("there is no such offset", "IndexSizeError");
+        this.data = this.data.slice(0, i) + s + this.data.slice(i + n);
+    },
+});
+const letters = Object.create(h.Node);
+add(letters, data);
+face("CharacterData", letters);
+for (const p of [h.Text, h.Comment]) Object.setPrototypeOf(p, letters);
+made.doctype = Object.create(h.Node);
+face("DocumentType", made.doctype);
+add(made.doctype, { get name() { return this.nodeName; }, publicId: "", systemId: "" });
 hide(g, "Text", function Text(s = "") { return g.document.createTextNode(s); });
 hide(g, "Comment", function Comment(s = "") { return g.document.createComment(s); });
 hide(g, "DocumentFragment", function DocumentFragment() { return g.document.createDocumentFragment(); });
@@ -222,7 +257,7 @@ for (const k of ["Text", "Comment", "DocumentFragment"]) {
 }
 add(h.DocumentFragment, { getElementById(id) { return this.querySelector("#" + CSS.escape(id)); } });
 face("NodeList", h.NodeList);
-hide(g, "HTMLCollection", g.NodeList);
+for (const k of ["HTMLCollection", "HTMLOptionsCollection", "HTMLFormControlsCollection", "RadioNodeList"]) hide(g, k, g.NodeList);
 add(h.NodeList, {
     item(i) { return this[i] ?? null; },
     namedItem(n) { return this.find((e) => e.id === n || e.getAttribute("name") === n) ?? null; },
@@ -231,23 +266,45 @@ add(h.NodeList, {
 // ---- elements ----
 
 face("Element", h.Element);
-hide(g, "HTMLElement", g.Element);
-const kinds = { Anchor: "a", Image: "img", Input: "input", Button: "button", Form: "form", Select: "select", Option: "option", TextArea: "textarea",
-    Div: "div", Span: "span", Paragraph: "p", Script: "script", Style: "style", Link: "link", Meta: "meta", Template: "template", Table: "table",
-    TableRow: "tr", TableCell: "td th", Label: "label", Canvas: "canvas", Video: "video", Audio: "audio", IFrame: "iframe", Body: "body", Head: "head",
-    Html: "html", UList: "ul", OList: "ol", LI: "li", Heading: "h1 h2 h3 h4 h5 h6", Dialog: "dialog", Details: "details", Title: "title", Base: "base" };
-for (const [k, tags] of Object.entries(kinds)) {
-    const names = tags.toUpperCase().split(" ");
-    const C = face(`HTML${k}Element`);
-    defineProperty(C, "prototype", { value: Object.create(h.Element) });
-    defineProperty(C, Symbol.hasInstance, { value: (e) => e instanceof g.Element && names.includes(e.tagName) });
+// Each kind of element has a prototype of its own; `script.rs` gives them to the elements.
+const kinds = {};
+const HTML = Object.create(h.Element), SVG = Object.create(h.Element);
+// Only elements that a script defined can be made with `new` (see `tree.js`).
+face("HTMLElement", HTML, (t) => h.construct(t));
+face("SVGElement", SVG);
+face("MathMLElement", kinds.math = Object.create(h.Element));
+const protos = { HTML, SVG };
+for (const k of ["Media", "Unknown"]) face(`HTML${k}Element`, protos[k] = Object.create(HTML));
+for (const [k, tags] of Object.entries({ Anchor: "a", Area: "area", BR: "br", Base: "base", Body: "body", Button: "button", Canvas: "canvas", DList: "dl", Data: "data",
+    DataList: "datalist", Details: "details", Dialog: "dialog", Div: "div", Embed: "embed", FieldSet: "fieldset", Font: "font", Form: "form", FrameSet: "frameset", Frame: "frame",
+    HR: "hr", Head: "head", Heading: "h1 h2 h3 h4 h5 h6", Html: "html", IFrame: "iframe", Image: "img", Input: "input", LI: "li", Label: "label", Legend: "legend", Link: "link",
+    Map: "map", Marquee: "marquee", Menu: "menu", Meta: "meta", Meter: "meter", Mod: "del ins", OList: "ol", Object: "object", OptGroup: "optgroup", Option: "option", Output: "output",
+    Paragraph: "p", Param: "param", Picture: "picture", Pre: "pre listing xmp", Progress: "progress", Quote: "q blockquote", Script: "script", Select: "select", Slot: "slot",
+    Source: "source", Span: "span", Style: "style", Table: "table", TableCaption: "caption", TableCell: "td th", TableCol: "col colgroup", TableRow: "tr", TableSection: "tbody thead tfoot",
+    Template: "template", TextArea: "textarea", Time: "time", Title: "title", Track: "track", UList: "ul", Audio: "audio", Video: "video" })) {
+    protos[k] = Object.create(/^(Audio|Video)$/.test(k) ? protos.Media : HTML);
+    face(`HTML${k}Element`, protos[k], (t) => h.construct(t));
+    for (const t of tags.split(" ")) kinds[t] = protos[k];
 }
+for (const t of ("abbr acronym address article aside b basefont bdi bdo big center cite code dd dfn dt em figcaption figure footer header hgroup i kbd main mark nav nobr noembed " +
+    "noframes noscript plaintext rb rp rt rtc ruby s samp search section small strike strong sub summary sup tt u var wbr").split(" ")) kinds[t] = HTML;
+face("SVGGraphicsElement", protos.Graphics = Object.create(SVG));
+face("SVGGeometryElement", protos.Geometry = Object.create(protos.Graphics));
+face("SVGGradientElement", protos.Gradient = Object.create(SVG));
+for (const [up, names] of Object.entries({ Graphics: "svg:SVG g use image text a defs switch symbol tspan textPath foreignObject", Geometry: "path rect circle ellipse line polyline polygon",
+    Gradient: "linearGradient radialGradient", SVG: "stop clipPath mask pattern marker title desc metadata style script filter animate animateMotion animateTransform set view" })) {
+    for (const [t, k = { tspan: "TSpan" }[t] ?? t[0].toUpperCase() + t.slice(1)] of names.split(" ").map((n) => n.split(":"))) {
+        face(`SVG${k}Element`, kinds["svg " + t] = Object.create(protos[up]));
+    }
+}
+
 hide(g, "Image", function Image(w, hh) {
     const e = g.document.createElement("img");
     if (w !== undefined) e.width = w;
     if (hh !== undefined) e.height = hh;
     return e;
 });
+g.Image.prototype = protos.Image;
 hide(g, "Option", function Option(text = "", value, selected) {
     const e = g.document.createElement("option");
     e.textContent = text;
@@ -255,6 +312,7 @@ hide(g, "Option", function Option(text = "", value, selected) {
     if (selected) e.setAttribute("selected", "");
     return e;
 });
+g.Option.prototype = protos.Option;
 
 // Properties that show an attribute.
 function reflect(names, get, set) {
@@ -269,11 +327,22 @@ function reflect(names, get, set) {
 }
 const put = (e, a, v) => e.setAttribute(a, v);
 reflect(["id", "className=class", "title", "lang", "dir", "name", "alt", "rel", "placeholder", "htmlFor=for", "target", "pattern", "autocomplete", "accept",
-    "content", "media", "max", "min", "step", "wrap", "label", "crossOrigin", "integrity", "referrerPolicy", "srcset", "sizes", "loading", "download",
-    "slot", "accessKey", "enctype", "align", "charset", "role", "defaultValue=value"], (v) => v ?? "", put);
-reflect(["href", "src", "action", "poster"], (v) => v === null ? "" : h.url(v, h.base())?.[0] ?? v, put);
-reflect(["hidden", "disabled", "required", "readOnly", "multiple", "autofocus", "open", "controls", "loop", "muted", "autoplay", "defer",
-    "noModule", "noValidate", "defaultChecked=checked", "defaultSelected=selected", "reversed", "allowFullscreen"],
+    "content", "media", "max", "min", "step", "wrap", "label", "integrity", "referrerPolicy", "srcset", "sizes", "download",
+    "slot", "accessKey", "enctype", "encoding=enctype", "align", "charset", "defaultValue=value", "hreflang", "ping", "coords", "shape", "useMap", "allow", "srcdoc", "scrolling", "frameBorder", "color",
+    "face", "scope", "headers", "abbr", "dateTime", "kind", "srclang", "dirName", "httpEquiv=http-equiv", "nonce", "inputMode", "enterKeyHint", "autocapitalize", "formTarget", "formEnctype",
+    "bgColor", "border", "cellPadding", "cellSpacing", "vAlign", "as", "fetchPriority", "event", "summary", "preload", "sandbox", "scheme",
+    "acceptCharset=accept-charset"], (v) => v ?? "", put);
+// Those that are null without an attribute.
+const orNull = (e, a, v) => { if (v == null) e.removeAttribute(a); else e.setAttribute(a, v); };
+reflect(["role", "crossOrigin", ...("Atomic AutoComplete Busy Checked ColCount ColIndex ColSpan Current Description Disabled Expanded HasPopup Hidden Invalid KeyShortcuts Label Level Live Modal " +
+    "MultiLine MultiSelectable Orientation Placeholder PosInSet Pressed ReadOnly Required RoleDescription RowCount RowIndex RowSpan Selected SetSize Sort ValueMax ValueMin ValueNow ValueText")
+    .split(" ").map((k) => `aria${k}=aria-${k.toLowerCase()}`)], (v) => v, orNull);
+reflect(["loading"], (v) => /^lazy$/i.test(v) ? "lazy" : "eager", put);
+reflect(["decoding"], (v) => /^(sync|async)$/i.test(v) ? v.toLowerCase() : "auto", put);
+reflect(["href", "src", "action", "poster", "formAction", "cite", "data", "longDesc"], (v) => v === null ? "" : h.url(v, h.base())?.[0] ?? v, put);
+reflect(["hidden", "disabled", "required", "readOnly", "multiple", "autofocus", "open", "controls", "loop", "autoplay", "defer",
+    "noModule", "noValidate", "formNoValidate", "defaultChecked=checked", "defaultSelected=selected", "reversed", "allowFullscreen", "inert", "isMap", "playsInline", "defaultMuted=muted", "default",
+    "noWrap", "compact", "noShade"],
     (v) => v !== null, (e, a, v) => { if (v) e.setAttribute(a, ""); else e.removeAttribute(a); });
 // A script that must not be `async` runs in the order it was put into the page.
 defineProperty(h.Element, "async", {
@@ -289,7 +358,7 @@ defineProperty(h.Element, "async", {
 const number = (other) => (v) => { const n = parseInt(v, 10); return isNaN(n) ? other : n; };
 reflect(["maxLength", "minLength"], number(-1), put);
 reflect(["colSpan", "rowSpan"], number(1), put);
-reflect(["size", "cols", "start"], number(0), put);
+reflect(["size", "cols", "start", "span", "hspace", "vspace"], number(0), put);
 reflect(["width", "height"], (v, e, a) => number(e[a === "width" ? "offsetWidth" : "offsetHeight"])(v), put);
 reflect(["tabIndex"], (v, e) => number(/^(A|BUTTON|INPUT|SELECT|TEXTAREA|IFRAME)$/.test(e.tagName) ? 0 : -1)(v), put);
 reflect(["type"], (v, e) => {
@@ -299,7 +368,7 @@ reflect(["type"], (v, e) => {
     if (e.tagName === "SELECT") return e.multiple ? "select-multiple" : "select-one";
     return e.tagName === "TEXTAREA" ? "textarea" : v ?? "";
 }, put);
-reflect(["method"], (v) => /^(post|dialog)$/i.test(v) ? v.toLowerCase() : "get", put);
+reflect(["method", "formMethod"], (v) => /^(post|dialog)$/i.test(v) ? v.toLowerCase() : "get", put);
 
 class DOMTokenList {
     #e;
@@ -392,7 +461,8 @@ const cached = (map, e, make) => {
     if (!v) map.set(e, v = make(e));
     return v;
 };
-const styles = new WeakMap(), classes = new WeakMap(), rels = new WeakMap(), sets = new WeakMap();
+const ofPage = (e) => e === g.document.documentElement || e === g.document.body;
+const styles = new WeakMap(), parts = new WeakMap(), classes = new WeakMap(), rels = new WeakMap(), sets = new WeakMap();
 
 function dataset(e) {
     const name = (k) => {
@@ -413,12 +483,57 @@ function dataset(e) {
     });
 }
 
+const ATTR = Object.create(h.Node), NAMED = Object.create(Array.prototype), attributes = new WeakMap();
+face("Attr", ATTR);
+face("NamedNodeMap", NAMED);
+add(ATTR, {
+    get name() { return attributes.get(this).name; },
+    get localName() { return this.name.replace(/^.*:/, ""); },
+    get prefix() { return /^(.*):/.exec(this.name)?.[1] ?? null; },
+    get namespaceURI() { return null; },
+    get specified() { return true; },
+    get nodeType() { return 2; },
+    get nodeName() { return this.name; },
+    get ownerElement() { return attributes.get(this).e; },
+    get value() { return attributes.get(this).value; },
+    set value(v) {
+        const a = attributes.get(this);
+        a.value = str(v);
+        a.e?.setAttribute(a.name, a.value);
+    },
+    get nodeValue() { return this.value; },
+    set nodeValue(v) { this.value = v; },
+    get textContent() { return this.value; },
+    set textContent(v) { this.value = v; },
+    get parentNode() { return null; },
+});
+function attribute(name, value, e = null) {
+    const a = Object.create(ATTR);
+    attributes.set(a, { name, value, e });
+    return a;
+}
+add(NAMED, {
+    getNamedItem(n) { return this.find((a) => a.name === n) ?? null; },
+    getNamedItemNS(_, n) { return this.getNamedItem(n); },
+    setNamedItem(a) { return this[0]?.ownerElement.setAttributeNode(a) ?? null; },
+    removeNamedItem(n) { const a = this.getNamedItem(n); a?.ownerElement.removeAttribute(n); return a; },
+    item(i) { return this[i] ?? null; },
+});
 const options = (e) => e.querySelectorAll("option");
 const fields = "input, select, textarea, button, fieldset, output";
-const viaUrl = (i) => function () { return h.url(this.getAttribute("href") ?? "", h.base())?.[i] ?? ""; };
+// Links have the parts of their address.
+PARTS.forEach((k, i) => {
+    if (i === 0) return;
+    const parts = (e) => h.url(e.getAttribute("href") ?? "", h.base());
+    defineProperty(h.Element, k, {
+        get() { return parts(this)?.[i] ?? (k === "protocol" ? ":" : ""); },
+        set: k === "origin" ? undefined : function (v) { const p = parts(this); if (p) this.setAttribute("href", change(p, k, v)[0]); },
+        enumerable: true,
+        configurable: true,
+    });
+});
 add(h.Element, {
-    get localName() { return this.tagName.toLowerCase(); },
-    get namespaceURI() { return "http://www.w3.org/1999/xhtml"; },
+    get namespaceURI() { return h.space(this); },
     get classList() { return cached(classes, this, (e) => new DOMTokenList(e, "class")); },
     set classList(v) { this.className = v; },
     get relList() { return cached(rels, this, (e) => new DOMTokenList(e, "rel")); },
@@ -426,11 +541,9 @@ add(h.Element, {
     set style(v) { this.setAttribute("style", v); },
     get dataset() { return cached(sets, this, dataset); },
     get attributes() {
-        const all = h.attributes(this).map((name) => ({ name, localName: name, value: this.getAttribute(name), specified: true, nodeType: 2 }));
+        const all = h.attributes(this).map((name) => attribute(name, this.getAttribute(name), this));
         for (const a of all) if (!(a.name in all)) hide(all, a.name, a);
-        hide(all, "getNamedItem", (n) => all.find((a) => a.name === n) ?? null);
-        hide(all, "item", (i) => all[i] ?? null);
-        return all;
+        return Object.setPrototypeOf(all, NAMED);
     },
     getAttributeNames() { return h.attributes(this); },
     getAttributeNode(n) { return this.attributes.getNamedItem(str(n).toLowerCase()); },
@@ -445,25 +558,63 @@ add(h.Element, {
     getAttributeNS(_, k) { return this.getAttribute(k); },
     setAttributeNS(_, k, v) { this.setAttribute(k, v); },
     removeAttributeNS(_, k) { this.removeAttribute(k); },
+    get prefix() { return null; },
+    get part() { return cached(parts, this, (e) => new DOMTokenList(e, "part")); },
+    getAttributeNodeNS(_, n) { return this.getAttributeNode(n); },
+    hasAttributeNS(_, k) { return this.hasAttribute(k); },
+    setAttributeNode(a) {
+        const old = this.getAttributeNode(a.name);
+        this.setAttribute(a.name, a.value);
+        return old;
+    },
+    removeAttributeNode(a) { this.removeAttribute(a.name); return a; },
+    webkitMatchesSelector(s) { return this.matches(s); },
+    getElementsByTagNameNS(_, name) { return this.getElementsByTagName(name); },
+    // Boxes that scroll: `[left, top, all of its width, all of its height, border left, border top, width, height]`.
+    get scrollLeft() { return ofPage(this) ? g.scrollX : h.box(this)?.[0] ?? 0; },
+    set scrollLeft(x) { if (ofPage(this)) scrollTo(x, g.scrollY); else h.scrollBox(this, Number(x) || 0, this.scrollTop); },
+    get scrollTop() { return ofPage(this) ? g.scrollY : h.box(this)?.[1] ?? 0; },
+    set scrollTop(y) { if (ofPage(this)) scrollTo(g.scrollX, y); else h.scrollBox(this, this.scrollLeft, Number(y) || 0); },
+    get scrollWidth() { return h.box(this)?.[2] ?? 0; },
+    get scrollHeight() { return h.box(this)?.[3] ?? 0; },
+    get clientLeft() { return h.box(this)?.[4] ?? 0; },
+    get clientTop() { return h.box(this)?.[5] ?? 0; },
+    get clientWidth() { return this === g.document.documentElement ? g.innerWidth : h.box(this)?.[6] ?? 0; },
+    get clientHeight() { return this === g.document.documentElement ? g.innerHeight : h.box(this)?.[7] ?? 0; },
+    scrollTo(x, y) {
+        const [l, t] = place(x, y);
+        if (l !== undefined) this.scrollLeft = l;
+        if (t !== undefined) this.scrollTop = t;
+    },
+    scroll(x, y) { this.scrollTo(x, y); },
+    scrollBy(x, y) {
+        const [l, t] = place(x, y);
+        this.scrollTo(this.scrollLeft + (Number(l) || 0), this.scrollTop + (Number(t) || 0));
+    },
+    requestFullscreen() { return Promise.reject(new TypeError("a page cannot fill the screen")); },
+    setPointerCapture() {},
+    releasePointerCapture() {},
+    hasPointerCapture() { return false; },
+    checkVisibility() { return this.isConnected && this.offsetWidth + this.offsetHeight > 0; },
+    get contentEditable() { return this.getAttribute("contenteditable")?.toLowerCase().replace(/^$/, "true") ?? "inherit"; },
+    set contentEditable(v) { if (v === "inherit") this.removeAttribute("contenteditable"); else this.setAttribute("contenteditable", v); },
+    get isContentEditable() { return !!this.closest("[contenteditable]:not([contenteditable=false])"); },
+    get draggable() { return this.getAttribute("draggable") === "true" || !this.hasAttribute("draggable") && /^(A|IMG)$/.test(this.tagName); },
+    set draggable(v) { this.setAttribute("draggable", !!v); },
+    get spellcheck() { return this.getAttribute("spellcheck") !== "false"; },
+    set spellcheck(v) { this.setAttribute("spellcheck", !!v); },
+    get translate() { return !this.closest("[translate=no]"); },
+    set translate(v) { this.setAttribute("translate", v ? "yes" : "no"); },
+    get outerText() { return this.innerText; },
+    set outerText(v) { this.replaceWith(str(v)); },
     get offsetTop() { return this.getBoundingClientRect().top + g.scrollY; },
     get offsetLeft() { return this.getBoundingClientRect().left + g.scrollX; },
     get offsetParent() { return this.isConnected && this.offsetWidth + this.offsetHeight > 0 && this !== g.document.body ? g.document.body : null; },
-    get clientWidth() { return this === g.document.documentElement ? g.innerWidth : this.offsetWidth; },
-    get clientHeight() { return this === g.document.documentElement ? g.innerHeight : this.offsetHeight; },
     getClientRects() { return this.offsetWidth + this.offsetHeight > 0 ? [this.getBoundingClientRect()] : []; },
     get content() {
         return this.tagName === "TEMPLATE" ? h.content(this) : this.getAttribute("content") ?? "";
     },
     set content(v) { this.setAttribute("content", v); },
-    // Links.
-    get protocol() { return viaUrl(1).call(this); },
-    get host() { return viaUrl(4).call(this); },
-    get hostname() { return viaUrl(5).call(this); },
-    get port() { return viaUrl(6).call(this); },
-    get pathname() { return viaUrl(7).call(this); },
-    get search() { return viaUrl(8).call(this); },
-    get hash() { return viaUrl(9).call(this); },
-    get origin() { return viaUrl(10).call(this); },
     get text() { return this.textContent; },
     set text(v) { this.textContent = v; },
     // Forms and their controls.
@@ -507,6 +658,386 @@ add(h.Element, {
     get cells() { return this.children.filter((e) => /^T[DH]$/.test(e.tagName)); },
 });
 
+// The state of a control, as `:invalid` has it.
+class ValidityState {
+    #e;
+    constructor(e, key) { if (key !== h) throw new TypeError("Illegal constructor"); this.#e = e; }
+    get customError() { return !!said.get(this.#e); }
+    get valueMissing() {
+        const e = this.#e;
+        if (!e.required || e.disabled) return false;
+        if (e.type === "radio") return ![...(e.form ?? g.document).querySelectorAll("input[type=radio]")].some((x) => x.name === e.name && x.checked);
+        return e.type === "checkbox" ? !e.checked : e.value === "";
+    }
+    get typeMismatch() {
+        const { type, value } = this.#e;
+        return value !== "" && (type === "email" && !/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)*$/.test(value) || type === "url" && !URL.canParse(value));
+    }
+    get patternMismatch() {
+        const { pattern, value } = this.#e;
+        if (!pattern || value === "") return false;
+        try { return !new RegExp(`^(?:${pattern})$`, "u").test(value); } catch { return false; }
+    }
+    get tooLong() { return this.#e.maxLength >= 0 && this.#e.value.length > this.#e.maxLength; }
+    get tooShort() { return this.#e.minLength > 0 && this.#e.value !== "" && this.#e.value.length < this.#e.minLength; }
+    get badInput() { return this.#e.type === "number" && this.#e.value !== "" && isNaN(this.#e.value); }
+    #beyond(k, way) {
+        const e = this.#e;
+        return /^(number|range)$/.test(e.type) && e.value !== "" && e[k] !== "" && way * (Number(e.value) - Number(e[k])) > 0;
+    }
+    get rangeOverflow() { return this.#beyond("max", 1); }
+    get rangeUnderflow() { return this.#beyond("min", -1); }
+    get stepMismatch() { return false; }
+    get valid() {
+        return !(this.customError || this.valueMissing || this.typeMismatch || this.patternMismatch || this.tooLong || this.tooShort || this.badInput || this.rangeOverflow || this.rangeUnderflow);
+    }
+}
+tag(ValidityState.prototype, "ValidityState");
+hide(g, "ValidityState", ValidityState);
+const said = new WeakMap(), states = new WeakMap(), marks = new WeakMap();
+const caret = (e) => marks.get(e) ?? [e.value.length, e.value.length, "none"];
+add(h.Element, {
+    get validity() { return cached(states, this, (e) => new ValidityState(e, h)); },
+    get willValidate() { return !this.disabled && !this.readOnly && !/^(hidden|button|reset)$/.test(this.type); },
+    get validationMessage() { return said.get(this) || (this.validity.valid ? "" : "Please correct this field."); },
+    setCustomValidity(m) { said.set(this, str(m)); },
+    checkValidity() {
+        if (this.tagName === "FORM") return this.elements.map((e) => e.checkValidity?.() ?? true).every(Boolean);
+        if (!this.willValidate || this.validity.valid) return true;
+        this.dispatchEvent(new Event("invalid", { cancelable: true }));
+        return false;
+    },
+    reportValidity() { return this.checkValidity(); },
+    // Where the caret of a field is, as far as scripts have set it.
+    get selectionStart() { return caret(this)[0]; },
+    set selectionStart(i) { this.setSelectionRange(i, Math.max(i, caret(this)[1])); },
+    get selectionEnd() { return caret(this)[1]; },
+    set selectionEnd(i) { this.setSelectionRange(Math.min(i, caret(this)[0]), i); },
+    get selectionDirection() { return caret(this)[2]; },
+    set selectionDirection(d) { this.setSelectionRange(...caret(this).slice(0, 2), d); },
+    setSelectionRange(a, b, way = "none") {
+        const n = this.value.length;
+        b = Math.min(b >>> 0, n);
+        marks.set(this, [Math.min(a >>> 0, b), b, way]);
+    },
+    setRangeText(s, a = caret(this)[0], b = caret(this)[1]) { this.value = this.value.slice(0, a) + s + this.value.slice(b); },
+    get valueAsDate() {
+        const d = new Date(this.value);
+        return isNaN(d) ? null : d;
+    },
+    set valueAsDate(d) { this.value = d ? d.toISOString().slice(0, 10) : ""; },
+    get files() { return this.type === "file" ? [] : null; },
+    get list() { return this.getAttribute("list") ? g.document.getElementById(this.getAttribute("list")) : null; },
+    stepUp(n = 1) { this.value = (Number(this.value) || 0) + n * (Number(this.step) || 1); },
+    stepDown(n = 1) { this.stepUp(-n); },
+    get textLength() { return this.value.length; },
+    get length() { return (this.tagName === "FORM" ? this.elements : options(this)).length; },
+    item(i) { return options(this)[i] ?? null; },
+    add(o, before = null) {
+        if (typeof before === "number") before = options(this)[before] ?? null;
+        if (before) before.before(o);
+        else this.append(o);
+    },
+    // Of a list: one of its options.
+    remove(i) {
+        if (this.tagName === "SELECT" && i !== undefined) options(this)[i]?.remove();
+        else h.Node.remove.call(this);
+    },
+    // Pictures: what scripts can know of them is that they are here.
+    get complete() { return !this.getAttribute("src") || this.isConnected && g.document.readyState === "complete"; },
+    get currentSrc() { return this.src; },
+    get naturalWidth() { return this.offsetWidth; },
+    get naturalHeight() { return this.offsetHeight; },
+    get x() { return this.offsetLeft; },
+    get y() { return this.offsetTop; },
+    decode() { return Promise.resolve(); },
+    // Tables.
+    get tHead() { return this.children.find((e) => e.tagName === "THEAD") ?? null; },
+    get tFoot() { return this.children.find((e) => e.tagName === "TFOOT") ?? null; },
+    get caption() { return this.children.find((e) => e.tagName === "CAPTION") ?? null; },
+    insertRow(i = -1) {
+        const all = this.rows, r = g.document.createElement("tr");
+        if (i < -1 || i > all.length) throw new DOMException("there is no such row", "IndexSizeError");
+        if (all[i]) all[i].before(r);
+        else (this.tagName === "TABLE" ? this.tBodies.at(-1) ?? this.appendChild(g.document.createElement("tbody")) : this).append(r);
+        return r;
+    },
+    deleteRow(i) { this.rows.at(i)?.remove(); },
+    insertCell(i = -1) {
+        const c = g.document.createElement("td");
+        this.insertBefore(c, this.cells[i] ?? null);
+        return c;
+    },
+    deleteCell(i) { this.cells.at(i)?.remove(); },
+    get rowIndex() { return this.closest("table")?.rows.indexOf(this) ?? -1; },
+    get sectionRowIndex() { return this.parentNode?.rows?.indexOf(this) ?? -1; },
+    get cellIndex() { return this.parentNode?.cells?.indexOf(this) ?? -1; },
+    // Dialogs and what opens.
+    show() { this.open = true; },
+    showModal() {
+        if (this.open) throw new DOMException("the dialog is open already", "InvalidStateError");
+        this.open = true;
+    },
+    close(v) {
+        if (!this.open) return;
+        this.open = false;
+        if (v !== undefined) this.returnValue = str(v);
+        setTimeout(() => this.dispatchEvent(new Event("close")), 0);
+    },
+    // Other pages inside this one are not loaded.
+    get contentWindow() { return null; },
+    get contentDocument() { return null; },
+    get sheet() { return cached(sheets, this, (e) => e.isConnected ? new CSSStyleSheet(e) : null); },
+    get position() { return this.hasAttribute("value") ? this.value / this.max : -1; },
+});
+add(protos.Dialog, { returnValue: "" });
+const sheets = new WeakMap();
+
+class CSSRule {
+    constructor(sheet, text) {
+        this.parentStyleSheet = sheet;
+        hide(this, "text", text);
+    }
+    get cssText() { return this.text; }
+    get type() { return 0; }
+}
+["STYLE_RULE", "CHARSET_RULE", "IMPORT_RULE", "MEDIA_RULE", "FONT_FACE_RULE", "PAGE_RULE", "KEYFRAMES_RULE"].forEach((k, i) => { CSSRule[k] = i + 1; });
+class CSSStyleRule extends CSSRule {
+    get type() { return 1; }
+    get selectorText() { return this.text.slice(0, this.text.indexOf("{")).trim(); }
+    get style() {
+        return cached(styles, this, () => {
+            const e = h.element("i");
+            e.setAttribute("style", this.text.slice(this.text.indexOf("{") + 1, this.text.lastIndexOf("}")));
+            return e.style;
+        });
+    }
+}
+class CSSGroupingRule extends CSSRule {
+    get cssRules() {
+        const body = this.text.slice(this.text.indexOf("{") + 1, this.text.lastIndexOf("}"));
+        return ruleList(h.rules(body).map((t) => rule(this.parentStyleSheet, t)));
+    }
+}
+class CSSMediaRule extends CSSGroupingRule {
+    get type() { return 4; }
+    get conditionText() { return this.text.slice(6, this.text.indexOf("{")).trim(); }
+    get media() { return { mediaText: this.conditionText }; }
+}
+class CSSRuleList extends Array {
+    item(i) { return this[i] ?? null; }
+}
+const ruleList = (all) => Object.setPrototypeOf(all, CSSRuleList.prototype);
+const rule = (sheet, text) => new (text[0] !== "@" ? CSSStyleRule : /^@media\b/i.test(text) ? CSSMediaRule : /^@(supports|layer|container)\b.*\{/is.test(text) ? CSSGroupingRule : CSSRule)(sheet, text);
+// The rules of a sheet are those that are written in its element: each has a node for its text as
+// soon as a script changes one.
+class CSSStyleSheet {
+    #e;
+    #nodes = null;
+    #text;
+    #rules;
+    constructor(o) {
+        if (o instanceof g.Element) this.#e = o;
+        else this.#text = "";
+    }
+    get type() { return "text/css"; }
+    get href() { return this.#e?.localName === "link" ? this.#e.href : null; }
+    get ownerNode() { return this.#text === undefined ? this.#e : null; }
+    get ownerRule() { return null; }
+    get parentStyleSheet() { return null; }
+    get title() { return this.ownerNode?.getAttribute("title") ?? null; }
+    get media() { return { mediaText: this.#e?.getAttribute("media") ?? "", length: 0 }; }
+    get disabled() { return this.#e?.getAttribute("media") === "not all"; }
+    set disabled(v) { if (v) this.#own().setAttribute("media", "not all"); else this.#e?.removeAttribute("media"); }
+    #own() { return this.#e ??= g.document.createElement("style"); }
+    #read() {
+        if (this.#e?.localName === "link") throw new DOMException("the rules of a linked sheet cannot be read", "SecurityError");
+        const text = this.#own().textContent;
+        if (this.#rules?.text !== text) this.#rules = { text, all: ruleList(h.rules(text).map((t) => rule(this, t))) };
+        return this.#rules.all;
+    }
+    get cssRules() { return this.#read(); }
+    get rules() { return this.#read(); }
+    // A node for each rule.
+    #split() {
+        const e = this.#own();
+        if (!this.#nodes || e.childNodes.length !== this.#nodes.length || e.lastChild !== this.#nodes.at(-1)) {
+            const all = this.#read().map((r) => g.document.createTextNode(r.text + "\n"));
+            e.replaceChildren(...all);
+            this.#nodes = Array.from(all);
+        }
+        return this.#nodes;
+    }
+    insertRule(text, i = 0) {
+        const [r, more] = h.rules(str(text));
+        if (!r || more) throw new DOMException("one rule is needed", "SyntaxError");
+        const all = this.#split();
+        if (i > all.length) throw new DOMException("there is no such place", "IndexSizeError");
+        const n = g.document.createTextNode(r + "\n");
+        this.#e.insertBefore(n, all[i] ?? null);
+        all.splice(i, 0, n);
+        return i;
+    }
+    deleteRule(i) {
+        const all = this.#split();
+        if (!(i in all)) throw new DOMException("there is no such rule", "IndexSizeError");
+        all.splice(i, 1)[0].remove();
+    }
+    addRule(selector, style, i) {
+        this.insertRule(`${selector} {${style}}`, i ?? this.#split().length);
+        return -1;
+    }
+    removeRule(i = 0) { this.deleteRule(i); }
+    replaceSync(text) {
+        if (this.#text === undefined) throw new DOMException("only sheets that scripts made can be replaced", "NotAllowedError");
+        this.#own().textContent = text;
+    }
+    async replace(text) {
+        this.replaceSync(text);
+        return this;
+    }
+    // A sheet that a page takes over is shown as an element of its own.
+    static use(s) {
+        const e = s.#own();
+        if (s.#text === undefined) throw new DOMException("only sheets that scripts made can be taken over", "NotAllowedError");
+        if (!e.isConnected) (g.document.head ?? g.document.documentElement).append(e);
+    }
+}
+const { use } = CSSStyleSheet;
+delete CSSStyleSheet.use;
+for (const C of [CSSRule, CSSStyleRule, CSSGroupingRule, CSSMediaRule, CSSRuleList, CSSStyleSheet]) {
+    tag(C.prototype, C.name);
+    hide(g, C.name, C);
+}
+hide(g, "StyleSheet", CSSStyleSheet);
+const adopted = new WeakMap();
+made.adopt = {
+    get adoptedStyleSheets() { return cached(adopted, this, () => []); },
+    set adoptedStyleSheets(all) {
+        all = Array.from(all);
+        all.forEach(use);
+        adopted.set(this, all);
+    },
+};
+add(h.Document, made.adopt);
+h.adopt = made.adopt;
+
+// Nothing is played: there is nothing here that could.
+class TimeRanges {
+    get length() { return 0; }
+    start() { throw new DOMException("there is no such range", "IndexSizeError"); }
+    end() { throw new DOMException("there is no such range", "IndexSizeError"); }
+}
+tag(TimeRanges.prototype, "TimeRanges");
+hide(g, "TimeRanges", TimeRanges);
+class MediaError {
+    constructor(code) { this.code = code; }
+    get message() { return "media are not supported"; }
+}
+hide(g, "MediaError", MediaError);
+const players = new WeakMap();
+const player = (e) => cached(players, e, () => ({ volume: 1, playbackRate: 1, defaultPlaybackRate: 1, currentTime: 0, muted: e.hasAttribute("muted"), error: null }));
+add(protos.Media, {
+    get paused() { return true; },
+    get ended() { return false; },
+    get seeking() { return false; },
+    get duration() { return NaN; },
+    get readyState() { return 0; },
+    get networkState() { return this.src ? 3 : 0; },
+    get error() { return player(this).error; },
+    get currentSrc() { return ""; },
+    get textTracks() { return []; },
+    get srcObject() { return null; },
+    set srcObject(v) { },
+    canPlayType() { return ""; },
+    load() {
+        if (!this.src) return;
+        player(this).error = new MediaError(4);
+        setTimeout(() => this.dispatchEvent(new Event("error")), 0);
+    },
+    pause() {},
+    async play() { throw new DOMException("media are not supported", "NotSupportedError"); },
+});
+for (const k of ["buffered", "played", "seekable"]) defineProperty(protos.Media, k, { get: () => new TimeRanges(), configurable: true });
+for (const k of ["volume", "playbackRate", "defaultPlaybackRate", "currentTime", "muted"]) {
+    defineProperty(protos.Media, k, { get() { return player(this)[k]; }, set(v) { player(this)[k] = k === "muted" ? !!v : Number(v); }, enumerable: true, configurable: true });
+}
+["HAVE_NOTHING", "HAVE_METADATA", "HAVE_CURRENT_DATA", "HAVE_FUTURE_DATA", "HAVE_ENOUGH_DATA"].forEach((k, i) => { g.HTMLMediaElement[k] = protos.Media[k] = i; });
+["NETWORK_EMPTY", "NETWORK_IDLE", "NETWORK_LOADING", "NETWORK_NO_SOURCE"].forEach((k, i) => { g.HTMLMediaElement[k] = protos.Media[k] = i; });
+add(protos.Video, { get videoWidth() { return 0; }, get videoHeight() { return 0; } });
+hide(g, "Audio", function Audio(src) {
+    const e = g.document.createElement("audio");
+    if (src !== undefined) e.src = src;
+    return e;
+});
+g.Audio.prototype = protos.Audio;
+
+// All of these were defined on `Element`. A property that only one kind of element has must not
+// be there: elements that scripts define often have their own with that name.
+const link = "href target rel relList download hreflang type text protocol host hostname port pathname search hash origin username password referrerPolicy ping charset name coords shape";
+const check = "validity willValidate validationMessage setCustomValidity checkValidity reportValidity form";
+const field = `${check} value type name disabled labels autocomplete required`;
+const typed = "placeholder readOnly maxLength minLength defaultValue selectionStart selectionEnd selectionDirection setSelectionRange setRangeText select dirName";
+const sends = "formAction formEnctype formMethod formNoValidate formTarget";
+const PLACES = {
+    HTML: "title lang dir hidden accessKey innerText outerText click offsetTop offsetLeft offsetParent offsetWidth offsetHeight contentEditable isContentEditable draggable spellcheck translate inert " +
+        "inputMode enterKeyHint autocapitalize style dataset focus blur tabIndex autofocus nonce",
+    SVG: "style dataset focus blur tabIndex autofocus nonce", math: "style dataset focus blur tabIndex autofocus nonce",
+    Anchor: link, Area: link + " alt", Base: "href target", Body: "bgColor", Button: `${field} ${sends}`, Canvas: "width height", Data: "value", Details: "open name",
+    Dialog: "open show showModal close", Embed: "src type width height", FieldSet: `${check} disabled name type elements`, Font: "color face size",
+    Form: "action method enctype encoding target name acceptCharset autocomplete noValidate elements length submit requestSubmit reset checkValidity reportValidity rel relList", HR: "align color size width noShade",
+    IFrame: "src srcdoc name width height allow allowFullscreen loading referrerPolicy contentWindow contentDocument scrolling frameBorder align sandbox", Frame: "src name contentWindow contentDocument",
+    Image: "src srcset sizes alt width height crossOrigin referrerPolicy loading decoding fetchPriority useMap isMap complete currentSrc naturalWidth naturalHeight x y decode name align border hspace vspace longDesc",
+    Input: `${field} ${typed} ${sends} checked defaultChecked accept max min step size pattern multiple src alt width height valueAsNumber valueAsDate files list stepUp stepDown align useMap`,
+    LI: "value type", Label: "htmlFor control form", Legend: "form", Link: "href rel relList media type as crossOrigin integrity referrerPolicy hreflang sizes disabled sheet fetchPriority charset",
+    Map: "name", Meta: "name content httpEquiv media scheme", Meter: "value min max labels", Mod: "cite dateTime", OList: "start reversed type compact", UList: "type compact",
+    Object: `data type name width height contentWindow contentDocument ${check}`, OptGroup: "label disabled", Option: "value text label selected defaultSelected index disabled form",
+    Output: `${check} value name defaultValue labels htmlFor`, Paragraph: "align", Param: "name value", Progress: "value max position labels", Quote: "cite",
+    Script: "src type async defer text noModule crossOrigin integrity referrerPolicy charset htmlFor event fetchPriority",
+    Select: `${field} options selectedIndex selectedOptions multiple size length item namedItem add remove`, Slot: "name assignedNodes assignedElements", Source: "src srcset sizes type media width height",
+    Style: "media type sheet disabled", Table: "rows tBodies tHead tFoot caption insertRow deleteRow border cellPadding cellSpacing width align bgColor summary",
+    TableCell: "colSpan rowSpan cellIndex headers scope abbr align vAlign width height bgColor noWrap", TableCol: "span width align vAlign",
+    TableRow: "cells rowIndex sectionRowIndex insertCell deleteCell align vAlign bgColor", TableSection: "rows insertRow deleteRow align vAlign", Template: "content",
+    TextArea: `${field} ${typed} rows cols wrap textLength`, Time: "dateTime", Title: "text", Track: "src kind srclang label default", Media: "src autoplay loop controls defaultMuted crossOrigin preload",
+    Video: "poster width height playsInline", Marquee: "width height bgColor", Div: "align", Heading: "align",
+};
+const all = getOwnPropertyDescriptors(h.Element), gone = new Set();
+for (const [kind, names] of Object.entries(PLACES)) {
+    for (const k of names.split(" ").filter(Boolean)) {
+        if (!all[k]) continue;
+        gone.add(k);
+        // The method that every node has is not taken away.
+        defineProperty(protos[kind] ?? kinds[kind], k, all[k]);
+    }
+}
+for (const k of gone) delete h.Element[k];
+for (const k of ["Anchor", "Area"]) add(protos[k], { toString() { return this.href; } });
+add(protos.Media, { get muted() { return player(this).muted; }, set muted(v) { player(this).muted = !!v; } });
+// The names of classes are an object here.
+add(SVG, {
+    get className() {
+        const e = this;
+        return { get baseVal() { return e.getAttribute("class") ?? ""; }, set baseVal(v) { e.setAttribute("class", v); }, get animVal() { return this.baseVal; } };
+    },
+    get ownerSVGElement() { return this.parentElement?.closest("svg") ?? null; },
+    get viewportElement() { return this.ownerSVGElement; },
+});
+add(protos.Graphics, {
+    getBBox() { const { x, y, width, height } = this.getBoundingClientRect(); return new DOMRect(x, y, width, height); },
+});
+
+// A handler that is not set is undefined here, where others have null: `handler` in `script.rs`
+// looks at the attribute then.
+const HANDLERS = ("abort animationcancel animationend animationiteration animationstart auxclick beforeinput beforetoggle blur cancel canplay canplaythrough change click close contextmenu copy cuechange cut " +
+    "dblclick drag dragend dragenter dragleave dragover dragstart drop durationchange emptied ended error focus formdata gotpointercapture input invalid keydown keypress keyup load loadeddata loadedmetadata " +
+    "loadstart lostpointercapture mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup paste pause play playing pointercancel pointerdown pointerenter pointerleave pointermove pointerout " +
+    "pointerover pointerup progress ratechange reset resize scroll scrollend seeked seeking select selectionchange selectstart stalled submit suspend timeupdate toggle transitioncancel transitionend " +
+    "transitionrun transitionstart volumechange waiting wheel").split(" ").map((k) => "on" + k);
+const WINDOW = "afterprint beforeprint beforeunload hashchange languagechange message messageerror offline online pagehide pageshow popstate rejectionhandled storage unhandledrejection unload".split(" ").map((k) => "on" + k);
+for (const o of [HTML, SVG, h.Document, g]) for (const k of HANDLERS) hide(o, k, undefined);
+for (const o of [protos.Body, g]) for (const k of WINDOW) hide(o, k, undefined);
+for (const k of ["onreadystatechange", "onvisibilitychange"]) hide(h.Document, k, undefined);
+
 // ---- document ----
 
 face("Document", h.Document);
@@ -527,17 +1058,40 @@ add(h.Document, {
     get charset() { return "UTF-8"; },
     get contentType() { return "text/html"; },
     get compatMode() { return "CSS1Compat"; },
+    get styleSheets() { return this.querySelectorAll("style, link[rel~=stylesheet]").map((e) => e.sheet).filter(Boolean); },
+    get fullscreenElement() { return null; },
+    get pointerLockElement() { return null; },
+    get fullscreenEnabled() { return false; },
+    get inputEncoding() { return "UTF-8"; },
+    get lastModified() { return new Date(h.began()).toLocaleString("en-US"); },
+    get dir() { return this.documentElement?.dir ?? ""; },
+    set dir(v) { this.documentElement.dir = v; },
+    get designMode() { return "off"; },
+    get embeds() { return this.querySelectorAll("embed"); },
+    get plugins() { return this.embeds; },
+    execCommand() { return false; },
+    queryCommandSupported() { return false; },
+    elementFromPoint(x, y) { return this.elementsFromPoint(x, y)[0] ?? null; },
+    elementsFromPoint(x, y) { return h.at(Number(x) || 0, Number(y) || 0); },
     get visibilityState() { return "visible"; },
     get hidden() { return false; },
     get scrollingElement() { return this.documentElement; },
     get doctype() { return this.childNodes.find((n) => n.nodeType === 10) ?? null; },
     hasFocus() { return true; },
     getElementsByName(n) { return this.querySelectorAll("[name]").filter((e) => e.getAttribute("name") === str(n)); },
-    createElementNS(_, name) { return this.createElement(str(name).replace(/^.*:/, "")); },
+    createElementNS(space, name) {
+        space = space === null ? "" : str(space);
+        name = str(name);
+        return space === "http://www.w3.org/1999/xhtml" ? this.createElement(name.replace(/^.*:/, "")) : h.elementNS(space, name);
+    },
     createEvent(kind) {
         const C = { customevent: CustomEvent, mouseevent: MouseEvent, mouseevents: MouseEvent, uievent: UIEvent }[str(kind).toLowerCase()] ?? Event;
         return new C("");
     },
+    createAttribute(name) { return attribute(str(name).toLowerCase(), ""); },
+    createAttributeNS(_, name) { return attribute(str(name), ""); },
+    createCDATASection(s) { return this.createTextNode(s); },
+    createProcessingInstruction() { return this.createComment(""); },
     adoptNode(n) { n.remove?.(); return n; },
     open() { return this; },
     close() {},
@@ -609,7 +1163,6 @@ delete URLSearchParams.link;
 tag(URLSearchParams.prototype, "URLSearchParams");
 hide(g, "URLSearchParams", URLSearchParams);
 
-const PARTS = ["href", "protocol", "username", "password", "host", "hostname", "port", "pathname", "search", "hash", "origin"];
 // The address `p` with one part changed; the old one if that is not possible.
 function change(p, k, v) {
     v = str(v);
@@ -701,7 +1254,6 @@ add(location, {
     reload() { h.navigate(h.address(), 2); },
     toString() { return h.address(); },
 });
-tag(location, "Location");
 defineProperty(g, "location", { get: () => location, set: (v) => { h.navigate(str(v)); }, enumerable: true });
 
 // The entries of this page; earlier and later pages are the browser's.
@@ -757,7 +1309,6 @@ add(history, {
     back() { this.go(-1); },
     forward() { this.go(1); },
 });
-tag(history, "History");
 hide(g, "history", history);
 
 // ---- window ----
@@ -768,6 +1319,13 @@ hide(g, "name", "");
 hide(g, "closed", false);
 hide(g, "opener", null);
 hide(g, "devicePixelRatio", 1);
+hide(g, "length", 0);
+hide(g, "frameElement", null);
+hide(g, "isSecureContext", /^(https|file):/.test(h.address()) || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/.test(h.address()));
+hide(g, "crossOriginIsolated", false);
+for (const k of ["screenX", "screenY", "screenLeft", "screenTop"]) hide(g, k, 0);
+for (const k of ["menubar", "toolbar", "locationbar", "personalbar", "scrollbars", "statusbar"]) hide(g, k, { visible: true });
+hide(g, "status", "");
 for (const [k, of] of [["outerWidth", "innerWidth"], ["outerHeight", "innerHeight"]]) defineProperty(g, k, { get: () => g[of], configurable: true });
 hide(g, "screen", {
     get width() { return g.innerWidth; },
@@ -788,15 +1346,39 @@ function scrollBy(x, y) {
 }
 for (const f of [scrollTo, scrollBy]) hide(g, f.name, f);
 hide(g, "scroll", scrollTo);
+for (const f of ["focus", "blur", "stop", "print", "close", "moveTo", "moveBy", "resizeTo", "resizeBy"]) hide(g, f, { [f]() {} }[f]);
+// Only the user opens windows.
+hide(g, "open", function open() { return null; });
+hide(g, "reportError", function reportError(e) { h.report(e); });
+hide(g, "postMessage", function postMessage(data, to = "/") {
+    if (typeof to === "object") to = to?.targetOrigin ?? "/";
+    data = structuredClone(data);
+    if (to !== "*" && to !== "/" && h.url(str(to))?.[10] !== here()[10]) return;
+    setTimeout(() => g.dispatchEvent(new g.MessageEvent("message", { data, origin: here()[10], source: g })), 0);
+});
 const navigator = { userAgent: h.agent, language: "th-TH", languages: Object.freeze(["th-TH", "en"]), onLine: true, cookieEnabled: true, platform: "Ochre-OS",
     vendor: "", appName: "Netscape", appVersion: h.agent.replace("Mozilla/", ""), product: "Gecko", maxTouchPoints: 0, hardwareConcurrency: 1, webdriver: false, doNotTrack: null };
-tag(navigator, "Navigator");
+add(navigator, { javaEnabled: () => false, appCodeName: "Mozilla", productSub: "20030107", vendorSub: "", plugins: [], mimeTypes: [], pdfViewerEnabled: false, deviceMemory: 4 });
 hide(g, "navigator", navigator);
+hide(g, "clientInformation", navigator);
+class VisualViewport extends EventTarget {
+    get width() { return g.innerWidth; }
+    get height() { return g.innerHeight; }
+    get pageLeft() { return g.scrollX; }
+    get pageTop() { return g.scrollY; }
+}
+add(VisualViewport.prototype, { offsetLeft: 0, offsetTop: 0, scale: 1 });
+hide(g, "VisualViewport", VisualViewport);
+hide(g, "visualViewport", new VisualViewport());
+// The things of the window have interfaces too; what is on the object itself stays there.
+for (const [k, o] of Object.entries({ Location: location, History: history, Navigator: navigator, Screen: g.screen })) Object.setPrototypeOf(o, face(k).prototype);
 
 // Elements can be reached by their id as if it were a global variable, unless
 // something else has that name.
 const element = (k) => typeof k === "string" && !k.startsWith("on") && g.document?.getElementById(k) || undefined;
-Object.setPrototypeOf(g, new Proxy(Object.create(EventTarget.prototype), {
+const win = Object.create(EventTarget.prototype);
+face("Window", win);
+Object.setPrototypeOf(g, new Proxy(Object.create(win), {
     get: (t, k, self) => k in t ? Reflect.get(t, k, self) : element(k),
     has: (t, k) => k in t || element(k) !== undefined,
 }));
@@ -905,10 +1487,6 @@ hide(g, "Storage", Storage);
 hide(g, "localStorage", storage(0));
 hide(g, "sessionStorage", storage(1));
 
-const performance = { timeOrigin: h.began() };
-add(performance, { now: () => h.elapsed(), mark() {}, measure() {}, getEntriesByType: () => [], getEntriesByName: () => [] });
-hide(g, "performance", performance);
-
 // ---- text and bytes ----
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -984,7 +1562,9 @@ const CSS = {
 };
 hide(g, "CSS", CSS);
 
-Object.assign(h, { add, hide, tag, event, guard });
+Object.assign(h, { add, hide, tag, event, guard, face });
+made.kinds = Object.entries(kinds).flat();
+[made.html, made.svg, made.unknown] = [HTML, SVG, protos.Unknown];
 made.go = (n) => show(at + n);
 made.goHash = goHash;
 // The names in an import map, each followed by its address.

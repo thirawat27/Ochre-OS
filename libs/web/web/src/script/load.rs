@@ -184,6 +184,8 @@ impl ScriptHost {
             self.run_element(s, fetch);
         }
         self.dom().ready = "interactive";
+        self.reached(0);
+        self.fire(0, "readystatechange");
         for s in late {
             self.run_element(s, fetch);
         }
@@ -192,6 +194,14 @@ impl ScriptHost {
             add_root(&mut self.it, s, true);
         }
         self.advance();
+    }
+
+    /// Note when the page got so far.
+    fn reached(&mut self, phase: usize) {
+        let now = self.it.now();
+        let d = self.dom();
+        // Zero stands for what has not happened.
+        d.phases[phase] = (now - d.began_ms).max(0.1);
     }
 
     fn run_element(&mut self, s: NodeId, fetch: &mut dyn FnMut(&str) -> Option<String>) {
@@ -324,10 +334,15 @@ impl ScriptHost {
         let m = &mut self.dom().modules;
         if m.holds && !m.roots.iter().any(|r| r.in_page) {
             m.holds = false;
+            self.reached(1);
             self.fire(0, "DOMContentLoaded");
+            self.reached(2);
             self.dom().ready = "complete";
+            self.reached(3);
             self.fire(0, "readystatechange");
+            self.reached(4);
             self.fire(WINDOW, "load");
+            self.reached(5);
         }
     }
 

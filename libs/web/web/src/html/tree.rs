@@ -256,6 +256,103 @@ fn split_ws(s: &str) -> (&str, &str) {
     (&s[..n], &s[n..])
 }
 
+/// The elements and attributes of SVG whose names have capital letters.
+const SVG_NAMES: &[&str] = &[
+    "altGlyph",
+    "altGlyphDef",
+    "altGlyphItem",
+    "animateColor",
+    "animateMotion",
+    "animateTransform",
+    "clipPath",
+    "feBlend",
+    "feColorMatrix",
+    "feComponentTransfer",
+    "feComposite",
+    "feConvolveMatrix",
+    "feDiffuseLighting",
+    "feDisplacementMap",
+    "feDistantLight",
+    "feDropShadow",
+    "feFlood",
+    "feFuncA",
+    "feFuncB",
+    "feFuncG",
+    "feFuncR",
+    "feGaussianBlur",
+    "feImage",
+    "feMerge",
+    "feMergeNode",
+    "feMorphology",
+    "feOffset",
+    "fePointLight",
+    "feSpecularLighting",
+    "feSpotLight",
+    "feTile",
+    "feTurbulence",
+    "foreignObject",
+    "glyphRef",
+    "linearGradient",
+    "radialGradient",
+    "textPath",
+    "attributeName",
+    "attributeType",
+    "baseFrequency",
+    "baseProfile",
+    "calcMode",
+    "clipPathUnits",
+    "diffuseConstant",
+    "edgeMode",
+    "filterUnits",
+    "gradientTransform",
+    "gradientUnits",
+    "kernelMatrix",
+    "kernelUnitLength",
+    "keyPoints",
+    "keySplines",
+    "keyTimes",
+    "lengthAdjust",
+    "limitingConeAngle",
+    "markerHeight",
+    "markerUnits",
+    "markerWidth",
+    "maskContentUnits",
+    "maskUnits",
+    "numOctaves",
+    "pathLength",
+    "patternContentUnits",
+    "patternTransform",
+    "patternUnits",
+    "pointsAtX",
+    "pointsAtY",
+    "pointsAtZ",
+    "preserveAlpha",
+    "preserveAspectRatio",
+    "primitiveUnits",
+    "refX",
+    "refY",
+    "repeatCount",
+    "repeatDur",
+    "requiredExtensions",
+    "requiredFeatures",
+    "specularConstant",
+    "specularExponent",
+    "spreadMethod",
+    "startOffset",
+    "stdDeviation",
+    "stitchTiles",
+    "surfaceScale",
+    "systemLanguage",
+    "tableValues",
+    "targetX",
+    "targetY",
+    "viewBox",
+    "viewTarget",
+    "xChannelSelector",
+    "yChannelSelector",
+    "zoomAndPan",
+];
+
 fn tag(name: &str) -> Tag {
     Tag { name: String::from(name), attrs: Vec::new(), self_closing: false }
 }
@@ -609,7 +706,7 @@ impl Builder {
     fn any_other_end(&mut self, name: &str) {
         for i in (0..self.open.len()).rev() {
             let n = self.open[i];
-            if self.name(n) == name {
+            if self.name(n).eq_ignore_ascii_case(name) {
                 self.gen_implied(Some(name));
                 while self.open.len() > i {
                     self.pop();
@@ -1086,6 +1183,15 @@ impl Builder {
             _ => {
                 self.reconstruct();
                 let foreign = n == "svg" || n == "math" || self.open.iter().any(|&o| matches!(self.name(o), "svg" | "math"));
+                let around = self.open.iter().rev().map(|&o| self.name(o)).find(|n| matches!(*n, "svg" | "foreignObject"));
+                let mut tg = tg;
+                if n == "svg" || around == Some("svg") {
+                    for name in core::iter::once(&mut tg.name).chain(tg.attrs.iter_mut().map(|a| &mut a.name)) {
+                        if let Some(s) = SVG_NAMES.iter().find(|s| s.eq_ignore_ascii_case(name)) {
+                            *name = String::from(*s);
+                        }
+                    }
+                }
                 self.insert(&tg, !(foreign && tg.self_closing));
             }
         }

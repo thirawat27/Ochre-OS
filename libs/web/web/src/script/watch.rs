@@ -82,7 +82,7 @@ pub(super) fn install(it: &mut Interp, h: ObjId) {
         let (mut out, mut left) = (Vec::new(), vec![n]);
         while let Some(root) = left.pop() {
             for x in d.doc.descendants(root) {
-                if d.doc.tag(x).is_some_and(|t| t.contains('-')) {
+                if d.doc.tag(x).is_some_and(|t| t.contains('-')) || d.doc.attr(x, "is").is_some() {
                     out.push(x);
                 }
                 left.extend(d.shadows.get(&x));

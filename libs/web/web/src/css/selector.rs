@@ -770,8 +770,9 @@ fn same_type_sibling(ctx: &MatchCtx, e: NodeId, forward: bool) -> bool {
 pub fn compound_matches(ctx: &MatchCtx, c: &Compound, e: NodeId) -> bool {
     let doc = ctx.doc;
     let Some(name) = doc.tag(e) else { return false };
+    // The names in SVG have capital letters.
     if let Some(t) = &c.tag
-        && t != name
+        && !t.eq_ignore_ascii_case(name)
     {
         return false;
     }
@@ -781,7 +782,7 @@ pub fn compound_matches(ctx: &MatchCtx, c: &Compound, e: NodeId) -> bool {
             Simple::Class(cl) => doc.attr(e, "class").is_some_and(|l| class_has(l, cl)),
             Simple::Attr { name: an, op, value, ci } => {
                 let ci = *ci || (an == "type" && *op == AttrOp::Eq);
-                doc.attr(e, an).is_some_and(|v| attr_match(v, *op, value, ci))
+                doc.attrs(e).iter().find(|a| a.name.eq_ignore_ascii_case(an)).is_some_and(|a| attr_match(&a.value, *op, value, ci))
             }
             Simple::FirstChild => ctx.count().0[e] == 0,
             Simple::LastChild => ctx.count().1[e] == 0,

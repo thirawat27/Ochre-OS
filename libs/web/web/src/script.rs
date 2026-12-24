@@ -11,6 +11,7 @@
 //! A document fragment, and the content of a `<template>`, is a node of kind
 //! `Document` other than node 0; it is never part of the page.
 
+use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -39,6 +40,12 @@ const MAX_LISTENERS: usize = 10_000;
 const MAX_NODES: usize = 200_000;
 /// Most text (in nodes, attributes and controls) scripts may put into a page.
 const MAX_TEXT: usize = 128 << 20;
+/// How far up is looked for the `<svg>` that an element is in.
+const MAX_UP: usize = 512;
+/// The namespaces of elements.
+const HTML: &str = "http://www.w3.org/1999/xhtml";
+const SVG: &str = "http://www.w3.org/2000/svg";
+const MATH: &str = "http://www.w3.org/1998/Math/MathML";
 /// Largest `localStorage` and `sessionStorage` of a site (bytes of keys and values).
 pub const MAX_STORAGE: usize = 5 << 20;
 /// What `navigator.userAgent` says: the same as `rt::http::user_agent`.
@@ -105,6 +112,10 @@ pub struct Wanted {
     pub in_order: bool,
 }
 
+/// The inside of a box: how far it is scrolled (x, y), the size of all in it, how wide the left
+/// and the top border are, and the size without borders.
+pub type Inside = [f64; 8];
+
 /// How a script changes the page that is shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Going {
@@ -159,6 +170,16 @@ pub struct Dom {
     controls: BTreeMap<NodeId, Control>,
     /// Laid-out boxes (x, y, w, h) by node, for getBoundingClientRect.
     pub rects: BTreeMap<NodeId, (i32, i32, i32, i32)>,
+    /// What scripts can know of the inside of a box, by node (see [`Inside`]).
+    pub boxes: BTreeMap<NodeId, Inside>,
+    /// How far scripts want boxes scrolled.
+    box_scrolls: BTreeMap<NodeId, (f64, f64)>,
+    /// The namespaces of elements that scripts made or saw, unless it is that of HTML.
+    spaces: BTreeMap<NodeId, Cow<'static, str>>,
+    /// The prototype for each kind of element: by its tag, or by `svg` and its tag.
+    kinds: BTreeMap<String, ObjId>,
+    /// When the page got ready, step by step: see `navigation` in `time.js`.
+    phases: [f64; 6],
     /// The content of templates that a script asked for.
     contents: BTreeMap<NodeId, NodeId>,
     /// Scripts that ran, wait to be loaded, or never run (from `innerHTML`).
@@ -206,6 +227,10 @@ struct Protos {
     document: ObjId,
     fragment: ObjId,
     node_list: ObjId,
+    doctype: ObjId,
+    html: ObjId,
+    svg: ObjId,
+    unknown: ObjId,
     event: ObjId,
     mouse_event: ObjId,
     key_event: ObjId,
@@ -228,7 +253,8 @@ impl js::Host for Dom {
         let k = &self.hooks;
         [&k.answer, &k.changed, &k.looked, &k.go, &k.go_hash, &k.import_map].into_iter().for_each(|f| m.value(f));
         let p = self.protos;
-        [p.node, p.element, p.text, p.comment, p.document, p.fragment, p.node_list].into_iter().for_each(|o| m.obj(o));
+        [p.node, p.element, p.text, p.comment, p.document, p.fragment, p.node_list, p.doctype, p.html, p.svg, p.unknown].into_iter().for_each(|o| m.obj(o));
+        self.kinds.values().for_each(|&o| m.obj(o));
         [p.event, p.mouse_event, p.key_event, p.input_event, p.focus_event, p.dom_exception].into_iter().for_each(|o| m.obj(o));
     }
     fn dropped(&mut self, _: u64, _: ObjId) {}
@@ -276,6 +302,47 @@ fn dom_error(it: &mut Interp, name: &str, msg: &str) -> Ctl {
     Ctl::Throw(e)
 }
 
+/// The namespace of an element: what it was made with, or that of what it is in.
+fn space(d: &Dom, n: NodeId) -> &str {
+    let mut at = Some(n);
+    for _ in 0..MAX_UP {
+        let Some(x) = at else { break };
+        match d.doc.tag(x) {
+            Some("svg") => return SVG,
+            Some("math") => return MATH,
+            Some("foreignObject") if x != n => return HTML,
+            _ => {}
+        }
+        if let Some(s) = d.spaces.get(&x) {
+            return s;
+        }
+        at = d.doc.nodes[x].parent;
+    }
+    HTML
+}
+
+fn element_proto(d: &mut Dom, n: NodeId) -> ObjId {
+    let own = match space(d, n) {
+        HTML => None,
+        SVG => Some(Cow::Borrowed(SVG)),
+        MATH => Some(Cow::Borrowed(MATH)),
+        s => Some(Cow::Owned(String::from(s))),
+    };
+    let tag = d.doc.tag(n).unwrap_or("");
+    let p = &d.protos;
+    let proto = match own.as_deref() {
+        None => d.kinds.get(tag).copied().unwrap_or(if tag.contains('-') { p.html } else { p.unknown }),
+        Some(SVG) => d.kinds.get(&format!("svg {tag}")).copied().unwrap_or(p.svg),
+        Some(MATH) => d.kinds.get("math").copied().unwrap_or(p.element),
+        Some(_) => p.element,
+    };
+    // It keeps its kind where scripts move it.
+    if let Some(s) = own {
+        d.spaces.insert(n, s);
+    }
+    proto
+}
+
 /// The one wrapper object of a node.
 pub fn wrap(it: &mut Interp, n: NodeId) -> Res {
     if let Some(&o) = dom(it).wrappers.get(&n) {
@@ -283,12 +350,12 @@ pub fn wrap(it: &mut Interp, n: NodeId) -> Res {
     }
     let d = dom(it);
     let proto = match &d.doc.nodes[n].data {
-        NodeData::Element { .. } => d.protos.element,
+        NodeData::Element { .. } => element_proto(d, n),
+        NodeData::Doctype(_) => d.protos.doctype,
         NodeData::Document if n == 0 => d.protos.document,
         NodeData::Document => d.protos.fragment,
         NodeData::Text(_) => d.protos.text,
         NodeData::Comment(_) => d.protos.comment,
-        _ => d.protos.node,
     };
     let o = it.alloc(Kind::Host(n as u64), Some(proto))?;
     dom(it).wrappers.insert(n, o);
@@ -322,8 +389,16 @@ fn attrs_mut(d: &mut Dom, n: NodeId) -> Option<&mut Vec<Attr>> {
     }
 }
 
+/// How an attribute of `n` is written: the names in SVG have capital letters, others do not.
+fn attr_key(d: &Dom, n: NodeId, name: &str) -> String {
+    if !name.bytes().any(|c| c.is_ascii_uppercase()) || d.doc.attr(n, name).is_some() || space(d, n) != HTML {
+        return String::from(name);
+    }
+    name.to_ascii_lowercase()
+}
+
 fn set_attr(d: &mut Dom, n: NodeId, name: &str, value: &str) {
-    let name = name.to_ascii_lowercase();
+    let name = attr_key(d, n, name);
     let Some(attrs) = attrs_mut(d, n) else { return };
     let old = match attrs.iter_mut().find(|a| a.name == name) {
         Some(a) => Some(core::mem::replace(&mut a.value, String::from(value))),
@@ -337,7 +412,7 @@ fn set_attr(d: &mut Dom, n: NodeId, name: &str, value: &str) {
 }
 
 fn remove_attr(d: &mut Dom, n: NodeId, name: &str) {
-    let name = name.to_ascii_lowercase();
+    let name = attr_key(d, n, name);
     let Some(attrs) = attrs_mut(d, n) else { return };
     let Some(i) = attrs.iter().position(|a| a.name == name) else { return };
     let old = attrs.remove(i);
@@ -346,7 +421,7 @@ fn remove_attr(d: &mut Dom, n: NodeId, name: &str) {
 }
 
 fn get_attr(d: &Dom, n: NodeId, name: &str) -> Option<String> {
-    d.doc.attr(n, &name.to_ascii_lowercase()).map(String::from)
+    d.doc.attr(n, &attr_key(d, n, name)).map(String::from)
 }
 
 /// The parent, or for a shadow tree the element it belongs to.
@@ -406,7 +481,7 @@ fn create(it: &mut Interp, data: NodeData) -> Result<NodeId, Ctl> {
 
 /// Set an attribute for a script.
 fn write_attr(it: &mut Interp, n: NodeId, name: &str, value: &str) -> Result<(), Ctl> {
-    let old = dom(it).doc.attr(n, &name.to_ascii_lowercase()).map_or(0, |v| name.len() + v.len());
+    let old = get_attr(dom(it), n, name).map_or(0, |v| name.len() + v.len());
     room(it, name.len() + value.len(), old)?;
     set_attr(dom(it), n, name, value);
     Ok(())
@@ -932,7 +1007,7 @@ fn make_event(it: &mut Interp, kind: &str, extra: &[(&str, Value)], trusted: boo
         _ => p.event,
     };
     let e = it.alloc(Kind::Ordinary, Some(proto))?;
-    let now = it.now_ms - dom(it).began_ms;
+    let now = it.now() - dom(it).began_ms;
     for (k, v) in [
         ("type", Value::str(kind)),
         ("target", Value::Null),
@@ -1104,6 +1179,11 @@ impl ScriptHost {
             storage: Default::default(),
             controls: BTreeMap::new(),
             rects: BTreeMap::new(),
+            boxes: BTreeMap::new(),
+            box_scrolls: BTreeMap::new(),
+            spaces: BTreeMap::new(),
+            kinds: BTreeMap::new(),
+            phases: [0.0; 6],
             contents: BTreeMap::new(),
             started: BTreeSet::new(),
             wanted: Vec::new(),
@@ -1157,7 +1237,9 @@ impl ScriptHost {
         ] {
             it.put(h, k, Value::Obj(p));
         }
-        for (name, src) in [("page", include_str!("page.js")), ("tree", include_str!("tree.js")), ("net", include_str!("net.js"))] {
+        for (name, src) in
+            [("page", include_str!("page.js")), ("time", include_str!("time.js")), ("tree", include_str!("tree.js")), ("net", include_str!("net.js"))]
+        {
             let made = match it.run_library(src, name, Value::Obj(h)) {
                 Ok(v) => v,
                 Err(Ctl::Throw(e)) => {
@@ -1175,9 +1257,20 @@ impl ScriptHost {
                     let mut proto = |name| part(name).as_obj().unwrap_or(op);
                     let (event, mouse_event, key_event) = (proto("Event"), proto("MouseEvent"), proto("KeyboardEvent"));
                     let (input_event, focus_event, dom_exception) = (proto("InputEvent"), proto("FocusEvent"), proto("DOMException"));
+                    let (doctype, html, svg, unknown) = (proto("doctype"), proto("html"), proto("svg"), proto("unknown"));
                     let (go, go_hash, import_map) = (part("go"), part("goHash"), part("importMap"));
+                    let kinds = part("kinds");
+                    let mut all = BTreeMap::new();
+                    let count = it.get(&kinds, "length").ok().and_then(|n| n.as_num()).unwrap_or(0.0) as usize;
+                    for i in (0..count).step_by(2) {
+                        let mut at = |i: usize| it.get(&kinds, &i.to_string()).unwrap_or_default();
+                        if let (Value::Str(name), Value::Obj(p)) = (at(i), at(i + 1)) {
+                            all.insert(name.to_string(), p);
+                        }
+                    }
                     let d = dom(&mut it);
-                    d.protos = Protos { event, mouse_event, key_event, input_event, focus_event, dom_exception, ..d.protos };
+                    d.kinds = all;
+                    d.protos = Protos { doctype, html, svg, unknown, event, mouse_event, key_event, input_event, focus_event, dom_exception, ..d.protos };
                     (d.hooks.go, d.hooks.go_hash, d.hooks.import_map) = (go, go_hash, import_map);
                 }
                 "tree" => {
@@ -1185,6 +1278,7 @@ impl ScriptHost {
                     let d = dom(&mut it);
                     (d.hooks.changed, d.hooks.looked) = (changed, looked);
                 }
+                "time" => {}
                 _ => {
                     let answer = part("answer");
                     dom(&mut it).hooks.answer = answer;
@@ -1263,6 +1357,11 @@ impl ScriptHost {
     /// The element a script gave the focus, or `Some(None)` if it took it away.
     pub fn take_focus(&mut self) -> Option<Option<NodeId>> {
         self.dom().focus_asked.take()
+    }
+
+    /// The boxes that scripts scrolled, and how far.
+    pub fn take_box_scrolls(&mut self) -> BTreeMap<NodeId, (f64, f64)> {
+        core::mem::take(&mut self.dom().box_scrolls)
     }
 
     /// Forms that scripts want sent, each with the button that did it, if any.
@@ -1394,6 +1493,12 @@ fn install_events(it: &mut Interp, p: ObjId) {
     });
 }
 
+/// The name of an element as scripts see it: in capitals, unless it is of SVG or XML.
+fn tag_name(d: &Dom, n: NodeId) -> String {
+    let name = d.doc.tag(n).unwrap_or("");
+    if space(d, n) == HTML { name.to_ascii_uppercase() } else { String::from(name) }
+}
+
 // ---- Node and Element ----------------------------------------------------------------
 
 fn install_node(it: &mut Interp, p: ObjId) {
@@ -1421,7 +1526,7 @@ fn install_node(it: &mut Interp, p: ObjId) {
         |it, this, _, _| {
             let n = node_of(it, &this)?;
             Ok(Value::str(&match &dom(it).doc.nodes[n].data {
-                NodeData::Element { name, .. } => name.to_ascii_uppercase(),
+                NodeData::Element { .. } => tag_name(dom(it), n),
                 NodeData::Text(_) => String::from("#text"),
                 NodeData::Comment(_) => String::from("#comment"),
                 NodeData::Document => String::from(if n == 0 { "#document" } else { "#document-fragment" }),
@@ -1767,9 +1872,9 @@ fn install_parent(it: &mut Interp, p: ObjId) {
     });
     def(it, p, "getElementsByTagName", 1, |it, this, a, _| {
         let n = node_of(it, &this)?;
-        let t = it.to_display_string(&arg(&a, 0)).to_ascii_lowercase();
+        let t = it.to_display_string(&arg(&a, 0));
         let d = dom(it);
-        let r: Vec<NodeId> = d.doc.descendants(n).skip(1).filter(|&x| t == "*" && is_el(d, x) || d.doc.is_element(x, &t)).collect();
+        let r: Vec<NodeId> = d.doc.descendants(n).skip(1).filter(|&x| d.doc.tag(x).is_some_and(|name| t == "*" || name.eq_ignore_ascii_case(&t))).collect();
         wrap_list(it, r)
     });
     def(it, p, "getElementsByClassName", 1, |it, this, a, _| {
@@ -1794,7 +1899,18 @@ fn install_element(it: &mut Interp, p: ObjId) {
         "tagName",
         |it, this, _, _| {
             let n = node_of(it, &this)?;
-            Ok(Value::str(&dom(it).doc.tag(n).unwrap_or("").to_ascii_uppercase()))
+            Ok(Value::str(&tag_name(dom(it), n)))
+        },
+        None,
+    );
+    acc(
+        it,
+        p,
+        "localName",
+        |it, this, _, _| {
+            let n = node_of(it, &this)?;
+            let name = dom(it).doc.tag(n).unwrap_or("");
+            Ok(Value::str(name.rsplit(':').next().unwrap_or(name)))
         },
         None,
     );
@@ -2060,6 +2176,14 @@ fn install_element(it: &mut Interp, p: ObjId) {
     );
 }
 
+fn check_name(it: &mut Interp, name: &str) -> Result<(), Ctl> {
+    let first = |c: char| c.is_alphabetic() || matches!(c, '_' | ':');
+    if name.starts_with(first) && !name.chars().any(|c| c.is_whitespace() || matches!(c, '\0' | '/' | '>' | '<' | '=' | '"' | '\'')) {
+        return Ok(());
+    }
+    Err(dom_error(it, "InvalidCharacterError", &format!("'{name}' is not a valid element name")))
+}
+
 fn install_document(it: &mut Interp, p: ObjId) {
     def(it, p, "getElementById", 1, |it, _, a, _| {
         let id = it.to_display_string(&arg(&a, 0));
@@ -2069,9 +2193,7 @@ fn install_document(it: &mut Interp, p: ObjId) {
     });
     def(it, p, "createElement", 1, |it, _, a, _| {
         let name = it.to_display_string(&arg(&a, 0)).to_ascii_lowercase();
-        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-            return Err(it.type_error(&format!("'{name}' is not a valid element name")));
-        }
+        check_name(it, &name)?;
         let n = create(it, NodeData::Element { name, attrs: Vec::new() })?;
         wrap(it, n)
     });
@@ -2455,7 +2577,7 @@ fn install_helpers(it: &mut Interp, h: ObjId) {
         }
         Ok(Value::Undefined)
     });
-    def(it, h, "elapsed", 0, |it, _, _, _| Ok(Value::Num(it.now_ms - dom(it).began_ms)));
+    def(it, h, "elapsed", 0, |it, _, _, _| Ok(Value::Num(it.now() - dom(it).began_ms)));
     def(it, h, "began", 0, |it, _, _, _| Ok(Value::Num(dom(it).began_ms)));
     def(it, h, "random", 1, |it, _, a, _| {
         let n = it.to_number(&arg(&a, 0))?.clamp(0.0, 65536.0) as usize;
@@ -2526,6 +2648,60 @@ fn install_helpers(it: &mut Interp, h: ObjId) {
     def(it, h, "report", 1, |it, _, a, _| {
         it.report(&arg(&a, 0));
         Ok(Value::Undefined)
+    });
+    def(it, h, "space", 1, |it, _, a, _| {
+        let n = node_of(it, &arg(&a, 0))?;
+        let s = String::from(space(dom(it), n));
+        Ok(if s.is_empty() { Value::Null } else { Value::str(&s) })
+    });
+    def(it, h, "elementNS", 2, |it, _, a, _| {
+        let (space, name) = (text_arg(it, &a, 0)?, text_arg(it, &a, 1)?);
+        check_name(it, &name)?;
+        // The names of SVG are known without the part before the colon.
+        let name = if space == SVG { String::from(name.rsplit(':').next().unwrap_or(&name)) } else { name };
+        room(it, space.len(), 0)?;
+        let n = create(it, NodeData::Element { name, attrs: Vec::new() })?;
+        dom(it).spaces.insert(n, Cow::Owned(space));
+        wrap(it, n)
+    });
+    def(it, h, "phases", 0, |it, _, _, _| {
+        let all = dom(it).phases;
+        it.new_array(all.iter().map(|t| Value::Num(*t)).collect())
+    });
+    // See `Inside`; undefined if the element is not shown.
+    def(it, h, "box", 1, |it, _, a, _| {
+        let n = node_of(it, &arg(&a, 0))?;
+        let Some(b) = dom(it).boxes.get(&n).copied() else { return Ok(Value::Undefined) };
+        it.new_array(b.iter().map(|v| Value::Num(*v)).collect())
+    });
+    def(it, h, "scrollBox", 3, |it, _, a, _| {
+        let n = node_of(it, &arg(&a, 0))?;
+        let (x, y) = (it.to_number(&arg(&a, 1))?, it.to_number(&arg(&a, 2))?);
+        let d = dom(it);
+        if let Some(b) = d.boxes.get_mut(&n) {
+            let to = (x.min(b[2] - b[6]).max(0.0), y.min(b[3] - b[7]).max(0.0));
+            if to != (b[0], b[1]) {
+                (b[0], b[1]) = to;
+                d.box_scrolls.insert(n, to);
+            }
+        }
+        Ok(Value::Undefined)
+    });
+    // The elements at a place in the window. The last in the page is taken for the topmost.
+    def(it, h, "at", 2, |it, _, a, _| {
+        let (x, y) = (it.to_number(&arg(&a, 0))?, it.to_number(&arg(&a, 1))?);
+        let d = dom(it);
+        let is_here = |r: &(i32, i32, i32, i32)| x >= f64::from(r.0) && y >= f64::from(r.1) && x < f64::from(r.0 + r.2) && y < f64::from(r.1 + r.3);
+        let mut all: Vec<NodeId> = d.doc.descendants(0).filter(|n| d.rects.get(n).is_some_and(is_here)).collect();
+        all.reverse();
+        wrap_list(it, all)
+    });
+    // The rules of a style sheet, each as it is written.
+    def(it, h, "rules", 1, |it, _, a, _| {
+        let css = it.to_string(&arg(&a, 0))?;
+        it.steps += css.len() as u64 / 8;
+        let all = crate::css::rules(&css).into_iter().map(Value::str).collect();
+        it.new_array(all)
     });
     watch::install(it, h);
     load::install(it, h);

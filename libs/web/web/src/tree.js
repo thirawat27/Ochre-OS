@@ -95,26 +95,33 @@ const defined = new Map(), names = new Map(), waiting = new Map();
 // The definition of each element that was made or upgraded, and who is in the page.
 const made = new WeakMap(), present = new WeakSet();
 const building = [];
-function HTMLElement() {
-    const name = new.target && names.get(new.target);
+// The definition for an element: by its name, or by its attribute `is` for one that extends a
+// kind of element that is there already.
+function definition(e) {
+    const own = defined.get(e.localName);
+    if (own && !own.of) return own;
+    const is = e.getAttribute("is"), d = is === null ? undefined : defined.get(is);
+    return d?.of === e.localName ? d : undefined;
+}
+h.construct = (C) => {
+    const name = C && names.get(C);
     if (!name) throw new TypeError("Illegal constructor");
-    const b = building.at(-1);
+    const b = building.at(-1), d = defined.get(name);
     let e;
-    if (b?.C === new.target) {
+    if (b?.C === C) {
         e = b.e;
         b.C = null;
     } else {
-        e = h.element(name);
+        e = h.element(d.of ?? name);
+        if (d.of) e.setAttribute("is", name);
     }
-    Object.setPrototypeOf(e, new.target.prototype);
-    made.set(e, defined.get(name));
+    Object.setPrototypeOf(e, C.prototype);
+    made.set(e, d);
     return e;
-}
-Object.defineProperty(HTMLElement, "prototype", { value: Element.prototype });
-hide(g, "HTMLElement", HTMLElement);
+};
 
 function upgrade(e) {
-    const d = defined.get(e.localName);
+    const d = definition(e);
     if (!d || made.has(e)) return made.has(e);
     made.set(e, { names: [] });
     building.push({ C: d.C, e });
@@ -147,7 +154,7 @@ function connect(e) {
     }
 }
 class CustomElementRegistry {
-    define(name, C) {
+    define(name, C, o) {
         name = str(name);
         if (typeof C !== "function") throw new TypeError("parameter 2 is not a constructor");
         if (!/^[a-z][^A-Z\0-,/:-@[-^`{-\x7f]*-[^A-Z\0-,/:-@[-^`{-\x7f]*$/.test(name)) throw new DOMException(`'${name}' is not a valid custom element name`, "SyntaxError");
@@ -156,12 +163,13 @@ class CustomElementRegistry {
             if (p[k] !== undefined && typeof p[k] !== "function") throw new TypeError(`${k} is not a function`);
             return p[k];
         };
-        const d = { C, connected: f("connectedCallback"), disconnected: f("disconnectedCallback"), attributeChanged: f("attributeChangedCallback"), names: [] };
+        const d = { C, connected: f("connectedCallback"), disconnected: f("disconnectedCallback"), attributeChanged: f("attributeChangedCallback"), names: [],
+            of: o?.extends === undefined ? undefined : str(o.extends) };
         if (d.attributeChanged) d.names = Array.from(C.observedAttributes ?? [], str);
         defined.set(name, d);
         names.set(C, name);
         h.watch(true);
-        for (const e of h.customs(document)) if (e.localName === name) connect(e);
+        for (const e of h.customs(document)) if (definition(e) === d) connect(e);
         waiting.get(name)?.resolve(C);
         waiting.delete(name);
     }
@@ -182,7 +190,9 @@ add(Document.prototype, {
     createElement(name, o) {
         const e = createElement.call(this, name);
         // Its constructor runs at once.
-        if (defined.size && defined.has(e.localName)) upgrade(e);
+        const is = typeof o === "object" ? o?.is : o;
+        if (is !== undefined) e.setAttribute("is", is);
+        if (defined.size && definition(e)) upgrade(e);
         return e;
     },
     importNode(n, deep = false) {
@@ -194,6 +204,20 @@ add(Document.prototype, {
 
 // A shadow tree is shown in the place of the children, which go into its slots.
 // Its styles are not kept apart from those of the page.
+class ElementInternals {
+    constructor(key) { if (key !== h) throw new TypeError("Illegal constructor"); }
+    get shadowRoot() { return shadows.get(hosts.get(this)) ?? null; }
+    get form() { return hosts.get(this).closest("form"); }
+    get labels() { return document.querySelectorAll("label").filter((l) => l.control === hosts.get(this)); }
+    get willValidate() { return false; }
+    setFormValue() {}
+    setValidity() {}
+    checkValidity() { return true; }
+    reportValidity() { return true; }
+}
+const hosts = new WeakMap();
+tag(ElementInternals.prototype, "ElementInternals");
+hide(g, "ElementInternals", ElementInternals);
 class ShadowRoot extends DocumentFragment {}
 const shadows = new WeakMap();
 const html = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
@@ -202,8 +226,13 @@ add(ShadowRoot.prototype, {
     get host() { return shadows.get(this).host; },
     get mode() { return shadows.get(this).mode; },
     get delegatesFocus() { return false; },
+    get styleSheets() { return this.querySelectorAll("style").map((e) => e.sheet).filter(Boolean); },
+    elementFromPoint(x, y) { return document.elementFromPoint(x, y); },
+    elementsFromPoint(x, y) { return document.elementsFromPoint(x, y); },
+    getSelection() { return selection; },
     get activeElement() { return this.contains(document.activeElement) ? document.activeElement : null; },
 });
+add(ShadowRoot.prototype, h.adopt);
 tag(ShadowRoot.prototype, "ShadowRoot");
 hide(g, "ShadowRoot", ShadowRoot);
 add(Element.prototype, {
@@ -220,9 +249,10 @@ add(Element.prototype, {
         return s?.mode === "open" ? s : null;
     },
     attachInternals() {
-        const e = this;
-        return { get shadowRoot() { return shadows.get(e) ?? null; }, get form() { return e.closest("form"); }, states: new Set(), setFormValue() {}, setValidity() {},
-            checkValidity: () => true, reportValidity: () => true };
+        const i = new ElementInternals(h);
+        hosts.set(i, this);
+        i.states = new Set();
+        return i;
     },
     get assignedSlot() {
         const s = this.parentNode && shadows.get(this.parentNode);
