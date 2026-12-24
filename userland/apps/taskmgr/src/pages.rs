@@ -7,14 +7,17 @@ use crate::sample::{Stats, last};
 
 /// A chart in a card, with its number above it.
 fn tile(ui: &mut Ui, name: &str, value: &str, detail: &str, chart: Chart) {
-    ui.card(|ui| {
+    kit::card(ui, |ui| {
         ui.spacing = 4.0;
         ui.secondary(name);
-        let big = TextStyle::new(28.0).weight(Weight::Bold);
-        let ink = ui.surface.text();
-        ui.text(value, &big, ink);
-        ui.caption(detail);
-        ui.add(chart.live().height(120.0));
+        ui.row(|ui| {
+            ui.spacing = 8.0;
+            let big = TextStyle::new(24.0).weight(Weight::Bold);
+            let ink = ui.surface.text();
+            ui.text(value, &big, ink);
+            ui.caption(detail);
+        });
+        ui.add(chart.live().height(96.0));
     });
 }
 
@@ -69,7 +72,7 @@ pub fn performance(ui: &mut Ui, s: &Stats) {
                 });
             }
             ui.section(tr("Every core"), |ui| {
-                let columns = ((ui.available_width() + 12.0) / 172.0).floor().clamp(1.0, 8.0) as usize;
+                let columns = kit::columns(s.cores.len(), (((ui.available_width() + 12.0) / 150.0) as usize).min(8));
                 for (row, cores) in s.cores.chunks(columns).enumerate() {
                     ui.keyed(("cores", row), |ui| {
                         ui.grid(columns, 12.0, |ui, i| {
@@ -146,10 +149,11 @@ pub fn facts() -> Facts {
 pub fn system(ui: &mut Ui) {
     kit::page(ui, "system", tr("System"), |ui| {
         for (name, all) in facts().into_iter().filter(|g| !g.1.is_empty()) {
-            ui.section(name, |ui| {
-                for (name, value) in all {
-                    ui.setting(name, |ui| ui.secondary(value));
-                }
+            ui.keyed(name, |ui| {
+                ui.spacing = 8.0;
+                kit::headline(ui, name);
+                kit::card(ui, |ui| kit::facts(ui, &all));
+                ui.space(6.0);
             });
         }
     });
