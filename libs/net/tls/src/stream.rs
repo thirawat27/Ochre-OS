@@ -1,16 +1,15 @@
 //! A blocking TLS client stream over any byte transport, driving rustls's unbuffered
 //! (no_std) connection state machine.
 
-use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use pki_types::ServerName;
+use pki_types::{CertificateDer, ServerName};
 use rustls::client::UnbufferedClientConnection;
 use rustls::unbuffered::{ConnectionState, EncodeError, EncryptError, UnbufferedStatus};
-use rustls::{ClientConfig, ProtocolVersion};
+use rustls::{HandshakeKind, ProtocolVersion};
 
-use crate::Error;
+use crate::{Config, Error};
 
 /// A connected, reliable byte stream (a TCP socket).
 pub trait Transport {
@@ -32,6 +31,8 @@ pub struct SessionInfo {
     pub version: &'static str,
     /// IANA cipher suite name, e.g. "TLS13_AES_128_GCM_SHA256".
     pub suite: &'static str,
+    /// It goes on with what an earlier connection had agreed on.
+    pub resumed: bool,
 }
 
 /// What `step` needs the caller to do next.
@@ -67,9 +68,9 @@ pub struct TlsStream<T: Transport> {
 impl<T: Transport> TlsStream<T> {
     /// Perform the TLS handshake with `host` over `io`. `host` may be a DNS name or an IP
     /// address; the server certificate must be valid for it.
-    pub fn connect(config: Arc<ClientConfig>, host: &str, io: T) -> Result<Self, Error> {
+    pub fn connect(config: &Config, host: &str, io: T) -> Result<Self, Error> {
         let name = ServerName::try_from(host).map_err(|_| Error::BadName)?.to_owned();
-        let conn = UnbufferedClientConnection::new(config, name).map_err(Error::Tls)?;
+        let conn = UnbufferedClientConnection::new(config.client.clone(), name).map_err(Error::Tls)?;
         let mut s = TlsStream {
             io,
             conn,
@@ -100,7 +101,12 @@ impl<T: Transport> TlsStream<T> {
             _ => "TLS",
         };
         let suite = self.conn.negotiated_cipher_suite().and_then(|s| s.suite().as_str()).unwrap_or("?");
-        SessionInfo { version, suite }
+        SessionInfo { version, suite, resumed: self.conn.handshake_kind() == Some(HandshakeKind::Resumed) }
+    }
+
+    /// The certificate of the server, and those that it sent with it.
+    pub fn peer_certificates(&self) -> &[CertificateDer<'static>] {
+        self.conn.peer_certificates().unwrap_or_default()
     }
 
     /// Read decrypted data; returns 0 at the end of the stream.
