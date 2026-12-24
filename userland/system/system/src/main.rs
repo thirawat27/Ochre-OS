@@ -16,6 +16,7 @@ macro_rules! programs {
 programs! {
     base64 = tools::digest::base64,
     basename = tools::files::basename,
+    basic = basic::main,
     bc = tools::number::bc,
     beep = tools::system::beep,
     browser = browser::main,

@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+basic = { path = "../../shell/basic" }
 browser = { path = "../../apps/browser" }
 desktop = { path = "../../desktop/desktop" }
 disks = { path = "../../apps/disks" }

@@ -855,6 +855,10 @@ There is another app with this name already = มีแอปชื่อนี�
 Cannot add it = เพิ่มไม่ได้
 This app is a part of the system. = แอปนี้เป็นส่วนหนึ่งของระบบ
 Cannot remove it = เอาออกไม่ได้
+Run a script = รันสคริปต์
+You open this script for the first time. It can read and change your files, so run it only if you trust where it comes from. = คุณเปิดสคริปต์นี้เป็นครั้งแรก สคริปต์อ่านและแก้ไฟล์ของคุณได้ รันเฉพาะเมื่อเชื่อถือที่มา
+Edit = แก้ไข
+Answer = คำตอบ
 
 # App Store
 Read the sources again = อ่านแหล่งแอปใหม่
