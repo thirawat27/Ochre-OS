@@ -74,7 +74,14 @@ pub fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
             ui.painter().fill(place, round, g.card);
             ui.painter().stroke(place, round, 1.0, g.line);
         }
-        let placed = ui.padded(Insets::symmetric(16.0, 10.0), inside);
+        // The space above and below is part of the content: `padded` takes both from what is left
+        // of the visible page, which is nothing for a card that begins below it.
+        let placed = ui.padded(Insets::symmetric(16.0, 0.0), |ui| {
+            ui.space(10.0);
+            let r = inside(ui);
+            ui.space(10.0);
+            r
+        });
         if (placed.rect.height() - kept).abs() > 0.5 {
             ui.ctx.set(id, placed.rect.height());
             ui.ctx.request_relayout();
