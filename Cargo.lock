@@ -1052,6 +1052,7 @@ dependencies = [
  "gpt",
  "image",
  "linked_list_allocator",
+ "permit",
  "sdcard",
  "sha256",
  "smoltcp",
@@ -1403,6 +1404,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6305423e0e7738146434843d1694d621cce767262b2a86910beab705e4493d9"
 dependencies = [
  "base64ct",
+]
+
+[[package]]
+name = "permit"
+version = "0.1.0"
+dependencies = [
+ "abi",
 ]
 
 [[package]]

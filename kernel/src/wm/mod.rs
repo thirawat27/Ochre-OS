@@ -32,8 +32,10 @@ use crate::input::{self, InputEvent};
 use crate::mm::paging::flags;
 use crate::mm::vmm::VmError;
 use crate::mm::{PAGE_SIZE, frame, kvm, user};
+use crate::permission::{self, Who};
 use crate::proc;
 use crate::sched::{self, Mutex, WaitQueue};
+use abi::permission::{NOTICES, SCREEN, SETTINGS};
 use abi::win::{BORDER, MAX_HEADER, TITLE_H};
 use abi::{Event, Rect, WinCreate, err, ev, key, mods, win};
 use display::Display;
@@ -112,12 +114,14 @@ impl Window {
         unsafe { core::slice::from_raw_parts_mut(self.kva as *mut Px, self.frames.len() * PAGE_SIZE / 8) }
     }
     fn is_listed(&self) -> bool {
-        self.flags & (win::NO_TASKBAR | win::DESKTOP | win::POPUP | win::LOCK) == 0 && self.framed()
+        self.flags & (win::NO_TASKBAR | win::DESKTOP | win::POPUP | win::LOCK | win::ASK) == 0 && self.framed()
     }
     fn layer(&self) -> u8 {
         if self.flags & win::DESKTOP != 0 {
             0
         } else if self.flags & win::LOCK != 0 {
+            5
+        } else if self.flags & win::ASK != 0 {
             4
         } else if self.flags & (win::TOPMOST | win::POPUP) != 0 {
             3
@@ -232,6 +236,8 @@ const MIN_H: i32 = 100;
 const MAX_WINDOW_SIDE: u32 = 4096;
 /// Timers one process can have at a time (TIMER_SET).
 const MAX_TIMERS_PER_PROCESS: usize = 64;
+/// Windows as large as the main screen, whatever they want.
+const WHOLE_SCREEN: u32 = win::DESKTOP | win::LOCK | win::ASK;
 
 struct Timer {
     pid: u32,
@@ -430,6 +436,7 @@ pub fn panic_takeover() {
 pub fn process_exited(pid: u32) {
     let mut g = WM.lock();
     let Some(wm) = g.as_mut() else { return };
+    let was_desktop = wm.check_desktop(pid).is_ok();
     let ids: Vec<u32> = wm.windows.iter().filter(|w| w.pid == pid).map(|w| w.id).collect();
     for id in ids {
         wm.destroy(id);
@@ -437,7 +444,32 @@ pub fn process_exited(pid: u32) {
     wm.timers.retain(|t| t.pid != pid);
     wm.notes.process_exited(pid);
     drop(g);
+    if was_desktop {
+        permission::desktop_ended();
+    }
     kick();
+}
+
+/// Has the desktop of user `uid` show question `id`, or take it away (0). False if it is not there.
+pub fn tell_question(uid: u32, id: u32) -> bool {
+    let g = WM.lock();
+    let Some(wm) = g.as_ref() else { return false };
+    let is_there = wm.desktop().and_then(|d| proc::get(d.pid)).is_some_and(|p| p.cred().uid == uid);
+    if is_there {
+        wm.tell_desktop(Event { kind: ev::PERMISSION, code: id, ..Default::default() });
+    }
+    is_there
+}
+
+/// `EPERM` for every program but the desktop.
+pub fn check_is_desktop() -> Result<(), isize> {
+    WM.lock().as_ref().ok_or(-err::ENODEV)?.check_desktop(proc::current_pid())
+}
+
+/// Starts a program of the system for the user at the desktop.
+fn start(name: &str) {
+    let opts = proc::SpawnOpts { who: Some(Who::at_desktop()), ..Default::default() };
+    let _ = proc::spawn_ex(&alloc::format!("/sys/apps/{name}"), &[], 0, opts);
 }
 
 pub fn notify_crash(pid: u32, name: &str, kind: i32) {
@@ -452,7 +484,7 @@ pub fn notify_crash(pid: u32, name: &str, kind: i32) {
             alloc::format!("Reason: {}. The rest of the system is not affected.", abi::fault::name(kind)),
         )
     };
-    if let Ok(id) = wm.notes.post(0, crate::users::Cred::ROOT, "system", &title, &body, "", crate::hal::now_ns()) {
+    if let Ok(id) = wm.notes.post(0, crate::users::Cred::ROOT, Who::at_desktop(), "system", &title, &body, "", crate::hal::now_ns()) {
         wm.tell_desktop(Event { kind: ev::NOTIFICATIONS_CHANGED, code: id, ..Default::default() });
     }
     wm.tell_desktop(Event { kind: ev::APP_CRASH, code: pid, x: kind, ..Default::default() });
@@ -714,10 +746,11 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
                 action.clear();
             }
             let quiet = crate::config::get(abi::config::DND) == 1;
+            let who = permission::who();
             let mut g = WM.lock();
             let wm = g.as_mut().ok_or(-err::ENODEV)?;
             let now = crate::hal::now_ns();
-            let id = wm.notes.post(p.pid, p.cred(), &p.name, &title, &body, &action, now).map_err(|_| {
+            let id = wm.notes.post(p.pid, p.cred(), who, &p.name, &title, &body, &action, now).map_err(|_| {
                 klog!("wm: notify rate limited (pid {} {})", p.pid, p.name);
                 -err::EAGAIN
             })?;
@@ -728,12 +761,17 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             return Ok(id as isize);
         }
         sys::NOTIFY_LIST => {
+            permission::check(NOTICES)?;
             let s = WM.lock().as_ref().map(|w| w.notes.text()).unwrap_or_default();
             let n = text::floor_char(&s, s.len().min(a[1]));
             user::copy_to_user(a[0], &s.as_bytes()[..n])?;
             return Ok(s.len() as isize);
         }
         sys::NOTIFY_CLEAR => {
+            let is_own = WM.lock().as_ref().and_then(|w| w.notes.poster(a[0] as u32).cloned()).is_some_and(|who| permission::is_from_caller(&who));
+            if !is_own {
+                permission::check(NOTICES)?;
+            }
             let mut g = WM.lock();
             let wm = g.as_mut().ok_or(-err::ENODEV)?;
             if wm.notes.clear(a[0] as u32) {
@@ -745,11 +783,11 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             let mut g = WM.lock();
             let wm = g.as_mut().ok_or(-err::ENODEV)?;
             wm.check_desktop(p.pid)?;
-            let (action, cred) = wm.notes.action(a[0] as u32).ok_or(-err::ENOENT)?;
+            let (action, cred, who) = wm.notes.action(a[0] as u32).ok_or(-err::ENOENT)?;
             wm.notes.clear(a[0] as u32);
             wm.tell_desktop(Event { kind: ev::NOTIFICATIONS_CHANGED, ..Default::default() });
             drop(g);
-            run_action(&action, cred);
+            run_action(&action, cred, who);
             return Ok(0);
         }
         sys::UNLOCK => {
@@ -783,6 +821,7 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             return Ok(0);
         }
         sys::SCREEN_CAPTURE => {
+            permission::check(SCREEN)?;
             let g = WM.lock();
             let wm = g.as_ref().ok_or(-err::ENODEV)?;
             let n = (wm.w * wm.h) as usize;
@@ -806,6 +845,7 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
         }
         sys::SCREEN_PART => {
             let r: Rect = user::read_val(a[0])?;
+            permission::check(SCREEN)?;
             let g = WM.lock();
             let wm = g.as_ref().ok_or(-err::ENODEV)?;
             if r.is_empty() || screens::around(&wm.places).intersect(&r) != r || a[2] < (r.w * r.h) as usize {
@@ -824,6 +864,14 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             user::write_slice(a[1], &out)?;
             return Ok(out.len() as isize);
         }
+        sys::WM_CONFIG if a[0] == abi::wm::RELOAD_WALLPAPER => permission::check(SETTINGS)?,
+        sys::WM_CONFIG if a[0] == abi::wm::CLOSE => {
+            // The desktop closes windows of root, too.
+            let owner = WM.lock().as_ref().and_then(|wm| wm.get(a[1] as u32).map(|w| w.pid));
+            if let Some(owner) = owner.filter(|_| !permission::who().is_user()) {
+                proc::may_end(owner)?;
+            }
+        }
         _ => {}
     }
     let mut g = WM.lock();
@@ -831,6 +879,10 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
     let r = match num {
         sys::WIN_CREATE => {
             let mut wc: WinCreate = user::read_val(a[0])?;
+            // The desktop answers questions about programs, so it cannot be one.
+            if !permission::who().is_user() {
+                wc.flags &= !win::DESKTOP;
+            }
             let title = user::read_str(wc.title_ptr, wc.title_len.min(256)).unwrap_or_default();
             let (id, va, stride, cap) = wm.create(p.pid, &p.name, &title, &wc, Some(&p))?;
             wc.out_id = id;
@@ -1312,7 +1364,7 @@ impl Wm {
         for i in 0..self.windows.len() {
             let w = &self.windows[i];
             let (id, rect, flags) = (w.id, w.rect, w.flags);
-            if flags & (win::DESKTOP | win::LOCK) != 0 {
+            if flags & WHOLE_SCREEN != 0 {
                 // A larger screen needs a larger buffer: the desktop opens its
                 // window again when it hears about it.
                 if main_resized && (self.resize_client(id, main.w, main.h).is_err() || self.get(id).is_some_and(|d| d.cw != main.w)) {
@@ -1453,11 +1505,15 @@ impl Wm {
         if flags & win::LOCK != 0 && (self.lock.is_none() || self.check_desktop(pid).is_err()) {
             return Err(-err::EPERM);
         }
-        let (cw, ch) = if flags & (win::DESKTOP | win::LOCK) != 0 {
-            (self.w, self.h)
-        } else {
-            (wc.w.clamp(1, MAX_WINDOW_SIDE) as i32, wc.h.clamp(1, MAX_WINDOW_SIDE) as i32)
-        };
+        if flags & win::ASK != 0 {
+            if !permission::is_asking() || self.check_desktop(pid).is_err() {
+                return Err(-err::EPERM);
+            }
+            // What the user was doing with the mouse ends here.
+            (self.drag, self.pressed, self.capture) = (None, None, None);
+        }
+        let (cw, ch) =
+            if flags & WHOLE_SCREEN != 0 { (self.w, self.h) } else { (wc.w.clamp(1, MAX_WINDOW_SIDE) as i32, wc.h.clamp(1, MAX_WINDOW_SIDE) as i32) };
         let resizable = flags & win::RESIZABLE != 0;
         let (stride, rows) = if resizable {
             {
@@ -1484,7 +1540,7 @@ impl Wm {
         };
         let (ow, oh) = if framed { (cw + 2 * BORDER, ch + TITLE_H + BORDER) } else { (cw, ch) };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let (x, y) = if flags & (win::DESKTOP | win::LOCK) != 0 {
+        let (x, y) = if flags & WHOLE_SCREEN != 0 {
             (0, 0)
         } else if flags & win::CENTER != 0 || (wc.x < 0 && wc.y < 0) {
             let n = self.windows.iter().filter(|w| w.framed()).count() as i32 % 8;
@@ -1537,7 +1593,7 @@ impl Wm {
                 // A desktop that was started again has to show the lock screen.
                 self.announce_lock();
             }
-        } else if self.effects && !minimized && flags & win::LOCK == 0 && (framed || flags & (win::GLASS | win::DOCK) == win::GLASS) {
+        } else if self.effects && !minimized && flags & (win::LOCK | win::ASK) == 0 && (framed || flags & (win::GLASS | win::DOCK) == win::GLASS) {
             let popup = flags & win::POPUP != 0 || !framed;
             self.start_anim(id, anim::Kind::Open, anim::open_from(r, popup), anim::Xf::rest(r), anim::OPEN_NS, None, r.w, r.h);
         }
@@ -1550,7 +1606,7 @@ impl Wm {
 
     fn destroy(&mut self, id: u32) {
         let Some(i) = self.windows.iter().position(|w| w.id == id) else { return };
-        let visible = !self.windows[i].minimized && self.windows[i].presented && self.windows[i].flags & (win::DESKTOP | win::LOCK) == 0;
+        let visible = !self.windows[i].minimized && self.windows[i].presented && self.windows[i].flags & WHOLE_SCREEN == 0;
         if self.effects && visible && (self.windows[i].framed() || self.windows[i].flags & win::GLASS != 0) {
             let r = self.windows[i].rect;
             let popup = self.windows[i].flags & win::POPUP != 0 || !self.windows[i].framed();
@@ -1605,7 +1661,7 @@ impl Wm {
     }
 
     fn set_focus(&mut self, id: Option<u32>) {
-        let locked_out = |id| self.lock.is_some() && self.get(id).is_some_and(|w| w.flags & win::LOCK == 0);
+        let locked_out = |id| self.get(id).is_some_and(|w| !self.is_reached(w));
         if self.focus == id || id.is_some_and(locked_out) {
             return;
         }
@@ -1694,7 +1750,7 @@ impl Wm {
 
     /// Move a window by a part of it that is no title bar, while the button is held.
     fn drag_by_program(&mut self, id: u32) {
-        if self.buttons & abi::button::LEFT == 0 || self.lock.is_some() {
+        if self.buttons & abi::button::LEFT == 0 || self.only().is_some() {
             return;
         }
         let Some(w) = self.get(id) else { return };
@@ -1907,8 +1963,21 @@ impl Wm {
 
     // ---- input ----------------------------------------------------------------------
 
+    /// The only kind of window that gets keys and the mouse now: the lock screen, or a question of
+    /// the system.
+    fn only(&self) -> Option<u32> {
+        if self.lock.is_some() {
+            return Some(win::LOCK);
+        }
+        (self.windows.iter().any(|w| w.flags & win::ASK != 0) && permission::is_asking()).then_some(win::ASK)
+    }
+
+    fn is_reached(&self, w: &Window) -> bool {
+        self.only().is_none_or(|kind| w.flags & kind != 0)
+    }
+
     fn window_at(&self, x: i32, y: i32) -> Option<u32> {
-        self.windows.iter().rev().find(|w| w.takes(x, y) && (self.lock.is_none() || w.flags & win::LOCK != 0)).map(|w| w.id)
+        self.windows.iter().rev().find(|w| w.takes(x, y) && self.is_reached(w)).map(|w| w.id)
     }
 
     fn handle_input(&mut self, e: InputEvent) {
@@ -1973,7 +2042,7 @@ impl Wm {
         }
         let (x, y) = (self.cx, self.cy);
         if self.capture.is_none()
-            && self.lock.is_none()
+            && self.only().is_none()
             && let Some((_, e)) = self.band_at(x, y)
         {
             return e.shape();
@@ -2139,7 +2208,7 @@ impl Wm {
         let ends = |x: i32| screens::ends_at(&self.places, x, self.cy);
         let (right, bottom) = (self.cx == self.w - 1 && ends(self.w), self.cy == self.h - 1);
         let at = ((right || self.cx == 0 && ends(-1)) && (bottom || self.cy == 0)).then_some(right as usize + 2 * bottom as usize);
-        if core::mem::replace(&mut self.corner, at) == at || self.buttons != 0 || self.lock.is_some() {
+        if core::mem::replace(&mut self.corner, at) == at || self.buttons != 0 || self.only().is_some() {
             return;
         }
         let Some(i) = at else { return };
@@ -2193,7 +2262,7 @@ impl Wm {
             return;
         }
         if bit == abi::button::LEFT
-            && self.lock.is_none()
+            && self.only().is_none()
             && let Some((id, edge)) = self.band_at(x, y)
         {
             self.close_popups_except(Some(id));
@@ -2319,7 +2388,9 @@ impl Wm {
     }
 
     fn key(&mut self, code: u32, pressed: bool, m: u16, ch: u32) {
-        if self.lock.is_some() {
+        // The screen can be locked while there is a question.
+        let locks = pressed && m & mods::GUI != 0 && code == key::A + 11;
+        if self.lock.is_some() || !locks && self.only().is_some() {
             if let Some(f) = self.focus {
                 self.send(f, Event { kind: if pressed { ev::KEY_DOWN } else { ev::KEY_UP }, code, ch, mods: m, ..Default::default() });
             }
@@ -2330,7 +2401,7 @@ impl Wm {
             self.gui_alone = false;
         }
         // Win+L (by key position, so it works with the Thai layout too).
-        if pressed && m & mods::GUI != 0 && code == key::A + 11 {
+        if locks {
             self.lock_screen();
             return;
         }
@@ -2363,7 +2434,7 @@ impl Wm {
         }
         if pressed {
             if code == key::PRINTSCREEN {
-                let _ = proc::spawn("/sys/apps/shot", &[], 0);
+                start("shot");
                 return;
             }
             if code == key::f(4) && m & mods::ALT != 0 {
@@ -2391,7 +2462,7 @@ impl Wm {
                 return;
             }
             if code == key::DELETE && m & mods::CTRL != 0 && m & mods::ALT != 0 {
-                let _ = proc::spawn("/sys/apps/taskmgr", &[], 0);
+                start("taskmgr");
                 return;
             }
             if m & mods::GUI != 0 && self.gui_key(code) {
@@ -2419,8 +2490,8 @@ impl Wm {
                 self.send_start_menu(1);
             }
             (k, _) if k == key::letter(b'd') => self.show_desktop(),
-            (k, _) if k == key::letter(b'e') => _ = proc::spawn("/sys/apps/files", &[], 0),
-            (k, _) if k == key::letter(b'i') => _ = proc::spawn("/sys/apps/settings", &[], 0),
+            (k, _) if k == key::letter(b'e') => start("files"),
+            (k, _) if k == key::letter(b'i') => start("settings"),
             _ => return false,
         }
         true
@@ -2762,9 +2833,11 @@ impl Wm {
         let ids_high: Vec<u32> = self
             .windows
             .iter()
-            .filter(|x| x.layer() > 1 && (self.lock.is_none() || x.flags & win::LOCK != 0) && !animated.contains(&x.id))
+            .filter(|x| x.layer() > 1 && x.flags & win::ASK == 0 && (self.lock.is_none() || x.flags & win::LOCK != 0) && !animated.contains(&x.id))
             .map(|x| x.id)
             .collect();
+        // Nothing covers a question, not even a window on its way.
+        let questions: Vec<u32> = self.windows.iter().filter(|x| x.flags & win::ASK != 0 && self.lock.is_none()).map(|x| x.id).collect();
         let locked = self.lock.is_some();
         let cards = if locked { Vec::new() } else { self.prepare_cards() };
         for si in 0..self.screens.len() {
@@ -2809,6 +2882,9 @@ impl Wm {
                     }
                     for card in cards.iter().filter(|k| k.high) {
                         Self::draw_card(&mut c, card, self.dark, (sx, sy));
+                    }
+                    for &id in &questions {
+                        self.draw_window(&mut c, id, r, false, true, si);
                     }
                     let mut covered = false;
                     if let Some(b) = self.boot.as_ref() {
@@ -2859,7 +2935,7 @@ impl Wm {
 
 /// Start a notification's action (`program [argument]`) as the user who
 /// posted it. Bare names are programs in /sys/apps or /home/apps.
-fn run_action(action: &str, cred: crate::users::Cred) {
+fn run_action(action: &str, cred: crate::users::Cred, who: Who) {
     let mut parts = action.splitn(2, ' ');
     let Some(prog) = parts.next().filter(|p| !p.is_empty() && !p.contains('/') && !p.contains("..")) else { return };
     let arg: Vec<String> = parts.next().map(|a| alloc::vec![String::from(a.trim())]).unwrap_or_default();
@@ -2867,7 +2943,7 @@ fn run_action(action: &str, cred: crate::users::Cred) {
         klog!("wm: notification action {} not found", prog);
         return;
     };
-    let opts = proc::SpawnOpts { cred: Some(cred), ..Default::default() };
+    let opts = proc::SpawnOpts { cred: Some(cred), who: Some(who), ..Default::default() };
     match crate::syscall::may_start(cred, &path).and_then(|()| proc::spawn_ex(&path, &arg, 0, opts)) {
         Ok(_) => klog!("wm: notification opened {}", prog),
         Err(e) => klog!("wm: notification action {}: {}", prog, abi::err::name(e)),
