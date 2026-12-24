@@ -25,12 +25,14 @@ jobs:
         run: cargo test -p abi -p gfx -p text -p image -p fat -p ext4 -p gpt -p sha256 -p aml -p cmath -p archive -p pkg -p chess-rules -p js -p web -p tls -p usbnet -p sdcard -p browserdata -p rt -p virgl -p alovira-soft -p alovira-virgl -p alovira-ochre -p hostcmd -p gom
 
   boot:
-    name: Boot cases (${{ matrix.arch }})
+    name: Boot cases (${{ matrix.arch }}, ${{ matrix.part }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         arch: [x86_64, aarch64]
+        # Every case runs, in two jobs next to each other.
+        part: [core, rest]
     steps:
       - uses: actions/checkout@v5
       - name: Install QEMU, firmware and image tools
@@ -47,20 +49,21 @@ jobs:
       - name: Build
         timeout-minutes: 60
         run: cargo gom build --arch ${{ matrix.arch }}
-      - name: Suite (core, incident and security cases)
+      - name: Suite
         # A hang fails the step (logs are still uploaded) instead of running for hours.
         timeout-minutes: 90
         env:
           OCHRE_ACCEL: tcg
+          CORE: boot,edge-runtime,stress,power-cut,home-repair,home-owners,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc,everyday-apps,settings-pages,store,chess,std,std-net,idle,window-drag,switcher,browser-css,browser-hostile,std-server,no-network,browser-js,net-usb,net-usb-rndis,net-usb-unplug,net-usb-spare,rng-virtio,rng-slow,sd-card,sd-card-hc,sd-empty,sd-eject
         run: >
           cargo gom suite --arch ${{ matrix.arch }} --timeout 240
-          --no-build --skip host-unit-tests
-          --only boot,edge-runtime,stress,power-cut,home-repair,home-owners,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc,everyday-apps,settings-pages,store,chess,std,std-net,idle,window-drag,switcher,browser-css,browser-hostile,std-server,no-network,browser-js,net-usb,net-usb-rndis,net-usb-unplug,net-usb-spare,rng-virtio,rng-slow,sd-card,sd-card-hc,sd-empty,sd-eject
+          --no-build
+          ${{ matrix.part == 'core' && '--skip host-unit-tests --only "$CORE"' || '--skip "host-unit-tests,$CORE"' }}
       - name: Upload logs and screenshots
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: suite-${{ matrix.arch }}
+          name: suite-${{ matrix.arch }}-${{ matrix.part }}
           path: |
             build/suite-report.txt
             build/suite-*.log
