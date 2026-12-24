@@ -7,6 +7,8 @@ mod head;
 mod opus;
 mod order;
 mod song;
+#[cfg(test)]
+mod sounds;
 
 use std::cell::RefCell;
 use std::path::Path;
