@@ -36,7 +36,7 @@ use crate::mm::{PAGE_SIZE, frame, kvm, user};
 use crate::permission::{self, Who};
 use crate::proc;
 use crate::sched::{self, Mutex, WaitQueue};
-use abi::permission::{NOTICES, SCREEN, SETTINGS};
+use abi::permission::{INPUT, NOTICES, SCREEN, SETTINGS};
 use abi::win::{BORDER, MAX_HEADER, TITLE_H};
 use abi::{Event, Rect, WinCreate, err, ev, key, mods, win};
 use display::Display;
@@ -915,6 +915,28 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             user::write_slice(a[1], &out)?;
             return Ok(out.len() as isize);
         }
+        sys::PRESS_KEY => {
+            let [code, ch, held, ..] = a.map(|v| u32::try_from(v).unwrap_or(u32::MAX));
+            let is_key = (key::A..key::LCTRL).contains(&code) || code == 0 && ch != 0;
+            if !is_key || char::from_u32(ch).is_none() || held & !u32::from(mods::SHIFT | mods::CTRL | mods::ALT) != 0 {
+                return Err(-err::EINVAL);
+            }
+            permission::check(INPUT)?;
+            let g = WM.lock();
+            let wm = g.as_ref().ok_or(-err::ENODEV)?;
+            if wm.only().is_some() {
+                return Err(-err::EBUSY);
+            }
+            let (id, owner) = wm.focus.and_then(|f| wm.get(f)).map(|w| (w.id, w.pid)).ok_or(-err::ENOENT)?;
+            // What an administrator has opened is for the hands of the user.
+            if !permission::who().is_user() {
+                proc::may_signal(owner)?;
+            }
+            for kind in [ev::KEY_DOWN, ev::KEY_UP] {
+                wm.send(id, Event { kind, code, ch, mods: held as u16, ..Default::default() });
+            }
+            return Ok(0);
+        }
         sys::WM_CONFIG if a[0] == abi::wm::RELOAD_WALLPAPER => permission::check(SETTINGS)?,
         sys::WM_CONFIG if a[0] == abi::wm::CLOSE => {
             // The desktop closes windows of root, too.
@@ -1767,7 +1789,7 @@ impl Wm {
     }
 
     fn set_focus(&mut self, id: Option<u32>) {
-        let locked_out = |id| self.get(id).is_some_and(|w| !self.is_reached(w));
+        let locked_out = |id| self.get(id).is_some_and(|w| w.flags & win::NO_FOCUS != 0 || !self.is_reached(w));
         if self.focus == id || id.is_some_and(locked_out) {
             return;
         }

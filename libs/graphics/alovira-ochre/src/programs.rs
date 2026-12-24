@@ -47,6 +47,7 @@ const TITLES: &[(&str, &str, &str)] = &[
     ("network", "Network Tools", "เครื่องมือเครือข่าย"),
     ("weather", "Weather", "สภาพอากาศ"),
     ("fonts", "Fonts", "แบบอักษร"),
+    ("keys", "On-Screen Keyboard", "แป้นพิมพ์บนจอ"),
 ];
 
 /// The title of a program in `/sys/apps`, by its file name.

@@ -127,6 +127,7 @@ the whole suite.
 | `everyday-apps` | core | Clock, Calendar, Archives, System Log and Characters by their command-line modes: right and wrong times, dates, archives and code points |
 | `small-tools` | rest | To-do, Focus Timer, Password Maker, Colour Picker, Hex Viewer and Markdown Reader by their command-line modes |
 | `weather` | rest | Weather with a host server in place of the real service: a city is looked up, its forecast is read, an unknown city and a missing server are told; the window keeps a city |
+| `fonts-keys` | rest | Fonts reads the fonts of the system and refuses a file that is none; the On-Screen Keyboard types a command into the Terminal, by its command-line mode and with clicks, and never takes the focus |
 | `units` | rest | conversions by the command-line mode of Unit Converter, and that impossible ones are refused |
 | `pdfview` | rest | a page of a document becomes a picture, damaged and missing files are named, a document opens in its window |
 | `disks-help` | core | the command-line modes of Disks and Help: `/home` is checked, a volume that is not mounted and an empty search are refused |

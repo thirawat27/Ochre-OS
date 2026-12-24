@@ -23,6 +23,7 @@ const MEMBERS: [&[&str]; 5] = [
         "network",
         "vault",
         "magnifier",
+        "keys",
         "passgen",
         "hexview",
         "logs",

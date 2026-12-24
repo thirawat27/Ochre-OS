@@ -1,0 +1,68 @@
+about: Fonts tells what is in the fonts of the system and refuses a file that is none; the On-Screen Keyboard types a command into the Terminal, first by its command-line mode and then with clicks on its keys, while the Terminal keeps the focus
+arch: all
+fixture: fresh-home
+markers: selftest: PASS
+after: fonts: Noto Sans: 2963 characters, without Thai | characters, with Thai | fonts: refused /sys/help/en.txt | keys: typed 20 | keys: 890 x 294 | fonts: refused /k
+forbidden: panic | recovery: crash report | (fonts) killed | (keys) killed
+timeout: 400
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type fonts --list
+key ret
+sleep 6000
+type fonts --info /sys/help/en.txt
+key ret
+wait fonts: refused /sys/help/en.txt
+sleep 1500
+type keys --type 'fonts --info /typed\n'
+key ret
+wait fonts: refused /typed
+sleep 1500
+key meta_l
+sleep 1500
+type on-screen
+sleep 800
+key ret
+wait keys: 890 x 294
+sleep 3000
+# The keys f o n t s and so on, where they are on a screen of 1280 x 800.
+click 509 597
+sleep 250
+click 786 546
+sleep 250
+click 655 648
+sleep 250
+click 552 546
+sleep 250
+click 392 597
+sleep 250
+click 618 699
+sleep 250
+click 873 495
+sleep 250
+click 873 495
+sleep 250
+click 728 546
+sleep 250
+click 655 648
+sleep 250
+click 509 597
+sleep 250
+click 786 546
+sleep 250
+click 618 699
+sleep 250
+click 888 648
+sleep 250
+click 742 597
+sleep 250
+click 1012 597
+sleep 250
+wait fonts: refused /k
+shot keys

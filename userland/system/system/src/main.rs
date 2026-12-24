@@ -29,6 +29,7 @@ programs! {
     files = files::main,
     focus = focus::main,
     fonts = fonts::main,
+    keys = keys::main,
     hexview = hexview::main,
     imageview = imageview::main,
     installer = installer::main,

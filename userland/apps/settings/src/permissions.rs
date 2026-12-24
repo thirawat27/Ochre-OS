@@ -8,8 +8,14 @@ use rt::permission::{self, State};
 use crate::find::row;
 
 /// What the kinds of [`abi::permission`] are called.
-const KINDS: [&str; COUNT] =
-    ["Take pictures of the screen", "Change settings of the computer", "Turn off or restart", "Close other programs", "Read all notifications"];
+const KINDS: [&str; COUNT] = [
+    "Take pictures of the screen",
+    "Change settings of the computer",
+    "Turn off or restart",
+    "Close other programs",
+    "Read all notifications",
+    "Type into other programs",
+];
 
 #[derive(Default)]
 pub struct Page {

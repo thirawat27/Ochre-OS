@@ -570,6 +570,10 @@ impl Host {
             }
             sys::GETENV => -err::ENOENT,
             sys::ACT_FOR => 0,
+            sys::PRESS_KEY => {
+                println!("preview: key {:#x} {:?} {}", a[0], char::from_u32(a[1] as u32), a[2]);
+                0
+            }
             sys::PERMISSION => match a[0] {
                 op::LIST => give(b"ask\n+-??- /home/apps/player.oapp\n???+? /home/tools/tidy.sh\n", a[1], a[2]),
                 op::ASKED => give(self.question.as_bytes(), a[1], a[2]),

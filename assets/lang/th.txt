@@ -1343,6 +1343,8 @@ What is not saved in your programs is lost then. If you don't allow it, the comp
 What is not saved in them is lost then. If you don't allow it, they go on. = งานที่ยังไม่ได้บันทึกในโปรแกรมเหล่านั้นจะหายไป ถ้าไม่อนุญาต โปรแกรมเหล่านั้นจะทำงานต่อ
 {app} wants to read and remove the notifications of other programs = {app} ต้องการอ่านและลบการแจ้งเตือนของโปรแกรมอื่น
 Messages and names can be in them. If you don't allow it, {app} does not see them. = การแจ้งเตือนอาจมีข้อความและชื่อคน ถ้าไม่อนุญาต {app} จะไม่เห็นการแจ้งเตือนเหล่านั้น
+{app} wants to type into other programs = {app} ต้องการพิมพ์ลงในโปรแกรมอื่น
+It can then enter text and commands wherever you are typing, as if you did. If you don't allow it, only your own keys count. = โปรแกรมจะป้อนข้อความและคำสั่งในที่ที่คุณกำลังพิมพ์ได้เหมือนคุณพิมพ์เอง ถ้าไม่อนุญาต จะมีผลเฉพาะปุ่มที่คุณกดเอง
 {app} wants to do something that concerns the whole computer = {app} ต้องการทำสิ่งที่มีผลกับทั้งเครื่อง
 If you don't allow it, nothing happens. = ถ้าไม่อนุญาต จะไม่มีอะไรเกิดขึ้น
 The program has changed since you last answered, such as by an update. So you are asked again. = โปรแกรมนี้เปลี่ยนไปจากครั้งก่อนที่คุณตอบ เช่น มีการอัปเดต จึงถามอีกครั้ง
@@ -1354,6 +1356,7 @@ Change settings of the computer = เปลี่ยนการตั้งค�
 Turn off or restart = ปิดเครื่องหรือเริ่มเครื่องใหม่
 Close other programs = ปิดโปรแกรมอื่น
 Read all notifications = อ่านการแจ้งเตือนทั้งหมด
+Type into other programs = พิมพ์ลงในโปรแกรมอื่น
 Before a program first does something that concerns the whole computer, you are asked. Here you can change your answers. = ระบบจะถามคุณเมื่อโปรแกรมจะทำสิ่งที่มีผลกับทั้งเครื่องครั้งแรก เปลี่ยนคำตอบได้ที่นี่
 Programs have to ask = โปรแกรมต้องขออนุญาต
 The programs of the system and the commands that you type yourself are not asked about. = ระบบไม่ถามสำหรับโปรแกรมของระบบและคำสั่งที่คุณพิมพ์เอง
