@@ -80,6 +80,9 @@ pub fn mode() {
             if !matches!(wanted.as_str(), "text" | "desktop") || o.rest.len() > 1 {
                 return misuse("the modes are text and desktop");
             }
+            if wanted == "desktop" && !std::fs::exists("/sys/system").unwrap_or(false) {
+                return say("the desktop is not in this system. Install it first: sudo desktop install");
+            }
             if o.has('n') && wanted == "text" {
                 return misuse("the text mode begins with the next start: 'reboot'");
             }

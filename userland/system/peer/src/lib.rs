@@ -27,17 +27,31 @@ mod window;
 pub use command::main as peer;
 pub use remote::main as remote;
 
+type Done = Result<(), String>;
+
+/// The service.
 pub fn peerd() {
+    start(|args| match *args {
+        ["ask", id] => window::question(id),
+        ["pair", with] => window::pair(with),
+        ["received", from, name] => window::received(from, name),
+        _ => Err("the service manager starts this: service enable peer".into()),
+    });
+}
+
+/// The service of a system without the desktop: `peer requests` shows the questions.
+pub fn peerd_text() {
+    start(|_| Ok(()));
+}
+
+fn start(windows: impl Fn(&[&str]) -> Done) {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match args[..] {
         [] => monitor::run(),
         ["net"] => net::run(),
         ["session", id] => session::run(id),
-        ["ask", id] => window::question(id),
-        ["pair", with] => window::pair(with),
-        ["received", from, name] => window::received(from, name),
-        _ => Err("the service manager starts this: service enable peer".into()),
+        _ => windows(&args),
     };
     if let Err(e) = done {
         eprintln!("peerd: {e}");

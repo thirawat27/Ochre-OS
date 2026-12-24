@@ -256,6 +256,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "basic"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "alovira-ochre",
+ "basiclang",
+ "rt",
+]
+
+[[package]]
+name = "basiclang"
+version = "0.1.0"
+
+[[package]]
 name = "bit-set"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -881,6 +895,7 @@ dependencies = [
  "abi",
  "alovira-ochre",
  "archive",
+ "installer",
  "manual",
  "pkg",
  "rt",
@@ -1755,6 +1770,7 @@ dependencies = [
  "ext4",
  "fat",
  "gpt",
+ "pkg",
  "rt",
  "sha256",
 ]
@@ -2997,6 +3013,22 @@ name = "sha256"
 version = "0.1.0"
 
 [[package]]
+name = "shell"
+version = "0.1.0"
+dependencies = [
+ "basic",
+ "httpd",
+ "installer",
+ "peer",
+ "rt",
+ "services",
+ "store",
+ "terminal",
+ "tools",
+ "wasm",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3461,7 +3493,6 @@ dependencies = [
  "desktop",
  "disks",
  "files",
- "httpd",
  "installer",
  "manual",
  "notepad",
@@ -3469,14 +3500,11 @@ dependencies = [
  "peer",
  "recovery",
  "rt",
- "services",
  "settings",
  "shot",
  "store",
  "taskmgr",
  "terminal",
- "tools",
- "wasm",
 ]
 
 [[package]]
@@ -3515,6 +3543,7 @@ dependencies = [
  "abi",
  "alovira-ochre",
  "archive",
+ "basic",
  "gfx",
  "manual",
  "rt",

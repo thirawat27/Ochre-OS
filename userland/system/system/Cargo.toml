@@ -9,7 +9,6 @@ browser = { path = "../../apps/browser" }
 desktop = { path = "../../desktop/desktop" }
 disks = { path = "../../apps/disks" }
 files = { path = "../../apps/files" }
-httpd = { path = "../httpd" }
 installer = { path = "../../desktop/installer" }
 manual = { path = "../../apps/manual" }
 notepad = { path = "../../apps/notepad" }
@@ -17,11 +16,8 @@ opener = { path = "../../desktop/opener" }
 peer = { path = "../peer" }
 recovery = { path = "../../desktop/recovery" }
 rt = { workspace = true }
-services = { path = "../services" }
 settings = { path = "../../apps/settings" }
 shot = { path = "../../desktop/shot" }
 store = { path = "../../apps/store" }
 taskmgr = { path = "../../apps/taskmgr" }
 terminal = { path = "../../shell/terminal" }
-tools = { path = "../../shell/tools" }
-wasm = { path = "../../shell/wasm" }

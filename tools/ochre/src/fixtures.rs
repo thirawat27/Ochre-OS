@@ -110,6 +110,16 @@ pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
             }
             "usb-stick" => usb_stick(arch, false)?,
             "usb-stick-dirty" => usb_stick(arch, true)?,
+            // A stick that the image of the install medium was written to.
+            "medium-stick" => {
+                fs::copy(crate::image::boot_image(arch), usb_stick_path(arch)).map_err(|e| e.to_string())?;
+            }
+            "desktop-stick" => desktop_stick(arch)?,
+            "desktop-web" => {
+                let dir = build_dir().join(format!("desktop-fixture-{}/good", arch.name()));
+                desktop_files(arch, &dir)?;
+                a.start_server("static_server.py", &[dir.display().to_string()])?;
+            }
             "sd-card" | "sd-card-hc" => {
                 let img = sd_card_path(arch);
                 // 64 MiB is a standard-capacity card (byte addresses), 4 GiB
@@ -177,6 +187,47 @@ fn usb_stick(arch: Arch, dirty: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The files that `desktop install` takes, as they are on the install medium.
+fn desktop_files(arch: Arch, dir: &Path) -> Result<(), String> {
+    let _ = fs::remove_dir_all(dir);
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    crate::image::desktop_files(arch).iter().try_for_each(|(name, from)| fs::copy(from, dir.join(name)).map(drop)).map_err(|e| e.to_string())
+}
+
+/// A FAT32 stick with the desktop in `good`, and with ones that must be refused: `damaged` (one
+/// byte of the image differs), `forged` (the description was changed) and `other` (for another
+/// kernel, signed).
+fn desktop_stick(arch: Arch) -> Result<(), String> {
+    use pkg::desktop::{Desktop, IMAGE, SIGNATURE, TEXT};
+    let root = build_dir().join(format!("desktop-fixture-{}", arch.name()));
+    let text = |e: std::io::Error| e.to_string();
+    for name in ["good", "damaged", "forged"] {
+        desktop_files(arch, &root.join(name))?;
+    }
+    let mut image = fs::read(root.join("damaged").join(IMAGE)).map_err(text)?;
+    let middle = image.len() / 2;
+    image[middle] ^= 1;
+    fs::write(root.join("damaged").join(IMAGE), image).map_err(text)?;
+    fs::remove_file(root.join("forged").join(IMAGE)).map_err(text)?;
+    let good = fs::read(root.join("good").join(TEXT)).map_err(text)?;
+    fs::write(root.join("forged").join(TEXT), String::from_utf8_lossy(&good).replace("version: ", "version: Better ")).map_err(text)?;
+    let seed = crate::repo::signing_seed();
+    let signature = fs::read(root.join("good").join(SIGNATURE)).map_err(text)?;
+    let real = Desktop::verified(&good, &signature, &[pkg::public_key(&seed)]).map_err(|e| e.to_string())?;
+    crate::image::write_desktop(&root.join("other"), &Desktop { kernel: [7; 32], ..real }, &seed);
+
+    let img = usb_stick_path(arch);
+    fat_image(&img, 512, "OCHREUSB", "hello-from-usb")?;
+    let mut c = hostcmd::command("mcopy");
+    c.arg("-s").arg("-i").arg(hostcmd::path(&img));
+    for name in ["good", "damaged", "forged", "other"] {
+        c.arg(hostcmd::path(&root.join(name)));
+    }
+    c.arg("::/");
+    hostcmd::env(&mut c, "MTOOLS_SKIP_CHECK", "1");
+    host_ok(&mut c, "mcopy")
 }
 
 /// Damage the ext4 /home like a crash with errors would: the error state is
@@ -306,6 +357,19 @@ fn host_ok(c: &mut Command, what: &str) -> Result<(), String> {
 
 // ---- checks after the guest stopped ---------------------------------------------------
 
+/// A path in /home whose name may have one `*` for what the host cannot know, like a time.
+fn home_path(arch: Arch, path: &str) -> Result<String, String> {
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let Some((start, end)) = name.split_once('*') else { return Ok(path.into()) };
+    let ls =
+        hostcmd::command("debugfs").arg("-R").arg(format!("ls -p \"{dir}/\"")).arg(ext4_spec(&data_disk_path(arch))).output().map_err(|e| e.to_string())?;
+    // Lines like `/12/100644/0/0/name/345/`.
+    let list = String::from_utf8_lossy(&ls.stdout).into_owned();
+    let mut names = list.lines().filter_map(|l| l.split('/').nth(5));
+    let found = names.find(|n| n.len() >= start.len() + end.len() && n.starts_with(start) && n.ends_with(end));
+    found.map(|n| format!("{dir}/{n}")).ok_or(format!("no {path}"))
+}
+
 /// Run one `post:` check of a case. Checks:
 /// - `e2fsck-clean`: e2fsck finds nothing to fix on /home
 /// - `home-file PATH TEXT`: the file in /home contains TEXT
@@ -329,6 +393,7 @@ pub fn post_check(arch: Arch, check: &str, wav: Option<&Path>) -> Result<(), Str
         }
         "home-file" => {
             let (path, text) = rest.split_once(' ').ok_or("usage: home-file PATH TEXT")?;
+            let path = &home_path(arch, path)?;
             let out = hostcmd::command("debugfs")
                 .arg("-R")
                 .arg(format!("cat \"{path}\""))

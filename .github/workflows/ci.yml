@@ -22,7 +22,7 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Unit and interoperability tests
-        run: cargo test -p abi -p gfx -p text -p image -p fat -p ext4 -p gpt -p sha256 -p aml -p cmath -p archive -p pkg -p js -p web -p tls -p peers -p usbnet -p usbhid -p sdcard -p browserdata -p rt -p virgl -p alovira-soft -p alovira-virgl -p alovira-ochre -p hostcmd -p ochre
+        run: cargo test -p abi -p basiclang -p gfx -p text -p image -p fat -p ext4 -p gpt -p sha256 -p aml -p cmath -p archive -p pkg -p js -p web -p tls -p peers -p usbnet -p usbhid -p sdcard -p browserdata -p rt -p virgl -p alovira-soft -p alovira-virgl -p alovira-ochre -p hostcmd -p ochre
 
   boot:
     name: Boot cases (${{ matrix.arch }}, ${{ matrix.part }})

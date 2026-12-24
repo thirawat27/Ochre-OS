@@ -5,7 +5,8 @@
 //! 1. an EFI system partition (FAT32, label `OCHRE BOOT`): the boot loader
 //!    as `EFI/BOOT/BOOTX64.EFI` (`BOOTAA64.EFI` on ARM), its menu in
 //!    `boot/limine/`, the kernel and the system image (`boot/kernel`,
-//!    `boot/initrd.tar`), copied from what the boot loader loaded;
+//!    `boot/initrd.tar`), copied from what the boot loader loaded. Without the desktop the image is
+//!    `boot/text.tar`, a part of the whole one (see `esp`);
 //! 2. the rest as ext4 (label `OCHRE HOME`), mounted on `/home`.
 //!
 //! Everything that can be checked is checked before the first write, so a
@@ -16,6 +17,8 @@ use std::fmt;
 use abi::{boot_file, disk, err, open, seek};
 use rt::Disk;
 use rt::fs::File;
+
+use crate::esp::System;
 
 /// The boot loader's file name in `EFI/BOOT` for this architecture.
 #[cfg(target_arch = "x86_64")]
@@ -139,7 +142,7 @@ impl ext4::BlockDev for Window<'_> {
     }
 }
 
-fn read_boot_file(which: usize) -> Result<Vec<u8>, String> {
+pub fn read_boot_file(which: usize) -> Result<Vec<u8>, String> {
     let what = if which == boot_file::KERNEL { "kernel" } else { "system image" };
     let n = rt::boot_file_size(which).map_err(|e| format!("the boot loader did not load the {what} ({})", err::name(e)))?;
     let mut v = vec![0u8; n];
@@ -154,15 +157,23 @@ fn read_boot_file(which: usize) -> Result<Vec<u8>, String> {
     Ok(v)
 }
 
-/// Everything copied to the boot partition: (path, contents).
-pub fn system_files() -> Result<Vec<(String, Vec<u8>)>, String> {
+/// Everything copied to the boot partition: (path, contents). A medium without the desktop has only
+/// the text-only system.
+pub fn system_files(system: System) -> Result<Vec<(String, Vec<u8>)>, String> {
     let sys = |name: &str| rt::fs::read(&format!("{SYS_BOOT}/{name}")).map_err(|e| format!("{SYS_BOOT}/{name}: {}", err::name(e)));
+    let mut image = read_boot_file(boot_file::INITRD)?;
+    match (pkg::image::has_desktop(&image), system) {
+        (true, System::Text) => image = pkg::image::text_only(&image).map_err(|e| e.to_string())?,
+        (false, System::Desktop) => return Err("this medium has no desktop: choose text only".into()),
+        _ => {}
+    }
+    let menu = String::from_utf8(sys("limine.conf")?).map_err(|_| "the boot menu is damaged")?;
     Ok(vec![
         (format!("EFI/BOOT/{EFI_LOADER}"), sys(EFI_LOADER)?),
-        ("boot/limine/limine.conf".into(), sys("limine.conf")?),
+        ("boot/limine/limine.conf".into(), system.menu(&menu).into_bytes()),
         ("boot/limine/menu.png".into(), sys("menu.png")?),
         ("boot/kernel".into(), read_boot_file(boot_file::KERNEL)?),
-        ("boot/initrd.tar".into(), read_boot_file(boot_file::INITRD)?),
+        (system.image().into(), image),
     ])
 }
 
@@ -179,8 +190,8 @@ fn fat_err(e: fat::Error) -> String {
     format!("{:?}", e)
 }
 
-/// Install on disk `name`. `progress(step, percent)` reports what is going on.
-pub fn install(name: &str, progress: &mut dyn FnMut(&str, u32)) -> Result<(), String> {
+/// Install a system on disk `name`. `progress(step, percent)` reports what is going on.
+pub fn install(name: &str, system: System, progress: &mut dyn FnMut(&str, u32)) -> Result<(), String> {
     // ---- checks (nothing written yet)
     let d = rt::disks().into_iter().find(|d| d.name == name).ok_or_else(|| format!("there is no disk '{name}'"))?;
     if let Some(why) = unusable(&d) {
@@ -188,7 +199,7 @@ pub fn install(name: &str, progress: &mut dyn FnMut(&str, u32)) -> Result<(), St
     }
     let l = gpt::layout(d.sectors).map_err(|_| "the disk is too small".to_string())?;
     progress("Reading the system files", 2);
-    let files = system_files()?;
+    let files = system_files(system)?;
     let file = rt::disk_open(name, open::READ | open::WRITE).map_err(|e| match e {
         e if e == -err::EPERM => "installing needs administrator rights".to_string(),
         e if e == -err::EBUSY => format!("{name} is in use"),

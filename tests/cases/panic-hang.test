@@ -1,0 +1,9 @@
+about: Incident: one processor hangs with interrupts off; another one notices it, and the system restarts with a report
+fixture: fresh-home
+machine: cmdline=fail=hang
+markers: hangs from now on | hangs: no tick for 20 s | The system restarts in 10 seconds (1 in a row) | desktop: ready
+panics: 1
+timeout: 300
+post:
+e2fsck-clean
+home-file /logs/crash-*-kernel.txt hangs: no tick for 20 s

@@ -11,6 +11,7 @@ mod edge;
 mod env;
 mod files;
 mod fonts;
+mod guard;
 mod locals;
 mod memory;
 mod netcalls;
@@ -19,12 +20,12 @@ mod peers;
 mod perms;
 mod polls;
 mod ptys;
+mod screens;
 mod server;
 mod services;
 mod shm;
 mod signals;
 
-use alloc::format;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 use rt::{println, proc};
@@ -37,7 +38,7 @@ pub(crate) fn check_all(name: &str, checks: &[bool]) -> bool {
         None => true,
         Some(i) => {
             // On the log, also when it was started in a terminal.
-            rt::log(&format!("selftest: {}: check {} failed", name, i));
+            rt::log(&alloc::format!("selftest: {}: check {} failed", name, i));
             false
         }
     }
@@ -103,8 +104,10 @@ fn main() -> i32 {
                 }
             };
         }
+        Some(n) if n.starts_with("guard-") => return guard::child(n, args.get(1).map(|a| a.as_str())),
         Some("edge") => return edge::run_all(),
         Some("wmstats") => return wm_stats_report(),
+        Some("screens") => return screens::report(),
         Some("idle") => return idle_report(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10)),
         Some(n) if n.starts_with("sig-") => return signals::child(n),
         Some(n) if n.starts_with("poll-") => return polls::child(n),
@@ -556,6 +559,9 @@ fn orchestrate() -> i32 {
     check("getrandom returns fresh bytes", r1 != r2 && r1.iter().any(|&b| b != 0));
     check("pipes as a child's stdio", pipe_roundtrip());
     for (name, ok) in edge::checks() {
+        check(name, ok);
+    }
+    for (name, ok) in guard::checks() {
         check(name, ok);
     }
     for (name, ok) in env::checks() {

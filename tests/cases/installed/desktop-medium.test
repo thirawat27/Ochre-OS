@@ -1,0 +1,93 @@
+about: `desktop install` finds the install medium on a stick, and the next start has the desktop
+fixture: medium-stick
+machine: boot=text
+markers: selftest: PASS
+forbidden: selftest: FAIL | panic
+after: desktop command: The desktop was removed
+timeout: 300
+script:
+sleep 1500
+type passwd
+key ret
+sleep 900
+key ret
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+waitn 1 password of uid 1000 changed
+sleep 700
+type sudo sh
+key ret
+sleep 1200
+type abc123
+key ret
+waitn 1 (sudo) became root
+sleep 1500
+type desktop install
+key ret
+waitn 1 desktop command: The desktop is installed. It begins with the next start
+type exit
+key ret
+sleep 700
+type passwd
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 700
+key ret
+sleep 700
+key ret
+waitn 1 password of uid 1000 removed
+sleep 700
+type reboot
+key ret
+waitn 1 desktop: ready
+waitn 2 selftest: PASS
+sleep 2500
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type passwd
+key ret
+sleep 900
+key ret
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+waitn 2 password of uid 1000 changed
+sleep 700
+type sudo sh
+key ret
+sleep 1200
+type abc123
+key ret
+waitn 2 (sudo) became root
+sleep 1500
+type desktop remove
+key ret
+waitn 1 desktop command: The desktop was removed
+type exit
+key ret
+sleep 700
+type passwd
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 700
+key ret
+sleep 700
+key ret
+waitn 2 password of uid 1000 removed
+sleep 700

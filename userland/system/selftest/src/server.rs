@@ -12,7 +12,7 @@ const ME: [u8; 4] = [127, 0, 0, 1];
 
 pub fn main() -> i32 {
     let mut failed = 0;
-    for (name, ok) in [("connections", connections()), ("burst", burst()), ("places", places()), ("memory", memory())] {
+    for (name, ok) in [("connections", connections()), ("burst", burst()), ("places", places()), ("full", full()), ("memory", memory())] {
         log(&format!("server: {name}: {}", if ok { "ok" } else { "FAILED" }));
         failed += !ok as i32;
     }
@@ -60,6 +60,24 @@ fn places() -> bool {
     let Ok(c) = TcpStream::connect(ME, l.port()) else { return false };
     let mut b = [0; 4];
     gone && c.send(b"here") == Ok(4) && l.accept(2000).is_ok_and(|(s, _)| s.recv(&mut b) == Ok(4) && &b == b"here")
+}
+
+/// A client that finds the queue full is not refused: it asks again, and gets in when there is room.
+fn full() -> bool {
+    let Ok(l) = TcpListener::listen(0, 2) else { return false };
+    let port = l.port();
+    let before: Vec<_> = (0..2).filter_map(|_| TcpStream::connect(ME, port).ok()).collect();
+    let taker = rt::thread::spawn(move || {
+        time::sleep_ms(1500);
+        let all: Vec<_> = (0..3).map(|_| l.accept(8000)).collect();
+        // Until the client has looked at its connection.
+        time::sleep_ms(500);
+        drop(all);
+    });
+    let began = time::uptime_ms();
+    let late = TcpStream::connect(ME, port);
+    log(&format!("server: a client of a full queue: {:?} after {} ms", late.as_ref().err().map(|e| err::name(*e)), time::uptime_ms() - began));
+    before.len() == 2 && taker.is_ok() && late.is_ok() && time::uptime_ms() - began >= 1000
 }
 
 /// Listeners without end are refused at some point, and the system goes on.

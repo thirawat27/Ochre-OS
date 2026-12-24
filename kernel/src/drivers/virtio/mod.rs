@@ -6,6 +6,7 @@ pub mod gpu3d;
 pub mod input;
 pub mod net;
 pub mod rng;
+pub mod scsi;
 pub mod sound;
 
 use alloc::vec::Vec;
@@ -397,10 +398,11 @@ impl Drop for DmaBuf {
 pub fn init() {
     for d in super::pci::find(|d| d.vendor == 0x1af4 && (0x1000..0x1080).contains(&d.device)) {
         // Modern ids are 0x1040 + type; transitional ids map to types 1
-        // (net), 2 (blk) and 4 (entropy).
+        // (net), 2 (blk), 8 (SCSI) and 4 (entropy).
         let kind = match d.device {
             0x1000 => 1,
             0x1001 => 2,
+            0x1004 => 8,
             0x1005 => 4,
             id if id >= 0x1040 => id - 0x1040,
             _ => 0,
@@ -410,6 +412,7 @@ pub fn init() {
             2 => blk::probe(d),
             1 => net::probe(d),
             4 => rng::probe(d),
+            8 => scsi::probe(d),
             16 => gpu::probe(d),
             25 => sound::probe(d),
             _ => {}

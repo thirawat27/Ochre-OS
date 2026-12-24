@@ -151,7 +151,7 @@ pub fn load(image: &Image, aspace: &mut AddressSpace) -> Result<usize, isize> {
             }
         }
     }
-    if loaded == 0 {
+    if loaded == 0 || !aspace.find(entry).is_some_and(|v| v.flags & flags::EXEC != 0) {
         return Err(-err::ENOEXEC);
     }
     Ok(entry)

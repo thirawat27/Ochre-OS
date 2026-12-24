@@ -22,6 +22,9 @@
 
 extern crate alloc;
 
+pub mod desktop;
+pub mod image;
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -513,13 +516,16 @@ pub fn verify_index(index: &[u8], sig: &[u8], keys: &[[u8; 32]]) -> Result<Index
     if index.len() > MAX_INDEX {
         return Err(Error::TooLarge("index"));
     }
+    verify(index, sig, keys)?;
+    parse_index(core::str::from_utf8(index).map_err(|_| Error::NotAnIndex)?)
+}
+
+/// Check a signature over `data` with each trusted key.
+fn verify(data: &[u8], sig: &[u8], keys: &[[u8; 32]]) -> Result<()> {
     let sig = core::str::from_utf8(sig).ok().and_then(parse_hex::<64>).ok_or(Error::BadSignature)?;
     let sig = Signature::from_bytes(&sig);
-    let trusted = keys.iter().filter_map(|k| VerifyingKey::from_bytes(k).ok()).any(|k| k.verify_strict(index, &sig).is_ok());
-    if !trusted {
-        return Err(Error::BadSignature);
-    }
-    parse_index(core::str::from_utf8(index).map_err(|_| Error::NotAnIndex)?)
+    let trusted = keys.iter().filter_map(|k| VerifyingKey::from_bytes(k).ok()).any(|k| k.verify_strict(data, &sig).is_ok());
+    if trusted { Ok(()) } else { Err(Error::BadSignature) }
 }
 
 /// The public key of a signing seed (32 secret bytes).
@@ -532,7 +538,7 @@ pub fn key_text(public: &[u8; 32]) -> String {
     format!("{}\n", to_hex(public))
 }
 
-/// Sign an index's text: the contents of `index.sig`.
+/// Sign an index's text (or that of a [`desktop::Desktop`]): the contents of `index.sig`.
 pub fn sign_index(seed: &[u8; 32], index: &[u8]) -> String {
     format!("{}\n", to_hex(&SigningKey::from_bytes(seed).sign(index).to_bytes()))
 }

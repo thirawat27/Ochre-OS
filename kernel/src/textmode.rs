@@ -5,8 +5,9 @@
 //! `console` (see `userland/shell/terminal`) in place of the desktop.
 //!
 //! The mode is chosen with `mode=text` or `mode=desktop` on the kernel's command line, else by
-//! the file that `mode` writes. A computer without a screen has only the text mode. `serial` on
-//! the command line adds a login on the serial port.
+//! the file that `mode` writes. A computer without a screen has only the text mode, and so has a
+//! system that was installed without the desktop. `serial` on the command line adds a login on the
+//! serial port.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -36,6 +37,8 @@ static SERIAL_TAKEN: AtomicBool = AtomicBool::new(false);
 
 struct Screen {
     display: Box<dyn Display>,
+    /// The first one that has a screen.
+    output: u32,
     /// All of what is shown, in the colors that displays take.
     picture: Vec<Px>,
 }
@@ -46,8 +49,13 @@ pub fn configure(cmdline: &str) {
     let saved = || crate::fs::private::read(FILE).is_ok_and(|b| b.trim_ascii() == b"text");
     // Repairing and installing are done in windows.
     let windows = word("mode=desktop") || word("recovery") || word("install");
-    ON.store(!windows && (word("mode=text") || saved()), Ordering::Relaxed);
+    ON.store(!has_desktop() || !windows && (word("mode=text") || saved()), Ordering::Relaxed);
     SERIAL.store(word("serial"), Ordering::Relaxed);
+}
+
+/// Whether the desktop is in this system.
+fn has_desktop() -> bool {
+    crate::fs::stat("/sys/system").is_ok()
 }
 
 pub fn active() -> bool {
@@ -64,7 +72,7 @@ pub fn start(screen: Option<Box<dyn Display>>) {
     klog!("text mode: screen {}, serial {}", screen.as_ref().map_or("none", |s| s.name()), if SERIAL.load(Ordering::Relaxed) { "on" } else { "off" });
     *SCREEN.lock() = screen.map(|display| {
         let (w, h) = display.size();
-        Screen { display, picture: alloc::vec![0; w as usize * h as usize] }
+        Screen { output: display.outputs().first().map_or(0, |o| o.0), display, picture: alloc::vec![0; w as usize * h as usize] }
     });
 }
 
@@ -80,6 +88,10 @@ pub fn run() {
         return;
     }
     keep("--screen");
+    while !has_desktop() {
+        // There is nothing else to go on with.
+        keep("--screen");
+    }
     ON.store(false, Ordering::Relaxed);
     if let Some(screen) = SCREEN.lock().take() {
         klog!("text mode: the desktop takes the screen");
@@ -124,7 +136,7 @@ pub fn draw(off: u64, data: &[u8]) -> FsResult<usize> {
         return Err(-err::EINVAL);
     }
     let mut g = SCREEN.lock();
-    let Screen { display, picture } = g.as_mut().ok_or(-err::ENODEV)?;
+    let Screen { display, output, picture } = g.as_mut().ok_or(-err::ENODEV)?;
     let (pixels, w) = (data.as_chunks::<4>().0, display.size().0 as usize);
     let first = usize::try_from(off / 4).map_err(|_| -err::ENOSPC)?;
     let end = first.checked_add(pixels.len()).ok_or(-err::ENOSPC)?;
@@ -137,7 +149,7 @@ pub fn draw(off: u64, data: &[u8]) -> FsResult<usize> {
     let (y, last) = (first / w, (end - 1) / w);
     // Several rows are shown whole: the rest of them is as it was.
     let (x, wide) = if y == last { (first % w, end - first) } else { (0, w) };
-    display.present(picture, w, Rect::new(x as i32, y as i32, wide as i32, (last + 1 - y) as i32));
+    display.present(*output, picture, w, Rect::new(x as i32, y as i32, wide as i32, (last + 1 - y) as i32));
     display.flush();
     Ok(data.len())
 }

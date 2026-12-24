@@ -22,8 +22,9 @@ peer unpair kitchen
 peer off
 ```
 
-Questions of others come as a small window; without a desktop `peer requests` lists them and
-`peer answer NUMBER yes` answers. Received files are in `/home/Received`.
+Questions of others come as a small window; without a desktop `peer requests` lists them and `peer
+answer NUMBER yes` answers; a system that was installed without the desktop has the service too.
+Received files are in `/home/Received`.
 
 There is **no relay and no way through routers**. Across the internet only an address given by the
 user works, `peer pair HOST:PORT`, and TCP port 4150 of the other machine must be reachable there.

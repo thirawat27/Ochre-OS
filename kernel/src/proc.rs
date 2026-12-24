@@ -301,11 +301,16 @@ pub fn spawn_ex(path: &str, args: &[String], ppid: u32, opts: SpawnOpts) -> Resu
 
 /// Create an extra thread in the current process.
 pub fn thread_create(entry: usize, stack_top: usize, arg: usize) -> Result<u32, isize> {
+    // The end of a stack is the address behind it.
+    let stack = stack_top & !0xf;
+    if !crate::mm::user::is_addr(entry) || !stack.checked_sub(16).is_some_and(crate::mm::user::is_addr) {
+        return Err(-err::EINVAL);
+    }
     let p = current_process().ok_or(-err::EINVAL)?;
     if p.killed.load(Ordering::Relaxed) {
         return Err(-err::ESRCH);
     }
-    let frame = <Arch as Context>::new_user_frame(entry, stack_top & !0xf, arg, 0);
+    let frame = <Arch as Context>::new_user_frame(entry, stack, arg, 0);
     p.live_threads.fetch_add(1, Ordering::AcqRel);
     let t = match sched::spawn_user(p.clone(), &p.name, frame) {
         Some(t) => t,

@@ -6,7 +6,7 @@ use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use crate::mm::paging::flags;
 
-const VALID: u64 = 1;
+pub const VALID: u64 = 1;
 const TABLE: u64 = 2; // with VALID: table (levels 0-2) or page (level 3)
 const AF: u64 = 1 << 10;
 const SH_INNER: u64 = 3 << 8;

@@ -26,6 +26,8 @@ pub trait Mmu {
     /// Whether user page tables also contain the kernel half (x86) or the
     /// kernel uses a separate root register (AArch64 TTBR1).
     const SHARED_KERNEL_ROOT: bool;
+    /// The bit of an entry without which it leads nowhere.
+    const PTE_VALID: u64;
     fn pte_table(pa: usize, user: bool) -> u64;
     /// Leaf entry. `level` is 1 (1 GiB), 2 (2 MiB) or 3 (4 KiB).
     fn pte_leaf(pa: usize, flags: usize, level: usize) -> u64;
@@ -123,6 +125,8 @@ pub fn wait_for_interrupt() {
 }
 
 pub fn halt_forever() -> ! {
+    // Nobody shall miss this CPU: the system is about to be off.
+    crate::sched::stop_watch();
     loop {
         irq_disable();
         <Arch as Cpu>::wait_for_interrupt();

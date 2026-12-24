@@ -1,0 +1,69 @@
+about: Which of two screens is the main one and which stands left is chosen in Settings, and is the same after a restart; the size of the second one, too
+arch: x86_64
+fixture: fresh-home
+machine: usb-hid, gpu=virtio, screens=2
+markers: selftest: PASS | gpu: virtio-gpu 1600x900
+after: wm: screen 1 at -1280: 1280x720 | selftest: screen 1 at 0: 1280x800 main | selftest: screen 0 at 1280: 1600x900 | selftest: screens: ok
+forbidden: panic | (terminal) killed | (settings) killed | (desktop) killed | gpu: command | stopped responding | selftest: screens: FAIL
+timeout: 400
+script:
+monitor 1 1280 720
+wait wm: screen 1 at 1600: 1280x720
+screen 2880 900
+sleep 2000
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type settings display
+key ret
+wait apps/settings
+sleep 4000
+shot layout-settings 0
+# The second screen goes to the left.
+click 903 290
+wait wm: screen 1 at -1280: 1280x720
+sleep 1500
+shot left-0 0
+# It becomes the main one, and the bar moves to it. The pointer counts from the left edge of all.
+click 2323 234
+wait wm: screen 0 at 1280: 1600x900
+sleep 2500
+shot main-0 0
+shot main-1 1
+# Its size.
+move 2100 500
+wheel 10
+sleep 1000
+shot size-0 0
+click 1846 155
+sleep 1000
+click 1813 290
+wait wm: screen 1 at 0: 1280x800
+sleep 2000
+shot sized-1 1
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+sleep 3000
+type reboot
+key ret
+waitn 2 desktop: ready
+sleep 5000
+shot again-0 0
+shot again-1 1
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+sleep 4000
+type selftest screens
+key ret
+wait selftest: screen 1 at 0: 1280x800 main
+wait selftest: screen 0 at 1280: 1600x900

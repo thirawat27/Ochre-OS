@@ -63,9 +63,16 @@ pub fn init() -> BootInfo {
             nu += 1;
         }
     }
+    if nu < MAX_REGIONS
+        && let Some(rest) = crate::kept::reserve(&mut usable[..nu])
+    {
+        usable[nu] = rest;
+        nu += 1;
+    }
     mm::frame::init(&usable[..nu]);
     // It grows by as much when it is full. Large blocks do not come from it.
     mm::heap::init(16 << 20);
+    crate::kept::load();
 
     // Build our own kernel page tables.
     let root = mm::frame::alloc_zeroed().expect("oom");
