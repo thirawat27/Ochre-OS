@@ -59,7 +59,13 @@ fn grow(d: &mut Vec<u8>, len: u64) -> FsResult<()> {
     if more > free / 2 {
         return Err(-err::ENOSPC);
     }
-    d.try_reserve_exact(more).map_err(|_| -err::ENOSPC)?;
+    if len > d.capacity() {
+        // A file is written piece by piece. With some room to spare, not every piece moves all of it.
+        let room = more.max(d.len() / 4);
+        if room > free / 2 || d.try_reserve_exact(room).is_err() {
+            d.try_reserve_exact(more).map_err(|_| -err::ENOSPC)?;
+        }
+    }
     d.resize(len, 0);
     Ok(())
 }
