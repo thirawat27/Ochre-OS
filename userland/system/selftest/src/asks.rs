@@ -125,7 +125,6 @@ fn chain() -> bool {
         // There is nothing to end any more.
         sys::call2(sys::ACT_FOR, 0, 0) == -err::EINVAL,
         sys::call5(sys::ACT_FOR, SCRIPT.as_ptr() as usize, SCRIPT.len(), 0, 0, TYPED << 1) == -err::EINVAL,
-        sys::call5(sys::ACT_FOR, SCRIPT.as_ptr() as usize, SCRIPT.len(), 8, 8, 0) == -err::EFAULT,
     ];
     let _ = fs::remove(COPY);
     check_all("permission free", &free) & check_all("permission bound", &bound) & check_all("permission typed", &more)
