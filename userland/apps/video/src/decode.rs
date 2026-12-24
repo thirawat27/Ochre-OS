@@ -95,7 +95,11 @@ impl H264 {
     fn push(&mut self, p: &Piece) -> Result<Vec<Frame>, Fault> {
         let mut data = std::mem::take(&mut self.head);
         // Some files have start codes although their head says otherwise.
-        if self.size == 0 || p.data.starts_with(&[0, 0, 0, 1]) && self.size == 4 { data.extend(&p.data) } else { with_codes(&p.data, self.size, &mut data) }
+        if self.size == 0 || p.data.starts_with(&[0, 0, 0, 1]) && self.size == 4 {
+            data.extend(&p.data)
+        } else {
+            with_codes(&p.data, self.size, &mut data)
+        }
         let got = self.decoder.decode(&data).map_err(|e| match e {
             rusty_h264_decoder::DecodeError::Unsupported(_) => Fault::Unsupported,
             _ => Fault::Damaged,
@@ -224,11 +228,8 @@ impl Decoder {
                 let Some(f) = d.decode(&p.data).map_err(|_| Fault::Damaged)? else { return Ok(Vec::new()) };
                 let (w, h) = (f.width as usize, f.height as usize);
                 let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
-                let planes = [
-                    Plane::new(f.y.to_vec(), w, h, f.y_stride),
-                    Plane::new(f.u.to_vec(), cw, ch, f.uv_stride),
-                    Plane::new(f.v.to_vec(), cw, ch, f.uv_stride),
-                ];
+                let planes =
+                    [Plane::new(f.y.to_vec(), w, h, f.y_stride), Plane::new(f.u.to_vec(), cw, ch, f.uv_stride), Plane::new(f.v.to_vec(), cw, ch, f.uv_stride)];
                 yuv(p.time, w, h, planes, Matrix::Bt601, false).map(|f| vec![f]).ok_or(Fault::Damaged)
             }
             Engine::Vp9(d, times) => {

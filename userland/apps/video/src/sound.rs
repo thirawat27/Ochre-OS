@@ -230,7 +230,8 @@ impl Stretch {
     pub fn rest(&mut self) -> Option<(Vec<f32>, usize)> {
         self.tail.clear();
         let out = std::mem::take(&mut self.input);
-        (!out.is_empty()).then(|| (out.len() / 2, out)).map(|(n, o)| (o, n))
+        let n = out.len() / 2;
+        (n > 0).then_some((out, n))
     }
 }
 
@@ -247,7 +248,7 @@ fn fade(out: &mut [f32], before: &[f32]) {
 fn best(tail: &[f32], input: &[f32], reach: usize) -> usize {
     let like = |at: usize| {
         let (mut sum, mut power) = (0.0f32, 1e-6f32);
-        for (a, b) in tail.chunks_exact(8).zip(input[2 * at..].chunks_exact(8)) {
+        for (a, b) in tail.as_chunks::<8>().0.iter().zip(input[2 * at..].as_chunks::<8>().0) {
             let (a, b) = (a[0] + a[1], b[0] + b[1]);
             sum += a * b;
             power += b * b;

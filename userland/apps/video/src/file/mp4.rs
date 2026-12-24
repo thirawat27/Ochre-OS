@@ -60,9 +60,13 @@ fn describe(t: &re_mp4::Track, file: &Mp4) -> Track {
 pub fn open(file: File, size: u64, kind: Kind) -> Result<(Info, Box<dyn Reader>), Wrong> {
     let mut file = BufReader::new(file);
     let all = Mp4::read(&mut file, size).map_err(wrong)?;
-    let first = |k: TrackKind| all.tracks().values().find(|t| t.kind == Some(k) && !t.samples.is_empty());
+    // The library does not know what Opus is.
+    let is_opus = |t: &re_mp4::Track| matches!(&t.trak(&all).mdia.minf.stbl.stsd.contents, StsdBoxContent::Unknown(n) if &n.value == b"Opus");
+    let is_of = |t: &re_mp4::Track, k: TrackKind| t.kind == Some(k) || k == TrackKind::Audio && is_opus(t);
+    let first = |k: TrackKind| all.tracks().values().find(|t| is_of(t, k) && !t.samples.is_empty());
     let (pictures, sound) = (first(TrackKind::Video), first(TrackKind::Audio));
-    let seconds = |t: &re_mp4::Track| t.samples.iter().map(|s| (s.composition_timestamp as f64 + s.duration as f64) / s.timescale.max(1) as f64).fold(0.0, f64::max);
+    let seconds =
+        |t: &re_mp4::Track| t.samples.iter().map(|s| (s.composition_timestamp as f64 + s.duration as f64) / s.timescale.max(1) as f64).fold(0.0, f64::max);
     let info = Info {
         seconds: pictures.map_or(0.0, seconds).max(sound.map_or(0.0, seconds)),
         pictures: pictures.map(|t| describe(t, &all)),

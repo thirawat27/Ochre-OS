@@ -164,8 +164,11 @@ pub fn open(file: File, kind: Kind) -> Result<(Info, Box<dyn Reader>), Wrong> {
     };
     let (pictures, sound) = (first(TrackType::Video), first(TrackType::Audio));
     let step = file.info().timestamp_scale().get() as f64 / 1e9;
-    let mut info =
-        Info { seconds: file.info().duration().filter(|d| d.is_finite()).unwrap_or(0.0).max(0.0) * step, pictures: pictures.map(describe), sound: sound.map(describe) };
+    let mut info = Info {
+        seconds: file.info().duration().filter(|d| d.is_finite()).unwrap_or(0.0).max(0.0) * step,
+        pictures: pictures.map(describe),
+        sound: sound.map(describe),
+    };
     let mut stripped = Vec::new();
     for (entry, track, of) in [(pictures, &mut info.pictures, Kind::Pictures), (sound, &mut info.sound, Kind::Sound)] {
         for e in entry.and_then(|t| t.content_encodings()).unwrap_or_default() {

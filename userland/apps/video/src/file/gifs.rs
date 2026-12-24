@@ -52,7 +52,7 @@ impl Reader for Gif {
         let clears = f.dispose == DisposalMethod::Background;
         let mut after = clears.then(|| self.canvas.clone());
         for (y, line) in f.buffer.chunks_exact(4 * wide).enumerate().take_while(|(y, _)| top + y < h) {
-            for (x, p) in line.chunks_exact(4).enumerate().take_while(|(x, _)| left + x < w) {
+            for (x, p) in line.as_chunks::<4>().0.iter().enumerate().take_while(|(x, _)| left + x < w) {
                 let at = 4 * ((top + y) * w + left + x);
                 if p[3] != 0 {
                     self.canvas[at..at + 4].copy_from_slice(p);

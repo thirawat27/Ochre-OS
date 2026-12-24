@@ -167,7 +167,7 @@ pub fn open(file: File, kind: Kind) -> Result<(Info, Box<dyn Reader>), Wrong> {
         if let (false, Some((movie, more))) = (index.is_empty(), movies.split_first()) {
             // Places count from the list, or from the start of the file.
             let base = if u64::from(u32_at(&index, 8)) >= movie.0 { 0 } else { movie.0 };
-            for e in index.chunks_exact(16) {
+            for e in index.as_chunks::<16>().0 {
                 w.add(&e[..4], base + u64::from(u32_at(e, 8)) + 8, u32_at(e, 12).into(), Some(u32_at(e, 4) & 0x10 != 0));
             }
             rest = more;

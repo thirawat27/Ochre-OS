@@ -152,7 +152,7 @@ impl Frame {
                 let (dark, light) = if *full { (0, 64) } else { (16, 75) };
                 for (n, line) in out.chunks_exact_mut(4 * width).enumerate() {
                     let (y, u, v) = (y.line(n), u.line(n), v.line(n));
-                    for (((p, y), u), v) in line.chunks_exact_mut(4).zip(y).zip(u).zip(v) {
+                    for (((p, y), u), v) in line.as_chunks_mut::<4>().0.iter_mut().zip(y).zip(u).zip(v) {
                         let y = (i16::from(*y) - dark) * light + 32;
                         let (u, v) = (i16::from(*u) - 128, i16::from(*v) - 128);
                         // More than white or less than black does not wrap around.
@@ -168,7 +168,7 @@ impl Frame {
                 let near = |p: &(u32, u16)| p.0 as usize + usize::from(p.1 >= 64);
                 for (line, y) in out.chunks_exact_mut(4 * width).zip(&down) {
                     let source = &from[4 * self.width * near(y).min(self.height - 1)..];
-                    for (p, x) in line.chunks_exact_mut(4).zip(&across) {
+                    for (p, x) in line.as_chunks_mut::<4>().0.iter_mut().zip(&across) {
                         p[..3].copy_from_slice(&source[4 * near(x).min(self.width - 1)..][..3]);
                     }
                 }
@@ -191,7 +191,7 @@ mod tests {
         for (w, h) in [(8, 6), (3, 2), (1, 1), (21, 17)] {
             let d = f.draw(w, h);
             assert_eq!(d.len(), 4 * w * h);
-            for p in d.chunks_exact(4) {
+            for p in d.as_chunks::<4>().0 {
                 assert!(p[3] == 255 && p.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 3), "{p:?} is not {wanted:?}");
             }
         }
@@ -218,7 +218,7 @@ mod tests {
         let f = Frame { time: 0.0, width: 64, height: 1, pixels: Pixels::Yuv { planes, matrix: Matrix::Bt601, full: false } };
         for w in [10, 64, 200] {
             let d = f.draw(w, 3);
-            let reds: Vec<u8> = d[..4 * w].chunks_exact(4).map(|p| p[0]).collect();
+            let reds: Vec<u8> = d[..4 * w].as_chunks::<4>().0.iter().map(|p| p[0]).collect();
             assert!(reds.is_sorted() && reds[0] < 12 && reds[w - 1] > 200);
         }
     }
@@ -235,6 +235,6 @@ mod tests {
     fn pixels_change_their_size_too() {
         let f = Frame { time: 0.0, width: 2, height: 1, pixels: Pixels::Rgba(vec![9, 9, 9, 255, 200, 200, 200, 255]) };
         let d = f.draw(4, 2);
-        assert_eq!(d.chunks_exact(4).map(|p| p[0]).collect::<Vec<_>>(), [9, 9, 200, 200, 9, 9, 200, 200]);
+        assert_eq!(d.as_chunks::<4>().0.iter().map(|p| p[0]).collect::<Vec<_>>(), [9, 9, 200, 200, 9, 9, 200, 200]);
     }
 }

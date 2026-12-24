@@ -136,6 +136,8 @@ impl Video {
             }
             match got {
                 Ok(p) => {
+                    let size = p.info.pictures.as_ref().map_or((0, 0), |t| (t.width, t.height));
+                    rt::log(&format!("video: playing {} ({}x{})", self.path, size.0, size.1));
                     // Such a file is short and is made to go on for ever.
                     self.repeat = self.path.to_ascii_lowercase().ends_with(".gif");
                     p.speed(self.speed);
@@ -144,7 +146,10 @@ impl Video {
                     self.player = Some(p);
                     self.loudness(self.volume, self.muted);
                 }
-                Err(e) => self.wrong = Some(e),
+                Err(e) => {
+                    rt::log(&format!("video: not opened: {e:?}"));
+                    self.wrong = Some(e);
+                }
             }
         }
         if let Some(e) = self.player.as_ref().and_then(Player::wrong) {
@@ -155,6 +160,7 @@ impl Video {
             if self.repeat {
                 self.jump(0.0);
             } else {
+                rt::log("video: at the end");
                 self.over = true;
                 self.play(false);
             }
@@ -302,7 +308,7 @@ impl Video {
             let size = vec2(w as f32, h as f32) / scale;
             // On whole points of the screen, so that it is not drawn in another size once more.
             let at = |v: f32| (v * scale).round() / scale;
-            let from = room.center() - 0.5 * size;
+            let from = room.center() - size * 0.5;
             ui.painter().image(rect(at(from.x), at(from.y), size.x, size.y), 0.0, s.image);
         }
     }
@@ -317,7 +323,8 @@ impl Video {
 
     fn tools(&mut self, ui: &mut Ui, width: f32) {
         let (playing, wide) = (self.is_playing(), width >= kit::NARROW);
-        let button = |ui: &mut Ui, icon: Icon, id: &str, tip: &str, on: bool| ui.add(Button::icon_only(icon).id(id).selected(on).plain()).tooltip(ui, tip).clicked;
+        let button =
+            |ui: &mut Ui, icon: Icon, id: &str, tip: &str, on: bool| ui.add(Button::icon_only(icon).id(id).selected(on).plain()).tooltip(ui, tip).clicked;
         let (icon, tip) = match (playing, self.over) {
             (true, _) => (icons::PAUSE, tr("Pause")),
             (_, true) => (icons::REFRESH, tr("Play again")),
@@ -418,8 +425,7 @@ impl Program for Video {
             return;
         }
         if let Some(e) = &self.wrong {
-            let text = format!("{}\n{}", name_of(&self.path), told(e));
-            if kit::empty(ui, icons::VIDEO_OFF, tr("The video cannot be played"), &text, Some(tr("Open another one"))) {
+            if kit::empty(ui, icons::VIDEO_OFF, tr("The video cannot be played"), &told(e), Some(tr("Open another one"))) {
                 self.choose(ui.ctx);
             }
         } else if self.path.is_empty() {
