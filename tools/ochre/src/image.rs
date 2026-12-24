@@ -118,7 +118,7 @@ fn llvm_objcopy() -> Option<PathBuf> {
     fs::read_dir(sysroot.join("lib/rustlib")).ok()?.flatten().map(|e| e.path().join("bin").join(exe)).find(|p| p.is_file())
 }
 
-/// Strip debug info and symbols from an app (they are ~10x smaller without them); None if
+/// Strip debug info and symbols from a program (~10x smaller without them); None if
 /// no objcopy works.
 pub fn strip(path: &Path) -> Option<Vec<u8>> {
     let out = path.with_extension("stripped");
@@ -127,6 +127,12 @@ pub fn strip(path: &Path) -> Option<Vec<u8>> {
         let ok = Command::new(tool).arg("--strip-all").arg(path).arg(&out).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
         if ok { fs::read(&out).ok() } else { None }
     })
+}
+
+/// The kernel without what only a debugger reads, which is most of the file: the boot loader leaves
+/// all of it in memory for the installer. `ochre trace` and gdb use the one that was built.
+fn kernel_for_image(built: &Path) -> PathBuf {
+    if strip(built).is_some() { built.with_extension("stripped") } else { built.into() }
 }
 
 pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
@@ -308,7 +314,7 @@ pub fn make_boot_image(arch: Arch, entry: Option<String>) -> PathBuf {
 pub fn make_boot_image_with(arch: Arch, entry: Option<String>, args: Option<&str>) -> PathBuf {
     let entry = entry.as_deref();
     let b = build_dir();
-    let kernel = b.join(format!("kernel-{}", arch.name()));
+    let kernel = kernel_for_image(&b.join(format!("kernel-{}", arch.name())));
     let initrd = b.join(format!("initrd-{}.tar", arch.name()));
     match arch {
         Arch::X86_64 => {
@@ -441,7 +447,7 @@ pub fn make_rpi4_image(o: &Opts) -> PathBuf {
     fs::create_dir_all(sd.join("EFI/BOOT")).unwrap();
     fs::create_dir_all(sd.join("boot/limine")).unwrap();
     fs::copy(limine_dir().join("BOOTAA64.EFI"), sd.join("EFI/BOOT/BOOTAA64.EFI")).unwrap();
-    fs::copy(&kernel, sd.join("boot/kernel")).unwrap();
+    fs::copy(kernel_for_image(&kernel), sd.join("boot/kernel")).unwrap();
     fs::copy(&initrd, sd.join("boot/initrd.tar")).unwrap();
     fs::write(sd.join("boot/limine/limine.conf"), LIMINE_CONF_RPI4).unwrap();
     fs::write(sd.join("README-RPI4.txt"), RPI4_README.replace('\n', "\r\n")).unwrap();
