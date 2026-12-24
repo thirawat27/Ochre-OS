@@ -29,6 +29,7 @@ mod pictures;
 pub mod sound;
 
 pub mod apps;
+pub mod drag;
 pub mod files;
 pub mod kit;
 pub mod programs;
