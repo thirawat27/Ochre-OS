@@ -1,0 +1,36 @@
+about: HTTPS with a client certificate, shown only where it is named; a certificate that a list in /home/certs has revoked is refused, and curl --check-revoked asks the authority of the others
+arch: all
+fixture: tls
+markers: selftest: PASS
+after: ${CLIENT_PORT}/: the server wants a client certificate | ${REVOKED_PORT}/: certificate revoked | ${LISTED_PORT}/ -> 200 | expect: ok /tmp/who | expect: ok /tmp/listed | expect: ok /tmp/unlisted | expect: ok /tmp/nolist
+forbidden: panic | expect: FAIL | ${CLIENT_PORT}/ -> | ${REVOKED_PORT}/ -> | (terminal) killed
+timeout: 300
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type http get https://${HOST_IP}:${CLIENT_PORT}/
+key ret
+sleep 8000
+type http get https://${HOST_IP}:${REVOKED_PORT}/
+key ret
+sleep 8000
+type http get https://${HOST_IP}:${LISTED_PORT}/
+key ret
+sleep 8000
+type curl -s --cert /home/client.pem https://${HOST_IP}:${CLIENT_PORT}/ > /tmp/who; run selftest expect /tmp/who hello Ochre Test User
+key ret
+sleep 8000
+type curl --check-revoked https://${HOST_IP}:${LISTED_PORT}/ 2> /tmp/listed; run selftest expect /tmp/listed certificate revoked
+key ret
+sleep 8000
+type curl -s --check-revoked https://${HOST_IP}:${UNLISTED_PORT}/ > /tmp/unlisted; run selftest expect /tmp/unlisted ochre-tls-ok
+key ret
+sleep 8000
+type curl --check-revoked https://${HOST_IP}:${NOLIST_PORT}/ 2> /tmp/nolist; run selftest expect /tmp/nolist cannot find out
+key ret
+sleep 8000

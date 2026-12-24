@@ -5,6 +5,8 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 use std::process::Command;
 
+use rt::http::Request;
+
 /// `true`
 pub fn succeed() {}
 
@@ -446,16 +448,28 @@ const MOST: u64 = 4 << 30;
 pub fn wget() {
     run("wget", "wget [-q] [-O file] address\nSaves a file from the web.\n  -O under this name; - is standard output   -q tells nothing", "qO:", |o, out| {
         let [url] = &o.rest[..] else { return misuse("which address? Try wget --help") };
-        fetch("wget", url, Some(o.value('O').map_or_else(|| name_of(url), str::to_owned)).filter(|n| n != "-"), o.has('q'), true, out)
+        fetch("wget", Request::get(&whole(url)), Some(o.value('O').map_or_else(|| name_of(url), str::to_owned)).filter(|n| n != "-"), o.has('q'), true, out)
     });
 }
 
 pub fn curl() {
-    let help = "curl [-sfLO] [-o file] address\nWrites what is at an address. It only gets things (GET) and follows if it moved.\n  -o into a file   -O under its own name   -s tells nothing   -f an error page is a failure";
-    run("curl", help, "sfLSOo:", |o, out| {
+    let help = "curl [-sfLO] [-o file] address\nWrites what is at an address. It only gets things (GET) and follows if it moved.\n  -o into a file   -O under its own name   -s tells nothing   -f an error page is a failure
+  -E file, --cert file   a certificate (PEM) for servers that ask who you are; no other server gets it
+  --key file             its private key, if it is not in the same file
+  --check-revoked        ask the authority of the server's certificate whether it still stands by it";
+    run("curl", help, "sfLSOo:E: cert=E: key=1: check-revoked=2", |o, out| {
         let [url] = &o.rest[..] else { return misuse("which address? Try curl --help") };
         let to = if o.has('O') { Some(name_of(url)) } else { o.value('o').map(str::to_owned) };
-        fetch("curl", url, to, o.has('s'), o.has('f'), out)
+        let mut req = Request::get(&whole(url));
+        if let Some(cert) = o.value('E') {
+            req = req.identity(identity(cert, o.value('1').unwrap_or(cert))?);
+        } else if o.has('1') {
+            return misuse("--key needs a certificate, too (--cert)");
+        }
+        if o.has('2') {
+            req = req.check_revoked();
+        }
+        fetch("curl", req, to, o.has('s'), o.has('f'), out)
     });
 }
 
@@ -466,8 +480,20 @@ fn name_of(url: &str) -> String {
     if name.is_empty() || name == "." || name == ".." || name.contains('\\') { "index.html".into() } else { name.into() }
 }
 
-fn fetch(tool: &str, url: &str, to: Option<String>, quiet: bool, strict: bool, out: Out) -> Ended {
-    let url = if url.contains("://") { url.to_owned() } else { format!("http://{url}") };
+/// An address without its beginning is one of the web.
+fn whole(url: &str) -> String {
+    if url.contains("://") { url.to_owned() } else { format!("http://{url}") }
+}
+
+/// The certificate and the key in these files.
+fn identity(cert: &str, key: &str) -> Result<std::sync::Arc<rt::net::Identity>, Stop> {
+    let read = |name: &str| std::fs::read(name).or_else(|e| say(format!("{name}: {e}")));
+    rt::net::Identity::new(&read(cert)?, &read(key)?).or_else(|e| say(format!("{cert}: {e}")))
+}
+
+fn fetch(tool: &str, req: Request, to: Option<String>, quiet: bool, strict: bool, out: Out) -> Ended {
+    let req = Request { limit: usize::try_from(MOST).unwrap_or(usize::MAX), ..req };
+    let url = req.url.clone();
     // It becomes the file only when it is complete.
     let part = to.as_ref().map(|t| format!("{t}.part"));
     let mut file = match &part {
@@ -476,7 +502,7 @@ fn fetch(tool: &str, url: &str, to: Option<String>, quiet: bool, strict: bool, o
     };
     let show = !quiet && to.is_some() && rt::pty::is_terminal(2);
     let (mut got, mut shown, mut wrote) = (0u64, std::time::Instant::now(), Ok(()));
-    let r = rt::http::download(&url, MOST, &mut |piece, all| {
+    let r = rt::http::shared().stream(&req, &mut |piece, all| {
         got += piece.len() as u64;
         wrote = match &mut file {
             Some(f) => f.write_all(piece),
@@ -496,7 +522,7 @@ fn fetch(tool: &str, url: &str, to: Option<String>, quiet: bool, strict: bool, o
     let done = match (wrote, r) {
         (Err(e), _) => Err(Stop::Io(e)),
         (_, Err(e)) => say(format!("{url}: {e}")),
-        (_, Ok(status)) if strict && !(200..300).contains(&status) => Err(Stop::Say(format!("{url}: the server answered {status}"), 22)),
+        (_, Ok(r)) if strict && !(200..300).contains(&r.status) => Err(Stop::Say(format!("{url}: the server answered {}", r.status), 22)),
         _ => Ok(0),
     };
     if let (Some(p), Some(t)) = (part, to) {

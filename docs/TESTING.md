@@ -7,8 +7,9 @@ ochre suite --arch all
 ```
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `basiclang`, `gfx`,
-   `text`, `image`, `fat`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
-   `web`, `js`, `tls`, `peers`, `usbnet`, `usbhid`, `permit`, `sdcard`, `browserdata`, `rt`, `virgl`,
+   `text`, `image`, `fat`, `filelock`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
+   `web`, `js`, `tls`, `peers`, `usbnet`, `ip6conf`, `usbhid`, `permit`, `sdcard`, `browserdata`,
+   `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
@@ -66,9 +67,11 @@ the whole suite.
 | `usb-stick` | core | a FAT32 stick on xHCI mounts on `/usb` and reads back |
 | `usb-repair` | incident | a stick left dirty with a lost cluster is repaired at mount |
 | `usb-hub` | core | keyboard, tablet and stick behind two nested hubs |
+| `ipv6` | core | a network with IPv6 only (`ipv6_router.py`): addresses from three prefixes and DHCPv6, one that ends after 25 s, a renewal, a name server from DHCPv6, the source address of connections, a router that goes away |
 | `http` | core | plain, chunked, gzip and redirected HTTP; IPv6 SLAAC |
 | `http-hostile` | security | a 2^64−1 chunk size and a broken status line give errors, not hangs or crashes |
 | `tls` | security | TLS 1.3 and 1.2 succeed; expired, wrong-name and self-signed certificates are refused |
+| `tls-identity` | security | a client certificate is shown only by the request that names it; a certificate revoked by a list in `/home/certs` is refused; `curl --check-revoked` with a certificate that is listed, one that is not, and one whose list is missing |
 | `browser` | core | the Browser loads a page |
 | `browser-css` | core | a page with inline and linked CSS and PNG, JPEG (progressive, EXIF-rotated), GIF (interlaced, transparent) and `data:` URL images is rendered and a link in it is followed; a missing style sheet and a file that is not an image are skipped |
 | `browser-js` | core | JavaScript in the Browser: an external and inline scripts change the page, a click runs a handler (text and background change), a timer changes the title; a hostile page (endless loop, throwing script, runaway recursion) is contained and later scripts still run |
@@ -88,6 +91,7 @@ the whole suite.
 | `display-mode` | core | the resolution changes on QEMU's standard VGA; 1366×768, 9000×9000, 0×0, −5×−5 and text are refused |
 | `power-button` | core | QEMU's power button (`system_powerdown`) shuts the system down cleanly: the ACPI fixed event on x86, the Generic Event Device on ARM |
 | `users` | core | `sudo` refused without a password; `passwd` sets one; a wrong password refused, the right one runs `id` as root; `passwd` removes it; passwords never shown |
+| `info-live` | core | `info` keeps its numbers up to date until a key is pressed, and that key is the first one of the next command (screenshots before and after) |
 | `terminal-pty` | core | programs run by the Terminal see a terminal of the window's size and are its foreground process; raw keys (a, ↑ as `ESC [ A`, Ctrl+C as `03`), then line mode again |
 | `gpu-virtio` | core | x86_64 on the paravirtual GPU (the default display): hardware cursor, 1280×800, 1920×1080 and back to 1600×900; 9000×9000 and 0×0 are refused |
 | `screens` | core | a second monitor (1280×720) is plugged into a virtio-gpu while the system runs; the Terminal is dragged over to it and maximised there, and comes back when it is pulled out; `selftest screens` logs the screens and windows, and pictures of parts that no screen has are refused |
@@ -320,7 +324,8 @@ failed post check fails the case.
 |---|---|---|
 | `fresh-home` | a new ext4 `/home` | |
 | `http` | `tests/fixtures/http_server.py` on the host | `HTTP_PORT` |
-| `tls` | `tests/fixtures/tls_server.py` (makes a test CA and certificates); the CA is copied to `/home/certs` | `TLS13_PORT`, `TLS12_PORT`, `EXPIRED_PORT`, `WRONGNAME_PORT`, `SELFSIGNED_PORT` |
+| `ipv6-router` | `tests/fixtures/ipv6_router.py` is the network of the first card: two IPv6 routers, a DHCPv6 and a name server, a web server that checks where a request comes from; no IPv4 | `NETDEV` (used by the suite in place of QEMU's own network) |
+| `tls` | `tests/fixtures/tls_server.py` (makes a test CA, certificates and revocation lists); the CA and its list are copied to `/home/certs`, a client certificate with its key to `/home/client.pem` | `TLS13_PORT`, `TLS12_PORT`, `EXPIRED_PORT`, `WRONGNAME_PORT`, `SELFSIGNED_PORT`, `REVOKED_PORT`, `LISTED_PORT`, `UNLISTED_PORT`, `NOLIST_PORT`, `CLIENT_PORT` |
 | `usb-stick` | a FAT32 stick with `/hello.txt` (`hello-from-usb`) | |
 | `usb-stick-dirty` | the same, damaged by `tests/fixtures/damage_fat.py` | |
 | `sd-card` | a 64 MiB FAT32 SD card image with `/hello.txt` (`hello-from-sd`), used by the `sdcard` machine option | `SD_IMG_JSON` (its path, escaped for QMP JSON) |

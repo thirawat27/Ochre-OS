@@ -215,7 +215,19 @@ impl Tab {
             }
             return None;
         }
+        if keys == Keys::Prompt {
+            self.take_left();
+        }
         self.typed_key(ctx, e, keys)
+    }
+
+    /// What the last program did not read stands before what was typed since then.
+    fn take_left(&mut self) {
+        let left = self.session.left();
+        if !left.is_empty() {
+            let text = left + &self.line.text;
+            self.line.set(&text);
+        }
     }
 
     fn typed_key(&mut self, ctx: &mut Context, e: &abi::Event, keys: Keys) -> Option<Wish> {
@@ -403,6 +415,9 @@ impl Tab {
         self.session.set_size(cols, lines);
         let size = Size { text, cell };
         let keys = self.session.keys();
+        if keys == Keys::Prompt {
+            self.take_left();
+        }
         let user = self.session.user.clone();
 
         let session = self.session.clone();

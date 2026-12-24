@@ -9,8 +9,9 @@ use alloc::vec::Vec;
 use super::cache::{Cache, Entry};
 use super::cookie::{Initiator, Jar};
 use super::url::Url;
-use super::wire::{Conn, Ochre, Reader, System, content_length, keep_alive_secs};
+use super::wire::{Conn, Ochre, Reader, Secrecy, System, content_length, keep_alive_secs};
 use super::{Error, MAX_BODY, Response, decode, headers, user_agent};
+use crate::net::Identity;
 use crate::sync::Mutex;
 
 /// Redirects followed before giving up (as many as other browsers).
@@ -83,6 +84,8 @@ pub struct Request {
     pub follow: bool,
     /// Largest body, before and after it is unpacked.
     pub limit: usize,
+    /// How careful to be with `https`. Other than usual, the cache is left out.
+    pub secrecy: Secrecy,
 }
 
 impl Request {
@@ -96,6 +99,7 @@ impl Request {
             cache: CacheMode::Normal,
             follow: true,
             limit: MAX_BODY,
+            secrecy: Secrecy::default(),
         }
     }
 
@@ -113,9 +117,23 @@ impl Request {
         self.initiator = initiator;
         self
     }
+
+    /// Shows this certificate to the server of the address if it asks for one, and to no other: not
+    /// to one that it redirects to, either.
+    pub fn identity(mut self, identity: Arc<Identity>) -> Request {
+        self.secrecy.identity = Some(identity);
+        self
+    }
+
+    /// Asks the authority of the server's certificate whether it is revoked, before the request goes
+    /// out ([`tls::Config::check_revocation`]). It learns that someone here visits one of many hosts.
+    pub fn check_revoked(mut self) -> Request {
+        self.secrecy.check_revoked = true;
+        self
+    }
 }
 
-type Key = (bool, String, u16);
+type Key = (bool, String, u16, (u64, bool));
 
 #[derive(Default)]
 struct Pool {
@@ -207,6 +225,9 @@ impl Client {
         }
         let mut req = req.clone();
         let mut url = Url::parse(&req.url).ok_or(Error::BadUrl)?;
+        if req.secrecy.identity.is_some() && !url.https {
+            return Err(Error::BadRequest("a client certificate needs https"));
+        }
         for _ in 0..=MAX_REDIRECTS {
             let next = |r: &Response| {
                 let moved = req.follow && matches!(r.status, 301 | 302 | 303 | 307 | 308);
@@ -229,6 +250,7 @@ impl Client {
                 req.headers.retain(|(k, _)| !k.to_ascii_lowercase().starts_with("content-"));
             }
             if !to.same_origin(&url) {
+                req.secrecy.identity = None;
                 req.headers.retain(|(k, _)| !["authorization", "cookie", "proxy-authorization"].contains(&k.to_ascii_lowercase().as_str()));
             }
             url = to;
@@ -291,6 +313,7 @@ impl Client {
         let special = |k: &str| k.eq_ignore_ascii_case("range") || k.eq_ignore_ascii_case("authorization") || k.to_ascii_lowercase().starts_with("if-");
         let cacheable =
             req.method == Method::Get && req.body.is_empty() && req.cache != CacheMode::Off && take.is_none() && !sent.iter().any(|h| special(&h.0));
+        let cacheable = cacheable && req.secrecy.key() == (0, false);
         let cache = self.cache.as_ref().filter(|_| cacheable);
         let (key, now) = (url.to_string(), self.sys.unix_time());
         let old = cache.and_then(|c| c.lock().find(&key, now)).filter(|e| e.fits(&sent));
@@ -381,14 +404,14 @@ impl Client {
             text.push_str(&format!("Content-Length: {}\r\n", req.body.len()));
         }
         text.push_str("\r\n");
-        let slot = self.slot(url)?;
+        let slot = self.slot((url.https, url.host.clone(), url.port, req.secrecy.key()))?;
         // The server may close an idle connection just when it is used. Then a request that only
         // asks is sent again, and the others never go on such a connection.
         let mut old = if req.method.is_safe() { self.idle(&slot.key) } else { None };
         loop {
             let conn = match old.take() {
                 Some(c) => c,
-                None => Conn::new(self.sys.connect(url)?),
+                None => Conn::new(self.sys.connect(url, &req.secrecy)?),
             };
             let until = self.sys.uptime_ms().saturating_add(HEAD_MS);
             let mut reader = Reader { conn, sys: &*self.sys, until };
@@ -406,8 +429,7 @@ impl Client {
     }
 
     /// Waits for a place among the connections to a server.
-    fn slot(&self, url: &Url) -> Result<Slot<'_>, Error> {
-        let key = (url.https, url.host.clone(), url.port);
+    fn slot(&self, key: Key) -> Result<Slot<'_>, Error> {
         let until = self.sys.uptime_ms().saturating_add(HEAD_MS);
         loop {
             {
@@ -465,7 +487,7 @@ fn answer(e: &Entry) -> Response {
 
 /// The client of [`super::get`] and [`super::download`]: a program that loads many files from one
 /// server needs only one handshake.
-pub(super) fn shared() -> Arc<Client> {
+pub fn shared() -> Arc<Client> {
     static SHARED: Mutex<Option<Arc<Client>>> = Mutex::new(None);
     SHARED.lock().get_or_insert_with(Arc::default).clone()
 }
