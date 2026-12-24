@@ -684,8 +684,27 @@ mod fonts {
 
     pub fn engine() -> TextEngine {
         let names = ["NotoSans-Regular", "NotoSans-Bold", "NotoSansThai-Regular", "NotoSansThai-Bold", "NotoSansMono-Regular"];
-        TextEngine::from_fonts(names.iter().filter_map(|n| std::fs::read(format!("/sys/fonts/{n}.ttf")).ok()))
+        TextEngine::from_fonts(names.iter().filter_map(|n| of_system(&format!("/sys/fonts/{n}.ttf"))))
     }
+
+    /// A font file of the system. The memory that it lies in is the same for all programs.
+    fn of_system(path: &str) -> Option<Vec<u8>> {
+        #[cfg(target_os = "ochre")]
+        if let Ok(file) = rt::shm::file(path)
+            && file.len() >= LARGE
+        {
+            // SAFETY: the engine takes only a `Vec`, and never writes to it. The heap of a program
+            // maps every block of this size for itself and gives it back with `MUNMAP` for its
+            // address and size (`libs/system/std-ochre/sys/alloc/ochre.rs`), which is right for a
+            // mapped file as well.
+            return Some(unsafe { Vec::from_raw_parts(file.as_ptr().cast_mut(), file.len(), file.len()) });
+        }
+        std::fs::read(path).ok()
+    }
+
+    /// More than what the heap of a program cuts from larger pieces.
+    #[cfg(target_os = "ochre")]
+    const LARGE: usize = 16 << 10;
 
     /// The theme for the settings, with the font of the user if there is one.
     pub fn theme(text: &mut TextEngine) -> Theme {
@@ -708,7 +727,7 @@ mod fonts {
 
     pub fn load_rest(text: &mut TextEngine) {
         LOADED.store(true, Ordering::Relaxed);
-        if let Ok(file) = std::fs::read("/sys/fonts/NotoSansCJK-Regular.otf") {
+        if let Some(file) = of_system("/sys/fonts/NotoSansCJK-Regular.otf") {
             text.add_font(file);
         }
     }

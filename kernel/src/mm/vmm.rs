@@ -20,8 +20,9 @@ pub enum VmaKind {
     Anon,
     /// Frames supplied by someone else (window buffers, system programs); not freed on unmap.
     Shared,
-    /// Frames of a shared memory object, kept alive by `Vma::owner`; mapped
-    /// eagerly, never freed by the area itself.
+    /// Frames of a shared memory object, kept alive by `Vma::owner`, or of a
+    /// file that stays in memory for good; mapped eagerly, never freed by the
+    /// area itself.
     Object,
 }
 
@@ -178,6 +179,20 @@ impl AddressSpace {
             self.pt.map(addr + i * PAGE_SIZE, pa, fl | flags::USER).map_err(|_| VmError::NoMemory)?;
         }
         Ok(())
+    }
+
+    /// Map frames that stay in memory for good, for reading.
+    pub fn map_kept(&mut self, frames: &[usize]) -> Result<usize, VmError> {
+        let len = frames.len() * PAGE_SIZE;
+        let addr = self.find_gap(len).ok_or(VmError::NoMemory)?;
+        self.add_vma(addr, len, 0, VmaKind::Object)?;
+        for (i, &pa) in frames.iter().enumerate() {
+            if self.pt.map(addr + i * PAGE_SIZE, pa, flags::USER).is_err() {
+                let _ = self.unmap(addr, len);
+                return Err(VmError::NoMemory);
+            }
+        }
+        Ok(addr)
     }
 
     /// Put other frames, each given with its page, into the area at `addr` that

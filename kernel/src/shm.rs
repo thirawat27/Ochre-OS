@@ -7,7 +7,8 @@
 //!
 //! Mapping a regular file gives a private copy of its contents (later writes
 //! to the mapping never reach the file, and the mapping does not see later
-//! writes to the file).
+//! writes to the file). A large file of `/sys`, which never changes, is mapped
+//! where it is if the mapping is only for reading, and takes no more memory.
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -106,6 +107,12 @@ pub fn sys_mmap_fd(fd: usize, len: usize, prot: usize, offset: usize) -> Result<
             let avail = size.saturating_sub(offset);
             if offset > size || len > avail.next_multiple_of(PAGE_SIZE).max(PAGE_SIZE) || len > limit() {
                 return Err(-err::EINVAL);
+            }
+            if fl == 0
+                && let Some(frames) = f.inode.bytes().and_then(|b| crate::elf::frames_at(b, offset, len))
+            {
+                // The rest of the last page is what follows in the image, which holds nothing secret.
+                return p.aspace.lock().map_kept(&frames).map(|va| va as isize).map_err(|_| -err::ENOMEM);
             }
             // Read the part of the file that falls into the mapping, outside any lock.
             let n = len.min(avail);

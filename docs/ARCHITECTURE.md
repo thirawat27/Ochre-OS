@@ -183,7 +183,8 @@ User layout (`libs/system/abi`, `layout`): programs from `0x40_0000`, `mmap` are
   shuts down cleanly. A level-triggered GED interrupt stays masked until `_EVT` served it.
 - `kernel/src/shm.rs`: shared memory objects (`SHM_CREATE`, a set of zeroed frames held
   by descriptors and mappings, freed when the last goes) and `MMAP_FD` (an object is
-  mapped shared; a file is copied into a private area).
+  mapped shared; a file is copied into a private area, except a large one of `/sys` that is only
+  read: its pages in the initrd are mapped, so the fonts are in memory once for all programs).
 - `kernel/src/local.rs`: local stream sockets. A connection is two pipes, so end of file,
   `EPIPE`, non-blocking mode, `POLL` and `EINTR` behave as on pipes. Names (at most 108
   bytes) live in a kernel table, not in the file system, and are freed when the listener

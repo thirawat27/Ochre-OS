@@ -1,6 +1,7 @@
 //! The heap: small blocks from size classes carved out of 64 KiB chunks the
 //! kernel maps, large ones mapped (and unmapped) whole. Fresh mappings are
-//! zero-filled by the kernel.
+//! zero-filled by the kernel. `alovira-ochre` relies on the large ones being
+//! given back with `MUNMAP`: it makes one of a mapped font.
 
 use crate::alloc::Layout;
 use crate::ptr;

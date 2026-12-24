@@ -5,7 +5,7 @@
 use alloc::vec;
 
 fn font(name: &str) -> &'static [u8] {
-    rt::fs::read(&alloc::format!("/sys/fonts/{name}")).map_or(&[], |v| v.leak())
+    rt::shm::file(&alloc::format!("/sys/fonts/{name}")).unwrap_or_default()
 }
 
 fn load() -> text::FontSet {
