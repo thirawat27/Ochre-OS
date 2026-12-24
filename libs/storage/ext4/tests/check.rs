@@ -917,7 +917,7 @@ fn quota_files() {
     let fx = fixture("quota", &["-O", "quota"]);
     // The record of user 0 is in the first leaf.
     let leaf = |img: &Path| {
-        let b = u64::from_str_radix(&format!("{:x}", bmap(img, "<3>", 1)), 16).unwrap() * 4096;
+        let b = bmap(img, "<3>", 1) * 4096;
         (b + 1024, read_at(img, b + 1024, 1024))
     };
     let img = fx.copy("limits");
@@ -927,16 +927,18 @@ fn quota_files() {
     write_at(&img, at + 16 + 8, &1_000_000u64.to_le_bytes());
     fsck_clean(&img);
     let limited = Fixture { t: TempDir::new("quota-limits"), pristine: img, files: fx.files.clone(), inline: false };
+    // Whether a leaf still has it (a file made anew has them elsewhere).
     let limit = |name: &str| {
-        let b = leaf(&limited.t.path(&format!("{name}.img"))).1;
-        u64::from_le_bytes(b[24..32].try_into().unwrap())
+        let img = limited.t.path(&format!("{name}.img"));
+        let file: Vec<u8> = (0..2).flat_map(|l| read_at(&img, bmap(&img, "<3>", l) * 4096, 4096)).collect();
+        file.chunks(1024).skip(2).any(|b| b[24..32] == 1_000_000u64.to_le_bytes())
     };
     let r = scenario(&limited, "quota-usage", &[], true, |img| write_at(img, leaf(img).0 + 16 + 48, &[1, 2, 3]));
     assert!(has(&r, IssueKind::Quota));
-    assert_eq!(limit("quota-usage"), 1_000_000);
+    assert!(limit("quota-usage"));
     let r = scenario(&limited, "quota-tree", &[], true, |img| write_at(img, bmap(img, "<3>", 0) * 4096 + 1024 + 80, &[9, 0, 0, 0]));
     assert!(has(&r, IssueKind::Quota));
-    assert_eq!(limit("quota-tree"), 1_000_000);
+    assert!(limit("quota-tree"));
     let r = scenario(&limited, "quota-header", &[], false, |img| write_at(img, bmap(img, "<3>", 0) * 4096, &[0; 32]));
     assert!(has(&r, IssueKind::Quota));
     // Such a volume is not written to before that.
