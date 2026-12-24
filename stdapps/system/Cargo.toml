@@ -46,4 +46,5 @@ terminal = { path = "../terminal" }
 tools = { path = "../tools" }
 usage = { path = "../usage" }
 vault = { path = "../vault" }
+wasm = { path = "../wasm" }
 wavplay = { path = "../wavplay" }

@@ -78,9 +78,21 @@ fn colors(s: Style, ui: &Ui) -> (Color, Option<Color>) {
     (fore, back)
 }
 
+/// The part of its cell that a block element fills: left, top, right and bottom, from 0 to 1.
+fn block(c: char) -> Option<[f32; 4]> {
+    let c = c as u32;
+    Some(match c {
+        0x2580 => [0.0, 0.0, 1.0, 0.5],
+        0x2581..=0x2588 => [0.0, 1.0 - (c - 0x2580) as f32 / 8.0, 1.0, 1.0],
+        0x2589..=0x258f => [0.0, 0.0, (0x2590 - c) as f32 / 8.0, 1.0],
+        0x2590 => [0.5, 0.0, 1.0, 1.0],
+        _ => return None,
+    })
+}
+
 /// Whether the monospaced font has it, so that many of them can be drawn as one text.
 fn is_even(c: &Cell) -> bool {
-    c.marks[0] == '\0' && matches!(c.ch as u32, 0x20..0x7f | 0xa0..0x300 | 0x370..0x483 | 0x2010..0x2028 | 0x2500..0x25a0)
+    c.marks[0] == '\0' && block(c.ch).is_none() && matches!(c.ch as u32, 0x20..0x7f | 0xa0..0x300 | 0x370..0x483 | 0x2010..0x2028 | 0x2500..0x25a0)
 }
 
 /// Draws a row from a column on.
@@ -111,10 +123,20 @@ pub fn draw_cells<B>(ui: &mut Ui, at: Vec2, row: &Row<B>, from: usize, size: Siz
 fn draw_run(ui: &mut Ui, at: Vec2, text: &str, count: usize, s: Style, even: bool, size: Size) {
     let (ink, ground) = colors(s, ui);
     let (wide, high) = (count as f32 * size.cell.x, size.cell.y);
+    // Both edges on whole pixels, so that nothing shines through between two cells.
+    let scale = ui.ctx.pixels_per_point();
+    let whole = |v: f32| (v * scale).round() / scale;
+    let filled = |left: f32, top: f32, right: f32, bottom: f32| {
+        let (left, top) = (whole(at.x + left * wide), whole(at.y + top * high));
+        rect(left, top, whole(at.x + right * wide) - left, whole(at.y + bottom * high) - top)
+    };
     if let Some(g) = ground {
-        ui.painter().fill(rect(at.x, at.y, wide, high), 0.0, g);
+        ui.painter().fill(filled(0.0, 0.0, 1.0, 1.0), 0.0, g);
     }
-    if !text.trim().is_empty() && ink.a > 0.0 {
+    // The signs of a font do not reach the edges of the cell, and pictures of blocks would have gaps.
+    if let Some([left, top, right, bottom]) = text.chars().next().and_then(block) {
+        ui.painter().fill(filled(left, top, right, bottom), 0.0, ink);
+    } else if !text.trim().is_empty() && ink.a > 0.0 {
         let mut style = TextStyle::new(size.text).monospace().max_lines(1);
         if s.bits & bits::BOLD != 0 {
             style = style.weight(Weight::Bold);

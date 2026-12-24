@@ -1,0 +1,25 @@
+about: contain keeps a program from other files; wasm runs a function and a whole program, which writes only to the folder it was given
+arch: all
+markers: selftest: PASS
+after: expect: ok /tmp/a | expect: ok /tmp/b | expect: ok /tmp/in/c
+forbidden: panic | expect: FAIL
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type mkdir /tmp/in; echo secret > /tmp/s; contain -r /tmp/in cat /tmp/s; echo code $? > /tmp/a; contain -r /tmp/s cat /tmp/s >> /tmp/a
+key ret
+sleep 3000
+type printf '(module (func (export "add") (param i32 i64) (result i64) (i64.add (i64.extend_i32_s (local.get 0)) (local.get 1))))' > /tmp/add.wat; wasm -f add /tmp/add.wat -2 44 > /tmp/b
+key ret
+sleep 3000
+type printf '(module (import "wasi_snapshot_preview1" "path_open" (func $o (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32))) (import "wasi_snapshot_preview1" "fd_write" (func $w (param i32 i32 i32 i32) (result i32))) (memory (export "memory") 1) (data (i32.const 8) "\\14\\00\\00\\00\\05\\00\\00\\00") (data (i32.const 20) "wrote") (data (i32.const 30) "c") (func (export "_start") (drop (call $o (i32.const 3) (i32.const 1) (i32.const 30) (i32.const 1) (i32.const 1) (i64.const 64) (i64.const 0) (i32.const 0) (i32.const 0))) (drop (call $w (i32.load (i32.const 0)) (i32.const 8) (i32.const 1) (i32.const 4)))))' > /tmp/file.wat
+key ret
+sleep 4000
+type wasm -d /tmp/in /tmp/file.wat; run selftest expect /tmp/a code 1; run selftest expect /tmp/b 42; run selftest expect /tmp/in/c wrote
+key ret
+sleep 4000

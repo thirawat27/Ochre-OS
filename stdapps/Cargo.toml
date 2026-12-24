@@ -1,5 +1,5 @@
 # Programs that use Rust's standard library on Ochre (target
-# <arch>-unknown-ochre; built by `cargo gom std` / `cargo gom build`).
+# <arch>-unknown-ochre; built by `ochre std` / `ochre build`).
 [workspace]
 resolver = "3"
 members = [
@@ -9,7 +9,7 @@ members = [
     "memory", "merge", "mines", "network", "notepad", "notes", "opener", "paint", "passgen",
     "piano", "qr", "recovery", "regex", "reversi", "settings", "shot", "showcase", "snake", "store",
     "studio3d", "sudoku", "system", "taskmgr", "terminal", "todo", "tools", "typing", "units",
-    "usage", "vault", "wavplay",
+    "usage", "vault", "wasm", "wavplay",
 ]
 
 [workspace.package]

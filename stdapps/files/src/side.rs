@@ -34,7 +34,8 @@ pub struct Place {
 
 /// Where the disks are in the folders, the longest path first.
 pub fn mounts() -> Vec<String> {
-    let mut all: Vec<String> = fs::mounts().lines().filter_map(|l| l.split(' ').next()).filter(|m| m.starts_with('/')).map(str::to_owned).collect();
+    let mut all: Vec<String> =
+        fs::mounts().lines().filter_map(|l| l.split(' ').next()).filter(|m| m.starts_with('/') && !matches!(*m, "/proc" | "/dev")).map(str::to_owned).collect();
     all.sort_by_key(|m| std::cmp::Reverse(m.len()));
     all
 }

@@ -13,6 +13,7 @@ pub mod compare;
 pub mod digest;
 pub mod facts;
 pub mod files;
+pub mod info;
 pub mod less;
 pub mod lines;
 pub mod live;

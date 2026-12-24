@@ -92,6 +92,47 @@ fn env_with(o: &Options, all: std::collections::BTreeMap<String, String>, out: O
     }
 }
 
+/// `beep`: the speaker of a PC, which sounds without a sound card.
+pub fn beep() {
+    run("beep", "beep [-f hertz] [-l milliseconds]\nSounds a tone on the speaker of the computer (750 Hz, 200 ms), if it has one.", "f:l:", |o, _| {
+        let (hz, ms) = (o.number('f', 750u32)?, o.number('l', 200u32)?);
+        match std::fs::OpenOptions::new().write(true).open("/dev/speaker") {
+            Ok(mut f) => f.write_all(format!("{hz} {ms}").as_bytes())?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return say("this computer has no speaker of its own"),
+            Err(e) => return Err(e.into()),
+        }
+        Ok(0)
+    });
+}
+
+const CONTAIN: &str = "contain [-gn] [-r path]… [-w path]… program [argument…]
+Starts a program in a sandbox: it reaches only the system's own files, itself and what is said here.
+  -r it may read this file or folder   -w it may change it too
+  -n it may use the network   -g it may open windows and play sound";
+
+pub fn contain() {
+    run("contain", CONTAIN, "+gnr:w:", |o, _| {
+        let Some(name) = o.rest.first() else { return misuse("which program? Try contain --help") };
+        let full = |p: &str| std::path::absolute(p).map(|p| p.to_string_lossy().into_owned());
+        let mut rules = String::from("r /sys\nr /proc\nw /dev\n");
+        if let Some(own) = found(name) {
+            rules += &format!("r {}\n", full(&own)?);
+        }
+        for (kind, paths) in [('r', o.all('r')), ('w', o.all('w'))] {
+            for p in paths {
+                // A link counts as what it leads to, which has to be there.
+                let real = std::fs::canonicalize(p).or_else(|e| say(format!("{p}: {e}")))?;
+                rules += &format!("{kind} {}\n", real.display());
+            }
+        }
+        let allow = if o.has('n') { rt::abi::sandbox::NETWORK } else { 0 } | if o.has('g') { rt::abi::sandbox::WINDOWS } else { 0 };
+        if let Err(e) = rt::proc::sandbox(&rules, allow) {
+            return say(format!("no sandbox: {}", rt::abi::err::name(e)));
+        }
+        start(&o.rest).or_else(|(t, c)| Err(Stop::Say(t, c)))
+    });
+}
+
 pub fn time() {
     run("time", "time program [argument…]\nStarts a program and tells how long it took.", "+", |o, _| {
         if o.rest.is_empty() {
@@ -408,9 +449,7 @@ pub fn which() {
         }
         let mut code = 0;
         for n in &o.rest {
-            let found =
-                if n.contains('/') { Some(n.clone()).filter(|n| Path::new(n).is_file()) } else { places(n).into_iter().find(|p| Path::new(p).is_file()) };
-            match found {
+            match found(n) {
                 Some(p) => writeln!(out, "{p}")?,
                 None => code = tell("which", &format!("{n} is not there"), 1),
             }
@@ -430,6 +469,12 @@ pub fn whereis() {
         }
         Ok(0)
     });
+}
+
+/// The file that starts under this name.
+fn found(name: &str) -> Option<String> {
+    let all = if name.contains('/') { vec![name.to_owned()] } else { places(name) };
+    all.into_iter().find(|p| Path::new(p).is_file())
 }
 
 /// Where a program of this name can be, in the order in which the system looks.

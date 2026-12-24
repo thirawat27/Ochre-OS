@@ -1,5 +1,5 @@
 //! The programs of the system in one file. `/sys/apps/<name>` is a link to it, and the name that it
-//! is started by tells which program to be (see `gom/src/stdport.rs`).
+//! is started by tells which program to be (see `ochre/src/stdport.rs`).
 
 macro_rules! programs {
     ($($name:ident = $main:path),* $(,)?) => {
@@ -12,7 +12,7 @@ macro_rules! programs {
     };
 }
 
-// `cargo gom` reads this list too: it makes the links.
+// `ochre` reads this list too: it makes the links.
 programs! {
     archives = archives::main,
     base64 = tools::digest::base64,
@@ -20,6 +20,7 @@ programs! {
     bc = tools::number::bc,
     browser = browser::main,
     cal = tools::calendar::cal,
+    beep = tools::system::beep,
     calc = calc::main,
     calendar = calendar::main,
     cat = tools::text::cat,
@@ -30,6 +31,7 @@ programs! {
     compare = compare::main,
     contacts = contacts::main,
     convert = convert::main,
+    contain = tools::system::contain,
     curl = tools::system::curl,
     cut = tools::text::cut,
     desktop = desktop::main,
@@ -51,6 +53,7 @@ programs! {
     hexdump = tools::digest::hexdump,
     imageview = imageview::main,
     installer = installer::main,
+    info = tools::info::info,
     json = json::main,
     ledger = ledger::main,
     less = tools::less::main,
@@ -106,6 +109,7 @@ programs! {
     unzip = tools::archives::unzip,
     usage = usage::main,
     vault = vault::main,
+    wasm = wasm::main,
     watch = tools::live::watch,
     wavplay = wavplay::main,
     wc = tools::text::wc,
