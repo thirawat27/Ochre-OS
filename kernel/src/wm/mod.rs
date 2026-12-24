@@ -1283,7 +1283,8 @@ impl Wm {
         let now_at = |i: usize| new.iter().position(|p| p.0 == before[i].0);
         let is_same = |i: usize, to: usize| new[to].0 == before[i].0 && (new[to].1.w, new[to].1.h) == (before[i].1.w, before[i].1.h);
         let from = screens::at(&was, self.cx, self.cy);
-        (self.cx, self.cy) = match now_at(from) {
+        // At the start there were no screens before.
+        (self.cx, self.cy) = match was.get(from).and_then(|_| now_at(from)) {
             Some(to) => screens::nearest(&self.places, self.cx - was[from].x + self.places[to].x, self.cy),
             None => (main.w / 2, main.h / 2),
         };
