@@ -144,7 +144,7 @@ the whole suite.
 | `services` | core | three boots in text mode: a service that crashes comes back, one that always crashes is given up, an ordinary user is refused every change (also by raw requests and with the places for clients taken), a stubborn one is killed, the killed manager comes back, `disable` and `enable` last over a boot; `httpd` serves the host (`tests/fixtures/web_client.py`: ranges, dates, keep-alive, ways out of the folder, wrong requests, 300 clients that vanish, 300 that say nothing, slow ones, 150 at once) |
 | `server-limits` | core | `selftest server`: 220 sockets in one program, 64 clients at once, clients that vanish before they are accepted, listeners until the memory for them is used up; logs what a socket costs |
 | `start-menu` | core | a right click on an app pins it to the bar and unpins it; the arrow keys choose an app, also when they are pressed faster than the screen is drawn, and Enter opens it |
-| `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; one appears on the screen and a click on it opens the Calculator; Do not disturb keeps a post without showing it |
+| `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; one appears on the screen and a click on it opens Notepad; Do not disturb keeps a post without showing it |
 | `lock-screen` | security | Win+L locks over the session; nothing of the windows shows and keys reach no window; three wrong passwords are refused (each delayed), the right one unlocks; the password is removed again |
 
 ### What the self-test covers

@@ -112,7 +112,7 @@ as the system sent them). A closure is a program too: `App::new("Hi").run(|ui: &
 and `ui.ctx.window()` tells which one it is; the first has the name `""`.
 
 **`kit`** has the layouts that programs share: `page`, `sections` with `sections_menu`, `beside`,
-`empty` and `shelf`. `userland/apps/showcase` shows the widgets, and `ochre preview showcase` draws it.
+`empty` and `shelf`. The app `showcase` in ochre-registry shows the widgets.
 
 **Files.** Use `std::fs`. The files of the user are in `/home`; `/sys` cannot be written. A program
 opened with a file gets its path in `std::env::args`. `alovira::files::open(path)` opens a file with

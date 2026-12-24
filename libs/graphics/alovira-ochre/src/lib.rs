@@ -49,7 +49,7 @@ pub use sound::Ringing;
 
 /// The font file of the user (`abi::config::FONT` 2).
 pub const OWN_FONT: &str = "/home/font.ttf";
-pub use pictures::{Picture, WALLPAPERS, decode, program_icon, wallpaper};
+pub use pictures::{Picture, WALLPAPERS, decode, forget_icon, is_icon, program_icon, wallpaper};
 
 /// A program with a user interface. Any function that takes a [`Ui`] is one.
 pub trait Program {

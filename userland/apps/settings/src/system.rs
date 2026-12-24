@@ -7,7 +7,7 @@ use alovira::{Ringing, files, icons, is_thai, programs, sound};
 use crate::about;
 use crate::account::{MESSAGE, Person};
 use crate::find::group;
-use crate::{Section, choose, choose_long, fact, get, row, set, slide, switch, switch_bit, times, wide_row};
+use crate::{Section, backup, choose, choose_long, fact, get, row, set, slide, switch, switch_bit, times, wide_row};
 
 const TIMEZONES: [(i64, &str); 24] = [
     (-600, "Honolulu"),
@@ -52,6 +52,22 @@ struct Volume {
     space: Option<(u64, u64)>,
 }
 
+/// The programs for files: which are installed, and what was chosen for each of [`files::KINDS`].
+struct Openers {
+    installed: Vec<&'static str>,
+    chosen: Vec<Option<String>>,
+}
+
+impl Openers {
+    fn read() -> Self {
+        let mut installed: Vec<_> = files::KINDS.iter().flat_map(|k| k.1).copied().collect();
+        installed.sort_unstable();
+        installed.dedup();
+        installed.retain(|p| alovira::apps::is_installed(p));
+        Self { installed, chosen: files::KINDS.iter().map(|k| rt::settings::get_str(&format!("default.{}", k.0))).collect() }
+    }
+}
+
 #[derive(Default)]
 pub struct System {
     volumes: Option<Vec<Volume>>,
@@ -65,6 +81,7 @@ pub struct System {
     message: Option<String>,
     leaving: Option<bool>,
     ringing: Option<Ringing>,
+    openers: Option<Openers>,
     pub wrong: Option<String>,
 }
 
@@ -77,6 +94,21 @@ impl System {
     pub fn read_again(&mut self, ctx: &mut Context) {
         self.message = None;
         self.person.forget(ctx);
+        self.look_again();
+    }
+
+    /// Programs may have come or gone.
+    pub fn look_again(&mut self) {
+        self.openers = None;
+    }
+
+    fn openers(&mut self) -> &mut Openers {
+        self.openers.get_or_insert_with(Openers::read)
+    }
+
+    /// Whether nobody has chosen another program for a kind of file.
+    pub fn has_first_openers(&mut self) -> bool {
+        self.openers().chosen.iter().zip(files::KINDS).all(|(chosen, (_, all))| backup::is_first(all, chosen.as_deref()))
     }
 
     pub fn page(&mut self, ui: &mut Ui, section: Section) {
@@ -89,7 +121,7 @@ impl System {
             Section::Input => input(ui),
             Section::Account => self.account(ui),
             Section::Storage => self.storage(ui),
-            Section::Programs => programs_for_files(ui),
+            Section::Programs => programs_for_files(ui, self.openers()),
             _ => self.about(ui),
         }
     }
@@ -429,10 +461,11 @@ fn input(ui: &mut Ui) {
     });
 }
 
-fn programs_for_files(ui: &mut Ui) {
+fn programs_for_files(ui: &mut Ui, openers: &mut Openers) {
     group(ui, tr("Open files with"));
     ui.section(tr("Open files with"), |ui| {
-        for (kind, all) in files::KINDS {
+        let installed = &openers.installed;
+        for ((kind, all), choice) in files::KINDS.into_iter().zip(&mut openers.chosen) {
             let title = match kind {
                 "text" => tr("Text (.txt, .md, .csv, …)"),
                 "web" => tr("Web pages (.html)"),
@@ -442,14 +475,14 @@ fn programs_for_files(ui: &mut Ui) {
                 "contact" => tr("Contacts (.vcf)"),
                 _ => tr("Archives (.zip, .tar, .gz)"),
             };
-            let key = format!("default.{kind}");
-            let chosen = files::choice(kind, rt::settings::get_str(&key).as_deref());
-            let all: Vec<&str> = all.iter().copied().filter(|p| Some(*p) == chosen || alovira::apps::is_installed(p)).collect();
+            let chosen = files::choose(kind, choice.as_deref(), |p| installed.contains(&p));
+            let all: Vec<&str> = all.iter().copied().filter(|p| Some(*p) == chosen || installed.contains(p)).collect();
             let names: Vec<_> = all.iter().map(|p| programs::title(p, is_thai()).unwrap_or(p)).collect();
             let mut now = all.iter().position(|p| Some(*p) == chosen).unwrap_or(0);
             row(ui, title, |ui| {
                 if ui.combo_sized(title, &mut now, &names, 170.0) {
-                    _ = rt::settings::store_str(&key, all[now]);
+                    _ = rt::settings::store_str(&format!("default.{kind}"), all[now]);
+                    *choice = Some(all[now].into());
                 }
             });
         }

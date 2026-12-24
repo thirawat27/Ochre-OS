@@ -635,7 +635,11 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             return Ok(0);
         }
         sys::NOTIFY => {
-            let (title, body, action) = notify_args(&a)?;
+            let (title, body, mut action) = notify_args(&a)?;
+            // The action would run outside of the sandbox of the program.
+            if p.sandbox.lock().is_some() {
+                action.clear();
+            }
             let quiet = crate::config::get(abi::config::DND) == 1;
             let mut g = WM.lock();
             let wm = g.as_mut().ok_or(-err::ENODEV)?;
@@ -2578,7 +2582,7 @@ fn run_action(action: &str, cred: crate::users::Cred) {
         return;
     };
     let opts = proc::SpawnOpts { cred: Some(cred), ..Default::default() };
-    match proc::spawn_ex(&path, &arg, 0, opts) {
+    match crate::syscall::may_start(cred, &path).and_then(|()| proc::spawn_ex(&path, &arg, 0, opts)) {
         Ok(_) => klog!("wm: notification opened {}", prog),
         Err(e) => klog!("wm: notification action {}: {}", prog, abi::err::name(e)),
     }
