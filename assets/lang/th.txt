@@ -1474,7 +1474,6 @@ Counts only while the system speaks Thai. = มีผลเมื่อใช้
 Programs that are open change at once. = โปรแกรมที่เปิดอยู่จะเปลี่ยนภาษาทันที
 Right, for a mouse in the left hand. = เลือกขวาถ้าใช้เมาส์ด้วยมือซ้าย
 As on a phone, where the finger moves the page. = เหมือนบนโทรศัพท์ที่นิ้วลากหน้าไปตามทาง
-The ` key at the upper left, or Alt+Shift, changes it while you type. = กดปุ่ม ` มุมซ้ายบน หรือ Alt+Shift เพื่อสลับระหว่างพิมพ์
 Keys that work everywhere. = ปุ่มที่ใช้ได้ทุกที่
 On the lock screen and in Apps. = แสดงบนหน้าจอล็อกและในหน้าแอป
 It unlocks the screen and is asked for before changes to the system. = ใช้ปลดล็อกหน้าจอ และระบบจะถามก่อนเปลี่ยนแปลงระบบ
