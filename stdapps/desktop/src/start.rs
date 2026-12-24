@@ -4,7 +4,7 @@ use alovira::prelude::*;
 use alovira::{ImageId, Key, close_window, icons, program_icon};
 
 use crate::apps::{App, GROUPS};
-use crate::seam::{BODY, STRONG, chosen, edges, on_seam, text_at, text_in};
+use crate::seam::{BODY, SHEET, STRONG, chosen, on_seam, text_at, text_in};
 use crate::state::State;
 use crate::{START, Want};
 
@@ -80,8 +80,7 @@ impl Start {
 
     pub fn ui(&mut self, ui: &mut Ui, state: &mut State) -> Vec<Want> {
         let mut wants = Vec::new();
-        on_seam(ui, 0.0, |ui| {
-            edges(ui);
+        on_seam(ui, SHEET, |ui| {
             let all = ui.ctx.screen();
             if ui.ctx.input.take_key(Key::Escape) {
                 close_window(START);

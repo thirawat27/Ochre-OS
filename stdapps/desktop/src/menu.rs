@@ -4,7 +4,7 @@ use abi::win;
 use alovira::prelude::*;
 use alovira::{Key, close_window, icons};
 
-use crate::seam::{BODY, SMALL, chosen, on_seam, text_at};
+use crate::seam::{BODY, LITTLE, SMALL, chosen, on_seam, text_at};
 use crate::state::State;
 use crate::{MENU, Want};
 
@@ -109,7 +109,7 @@ impl Menu {
         if ui.ctx.input.take_key(Key::Escape) {
             close_window(MENU);
         }
-        on_seam(ui, 12.0, |ui| {
+        on_seam(ui, LITTLE, |ui| {
             let mut y = EDGE;
             for (i, line) in self.lines.iter().enumerate() {
                 let place = rect(EDGE, y, W - 2.0 * EDGE, line.height());

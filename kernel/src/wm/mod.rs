@@ -2397,7 +2397,11 @@ impl Wm {
         }
         let glass = win.flags & win::GLASS != 0;
         if glass {
-            c.glass(body, rad, &self.backdrop, self.w, 0);
+            // What is out of the window has corners too, but nobody sees them.
+            let (whole, clip) = (win.glass.map_or(body, |g| g.0.offset(rect.x, rect.y)), c.clip());
+            c.set_clip(body.intersect(&clip));
+            c.glass(whole, rad, &self.backdrop, self.w, 0);
+            c.set_clip(clip);
         }
         let cl = rect;
         let vis = cl.intersect(r).intersect(&c.clip());

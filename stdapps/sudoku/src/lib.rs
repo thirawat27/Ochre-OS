@@ -333,7 +333,7 @@ impl Sudoku {
         let (ink, faint) = (ui.surface.text(), ui.surface.secondary());
         let own = if ui.ctx.theme.dark { accent.lerp(Color::WHITE, 0.35) } else { accent.lerp(Color::BLACK, 0.3) };
         let c = board.cell;
-        ui.painter().fill(board.rect, Corners::Round(2.0), paper);
+        ui.painter().fill(board.rect, table::ROUND, paper);
         let wait = self.making.is_some();
         let same = self.now.cells[self.cursor];
         for i in 0..81 {
@@ -351,7 +351,7 @@ impl Sudoku {
                 0.0
             };
             if tint > 0.0 {
-                ui.painter().fill(r, Corners::Sharp, paper.lerp(accent, tint));
+                ui.painter().inside(board.outline()).fill(r, Corners::Sharp, paper.lerp(accent, tint));
             }
             if d == 0 {
                 for n in (1..=9u8).filter(|n| self.now.notes[i] & (1 << n) != 0) {
@@ -379,13 +379,14 @@ impl Sudoku {
             }
         }
         let (thin, thick) = (paper.lerp(ink, 0.16), paper.lerp(ink, 0.6));
-        for (strong, k) in (0..=9).filter(|k| k % 3 != 0).map(|k| (false, k)).chain([(true, 0), (true, 3), (true, 6), (true, 9)]) {
+        for (strong, k) in (0..=9).filter(|k| k % 3 != 0).map(|k| (false, k)).chain([(true, 3), (true, 6)]) {
             let (w, color) = if strong { (2.0, thick) } else { (1.0, thin) };
             let d = k as f32 * c;
             let (a, b) = (board.rect.min, board.rect.max);
             ui.painter().fill(rect(a.x + d - 0.5 * w, a.y - 1.0, w, b.y - a.y + 2.0), Corners::Sharp, color);
             ui.painter().fill(rect(a.x - 1.0, a.y + d - 0.5 * w, b.x - a.x + 2.0, w), Corners::Sharp, color);
         }
+        ui.painter().stroke(board.rect.expand(1.0), table::ROUND, 2.0, thick);
         if !wait {
             table::mark(ui, board.place(self.cursor % 9, self.cursor / 9));
         }

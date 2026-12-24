@@ -6,7 +6,7 @@ use alovira::{close_window, icons, program_icon};
 use rt::win::Notification;
 
 use crate::Want;
-use crate::seam::{BODY, STRONG, on_seam, text_at};
+use crate::seam::{BODY, LITTLE, STRONG, on_seam, round, text_at};
 
 const W: i32 = 360;
 const H: i32 = 84;
@@ -54,12 +54,12 @@ impl Toasts {
         }
         t.last = Some(now);
         let mut done = t.left <= 0.0;
-        on_seam(ui, 12.0, |ui| {
+        on_seam(ui, LITTLE, |ui| {
             let all = ui.ctx.screen();
             let r = ui.interact(ui.id().with("open"), all, Sense::Click);
             if r.hovered {
                 let ink = ui.surface.text();
-                ui.painter().fill(all, Corners::Round(12.0), ink.alpha(0.05));
+                ui.painter().fill(all, Corners::Round(round(LITTLE)), ink.alpha(0.05));
             }
             note(ui, all, &t.note);
             let place = rect(all.max.x - 34.0, 8.0, 26.0, 26.0);

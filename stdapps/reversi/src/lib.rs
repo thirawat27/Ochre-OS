@@ -235,8 +235,8 @@ impl Reversi {
         for i in 0..64 {
             let r = board.place(i % 8, i / 8);
             let fill = if self.last == Some(i) { dark.lerp(accent, 0.5) } else { dark };
-            ui.painter().fill(r, Corners::Sharp, fill);
-            ui.painter().stroke(r.expand(0.5), Corners::Sharp, 1.0, dark.lerp(Color::BLACK, 0.25));
+            ui.painter().inside(board.outline()).fill(r, Corners::Sharp, fill);
+            ui.painter().inside(board.outline()).stroke(r.expand(0.5), Corners::Sharp, 1.0, dark.lerp(Color::BLACK, 0.25));
             let (now, was) = (self.discs.0[i], self.before.0[i]);
             if legal.contains(&i) {
                 let size = if over == Some(i) { 0.5 } else { 0.24 };

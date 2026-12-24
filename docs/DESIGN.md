@@ -6,7 +6,7 @@ kernel only composes windows (see [ARCHITECTURE.md](ARCHITECTURE.md)). How to wr
 [APPS.md](APPS.md).
 
 Ochre is a pigment out of the ground. The system is one dark seam of it at the edge of the screen,
-and everything that belongs to the system stands on that seam. Programs are light or dark as the
+and everything that belongs to the system is made of that seam. Programs are light or dark as the
 user likes, so it is always clear what is the system and what is a program.
 
 ## The desktop
@@ -34,11 +34,14 @@ user likes, so it is always clear what is the system and what is a program.
   in the accent color for the one in use and faint for a minimized one. A click starts the program,
   goes to its next window, or minimizes its only one. A middle click starts it once more, a right
   click lists its windows and pins it.
-- **Sheet**: whatever the system shows stands on the bar, in the same dark material, as large as
+- **Sheet**: whatever the system shows floats 10 off the bar, in the same dark material, as large as
   what is in it. *Apps* is at the left: search, the programs by what they are for, the user, and
   the way to lock, restart and shut down. *Now* is at the right, 400 wide: notifications, the
-  month, the volume and eight switches. The open windows are in the middle, the last used first.
+  month, the volume and eight switches.
   There is no second place to look for anything.
+- **Open windows** (Alt+Tab): in the middle of the screen a picture of every window in its own shape,
+  the last used one first, in as many rows as they need. The icon of the program stands on the lower
+  edge of its picture, the title below. A ring in the accent color moves to the chosen one.
 - **Notifications** come up in the lower right corner, 360 by 84, three at most, for 5 seconds or
   as long as the pointer is on them. *Now* keeps them.
 - **Empty desktop**: the time and the day at the lower left, and the files of `/home/Desktop` in
@@ -75,7 +78,7 @@ the title bar is drawn in one place, `libs/alovira-ochre/src/frame.rs`, and its 
 | Accent | the user's: Ochre `#D9822B`, Lagoon `#0F9D9A`, Indigo `#5B5BD6`, Rose `#D6457A`, Moss `#5B9A3C`, Graphite `#6B7280`, or a color of their own |
 | Programs | the background of the theme, light or dark |
 | Spacing | 4, 8, 12, 16, 24 |
-| Corners | 12 for windows, menus and notifications, 8 inside of them, none where something touches the edge of the screen |
+| Corners | 14 for windows, menus and notifications and for the bar where it meets the desktop, 20 for sheets, 9 inside of them, 10 for boards; none for a window that fills the screen or half of it. The setting "Round corners" changes all of them |
 | Text | Noto Sans 13; captions 11.5; titles 21; the time on the desktop 88 bold |
 
 The accent color marks one thing on a screen: what is chosen, or the button that does what the

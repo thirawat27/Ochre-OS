@@ -4,7 +4,7 @@
 mod color;
 
 use alovira::prelude::*;
-use alovira::{Command, Key, kit};
+use alovira::{Command, Key, Outline, kit};
 
 use color::{contrast, describe, hsl_to_rgb, luminance, palettes, parse_hex, rgb_to_hsl};
 
@@ -65,6 +65,7 @@ impl Colors {
         // In lightness each column goes from white over its color to black.
         const COLUMNS: usize = 48;
         let w = square.width() / COLUMNS as f32;
+        let shape = Outline::new(square, Corners::Round(12.0));
         for i in 0..COLUMNS {
             let s = i as f32 / (COLUMNS - 1) as f32;
             let full = paint(hsl_to_rgb(self.h, s, 0.5));
@@ -73,13 +74,13 @@ impl Colors {
             let wide = if i + 1 < COLUMNS { w + 1.0 } else { w };
             // On a whole pixel, or a line shows where the two parts meet.
             let half = (0.5 * square.height()).round();
-            ui.painter().fill(rect(x, square.min.y, wide, half), Corners::Sharp, Paint::vertical(Color::WHITE, full));
-            ui.painter().fill(rect(x, square.min.y + half, wide, half), Corners::Sharp, Paint::vertical(full, Color::BLACK));
+            ui.painter().inside(shape).fill(rect(x, square.min.y, wide, half), Corners::Sharp, Paint::vertical(Color::WHITE, full));
+            ui.painter().inside(shape).fill(rect(x, square.min.y + half, wide, half), Corners::Sharp, Paint::vertical(full, Color::BLACK));
         }
         for i in 0..36 {
             let w = bar.width() / 36.0;
             let at = |i: usize| paint(hsl_to_rgb(i as f32 * 10.0, 1.0, 0.5));
-            ui.painter().fill(
+            ui.painter().inside(Outline::new(bar, Corners::Capsule)).fill(
                 rect(bar.min.x + i as f32 * w, bar.min.y, if i < 35 { w + 1.0 } else { w }, 24.0),
                 Corners::Sharp,
                 Paint::horizontal(at(i), at(i + 1)),

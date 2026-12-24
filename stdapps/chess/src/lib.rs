@@ -595,10 +595,10 @@ impl Chess {
             if check == Some(sq) {
                 color = color.lerp(danger, 0.6);
             }
-            ui.painter().fill(r, Corners::Sharp, color);
+            ui.painter().inside(board.outline()).fill(r, Corners::Sharp, color);
             if lines {
                 // Thai boards have one color and lines.
-                ui.painter().stroke(r.expand(0.5), Corners::Sharp, 1.0, dark.lerp(Color::BLACK, 0.25));
+                ui.painter().inside(board.outline()).stroke(r.expand(0.5), Corners::Sharp, 1.0, dark.lerp(Color::BLACK, 0.25));
             }
             let other = if lines || !is_dark { dark.lerp(Color::BLACK, 0.3) } else { light };
             if x == 0 {

@@ -182,7 +182,7 @@ impl Blocks {
         self.column = column;
         let colors = table::hues::<7>(&ui.ctx.theme);
         let (paper, ink) = (table::paper(&ui.ctx.theme), ui.surface.text());
-        ui.painter().fill(board.rect, Corners::Round(6.0), paper);
+        ui.painter().fill(board.rect, table::ROUND, paper);
         for x in 1..W {
             let r = board.place(x, 0);
             ui.painter().fill(rect(r.min.x, r.min.y, 1.0, board.rect.height()), Corners::Sharp, ink.alpha(0.05));

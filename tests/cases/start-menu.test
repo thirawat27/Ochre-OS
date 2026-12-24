@@ -11,17 +11,17 @@ wait desktop: start menu with
 sleep 1500
 shot sheet
 # Clock is not on the bar at first; its icon comes after the pinned ones.
-rclick 75 472
+rclick 85 462
 sleep 1000
 shot pin-menu
-click 135 528
+click 145 518
 wait desktop: pinned clock
 sleep 1500
 shot pinned
 changed sheet pinned 382 850 40 40
-rclick 75 472
+rclick 85 462
 sleep 1000
-click 135 528
+click 145 518
 wait desktop: unpinned clock
 sleep 1500
 shot unpinned

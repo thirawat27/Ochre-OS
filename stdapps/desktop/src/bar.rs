@@ -7,7 +7,7 @@ use alovira::prelude::*;
 use alovira::{close_window, handle_of, icons, program_icon, redraw};
 
 use crate::menu::Line;
-use crate::seam::{SMALL, STRONG, on_seam, one_line, text_in};
+use crate::seam::{SMALL, STRONG, on_bar, on_seam, one_line, round, text_in};
 use crate::state::State;
 use crate::{MENU, NOW, START, TIP, WINDOWS, Want};
 
@@ -66,7 +66,7 @@ impl Bar {
         self.s = Sizes::now();
         let mut wants = Vec::new();
         let mut under = None;
-        on_seam(ui, 0.0, |ui| {
+        on_bar(ui, |ui| {
             self.head(ui, &mut under, &mut wants);
             let all = ui.ctx.screen();
             let end = self.end(ui, state, &mut under, &mut wants);
@@ -191,7 +191,7 @@ impl Bar {
             let y = if crate::bar_is_at_top() { from_edge } else { height - 3.0 - from_edge };
             let layer = rect(plate.center().x - 13.0, y, 26.0, 3.0);
             let color = if w.focused != 0 { accent } else { ink.alpha(if w.minimized != 0 { 0.25 } else { 0.55 }) };
-            ui.painter().fill(layer, 1.0, color);
+            ui.painter().fill(layer, Corners::Capsule, color);
         }
         ui.describe(|| alovira::access::AccessNode::new(r.id, alovira::access::Role::Button, r.rect, state.title_of(name)));
     }
@@ -316,10 +316,10 @@ impl Bar {
         let plate = Rect::from_center_size(keys.rect.center(), vec2(34.0, 22.0));
         if keys.hovered {
             let fill = ui.surface.fill();
-            ui.painter().fill(plate, Corners::Round(6.0), fill);
+            ui.painter().fill(plate, Corners::Round(round(7.0)), fill);
             *under = Some((tr("Keyboard").into(), plate.center().x));
         }
-        ui.painter().stroke(plate, Corners::Round(6.0), 1.0, faint);
+        ui.painter().stroke(plate, Corners::Round(round(7.0)), 1.0, faint);
         text_in(ui, plate, if s.thai_keys { "ไทย" } else { "EN" }, SMALL.weight(Weight::Semibold), text);
         if keys.clicked {
             _ = rt::config_set(config::KBD_LAYOUT, i64::from(!s.thai_keys));
@@ -366,7 +366,7 @@ impl Bar {
     }
 
     pub fn tip(&mut self, ui: &mut Ui) -> Vec<Want> {
-        on_seam(ui, 8.0, |ui| {
+        on_seam(ui, 10.0, |ui| {
             let (all, ink) = (ui.ctx.screen(), ui.surface.text());
             text_in(ui, all, &self.tip, STRONG, ink);
         });

@@ -9,7 +9,7 @@ use std::time::Duration;
 use alovira::access::{AccessNode, Role};
 use alovira::input::Event;
 use alovira::prelude::*;
-use alovira::{Command, Key, Painter, icons, kit};
+use alovira::{Command, Key, Outline, Painter, icons, kit};
 
 /// Between the edge of the window and the board.
 pub const MARGIN: f32 = 16.0;
@@ -24,7 +24,15 @@ pub struct Board {
     pub rows: usize,
 }
 
+/// Corners of a board.
+pub const ROUND: Corners = Corners::Round(10.0);
+
 impl Board {
+    /// The shape of the board, to keep the squares in its corners inside of it.
+    pub fn outline(&self) -> Outline {
+        Outline::new(self.rect, ROUND)
+    }
+
     pub fn fit(room: Rect, columns: usize, rows: usize) -> Self {
         let cell = (room.width() / columns as f32).min(room.height() / rows as f32).floor().max(4.0);
         let size = vec2(cell * columns as f32, cell * rows as f32);

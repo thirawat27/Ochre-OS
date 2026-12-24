@@ -4,7 +4,7 @@ use abi::config;
 use alovira::prelude::*;
 use alovira::{Key, close_window, icons};
 
-use crate::seam::{BODY, SMALL, STRONG, chosen, edges, on_seam, one_line, text_at, text_in};
+use crate::seam::{BODY, LITTLE, SHEET, SMALL, STRONG, chosen, on_seam, one_line, round, text_at, text_in};
 use crate::state::State;
 use crate::toast::note;
 use crate::{NOW, Want};
@@ -40,8 +40,7 @@ impl Now {
         if ui.ctx.input.take_key(Key::Escape) {
             close_window(NOW);
         }
-        on_seam(ui, 0.0, |ui| {
-            edges(ui);
+        on_seam(ui, SHEET, |ui| {
             let all = ui.ctx.screen();
             let ink = ui.surface.text();
             let day = state.time.day(&ui.ctx.theme.words.calendar);
@@ -203,9 +202,9 @@ fn switches(ui: &mut Ui, state: &mut State, wants: &mut Vec<Want>) {
         let plate = rect(at.x + 0.5 * cell.x - 32.0, at.y + 4.0, 64.0, 40.0);
         let (ink, accent) = (ui.surface.text(), ui.ctx.theme.accent);
         let fill = if on { accent } else { ui.surface.fill() };
-        ui.painter().fill(plate, Corners::Round(12.0), fill);
+        ui.painter().fill(plate, Corners::Round(round(LITTLE)), fill);
         if r.hovered {
-            ui.painter().fill(plate, Corners::Round(12.0), ink.alpha(0.1));
+            ui.painter().fill(plate, Corners::Round(round(LITTLE)), ink.alpha(0.1));
         }
         ui.painter().icon(plate.center(), 19.0, icon, if on { accent.contrasting() } else { ink });
         text_in(ui, rect(at.x + 1.0, at.y + 48.0, cell.x - 2.0, 20.0), tr(name), SMALL, ink);

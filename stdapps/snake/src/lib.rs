@@ -198,9 +198,9 @@ impl Snake {
         }
         let theme = &ui.ctx.theme;
         let (paper, ink, success, danger) = (table::paper(theme), ui.surface.text(), theme.success, theme.danger);
-        ui.painter().fill(board.rect, Corners::Round(6.0), paper);
+        ui.painter().fill(board.rect, table::ROUND, paper);
         for i in (0..WIDTH * HEIGHT).filter(|i| (i % WIDTH + i / WIDTH) % 2 == 0) {
-            ui.painter().fill(board.place((i % WIDTH) as usize, (i / WIDTH) as usize), Corners::Sharp, ink.alpha(0.025));
+            ui.painter().inside(board.outline()).fill(board.place((i % WIDTH) as usize, (i / WIDTH) as usize), Corners::Sharp, ink.alpha(0.025));
         }
         // How far the current step is.
         let t = if self.mode == Mode::Over || ui.ctx.theme.reduce_motion {

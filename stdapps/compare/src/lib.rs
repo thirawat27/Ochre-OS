@@ -421,7 +421,7 @@ impl Compare {
         }
         if current {
             let accent = ui.ctx.theme.accent;
-            ui.painter().fill(rect(place.min.x, place.min.y, 3.0, place.height()), Corners::Round(0.0), accent);
+            ui.painter().fill(rect(place.min.x, place.min.y, 3.0, place.height()), Corners::Capsule, accent);
         }
         ui.describe(|| {
             let Some(Found::Texts(t)) = &self.found else { return AccessNode::new(Id::new(i), Role::ListItem, place, "") };

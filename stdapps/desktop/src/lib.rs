@@ -102,20 +102,21 @@ fn bar_top() -> i32 {
 /// The side of the screen where a sheet is.
 enum Side {
     Left,
-    Middle,
     Right,
 }
 
-/// Opens a sheet that stands on the bar.
+/// Between a sheet and the bar and the edge of the screen.
+const AWAY: i32 = 10;
+
+/// Opens a sheet next to the bar.
 fn open_sheet(name: &str, title: &str, side: Side, size: (i32, i32), flags: u32) {
     let room = room();
-    let (w, h) = (size.0.min(room.w), size.1.min(room.h));
+    let (w, h) = (size.0.min(room.w - 2 * AWAY), size.1.min(room.h - 2 * AWAY));
     let x = match side {
-        Side::Left => 0,
-        Side::Middle => (room.w - w) / 2,
-        Side::Right => room.w - w,
+        Side::Left => AWAY,
+        Side::Right => room.w - w - AWAY,
     };
-    let y = if bar_is_at_top() { room.y } else { room.bottom() - h };
+    let y = if bar_is_at_top() { room.y + AWAY } else { room.bottom() - h - AWAY };
     part(title, abi::Rect::new(x, y, w, h), win::TOPMOST | flags).open(name);
 }
 
