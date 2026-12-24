@@ -17,3 +17,6 @@ bench = false
 abi = { workspace = true }
 rt = { path = "../rt" }
 cmath = { path = "../cmath" }
+# For windows: the title bar and text.
+gfx = { path = "../gfx" }
+text = { path = "../text" }

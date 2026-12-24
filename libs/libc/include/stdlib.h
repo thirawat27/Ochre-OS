@@ -7,7 +7,7 @@ _OCHRE_BEGIN
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
 #define RAND_MAX 32767
-#define MB_CUR_MAX 1
+#define MB_CUR_MAX 4 /* multibyte text is UTF-8 */
 typedef struct { int quot, rem; } div_t;
 typedef struct { long quot, rem; } ldiv_t;
 typedef struct { long long quot, rem; } lldiv_t;
@@ -42,6 +42,12 @@ void arc4random_buf(void *buf, size_t n);
 
 void qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
 void *bsearch(const void *key, const void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
+
+int mblen(const char *s, size_t n);
+int mbtowc(wchar_t *restrict out, const char *restrict s, size_t n);
+int wctomb(char *out, wchar_t c);
+size_t mbstowcs(wchar_t *restrict out, const char *restrict s, size_t room);
+size_t wcstombs(char *restrict out, const wchar_t *restrict s, size_t room);
 
 int abs(int x);
 long labs(long x);

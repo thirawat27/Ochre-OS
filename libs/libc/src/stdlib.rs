@@ -602,14 +602,19 @@ static EXITING: Global<bool> = Global::new(false);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn atexit(f: extern "C" fn()) -> c_int {
+    let _g = crate::thread::LIB.hold();
     AT_EXIT.get().push(f);
     0
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn exit(status: c_int) -> ! {
+    let last = || {
+        let _g = crate::thread::LIB.hold();
+        AT_EXIT.get().pop()
+    };
     if !core::mem::replace(EXITING.get(), true) {
-        while let Some(f) = AT_EXIT.get().pop() {
+        while let Some(f) = last() {
             f();
         }
         crate::stdio::finish();

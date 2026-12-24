@@ -5,12 +5,13 @@
 //! What is there: `stdio.h` (buffered streams, the `printf` and `scanf`
 //! families), `stdlib.h`, `string.h`, `ctype.h`, `math.h`, `time.h`,
 //! `setjmp.h`, `signal.h`, `locale.h` (the "C" locale), `unistd.h`,
-//! `fcntl.h`, `sys/stat.h`, `dirent.h`, `sys/wait.h`, `spawn.h` and more; see
-//! docs/C.md for the full list and for what is missing (threads, sockets,
-//! `fork`/`exec`, wide characters, `long double` formatting).
+//! `fcntl.h`, `sys/stat.h`, `dirent.h`, `sys/wait.h`, `spawn.h`, `pthread.h`,
+//! `sys/socket.h`, `wchar.h`, windows (`ochre.h`) and more; see docs/C.md for
+//! the full list and for what is missing (`fork`/`exec`, `long double`
+//! functions of their own).
 //!
-//! The library is meant for single-threaded programs: `errno`, the streams
-//! and the other library state are not guarded against threads.
+//! Every thread has its own `errno`, and a stream is locked while it is used.
+//! State that POSIX lets be shared (`strtok`, `localtime`, ...) is not guarded.
 #![no_std]
 #![allow(clippy::missing_safety_doc, non_camel_case_types, non_upper_case_globals, static_mut_refs)]
 // `c_char` is `i8` on x86_64 and `u8` on AArch64: casts needed on one are no-ops on the other.
@@ -29,17 +30,21 @@ pub mod printf;
 pub mod scanf;
 pub mod setjmp;
 pub mod signal;
+pub mod socket;
 pub mod stdio;
 pub mod stdlib;
 pub mod string;
+pub mod thread;
 pub mod time;
 pub mod unistd;
+pub mod wide;
+pub mod window;
 
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::ffi::{c_char, c_int};
 
-/// Library state for a single-threaded program.
+/// Library state, used by one thread at a time (see `thread::LIB`).
 pub(crate) struct Global<T>(UnsafeCell<T>);
 
 unsafe impl<T> Sync for Global<T> {}
@@ -56,19 +61,17 @@ impl<T> Global<T> {
 
 // ---- errno -------------------------------------------------------------------
 
-static ERRNO: Global<c_int> = Global::new(0);
-
 #[unsafe(no_mangle)]
 pub extern "C" fn __errno_location() -> *mut c_int {
-    ERRNO.get()
+    thread::errno_place()
 }
 
 pub(crate) fn set_errno(e: c_int) {
-    *ERRNO.get() = e;
+    unsafe { *__errno_location() = e };
 }
 
 pub(crate) fn errno() -> c_int {
-    *ERRNO.get()
+    unsafe { *__errno_location() }
 }
 
 /// A system call's return value as C sees it: -1 with `errno` set on error.

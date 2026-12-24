@@ -444,8 +444,8 @@ pub unsafe extern "C" fn nanosleep(req: *const timespec, rem: *mut timespec) -> 
 
 #[repr(C)]
 pub struct timeval {
-    tv_sec: i64,
-    tv_usec: c_long,
+    pub tv_sec: i64,
+    pub tv_usec: c_long,
 }
 
 #[unsafe(no_mangle)]

@@ -9,7 +9,8 @@ use alloc::vec::Vec;
 use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use core::ptr::null_mut;
 
-use crate::{EBADF, EINVAL, ENOSYS, ERANGE, Global, cstr, errno, path, set_errno, sysret};
+use crate::thread::LIB;
+use crate::{EBADF, EINVAL, ENOSYS, ERANGE, Global, cstr, errno, path, set_errno, socket, sysret};
 use rt::sys::{self, call1, call2, call3, call4, call5};
 
 pub const PATH_MAX: usize = abi::MAX_PATH;
@@ -134,6 +135,7 @@ pub extern "C" fn close(fd: c_int) -> c_int {
         set_errno(EBADF);
         return -1;
     }
+    socket::forget(fd);
     sysret(call1(sys::CLOSE, fd as usize)) as c_int
 }
 
@@ -149,6 +151,9 @@ pub unsafe extern "C" fn read(fd: c_int, buf: *mut c_void, n: usize) -> isize {
     if !fd_ok(fd) {
         return -1;
     }
+    if socket::is_socket(fd) {
+        return unsafe { socket::recv(fd, buf, n, 0) };
+    }
     sysret(call3(sys::READ, fd as usize, buf as usize, n))
 }
 
@@ -156,6 +161,9 @@ pub unsafe extern "C" fn read(fd: c_int, buf: *mut c_void, n: usize) -> isize {
 pub unsafe extern "C" fn write(fd: c_int, buf: *const c_void, n: usize) -> isize {
     if !fd_ok(fd) {
         return -1;
+    }
+    if socket::is_socket(fd) {
+        return unsafe { socket::send(fd, buf, n, 0) };
     }
     sysret(call3(sys::WRITE, fd as usize, buf as usize, n))
 }
@@ -247,12 +255,21 @@ pub unsafe extern "C" fn writev(fd: c_int, iov: *const iovec, n: c_int) -> isize
     total
 }
 
+/// What a call that copied the descriptor `fd` gave.
+fn duplicate(fd: c_int, r: isize) -> c_int {
+    let new = sysret(r) as c_int;
+    if new >= 0 {
+        socket::copied(fd, new);
+    }
+    new
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn dup(fd: c_int) -> c_int {
     if !fd_ok(fd) {
         return -1;
     }
-    sysret(call1(sys::DUP, fd as usize)) as c_int
+    duplicate(fd, call1(sys::DUP, fd as usize))
 }
 
 #[unsafe(no_mangle)]
@@ -264,7 +281,7 @@ pub extern "C" fn dup2(old: c_int, new: c_int) -> c_int {
         // Valid only if `old` is open.
         return if fcntl_getfl(old) < 0 { -1 } else { new };
     }
-    sysret(call2(sys::DUP2, old as usize, new as usize)) as c_int
+    duplicate(old, call2(sys::DUP2, old as usize, new as usize))
 }
 
 #[unsafe(no_mangle)]
@@ -314,11 +331,15 @@ fn fcntl_getfl(fd: c_int) -> c_int {
     if r & abi::open::APPEND != 0 {
         f |= O_APPEND;
     }
+    if socket::nonblock(fd) {
+        f |= O_NONBLOCK;
+    }
     f
 }
 
 /// `F_DUPFD`, `F_GETFL`, and `F_GETFD`/`F_SETFD` (there is no `exec`, so
-/// close-on-exec has no effect). `F_SETFL` can only keep the flags as they are.
+/// close-on-exec has no effect). `F_SETFL` changes `O_NONBLOCK` of sockets and
+/// keeps the other flags as they are.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fcntl(fd: c_int, cmd: c_int, mut args: ...) -> c_int {
     if !fd_ok(fd) {
@@ -331,7 +352,7 @@ pub unsafe extern "C" fn fcntl(fd: c_int, cmd: c_int, mut args: ...) -> c_int {
                 set_errno(EINVAL);
                 return -1;
             }
-            sysret(call3(sys::FCNTL, fd as usize, abi::fcntl::DUPFD, from as usize)) as c_int
+            duplicate(fd, call3(sys::FCNTL, fd as usize, abi::fcntl::DUPFD, from as usize))
         }
         F_GETFL => fcntl_getfl(fd),
         F_GETFD => {
@@ -352,6 +373,9 @@ pub unsafe extern "C" fn fcntl(fd: c_int, cmd: c_int, mut args: ...) -> c_int {
             }
             if (want & (O_APPEND | O_NONBLOCK)) == (have & (O_APPEND | O_NONBLOCK)) {
                 return 0;
+            }
+            if want & O_APPEND == have & O_APPEND && socket::is_socket(fd) {
+                return if socket::set_nonblock(fd, want & O_NONBLOCK != 0) { 0 } else { -1 };
             }
             set_errno(EINVAL);
             -1
@@ -1110,7 +1134,10 @@ pub unsafe extern "C" fn posix_spawn(
     if r < 0 {
         return (-r) as c_int;
     }
-    CHILDREN.get().push(r as u32);
+    {
+        let _g = LIB.hold();
+        CHILDREN.get().push(r as u32);
+    }
     if !pid.is_null() {
         unsafe { *pid = r as c_int };
     }
@@ -1156,12 +1183,14 @@ fn reap(pid: u32, ms: usize) -> Result<Option<i32>, c_int> {
     let r = call3(sys::WAIT, pid as usize, ms, &mut code as *mut i32 as usize);
     match r {
         r if r >= 0 => {
+            let _g = LIB.hold();
             CHILDREN.get().retain(|&c| c != pid);
             Ok(Some(code))
         }
         r if r == -abi::err::ETIMEDOUT => Ok(None),
         r => {
             if r == -abi::err::ECHILD {
+                let _g = LIB.hold();
                 CHILDREN.get().retain(|&c| c != pid);
             }
             Err((-r) as c_int)
@@ -1201,7 +1230,10 @@ pub unsafe extern "C" fn waitpid(pid: c_int, status: *mut c_int, options: c_int)
     }
     // Any child: look at each in turn.
     loop {
-        let kids = CHILDREN.get().clone();
+        let kids = {
+            let _g = LIB.hold();
+            CHILDREN.get().clone()
+        };
         if kids.is_empty() {
             set_errno(abi::err::ECHILD as c_int);
             return -1;
@@ -1312,9 +1344,9 @@ pub unsafe extern "C" fn getrandom(buf: *mut c_void, n: usize, _flags: c_uint) -
 
 #[repr(C)]
 pub struct pollfd {
-    fd: c_int,
-    events: i16,
-    revents: i16,
+    pub fd: c_int,
+    pub events: i16,
+    pub revents: i16,
 }
 
 #[unsafe(no_mangle)]

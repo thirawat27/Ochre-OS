@@ -1,0 +1,7 @@
+name: life
+version: 1.0.0
+title: Life
+title.th: เกมแห่งชีวิต
+summary: Conway's Game of Life: draw cells, let them live
+summary.th: เกมแห่งชีวิตของคอนเวย์ วาดเซลล์แล้วปล่อยให้มันมีชีวิต
+category: games

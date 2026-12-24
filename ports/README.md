@@ -8,6 +8,7 @@ the windows, the fonts and the file access around it are written for Ochre.
 |---|---|---|
 | `player` | plays MP3, MP2, FLAC, Ogg Vorbis, WAV, AIFF and tracker music (MOD, XM, S3M, IT) | Symphonia (MPL-2.0), xmrs and xmrsplayer (MIT) |
 | `svgview` | shows SVG drawings at any size and saves them as PNG | resvg and usvg (Apache-2.0 or MIT) |
+| `life` | Conway's Game of Life; the example of a small program in C with a window | written for Ochre |
 | `sqlite` | databases in a single file, with SQL from the Terminal | SQLite (public domain) |
 
 The licences of everything in an app are in its `files/LICENSES.txt`.
@@ -17,18 +18,19 @@ The licences of everything in an app are in its `files/LICENSES.txt`.
 In the folder of Ochre OS:
 
 ```sh
-cargo gom app ports/player     # build/apps/player-….oapp
-cargo gom preview ports/player # a picture of its window, without booting
-cargo gom put ports/samples/test.mp3 /Music/
+ochre app ports/player     # build/apps/player-….oapp
+ochre preview ports/player # a picture of its window, without booting
+ochre put ports/samples/test.mp3 /Music/
 ```
 
-`sqlite` is a C program: it needs clang and ld.lld, on Windows inside WSL.
+`life` and `sqlite` are C programs: they need clang and ld.lld ([docs/C.md](../docs/C.md#building-a-c-program)).
 
 ## From the Terminal
 
 ```sh
 player song.mp3 out.wav         # converts
 svgview drawing.svg out.png 800 # 800 pixels wide
+life --steps 1 ... '###' ...    # one step of a field
 sqlite notes.db "select 1+1"    # or without SQL: a prompt; .help lists its commands
 ```
 

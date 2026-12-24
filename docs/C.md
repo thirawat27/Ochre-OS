@@ -10,32 +10,38 @@ calls; nothing is taken from another C library.
 | The library (`libc.a`) | `libs/libc` (Rust, `no_std`, built by Cargo like `rt`) |
 | Headers | `libs/libc/include` |
 | Mathematics (`math.h`) | `libs/cmath` (plain functions, tested on the host against its C library) |
-| Build glue | `gom/src/cc.rs` |
+| Build glue | `ochre/src/cc.rs` |
 | C programs in the system image | `capps/<name>/*.c` → `/sys/apps/<name>` |
 | Test program | `capps/ctest/ctest.c`, run by the boot self-test |
 
 ## Building a C program
 
-The compiler is clang and the linker ld.lld (`apt install clang lld`; on
-Windows inside WSL). They compile for both architectures with no other
-cross tools.
+The compiler is clang and the linker ld.lld. On Linux: `apt install clang lld`.
+On Windows: [LLVM for Windows](https://github.com/llvm/llvm-project/releases)
+(`winget install LLVM.LLVM`), found in `PATH` or in `C:\Program Files\LLVM`;
+without it, clang and lld inside WSL are used. They compile for both
+architectures with no other cross tools.
 
 ```sh
-cargo gom cc --arch x86_64 hello.c              # -> build/c-x86_64/hello
-cargo gom cc --arch aarch64 -o hello hello.c util.c -- -DDEBUG -O0
-cargo gom put --arch x86_64 build/c-x86_64/hello /apps/   # into /home/apps on the data disk
+ochre cc --arch x86_64 hello.c              # -> build/c-x86_64/hello
+ochre cc --arch aarch64 -o hello hello.c util.c -- -DDEBUG -O0
+ochre put --arch x86_64 build/c-x86_64/hello /apps/   # into /home/apps on the data disk
 ```
 
 Then `hello` runs from the Terminal like any other program. Options after
 `--` go to clang. Programs placed in `capps/<name>/` are built by
-`cargo gom build` and become part of the system (`/sys/apps/<name>`).
+`ochre build` and become part of the system (`/sys/apps/<name>`).
 Without clang and ld.lld the build leaves the C programs out with a
 warning; the boot self-test then says that the C library was not checked.
+
+A folder with `.c` files and a `PACKAGE` file becomes an app in one file with
+`ochre app FOLDER` ([APPS.md](APPS.md)). `ports/life` is a small example with a
+window, `ports/sqlite` a large program.
 
 Under the hood a C file is compiled with
 `clang --target=x86_64-unknown-elf` (or `aarch64-unknown-elf`) `-O2
 -std=gnu17 -fno-pic -fno-pie -ffunction-sections -fdata-sections
--fmath-errno -nostdlibinc -isystem libs/libc/include -D__ochre__` and linked with
+-fmath-errno -femulated-tls -nostdlibinc -isystem libs/libc/include -D__ochre__` and linked with
 `ld.lld -static -nostdlib --gc-sections -T libs/rt/link-<arch>.ld ...
 libc.a`. Programs are static ELF files, like the Rust ones; `_start` is in
 the library and calls `main(argc, argv, environ)`.
@@ -62,6 +68,18 @@ limits to the compiler's.
   `realpath`.
 - `string.h`, `strings.h`, `ctype.h` (the "C" locale), `errno.h`,
   `assert.h`, `locale.h` (the "C" locale), `inttypes.h`, `limits.h`.
+- `wchar.h`, `wctype.h`, and the multibyte functions of `stdlib.h`: a
+  `wchar_t` is a Unicode character and multibyte text is UTF-8, in every
+  locale. Classes and case cover all of Unicode (`iswalpha(L'ก')`), and
+  `wcwidth` knows Thai marks and wide characters. `wprintf` and its relatives
+  are there; `wscanf` is not.
+- `pthread.h`, `semaphore.h`, `threads.h`: threads, mutexes (normal,
+  recursive, error-checking), condition variables, read-write locks, barriers,
+  `pthread_once`, thread-specific data, `_Thread_local`, unnamed semaphores.
+  `errno` is per thread and the library is safe to use from several threads.
+- `sys/socket.h`, `netinet/in.h`, `netinet/tcp.h`, `arpa/inet.h`, `netdb.h`,
+  `sys/select.h`: TCP and UDP over IPv4 and IPv6, `getaddrinfo`,
+  `getnameinfo`, `socketpair`, `select`.
 - `math.h`: every C99 function in `double` and `float` (and `long double`
   through `double`), with `errno` set for domain errors, poles, overflow and
   underflow (`math_errhandling` is `MATH_ERRNO`). The elementary functions
@@ -79,8 +97,32 @@ limits to the compiler's.
   `dirent.h`, `poll.h`, `sys/uio.h`, `sys/wait.h`, `spawn.h`, `libgen.h`,
   `sys/utsname.h`, `sys/ioctl.h` (the size of a terminal), `getopt`,
   `sys/random.h`, `syslog.h` (to the kernel log).
-- `ochre.h`, Ochre's own calls: `ochre_expect_crash()` marks a program that may
+- `ochre.h`, Ochre's own calls: windows (`ochre_window_open`,
+  `ochre_window_show`, `ochre_event_wait`), text in the system's fonts
+  (`ochre_text`), sound (`ochre_sound_open`, then `write`); see
+  [below](#a-window). `ochre_expect_crash()` marks a program that may
   crash on purpose (a test), so there is neither a notification nor a crash report for it.
+
+## A window
+
+A program draws into memory of its own, one `uint32_t` (`0xRRGGBB`) for each
+pixel, and shows it. The title bar, moving and resizing are taken care of.
+
+```c
+#include <ochre.h>
+
+int main(void) {
+    static uint32_t px[320 * 200];
+    for (int i = 0; i < 320 * 200; i++) px[i] = 0x203040;
+    ochre_text(px, 320, 200, 20, 20, "สวัสดี", 28, OCHRE_BOLD, 0xffffff);
+    ochre_window *w = ochre_window_open("Hello", 320, 200, 0);
+    if (!w) return 1;
+    ochre_window_show(w, px, 320, 200);
+    ochre_event e;
+    while (ochre_event_wait(&e, -1) && e.type != OCHRE_CLOSE) {}
+    ochre_window_close(w);
+}
+```
 
 ## Differences from other systems
 
@@ -108,25 +150,29 @@ limits to the compiler's.
 - **Signals:** `sa_mask` and the `SA_*` flags are ignored (the handled
   signal is blocked while its handler runs); there is no `alarm` timer and
   no job control.
-- **Single-threaded:** `errno`, the streams and the rest of the library
-  state are not protected for threads, and there is no `pthread` yet.
-- **Not there yet:** threads (`pthread.h`), BSD sockets (`sys/socket.h`,
-  `netdb.h`), wide characters and multibyte conversion (`wchar.h`,
-  `wctype.h`, `uchar.h`), `termios.h`, `fenv.h`, `complex.h`, locales
+- **Threads:** there is no `pthread_cancel`. A thread has a stack of 1 MiB
+  unless its attributes say otherwise. `_Thread_local` variables are reached
+  through a call (`-femulated-tls`), which is slower than elsewhere.
+- **Sockets:** `connect` waits also on a non-blocking socket; `MSG_PEEK`,
+  `sendmsg`, `recvmsg`, `SO_LINGER` and the options of TCP are refused. The only
+  local sockets are those of `socketpair`. The loopback address needs a
+  network card. `select` takes descriptors below 256.
+- **Not there yet:** `uchar.h`, `termios.h`, `fenv.h`, `complex.h`, locales
   other than "C". `long double` arithmetic is the compiler's (80-bit x87
   on x86_64, 128-bit software on AArch64); the library's `long double`
   functions compute in `double`.
 
 ## Tests
 
-- `capps/ctest/ctest.c` (about 260 checks) runs at every boot from the
+- `capps/ctest/ctest.c` (about 360 checks) runs at every boot from the
   self-test (`selftest: C library (ctest) ok`): strings, conversions with
   overflow and bad bases, memory with impossible sizes and alignments,
   formatting and scanning, streams, POSIX files and directories with
   refused calls (`EBADF`, `EINVAL`, `ENOENT`, `EEXIST`, `ENOTDIR`, ...),
   time, mathematics with `EDOM`/`ERANGE`, `setjmp`, signals, the
-  environment, `getopt`, and child programs that exit, crash, abort or
-  fail an assertion. `tests/cases/libc.test` checks its result on both
+  environment, `getopt`, child programs that exit, crash, abort or
+  fail an assertion, threads and every kind of lock, sockets over loopback,
+  wide characters, pictures. `tests/cases/libc.test` checks its result on both
   architectures.
 - `cargo test -p cmath` measures the mathematics against the host's C
   library over millions of arguments and checks the special values of C11

@@ -6,11 +6,13 @@
  * "echo" writes a line to stdout, "crash" writes through a null pointer,
  * "abort" calls abort, "assert" fails an assertion. "tty" (run from the
  * Terminal by tests/cases/libc.test) asks for a word on its terminal and
- * reports through syslog what it saw. */
+ * reports through syslog what it saw, and "window" shows a window until it is
+ * closed. */
 /* The refusals below pass bad formats and sizes on purpose. */
 #pragma clang diagnostic ignored "-Wformat"
 #pragma clang diagnostic ignored "-Wformat-truncation"
 #pragma clang diagnostic ignored "-Wnon-power-of-two-alignment"
+#include <arpa/inet.h>
 #include <assert.h>
 #include <ctype.h>
 #include <dirent.h>
@@ -20,6 +22,8 @@
 #include <limits.h>
 #include <locale.h>
 #include <math.h>
+#include <netdb.h>
+#include <semaphore.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <spawn.h>
@@ -28,13 +32,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <syslog.h>
 #include <sys/time.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <threads.h>
 #include <time.h>
 #include <unistd.h>
+#include <wchar.h>
+#include <wctype.h>
 #include <libgen.h>
 #include <ochre.h>
 
@@ -548,6 +557,311 @@ static void environment(void) {
     CHECK(getuid() == geteuid() && getpid() > 0 && getppid() > 0);
 }
 
+/* ---- threads ---- */
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+static long total;
+static int stage;
+static thread_local int own = 5;
+static thread_local char own_zero[100];
+static pthread_key_t key;
+static int destroyed, cleaned, initialized;
+
+static void *adds(void *arg) {
+    for (int i = 0; i < 20000; i++) {
+        pthread_mutex_lock(&lock);
+        total++;
+        pthread_mutex_unlock(&lock);
+    }
+    return arg;
+}
+
+static void destroy(void *p) { destroyed += *(int *)p; }
+static void cleanup(void *p) { cleaned += *(int *)p; }
+static void initialize(void) { initialized++; }
+
+static void *has_own(void *arg) {
+    static int seven = 7;
+    int ok = own == 5 && own_zero[99] == 0 && errno == 0 && pthread_getspecific(key) == NULL;
+    own = 6;
+    own_zero[99] = 1;
+    errno = ERANGE;
+    pthread_setspecific(key, &seven);
+    pthread_mutex_lock(&lock);
+    stage = 1;
+    pthread_cond_signal(&changed);
+    while (stage != 2) pthread_cond_wait(&changed, &lock);
+    pthread_mutex_unlock(&lock);
+    ok = ok && own == 6 && errno == ERANGE;
+    pthread_cleanup_push(cleanup, &seven);
+    if (ok) pthread_exit(arg);
+    pthread_cleanup_pop(0);
+    return NULL;
+}
+
+static sem_t sem;
+static pthread_barrier_t barrier;
+static pthread_rwlock_t rw = PTHREAD_RWLOCK_INITIALIZER;
+static pthread_once_t once = PTHREAD_ONCE_INIT;
+
+static void *meets(void *file) {
+    pthread_once(&once, initialize);
+    long serial = pthread_barrier_wait(&barrier) == PTHREAD_BARRIER_SERIAL_THREAD;
+    pthread_rwlock_rdlock(&rw);
+    pthread_rwlock_unlock(&rw);
+    for (int i = 0; i < 200; i++) fprintf(file, "%s %d %s\n", "a line of", 12345, "one thread");
+    sem_post(&sem);
+    return (void *)serial;
+}
+
+static int half(void *arg) { return *(int *)arg / 2; }
+
+static struct timespec in_ms(clockid_t clock, long ms) {
+    struct timespec t;
+    clock_gettime(clock, &t);
+    t.tv_nsec += ms * 1000000;
+    t.tv_sec += t.tv_nsec / 1000000000;
+    t.tv_nsec %= 1000000000;
+    return t;
+}
+
+static void threads(void) {
+    pthread_t t[4];
+    void *r;
+    int before = errno = 77;
+    for (long i = 0; i < 4; i++) CHECK(pthread_create(&t[i], NULL, adds, (void *)i) == 0);
+    for (long i = 0; i < 4; i++) CHECK(pthread_join(t[i], &r) == 0 && r == (void *)i);
+    CHECK(total == 80000 && errno == before);
+    CHECK(pthread_join(t[0], NULL) == ESRCH && pthread_detach(t[0]) == ESRCH && pthread_join(pthread_self(), NULL) == EDEADLK);
+    CHECK(pthread_create(&t[0], NULL, NULL, NULL) == EINVAL);
+
+    /* What each thread has for itself. */
+    CHECK(pthread_key_create(&key, destroy) == 0 && pthread_setspecific(key, &total) == 0);
+    CHECK(pthread_create(&t[0], NULL, has_own, &own) == 0);
+    pthread_mutex_lock(&lock);
+    while (stage != 1) pthread_cond_wait(&changed, &lock);
+    CHECK(own == 5 && own_zero[99] == 0 && errno == before && pthread_getspecific(key) == &total);
+    stage = 2;
+    pthread_cond_broadcast(&changed);
+    pthread_mutex_unlock(&lock);
+    CHECK(pthread_join(t[0], &r) == 0 && r == &own && destroyed == 7 && cleaned == 7);
+    CHECK(pthread_key_delete(key) == 0 && pthread_setspecific(key, NULL) == EINVAL && pthread_key_delete(9999) == EINVAL);
+
+    /* Whole lines from several threads, a barrier, a lock for readers, once. */
+    FILE *f = tmpfile();
+    CHECK(f && sem_init(&sem, 0, 0) == 0 && REFUSED(sem_trywait(&sem), -1, EAGAIN) && pthread_barrier_init(&barrier, NULL, 4) == 0);
+    CHECK(pthread_rwlock_wrlock(&rw) == 0 && pthread_rwlock_tryrdlock(&rw) == EBUSY);
+    for (int i = 0; i < 4; i++) CHECK(pthread_create(&t[i], NULL, meets, f) == 0);
+    CHECK(pthread_rwlock_unlock(&rw) == 0 && pthread_rwlock_unlock(&rw) == EPERM);
+    for (int i = 0; i < 4; i++) CHECK(sem_wait(&sem) == 0);
+    long serial = 0;
+    for (int i = 0; i < 4; i++) serial += pthread_join(t[i], &r) == 0 ? (long)r : 100;
+    CHECK(serial == 1 && initialized == 1);
+    char line[64];
+    int lines = 0, whole = 0;
+    rewind(f);
+    while (fgets(line, sizeof line, f)) lines++, whole += str_is(line, "a line of 12345 one thread\n");
+    CHECK(lines == 800 && whole == 800 && fclose(f) == 0);
+
+    /* Waits that run out, kinds of locks. */
+    struct timespec at = in_ms(CLOCK_REALTIME, 30), past = {0, 0}, wrong = {0, 2000000000};
+    CHECK(REFUSED(sem_timedwait(&sem, &at), -1, ETIMEDOUT) && REFUSED(sem_timedwait(&sem, &wrong), -1, EINVAL));
+    pthread_mutex_lock(&lock);
+    CHECK(pthread_cond_timedwait(&changed, &lock, &past) == ETIMEDOUT && pthread_mutex_trylock(&lock) == EBUSY);
+    at = in_ms(CLOCK_REALTIME, 30);
+    CHECK(pthread_mutex_timedlock(&lock, &at) == ETIMEDOUT && pthread_mutex_unlock(&lock) == 0);
+    pthread_condattr_t ca;
+    pthread_cond_t mono;
+    pthread_condattr_init(&ca);
+    CHECK(pthread_condattr_setclock(&ca, CLOCK_MONOTONIC) == 0 && pthread_cond_init(&mono, &ca) == 0);
+    at = in_ms(CLOCK_MONOTONIC, 30);
+    pthread_mutex_lock(&lock);
+    CHECK(pthread_cond_timedwait(&mono, &lock, &at) == ETIMEDOUT && pthread_mutex_unlock(&lock) == 0);
+    pthread_mutexattr_t ma;
+    pthread_mutex_t m;
+    pthread_mutexattr_init(&ma);
+    CHECK(pthread_mutexattr_settype(&ma, PTHREAD_MUTEX_RECURSIVE) == 0 && pthread_mutex_init(&m, &ma) == 0);
+    CHECK(pthread_mutex_lock(&m) == 0 && pthread_mutex_lock(&m) == 0 && pthread_mutex_destroy(&m) == EBUSY);
+    CHECK(pthread_mutex_unlock(&m) == 0 && pthread_mutex_unlock(&m) == 0 && pthread_mutex_unlock(&m) == EPERM);
+    CHECK(pthread_mutexattr_settype(&ma, PTHREAD_MUTEX_ERRORCHECK) == 0 && pthread_mutex_init(&m, &ma) == 0);
+    CHECK(pthread_mutex_lock(&m) == 0 && pthread_mutex_lock(&m) == EDEADLK && pthread_mutex_unlock(&m) == 0);
+
+    /* Many short threads: nothing is lost with them. The names of C11; one nobody waits for. */
+    int ok = 0, forty = 40, got;
+    thrd_t c;
+    for (int i = 0; i < 300; i++) ok += thrd_create(&c, half, &forty) == thrd_success && thrd_join(c, &got) == thrd_success && got == 20;
+    CHECK(ok == 300);
+    pthread_attr_t a;
+    FILE *quiet = tmpfile();
+    pthread_attr_init(&a);
+    CHECK(pthread_attr_setstacksize(&a, 100) == EINVAL && pthread_attr_setstacksize(&a, 4 << 20) == 0);
+    CHECK(pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED) == 0 && pthread_barrier_init(&barrier, NULL, 1) == 0);
+    CHECK(pthread_create(&t[0], &a, meets, quiet) == 0 && sem_wait(&sem) == 0);
+}
+
+/* ---- sockets, on this machine ---- */
+
+static struct sockaddr_in here(int port) {
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr = {htonl(INADDR_LOOPBACK)}};
+    return a;
+}
+
+static void *echoes(void *arg) {
+    struct sockaddr_in from;
+    socklen_t len = sizeof from;
+    int fd = accept(*(int *)arg, (struct sockaddr *)&from, &len);
+    char b[100];
+    ssize_t n;
+    while (fd >= 0 && (n = read(fd, b, sizeof b)) > 0) write(fd, b, n);
+    if (fd >= 0) close(fd);
+    return (void *)(long)(len == sizeof from && from.sin_family == AF_INET);
+}
+
+static void sockets(void) {
+    unsigned char ip[16];
+    char text[INET6_ADDRSTRLEN];
+    CHECK(inet_pton(AF_INET, "192.168.1.20", ip) == 1 && ip[0] == 192 && ip[3] == 20 && inet_pton(AF_INET, "1.2.3", ip) == 0);
+    CHECK(inet_pton(AF_INET6, "fe80::1", ip) == 1 && str_is(inet_ntop(AF_INET6, ip, text, sizeof text), "fe80::1"));
+    CHECK(REFUSED((long)inet_ntop(AF_INET6, ip, text, 4), 0, ENOSPC) && REFUSED(inet_pton(99, "x", ip), -1, EAFNOSUPPORT));
+    CHECK(inet_addr("no") == INADDR_NONE && ntohs(htons(0x1234)) == 0x1234 && str_is(inet_ntoa(here(0).sin_addr), "127.0.0.1"));
+    struct addrinfo hints = {.ai_flags = AI_NUMERICHOST, .ai_socktype = SOCK_STREAM}, *list = NULL;
+    CHECK(getaddrinfo("10.0.0.1", "https", &hints, &list) == 0 && list && !list->ai_next && list->ai_protocol == IPPROTO_TCP);
+    CHECK(list && ((struct sockaddr_in *)list->ai_addr)->sin_port == htons(443));
+    CHECK(list && getnameinfo(list->ai_addr, list->ai_addrlen, text, sizeof text, NULL, 0, NI_NUMERICHOST) == 0 && str_is(text, "10.0.0.1"));
+    freeaddrinfo(list);
+    CHECK(getaddrinfo("not-a-number", "80", &hints, &list) == EAI_NONAME && getaddrinfo("::1", "no such", NULL, &list) == EAI_SERVICE);
+    CHECK(getaddrinfo(NULL, NULL, NULL, &list) == EAI_NONAME && strlen(gai_strerror(EAI_SERVICE)) > 0);
+
+    CHECK(REFUSED(socket(99, SOCK_STREAM, 0), -1, EAFNOSUPPORT) && REFUSED(socket(AF_INET, SOCK_DGRAM, IPPROTO_TCP), -1, EPROTONOSUPPORT));
+    CHECK(REFUSED(listen(0, 1), -1, ENOTSOCK) && REFUSED(recv(-1, text, 1, 0), -1, EBADF));
+    int two[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, two) == 0 && send(two[0], "hi", 2, 0) == 2 && recv(two[1], text, 9, 0) == 2);
+    close(two[0]);
+    CHECK(read(two[1], text, 9) == 0 && close(two[1]) == 0);
+
+    /* select: a pipe with nothing in it, and with something. */
+    fd_set r;
+    struct timeval none = {0, 20000};
+    CHECK(pipe(two) == 0);
+    FD_ZERO(&r);
+    FD_SET(two[0], &r);
+    CHECK(select(two[0] + 1, &r, NULL, NULL, &none) == 0 && !FD_ISSET(two[0], &r));
+    write(two[1], "x", 1);
+    FD_SET(two[0], &r);
+    CHECK(select(two[0] + 1, &r, NULL, NULL, NULL) == 1 && FD_ISSET(two[0], &r));
+    close(two[0]);
+    close(two[1]);
+    FD_SET(two[0], &r);
+    CHECK(REFUSED(select(two[0] + 1, &r, NULL, NULL, &none), -1, EBADF) && REFUSED(select(9999, &r, NULL, NULL, &none), -1, EINVAL));
+
+    int s = socket(AF_INET, SOCK_STREAM, 0), yes = 1;
+    struct sockaddr_in a = here(0);
+    socklen_t len = sizeof a;
+    CHECK(s >= 0 && setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes) == 0);
+    CHECK(REFUSED(setsockopt(s, SOL_SOCKET, SO_LINGER, &yes, sizeof yes), -1, ENOPROTOOPT) && REFUSED(accept(s, NULL, NULL), -1, EINVAL));
+    CHECK(REFUSED(bind(s, (struct sockaddr *)&a, 3), -1, EINVAL) && REFUSED(getpeername(s, (struct sockaddr *)&a, &len), -1, ENOTCONN));
+    int up = bind(s, (struct sockaddr *)&a, sizeof a) == 0 && listen(s, 5) == 0 && getsockname(s, (struct sockaddr *)&a, &len) == 0;
+    if (!up) { /* a machine without a network card has no network at all */
+        printf("ctest: sockets: no network (errno %d)\n", errno);
+        close(s);
+        return;
+    }
+    int port = ntohs(a.sin_port);
+    CHECK(port != 0 && fcntl(s, F_SETFL, O_RDWR | O_NONBLOCK) == 0 && REFUSED(accept(s, NULL, NULL), -1, EAGAIN));
+    CHECK(fcntl(s, F_GETFL) & O_NONBLOCK && fcntl(s, F_SETFL, O_RDWR) == 0);
+    pthread_t t;
+    void *ok = NULL;
+    CHECK(pthread_create(&t, NULL, echoes, &s) == 0);
+    int c = socket(AF_INET, SOCK_STREAM, 0);
+    a = here(port);
+    CHECK(connect(c, (struct sockaddr *)&a, sizeof a) == 0 && send(c, "hello, socket", 13, MSG_NOSIGNAL) == 13);
+    char b[32] = "";
+    CHECK(recv(c, b, 13, MSG_WAITALL) == 13 && str_is(b, "hello, socket") && REFUSED(recv(c, b, 1, MSG_DONTWAIT), -1, EAGAIN));
+    len = sizeof a;
+    CHECK(getpeername(c, (struct sockaddr *)&a, &len) == 0 && ntohs(a.sin_port) == port);
+    struct timeval soon = {0, 50000};
+    CHECK(setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &soon, sizeof soon) == 0 && REFUSED(recv(c, b, 1, 0), -1, EAGAIN));
+    int d = dup(c);
+    CHECK(d >= 0 && close(c) == 0 && write(d, "again", 5) == 5 && read(d, b, 5) == 5 && memcmp(b, "again", 5) == 0);
+    CHECK(shutdown(d, SHUT_WR) == 0 && close(d) == 0 && pthread_join(t, &ok) == 0 && ok && close(s) == 0);
+
+    /* Datagrams. */
+    int u = socket(AF_INET, SOCK_DGRAM, 0), v = socket(AF_INET, SOCK_DGRAM, 0);
+    a = here(0);
+    len = sizeof a;
+    CHECK(bind(u, (struct sockaddr *)&a, sizeof a) == 0 && getsockname(u, (struct sockaddr *)&a, &len) == 0);
+    port = ntohs(a.sin_port);
+    a = here(port);
+    CHECK(REFUSED(send(v, "x", 1, 0), -1, EDESTADDRREQ) && REFUSED(recv(u, b, 9, MSG_DONTWAIT), -1, EAGAIN));
+    CHECK(sendto(v, "datagram", 8, 0, (struct sockaddr *)&a, sizeof a) == 8);
+    len = sizeof a;
+    CHECK(recvfrom(u, b, sizeof b, 0, (struct sockaddr *)&a, &len) == 8 && memcmp(b, "datagram", 8) == 0 && len == sizeof a);
+    CHECK(close(u) == 0 && close(v) == 0 && REFUSED(close(v), -1, EBADF));
+}
+
+/* ---- wide characters ---- */
+
+static void wide(void) {
+    wchar_t w[32], *end;
+    char b[64];
+    CHECK(mbstowcs(w, "กล้วย a", 32) == 7 && w[0] == L'ก' && w[6] == L'a' && w[7] == 0 && mbstowcs(NULL, "กล้วย", 0) == 5);
+    CHECK(wcstombs(b, L"น้ำ", sizeof b) == 9 && str_is(b, "น้ำ") && wcstombs(b, L"ก", 2) == 0);
+    CHECK(REFUSED(mbstowcs(w, "a\xff", 32), (size_t)-1, EILSEQ) && REFUSED(wctomb(b, 0xd800), -1, EILSEQ));
+    CHECK(mblen("ก", 3) == 3 && mblen("", 1) == 0 && REFUSED(mblen("ก", 2), -1, EILSEQ) && MB_CUR_MAX <= MB_LEN_MAX);
+    mbstate_t st = {0};
+    CHECK(mbrtowc(w, "\xe0", 1, &st) == (size_t)-2 && !mbsinit(&st) && mbrtowc(w, "\xb8\x81z", 3, &st) == 2 && w[0] == L'ก' && mbsinit(&st));
+    CHECK(wcslen(wcscpy(w, L"หนึ่ง,สอง")) == 9 && wcscmp(w, L"หนึ่ง") > 0 && wcsncmp(w, L"หนึ่งก", 5) == 0 && wcsstr(w, L"สอง") == w + 6);
+    CHECK(wcstok(w, L",", &end) == w && wcslen(w) == 5 && wcscmp(wcstok(NULL, L",", &end), L"สอง") == 0 && !wcstok(NULL, L",", &end));
+    CHECK(wcschr(L"abc", L'c') && !wcschr(L"abc", L'd') && wcsrchr(w, 0) == w + 5 && wcscspn(L"a b", L" ") == 1);
+    CHECK(wcstol(L" -42ก", &end, 10) == -42 && *end == L'ก' && wcstod(L"2.5e1", NULL) == 25 && REFUSED(wcstol(L"99999999999999999999", NULL, 10), LONG_MAX, ERANGE));
+    CHECK(iswalpha(L'ก') && iswdigit(L'7') && !iswdigit(L'ก') && towupper(L'é') == L'É' && towlower(L'Σ') == L'σ' && iswspace(L' '));
+    CHECK(iswctype(L'A', wctype("upper")) && wctype("nothing") == 0 && !iswalpha(WEOF) && towupper(L'ß') == L'ß');
+    CHECK(wcwidth(L'ก') == 1 && wcwidth(0xe49) == 0 && wcwidth(0x4e2d) == 2 && wcswidth(L"กล้วย", 9) == 4 && wcswidth(L"\n", 1) == -1);
+    CHECK(swprintf(w, 32, L"%d %ls %s", 7, L"แมว", "ตัว") == 9 && wcscmp(w, L"7 แมว ตัว") == 0 && swprintf(w, 3, L"%d", 1234) < 0);
+    FILE *f = tmpfile();
+    CHECK(f && fputws(L"ไทย\n", f) == 0 && fwprintf(f, L"%lc", L'ก') == 1);
+    if (f) rewind(f);
+    CHECK(f && fgetws(w, 32, f) && wcscmp(w, L"ไทย\n") == 0 && fgetwc(f) == L'ก' && ungetwc(L'ข', f) == L'ข' && fgetwc(f) == L'ข' && fgetwc(f) == WEOF);
+    if (f) fclose(f);
+}
+
+/* ---- pictures and text ---- */
+
+static void pictures(void) {
+    static uint32_t px[120 * 30];
+    int n = 0, w = ochre_text(px, 120, 30, 4, 2, "Hi กล้วย", 16, OCHRE_REGULAR, 0xffffff);
+    for (int i = 0; i < 120 * 30; i++) n += px[i] != 0;
+    CHECK(w > 30 && w < 110 && n > 60 && w == ochre_text_width("Hi กล้วย", 16, OCHRE_REGULAR));
+    CHECK(ochre_text(px, 120, 30, -5000, 9000, "far away", 16, OCHRE_BOLD, 1) > 0 && REFUSED(ochre_text(NULL, 9, 9, 0, 0, "", 9, 0, 0), -1, EINVAL));
+    CHECK(REFUSED((long)ochre_window_open("x", 0, 5, 0), 0, EINVAL) && REFUSED(ochre_window_show(NULL, px, 1, 1), -1, EINVAL));
+}
+
+static uint32_t shades[320 * 200];
+
+/* A window that is closed with a key or its button. */
+static int show_window(void) {
+    for (int i = 0; i < 320 * 200; i++) shades[i] = (i % 320 * 255 / 319) << 16 | (i / 320 * 255 / 199) << 8 | 0x60;
+    ochre_window *w = ochre_window_open("ภาษา C – window", 480, 300, OCHRE_RESIZABLE);
+    openlog("ctest", 0, LOG_USER);
+    if (!w) return 1;
+    ochre_text(shades, 320, 200, 20, 20, "สวัสดี from C", 28, OCHRE_BOLD, 0xffffff);
+    ochre_window_show(w, shades, 320, 200);
+    ochre_event e;
+    while (ochre_event_wait(&e, -1)) {
+        if (e.type == OCHRE_KEY_DOWN && e.character) syslog(LOG_INFO, "window: typed %lc", e.character);
+        if (e.type == OCHRE_MOUSE_DOWN) syslog(LOG_INFO, "window: pressed inside %d", e.x >= 0 && e.y >= 0 && e.x < ochre_window_width(w));
+        if (e.type == OCHRE_RESIZE) {
+            syslog(LOG_INFO, "window: size agrees %d", e.x == ochre_window_width(w) && e.y == ochre_window_height(w));
+            ochre_window_show(w, shades, 320, 200);
+        }
+        if (e.type == OCHRE_CLOSE) break;
+    }
+    ochre_window_close(w);
+    syslog(LOG_INFO, "window: closed");
+    return 0;
+}
+
 static int run(char *mode, char *arg, int *status) {
     pid_t pid;
     char *argv[] = {"ctest", mode, arg, NULL};
@@ -637,6 +951,7 @@ static int child(int argc, char **argv) {
         closelog();
         return 0;
     }
+    if (str_is(m, "window")) return show_window();
     if (str_is(m, "assert")) {
         assert(argc == 99);
         return 0;
@@ -653,6 +968,7 @@ int main(int argc, char **argv) {
         {"strings", strings}, {"conversions", conversions}, {"memory", memory}, {"formatting", formatting},
         {"scanning", scanning}, {"files", files}, {"posix files", posix_files}, {"time", times},
         {"mathematics", mathematics}, {"control", control}, {"environment", environment}, {"processes", processes},
+        {"threads", threads}, {"sockets", sockets}, {"wide text", wide}, {"pictures", pictures},
     };
     for (size_t i = 0; i < sizeof parts / sizeof parts[0]; i++) {
         int before = fails;

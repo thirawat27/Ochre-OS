@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use core::ffi::{VaList, c_char, c_int, c_void};
 
 use crate::ctype::space;
-use crate::stdio::{EOF, FILE, stdin, stream_mut};
+use crate::stdio::{EOF, FILE, stdin, stream};
 use crate::stdlib::{parse_float, parse_int};
 use crate::{EINVAL, cstr, set_errno};
 
@@ -408,8 +408,8 @@ pub unsafe extern "C" fn sscanf(s: *const c_char, fmt: *const c_char, args: ...)
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vfscanf(f: *mut FILE, fmt: *const c_char, mut ap: VaList) -> c_int {
-    let Some(st) = stream_mut(f) else { return EOF };
-    let mut inp = Stream { f: st, n: 0 };
+    let Some(mut st) = stream(f) else { return EOF };
+    let mut inp = Stream { f: &mut st, n: 0 };
     unsafe { scan(&mut inp, fmt, &mut ap) }
 }
 

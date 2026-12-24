@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use core::ffi::{c_char, c_int, c_long, c_void};
 use core::ptr::null_mut;
 
+use crate::thread::{LIB, Lock};
 use crate::unistd::{O_APPEND, O_CREAT, O_EXCL, O_RDONLY, O_RDWR, O_TRUNC, O_WRONLY, close, lseek, open_mode, read, write};
 use crate::{EBADF, EINVAL, Global, cstr, errno, set_errno};
 
@@ -20,6 +21,7 @@ const IONBF: c_int = 2;
 const BUFSIZ: usize = 4096;
 
 pub struct FILE {
+    lock: Lock,
     fd: c_int,
     /// Writes go to the kernel log (no descriptor).
     log: bool,
@@ -44,6 +46,7 @@ pub struct FILE {
 impl FILE {
     fn new(fd: c_int, readable: bool, writable: bool) -> FILE {
         FILE {
+            lock: Lock::new(),
             fd,
             log: false,
             readable,
@@ -200,6 +203,7 @@ static OPEN: Global<Vec<*mut FILE>> = Global::new(Vec::new());
 
 fn register(f: FILE) -> *mut FILE {
     let p = Box::into_raw(Box::new(f));
+    let _g = LIB.hold();
     OPEN.get().push(p);
     p
 }
@@ -230,7 +234,7 @@ fn flush_stream(f: *mut FILE) -> bool {
     if f.is_null() {
         return true;
     }
-    let f = unsafe { &mut *f };
+    let Some(mut f) = stream(f) else { return false };
     if f.log {
         f.flush_log(false);
         return true;
@@ -238,10 +242,23 @@ fn flush_stream(f: *mut FILE) -> bool {
     f.flush()
 }
 
+/// The open streams now.
+fn all_open() -> Vec<*mut FILE> {
+    let _g = LIB.hold();
+    OPEN.get().clone()
+}
+
 /// At exit: flush everything, remove temporary files.
 pub(crate) fn finish() {
-    for &f in OPEN.get().iter() {
+    for f in all_open() {
+        // Another thread may be waiting for input with a stream in its hands, which has nothing
+        // to write, or be in the middle of writing, which soon ends.
         let s = unsafe { &mut *f };
+        let mut tries = if s.writable { 200 } else { 0 };
+        while !s.lock.try_lock() && tries > 0 {
+            tries -= 1;
+            crate::unistd::sleep_ms(1);
+        }
         if s.log {
             s.flush_log(true);
         } else {
@@ -259,20 +276,47 @@ fn call_unlink(p: &[u8]) {
 
 /// Write a line to stderr from inside the library.
 pub(crate) fn err_line(parts: &[&[u8]]) {
-    let e = unsafe { &mut *stderr };
+    let Some(mut e) = stream(unsafe { stderr }) else { return };
     for p in parts {
         e.put(p);
     }
     e.put(b"\n");
 }
 
+/// A stream that no other thread uses until this is dropped.
+pub(crate) struct Taken(*mut FILE);
+
+impl core::ops::Deref for Taken {
+    type Target = FILE;
+    fn deref(&self) -> &FILE {
+        unsafe { &*self.0 }
+    }
+}
+
+impl core::ops::DerefMut for Taken {
+    fn deref_mut(&mut self) -> &mut FILE {
+        unsafe { &mut *self.0 }
+    }
+}
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        self.lock.unlock();
+    }
+}
+
 /// A stream pointer from C, or `EBADF`.
-fn stream<'a>(f: *mut FILE) -> Option<&'a mut FILE> {
-    if f.is_null() || !OPEN.get().contains(&f) {
+pub(crate) fn stream(f: *mut FILE) -> Option<Taken> {
+    let open = !f.is_null() && {
+        let _g = LIB.hold();
+        OPEN.get().contains(&f)
+    };
+    if !open {
         set_errno(EBADF);
         return None;
     }
-    Some(unsafe { &mut *f })
+    unsafe { &*f }.lock.lock();
+    Some(Taken(f))
 }
 
 // ---- opening and closing --------------------------------------------------------------
@@ -329,7 +373,7 @@ pub unsafe extern "C" fn fdopen(fd: c_int, mode: *const c_char) -> *mut FILE {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn freopen(p: *const c_char, mode: *const c_char, f: *mut FILE) -> *mut FILE {
-    let Some(s) = stream(f) else { return null_mut() };
+    let Some(mut s) = stream(f) else { return null_mut() };
     let Some(flags) = (if mode.is_null() { None } else { mode_flags(unsafe { cstr(mode) }) }) else {
         set_errno(EINVAL);
         return null_mut();
@@ -353,15 +397,15 @@ pub unsafe extern "C" fn freopen(p: *const c_char, mode: *const c_char, f: *mut 
         close(old);
         fd
     };
+    let lock = core::mem::replace(&mut s.lock, Lock::new());
     let standard = s.standard;
-    *s = FILE::new(fd, flags & 3 != O_WRONLY, flags & 3 != O_RDONLY);
-    s.standard = standard;
+    *s = FILE { lock, standard, ..FILE::new(fd, flags & 3 != O_WRONLY, flags & 3 != O_RDONLY) };
     f
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fclose(f: *mut FILE) -> c_int {
-    let Some(s) = stream(f) else { return EOF };
+    let Some(mut s) = stream(f) else { return EOF };
     let ok = if s.log {
         s.flush_log(true);
         true
@@ -372,8 +416,13 @@ pub unsafe extern "C" fn fclose(f: *mut FILE) -> c_int {
     if let Some(t) = s.tmp.take() {
         call_unlink(&t);
     }
-    OPEN.get().retain(|&x| x != f);
-    if !s.standard {
+    let standard = s.standard;
+    drop(s);
+    {
+        let _g = LIB.hold();
+        OPEN.get().retain(|&x| x != f);
+    }
+    if !standard {
         drop(unsafe { Box::from_raw(f) });
     }
     if ok && closed { 0 } else { EOF }
@@ -382,13 +431,18 @@ pub unsafe extern "C" fn fclose(f: *mut FILE) -> c_int {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fflush(f: *mut FILE) -> c_int {
     if f.is_null() {
-        let all = OPEN.get().clone();
-        return if all.into_iter().all(flush_stream) { 0 } else { EOF };
+        // A stream that only reads has nothing to pass on, and may be waiting for input.
+        let mut ok = true;
+        for f in all_open().into_iter().filter(|&f| unsafe { (*f).writable }) {
+            ok &= flush_stream(f);
+        }
+        return if ok { 0 } else { EOF };
     }
-    let Some(s) = stream(f) else { return EOF };
+    let Some(mut s) = stream(f) else { return EOF };
     if s.pending_read() > 0 && !s.log {
         s.drop_read_ahead();
     }
+    drop(s);
     if flush_stream(f) { 0 } else { EOF }
 }
 
@@ -406,7 +460,7 @@ pub unsafe extern "C" fn fileno(f: *mut FILE) -> c_int {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn setvbuf(f: *mut FILE, _buf: *mut c_char, mode: c_int, _size: usize) -> c_int {
-    let Some(s) = stream(f) else { return -1 };
+    let Some(mut s) = stream(f) else { return -1 };
     if !(IOFBF..=IONBF).contains(&mode) {
         set_errno(EINVAL);
         return -1;
@@ -439,22 +493,32 @@ pub unsafe extern "C" fn ferror(f: *mut FILE) -> c_int {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn clearerr(f: *mut FILE) {
-    if let Some(s) = stream(f) {
+    if let Some(mut s) = stream(f) {
         s.eof = false;
         s.error = false;
     }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn flockfile(_f: *mut FILE) {}
+pub unsafe extern "C" fn flockfile(f: *mut FILE) {
+    unsafe { &*f }.lock.lock();
+}
+
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn funlockfile(_f: *mut FILE) {}
+pub unsafe extern "C" fn ftrylockfile(f: *mut FILE) -> c_int {
+    !unsafe { &*f }.lock.try_lock() as c_int
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn funlockfile(f: *mut FILE) {
+    unsafe { &*f }.lock.unlock();
+}
 
 // ---- characters and lines ---------------------------------------------------------------
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fgetc(f: *mut FILE) -> c_int {
-    stream(f).map_or(EOF, |s| s.getc())
+    stream(f).map_or(EOF, |mut s| s.getc())
 }
 
 #[unsafe(no_mangle)]
@@ -474,13 +538,13 @@ pub unsafe extern "C" fn getchar() -> c_int {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ungetc(c: c_int, f: *mut FILE) -> c_int {
-    stream(f).map_or(EOF, |s| s.ungetc(c))
+    stream(f).map_or(EOF, |mut s| s.ungetc(c))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fputc(c: c_int, f: *mut FILE) -> c_int {
     match stream(f) {
-        Some(s) => {
+        Some(mut s) => {
             if s.put(&[c as u8]) {
                 c & 0xff
             } else {
@@ -509,7 +573,7 @@ pub unsafe extern "C" fn putchar(c: c_int) -> c_int {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fputs(s: *const c_char, f: *mut FILE) -> c_int {
     match stream(f) {
-        Some(st) => {
+        Some(mut st) => {
             if st.put(unsafe { cstr(s) }) {
                 0
             } else {
@@ -523,7 +587,7 @@ pub unsafe extern "C" fn fputs(s: *const c_char, f: *mut FILE) -> c_int {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn puts(s: *const c_char) -> c_int {
     match stream(unsafe { stdout }) {
-        Some(st) => {
+        Some(mut st) => {
             if st.put(unsafe { cstr(s) }) && st.put(b"\n") {
                 0
             } else {
@@ -536,7 +600,7 @@ pub unsafe extern "C" fn puts(s: *const c_char) -> c_int {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fgets(buf: *mut c_char, n: c_int, f: *mut FILE) -> *mut c_char {
-    let Some(s) = stream(f) else { return null_mut() };
+    let Some(mut s) = stream(f) else { return null_mut() };
     if n <= 0 || buf.is_null() {
         set_errno(EINVAL);
         return null_mut();
@@ -567,7 +631,7 @@ pub unsafe extern "C" fn getdelim(line: *mut *mut c_char, cap: *mut usize, delim
         set_errno(EINVAL);
         return -1;
     }
-    let Some(s) = stream(f) else { return -1 };
+    let Some(mut s) = stream(f) else { return -1 };
     let mut v: Vec<u8> = Vec::new();
     loop {
         let c = s.getc();
@@ -606,7 +670,7 @@ pub unsafe extern "C" fn getline(line: *mut *mut c_char, cap: *mut usize, f: *mu
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fread(buf: *mut c_void, size: usize, n: usize, f: *mut FILE) -> usize {
-    let Some(s) = stream(f) else { return 0 };
+    let Some(mut s) = stream(f) else { return 0 };
     let Some(total) = size.checked_mul(n) else {
         set_errno(EINVAL);
         s.error = true;
@@ -639,7 +703,7 @@ pub unsafe extern "C" fn fread(buf: *mut c_void, size: usize, n: usize, f: *mut 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fwrite(buf: *const c_void, size: usize, n: usize, f: *mut FILE) -> usize {
-    let Some(s) = stream(f) else { return 0 };
+    let Some(mut s) = stream(f) else { return 0 };
     let Some(total) = size.checked_mul(n) else {
         set_errno(EINVAL);
         s.error = true;
@@ -655,7 +719,7 @@ pub unsafe extern "C" fn fwrite(buf: *const c_void, size: usize, n: usize, f: *m
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fseeko(f: *mut FILE, off: i64, whence: c_int) -> c_int {
-    let Some(s) = stream(f) else { return -1 };
+    let Some(mut s) = stream(f) else { return -1 };
     if s.log || !(0..=2).contains(&whence) {
         set_errno(if s.log { abi::err::ESPIPE as c_int } else { EINVAL });
         return -1;
@@ -772,10 +836,5 @@ pub unsafe extern "C" fn pclose(_f: *mut FILE) -> c_int {
 
 /// For the formatting functions: write to a stream.
 pub(crate) fn put_stream(f: *mut FILE, b: &[u8]) -> bool {
-    stream(f).is_some_and(|s| s.put(b))
-}
-
-/// For `scanf`: the stream, if it is one.
-pub(crate) fn stream_mut<'a>(f: *mut FILE) -> Option<&'a mut FILE> {
-    stream(f)
+    stream(f).is_some_and(|mut s| s.put(b))
 }

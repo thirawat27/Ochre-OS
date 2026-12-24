@@ -43,6 +43,7 @@ int feof(FILE *f);
 int ferror(FILE *f);
 void clearerr(FILE *f);
 void flockfile(FILE *f);
+int ftrylockfile(FILE *f);
 void funlockfile(FILE *f);
 
 int fgetc(FILE *f);

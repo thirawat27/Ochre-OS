@@ -2,6 +2,8 @@
 #ifndef _OCHRE_LIMITS_H
 #define _OCHRE_LIMITS_H
 #include_next <limits.h>
+#undef MB_LEN_MAX
+#define MB_LEN_MAX 4
 #define PATH_MAX 4096
 #define NAME_MAX 255
 #define PIPE_BUF 4096
