@@ -1,6 +1,7 @@
-//! `selftest load SECONDS`: what the system takes, in the log: memory of every process and of the
+//! `selftest load SECONDS [MIB INTERRUPTS]`: what the system takes, in the log: memory of every process and of the
 //! kernel, and for each second of that time the interrupts, the switches between threads and what
-//! the window server drew. These are counts, which are the same on slow and on busy machines.
+//! the window server drew. These are counts, which are the same on slow and on busy machines. With
+//! two limits it also tells whether no more than that is in use, and interrupts in a second.
 
 use alloc::format;
 use alloc::string::String;
@@ -19,7 +20,7 @@ fn counts() -> Counts {
     Counts { interrupts: line("intr "), switches: line("ctxt "), frames: drawn.frames, pixels: drawn.pixels }
 }
 
-pub fn report(seconds: u64) -> i32 {
+pub fn report(seconds: u64, limits: Option<(u64, u64)>) -> i32 {
     let mut ps = rt::proc::ps();
     ps.sort_by_key(|p| core::cmp::Reverse(p.mem_kb));
     let all: u64 = ps.iter().map(|p| p.mem_kb).sum();
@@ -39,5 +40,8 @@ pub fn report(seconds: u64) -> i32 {
         per(a.frames, b.frames),
         per(a.pixels, b.pixels)
     ));
-    0
+    let Some((mib, interrupts)) = limits else { return 0 };
+    let within = used <= mib << 10 && per(a.interrupts, b.interrupts) <= interrupts;
+    rt::log(&format!("load: {} {mib} MiB and {interrupts} interrupts", if within { "within" } else { "MORE THAN" }));
+    i32::from(!within)
 }
