@@ -1,0 +1,17 @@
+Dismiss = ปิด
+Lap = รอบ
+No alarm set. = ยังไม่ได้ตั้งปลุก
+Not a duration (use MM:SS or HH:MM:SS) = ไม่ใช่ระยะเวลา (ใช้ MM:SS หรือ HH:MM:SS)
+Not a time (use HH:MM, 00:00 to 23:59) = ไม่ใช่เวลา (ใช้ HH:MM ตั้งแต่ 00:00 ถึง 23:59)
+Set alarm = ตั้งปลุก
+Stopwatch = จับเวลา
+Timer = นับถอยหลัง
+World = เวลาโลก
+same time = เวลาเดียวกัน
+Timer finished = ตัวจับเวลาหมดเวลา
+Time is up. = หมดเวลาแล้ว
+Without summer time. = ไม่รวมเวลาออมแสง
+There are too many alarms. = มีนาฬิกาปลุกมากเกินไป
+rings in = ดังในอีก
+Alarms ring every day while Clock is open, also when it is minimized. = นาฬิกาปลุกดังทุกวันเมื่อเปิดโปรแกรมนาฬิกาไว้ แม้จะย่อหน้าต่างอยู่
+The alarms could not be saved. = บันทึกนาฬิกาปลุกไม่ได้

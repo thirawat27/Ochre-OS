@@ -1,0 +1,14 @@
+Add = เพิ่ม
+Add a task = เพิ่มงาน
+Clear done = ล้างรายการที่เสร็จ
+left to do = งานที่ยังเหลือ
+column = คอลัมน์
+Removed. Ctrl+Z brings it back. = ลบแล้ว กด Ctrl+Z เพื่อนำกลับมา
+Edit… = แก้ไข…
+Nothing found. = ไม่พบรายการ
+Nothing to do = ไม่มีงานค้าง
+Type a task above and press Enter. = พิมพ์งานในช่องด้านบนแล้วกด Enter
+Everything is done = ทำครบทุกงานแล้ว
+Edit task = แก้ไขงาน
+Open tasks = ยังไม่เสร็จ
+The list is full. Remove tasks that are done. = รายการเต็มแล้ว ลบงานที่เสร็จแล้วออกก่อน

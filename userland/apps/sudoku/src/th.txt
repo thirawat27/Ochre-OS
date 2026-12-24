@@ -1,0 +1,14 @@
+New game = เกมใหม่
+Easy = ง่าย
+Hard = ยาก
+Hint = คำใบ้
+Solved! = แก้สำเร็จ!
+cells to fill = ช่องที่ยังว่าง
+Best = ดีที่สุด
+Level = ระดับ
+No mistakes so far = ยังไม่มีที่ผิด
+Mistakes = ที่ผิด
+Your time = เวลาของคุณ
+a new best = สถิติใหม่
+hints = คำใบ้
+Making a puzzle… = กำลังสร้างปริศนา…

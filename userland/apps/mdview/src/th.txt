@@ -1,0 +1,9 @@
+Find in page = ค้นหาในหน้า
+Open a Markdown file = เปิดไฟล์มาร์กดาวน์
+Open a Markdown file to read it = เปิดไฟล์มาร์กดาวน์เพื่ออ่าน
+Open (Ctrl+O) = เปิด (Ctrl+O)
+Notes and README files end in .md. = โน้ตและไฟล์ README ลงท้ายด้วย .md
+This file is empty = ไฟล์นี้ว่างเปล่า
+The link goes to something that is not there. = ลิงก์นี้ชี้ไปยังสิ่งที่ไม่มีอยู่
+Headings = หัวข้อ
+Edit in Notepad = แก้ไขในแผ่นจดบันทึก

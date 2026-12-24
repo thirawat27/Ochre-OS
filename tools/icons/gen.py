@@ -106,7 +106,7 @@ def sheet(c=BONE, x=52, y=24, w=152, h=196, fold=44):
 
 ICONS = {}
 # Icons that are made from a picture in assets/source/ instead of being drawn here.
-PICTURES = {"logo": "logo.png"}
+PICTURES = {"logo": "logo.png", "pdfview": "pdfview.png"}
 
 # ---- the system ----------------------------------------------------------------------
 
@@ -228,6 +228,110 @@ ICONS["cursor"] = svg(
     '</g>',
     '<filter id="cs" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation=".9"/></filter>')
 SPECIAL_SIZES = {"cursor": [32, 64]}
+
+
+# ---- everyday apps -------------------------------------------------------------------
+
+ICONS["calc"] = svg(slab(box(44, 18, 168, 202, 26), INDIGO) + flat(box(64, 42, 128, 46, 10), SAND) + flat(box(136, 56, 40, 18, 5), dark(INDIGO))
+                    + "".join(flat(box(64 + 46 * i, 104 + 36 * j, 36, 27, 8), OCHRE if i == 2 else light(INDIGO, 0.62)) for i in range(3) for j in range(3)))
+
+ICONS["clock"] = svg(slab(disc(128, 118, 102), RUST) + flat(disc(128, 122, 80), BONE)
+                     + "".join(turn(flat(box(122, 52, 12, 18, 5), ASH), a, 128, 122) for a in range(0, 360, 90))
+                     + line("M128,122 V74", UMBER, 14) + line("M128,122 L164,144", OCHRE, 14) + flat(disc(128, 122, 11), UMBER))
+
+ICONS["calendar"] = svg(slab(box(28, 34, 200, 184, 24), BONE) + flat(path("M28,92 V62 Q28,38 52,38 H204 Q228,38 228,62 V92 Z"), RUST)
+                        + slab(box(70, 16, 20, 48, 10) + box(166, 16, 20, 48, 10), UMBER, 6, False)
+                        + "".join(flat(box(50 + 42 * i, 110 + 34 * j, 30, 24, 7), OCHRE if (i, j) == (2, 1) else mix(ASH, BONE, 0.35))
+                                  for i in range(4) for j in range(3) if (i, j) != (0, 0) and (i, j) != (3, 2)))
+
+ICONS["paint"] = svg(slab(path("M126,22 C58,22 18,72 20,124 C22,180 66,216 112,214 C138,212 136,190 130,176 C124,160 134,146 152,148 C178,152 236,158 236,108 C236,56 186,22 126,22 Z"), SAND)
+                     + "".join(flat(disc(x, y, r), c) for x, y, r, c in ((72, 100, 18, RUST), (112, 66, 18, OCHRE), (162, 68, 18, LAGOON), (196, 106, 17, INDIGO), (70, 152, 17, MOSS))))
+
+ICONS["magnifier"] = svg(bar("M168,160 L212,202", RUST, 40) + slab(disc(108, 102, 88), STONE) + flat(disc(108, 106, 64), SKY)
+                         + line("M68,102 A42,42 0 0,1 104,66", BONE, 15))
+
+ICONS["notes"] = svg(turn(slab(box(34, 34, 176, 172, 12), ROSE), -9, 122, 120)
+                     + slab(path("M52,36 H216 Q228,36 228,48 V164 L172,220 H52 Q40,220 40,208 V48 Q40,36 52,36 Z"), AMBER) + flat(path("M228,168 L172,224 V180 Q172,168 184,168 Z"), dark(AMBER, 0.25))
+                     + "".join(line(f"M70,{y} H{x}", dark(AMBER, 0.45), 13) for y, x in ((84, 198), (120, 198), (156, 140))))
+
+ICONS["contacts"] = svg("".join(slab(box(196, y, 40, 44, 10), c, 8) for y, c in ((40, AMBER), (94, CLAY), (148, MOSS))) + slab(box(26, 20, 186, 200, 22), SKY)
+                        + flat(path("M48,24 H62 V224 H48 Q26,224 26,202 V46 Q26,24 48,24 Z"), dark(SKY, 0.3)) + flat(disc(137, 92, 31), BONE) + flat(path("M83,184 V174 Q83,134 137,134 Q191,134 191,174 V184 Z"), BONE))
+
+ICONS["logs"] = svg(sheet() + "".join(flat(disc(82, y, 10), c) + flat(box(104, y - 6, w, 12, 6), ASH)
+                                      for y, c, w in ((92, MOSS, 72), (126, AMBER, 56), (160, MOSS, 72), (194, RUST, 44))))
+
+ICONS["todo"] = svg(slab(box(28, 24, 200, 194, 30), MOSS) + flat(box(50, 50, 156, 146, 18), BONE) + line("M82,124 L114,156 L176,92", MOSS, 24))
+
+GLASS = path("M66,44 H190 V62 C190,96 146,104 146,122 C146,140 190,150 190,184 V200 H66 V184 C66,150 110,140 110,122 C110,104 66,96 66,62 Z")
+ICONS["focus"] = svg(slab(box(44, 194, 168, 26, 12), RUST, 12) + flat(GLASS, BONE)
+                     + flat(path("M80,74 H176 C168,96 136,102 128,120 C120,102 88,96 80,74 Z"), OCHRE) + flat(path("M76,198 C80,168 112,160 128,142 C144,160 176,168 180,198 Z"), OCHRE)
+                     + slab(box(44, 20, 168, 26, 12), RUST, 12))
+
+ICONS["passgen"] = svg(turn(slab(path("M128,8 A56,56 0 0,1 148,116 V214 L128,234 L108,214 V198 L92,186 L108,172 L92,158 L108,146 V116 A56,56 0 0,1 128,8 Z M128,32 A19,19 0 1,0 128.1,32 Z",
+                                      'fill-rule="evenodd"'), OCHRE), 38))
+
+ICONS["units"] = svg(turn(slab(box(6, 84, 244, 78, 14), AMBER) + "".join(flat(box(28 + 28 * i, 88, 9, 40 if i % 2 == 0 else 26, 4), dark(RUST, 0.2)) for i in range(8)), -38))
+
+ICONS["charmap"] = svg(slab(box(24, 24, 208, 194, 34), PLUM) + line("M72,186 H106 V170 C72,150 66,112 86,86 C106,62 150,62 170,86 C190,112 184,150 150,170 V186 H184", SAND, 19))
+
+ICONS["studio3d"] = svg(flat(path("M128,14 L230,70 L128,126 L26,70 Z"), AMBER) + flat(path("M26,70 L128,126 V244 L26,186 Z"), CLAY) + flat(path("M230,70 L128,126 V244 L230,186 Z"), dark(RUST, 0.25))
+                        + line("M30,70 L128,124 L226,70 M128,124 V240", SAND, 5))
+
+ICONS["colors"] = svg("".join(turn(slab(box(94, 26, 68, 172, 14), c, 10) + (flat(disc(128, 176, 9), BONE) if i == 3 else ""), a, 128, 180)
+                              for i, (a, c) in enumerate(((-45, INDIGO), (-15, LAGOON), (15, OCHRE), (45, RUST)))))
+
+ICONS["mdview"] = svg(sheet(BONE) + line("M100,98 L90,186 M152,98 L142,186 M78,124 H168 M74,160 H164", INDIGO, 14))
+
+ICONS["chess"] = svg(slab(path("M62,206 V186 Q62,174 78,170 C98,150 96,130 92,112 H164 C160,130 158,150 178,170 Q194,174 194,186 V206 Z"), BONE)
+                     + slab(path("M74,36 Q74,24 86,24 H102 V46 H116 V24 H140 V46 H154 V24 H170 Q182,24 182,36 V82 Q182,104 164,112 H92 Q74,104 74,82 Z"), BONE, 12)
+                     + flat(box(82, 86, 92, 11, 5), OCHRE) + flat(box(84, 184, 88, 11, 5), OCHRE))
+
+ICONS["sudoku"] = svg(slab(box(22, 18, 212, 202, 26), INDIGO) + "".join(
+    flat(box(40 + 61 * i, 38 + 58 * j, 54, 50, 10), {(0, 0): AMBER, (1, 1): ROSE, (2, 1): AMBER, (2, 2): LAGOON}.get((i, j), BONE)) for i in range(3) for j in range(3)))
+
+ICONS["mines"] = svg("".join(turn(flat(box(117, 10, 22, 220, 9), mix(BASALT, STONE, 0.3)), a, 128, 130) for a in (0, 45, 90, 135)) + slab(disc(128, 126, 76), BASALT, 12)
+                     + flat(disc(102, 104, 17), STONE) + flat(path("M128,130 m-26,0 a26,26 0 1,0 52,0 a26,26 0 1,0 -52,0"), RUST) + flat(disc(128, 130, 13), AMBER))
+
+HEXAGON = "M128,14 L226,68 V178 L128,232 L30,178 V68 Z"
+ICONS["hexview"] = svg(f'<g transform="translate(0 -4)">{slab(path(HEXAGON), PLUM)}</g>' + "".join(
+    flat(box(66 + 46 * i, 76 + 36 * j, 32, 24, 7), AMBER if (i, j) == (1, 1) else light(PLUM, 0.66)) for i in range(3) for j in range(3)))
+
+ICONS["network"] = svg(line("M128,70 V128 M58,184 V146 Q58,128 76,128 H180 Q198,128 198,146 V184", STONE, 18)
+                       + slab(box(84, 14, 88, 78, 20), INDIGO) + slab(box(16, 146, 84, 74, 20), LAGOON) + slab(box(156, 146, 84, 74, 20), OCHRE))
+
+ICONS["usage"] = svg(slab(path("M118,30 V128 L187,197 A98,98 0 1,1 118,30 Z"), LAGOON) + slab(path("M138,144 H230 A94,94 0 0,1 203,207 Z"), RUST, 12)
+                     + slab(path("M140,14 A98,98 0 0,1 238,112 H140 Z"), AMBER))
+
+ICONS["compare"] = svg("".join(slab(box(x, 28, 102, 190, 14), c) + "".join(flat(box(x + 18, y, w, 13, 6.5), ASH) for y, w in ((56, 66), (84, 48), (166, 66), (190, 40)))
+                                + flat(box(x, 112, 102, 38, 0), m) for x, c, m in ((20, BONE, RUST), (134, SAND, MOSS)))
+                       + line("M56,131 H86", BONE, 11) + line("M170,131 H200 M185,118 V144", BONE, 11))
+
+ICONS["piano"] = svg(slab(box(18, 34, 220, 184, 22), RUST) + slab(path("M34,88 H222 V194 Q222,204 212,204 H44 Q34,204 34,194 Z"), BONE, 0, False)
+                     + "".join(flat(box(x - 3, 88, 6, 116, 0), ASH) for x in (81, 128, 175)) + "".join(flat(path(f"M{x - 15},80 H{x + 15} V152 Q{x + 15},160 {x + 7},160 H{x - 7} Q{x - 15},160 {x - 15},152 Z"), UMBER) for x in (81, 128, 175))
+                     + flat(box(34, 56, 188, 26, 6), dark(RUST)) + flat(disc(204, 69, 7), AMBER))
+
+ICONS["qr"] = svg(slab(box(24, 18, 208, 202, 22), BONE)
+                  + "".join(flat(box(x, y, 68, 68, 12), UMBER) + flat(box(x + 14, y + 14, 40, 40, 5), BONE) + flat(box(x + 23, y + 23, 22, 22, 4), OCHRE) for x, y in ((44, 40), (144, 40), (44, 138)))
+                  + "".join(flat(box(x, y, 28, 28, 5), UMBER) for x, y in ((140, 134), (188, 134), (164, 158), (140, 182), (188, 182))))
+
+ICONS["ledger"] = svg(slab(box(34, 18, 172, 202, 20), MOSS) + flat(path("M54,22 H68 V224 H54 Q34,224 34,204 V42 Q34,22 54,22 Z"), dark(MOSS, 0.35)) + flat(box(88, 48, 96, 44, 8), BONE)
+                      + flat(box(102, 64, 58, 12, 6), ASH) + slab(disc(180, 168, 56), AMBER, 12) + flat(disc(180, 172, 40), OCHRE) + line("M180,152 V192", BONE, 15))
+
+WHEEL = "M128,54 V170 M70,112 H186"
+ICONS["vault"] = svg(slab(box(48, 186, 44, 34, 8) + box(164, 186, 44, 34, 8), UMBER, 16, False) + slab(box(22, 18, 212, 186, 26), PLUM)
+                     + flat(box(44, 44, 168, 142, 16), dark(PLUM, 0.62)) + "".join(flat(box(36, y, 16, 34, 6), ASH) for y in (64, 132))
+                     + "".join(turn(line(WHEEL, c, 15) + disc(128, 112, 34, f'fill="none" stroke="{c}" stroke-width="17"'), 45, 128, 112).join((f'<g transform="translate(0 {y})">', "</g>"))
+                               for y, c in ((9, dark(AMBER)), (5, dark(AMBER)), (0, AMBER))) + flat(disc(128, 112, 13), RUST))
+
+ICONS["json"] = svg(bar("M94,32 H86 Q62,32 62,56 V96 Q62,120 34,120 Q62,120 62,144 V184 Q62,208 86,208 H94", INDIGO, 28, 12)
+                    + bar("M162,32 H170 Q194,32 194,56 V96 Q194,120 222,120 Q194,120 194,144 V184 Q194,208 170,208 H162", INDIGO, 28, 12)
+                    + slab(disc(128, 82, 19) + disc(128, 154, 19), OCHRE, 8))
+
+ICONS["regex"] = svg(slab(disc(54, 182, 34), AMBER) + bar("M154,34 V174 M93.4,69 L214.6,139 M214.6,69 L93.4,139", ROSE, 40))
+
+LETTER = "M102,146 L128,80 L154,146 M112,124 H144"
+ICONS["convert"] = svg("".join(bar(d, c, 28, 12) + slab(path(h), c, 12) for d, h, c in ((ROUND, HEAD, LAGOON), (ROUND_BACK, HEAD_BACK, OCHRE)))
+                       + line(LETTER, dark(ROSE), 18, 'transform="translate(0 7)"') + line(LETTER, ROSE, 18))
 
 
 def bleed(img):

@@ -1,0 +1,11 @@
+Organ = ออร์แกน
+Bells = ระฆัง
+Record = อัดเสียง
+Save the recording (Ctrl+S) = บันทึกสิ่งที่อัดไว้ (Ctrl+S)
+Play the first note = เล่นโน้ตแรกได้เลย
+The recording is not saved = ยังไม่ได้บันทึกสิ่งที่อัดไว้
+It is lost if you go on. = ถ้าทำต่อ สิ่งที่อัดไว้จะหายไป
+Go on = ทำต่อ
+Higher (Right arrow) = เสียงสูงขึ้น (ลูกศรขวา)
+Lower (Left arrow) = เสียงต่ำลง (ลูกศรซ้าย)
+There is no sound: the computer has no sound card that works. = ไม่มีเสียง เพราะเครื่องนี้ไม่มีการ์ดเสียงที่ใช้งานได้

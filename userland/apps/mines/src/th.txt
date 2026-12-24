@@ -1,0 +1,11 @@
+New game = เกมใหม่
+Game over = จบเกม
+You win! = ชนะแล้ว!
+Easy = ง่าย
+Hard = ยาก
+Best = ดีที่สุด
+Level = ระดับ
+Your time = เวลาของคุณ
+a new best = สถิติใหม่
+That was a mine. = ตรงนั้นมีทุ่นระเบิด
+Mines left = เหลือ
