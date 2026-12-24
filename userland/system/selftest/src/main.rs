@@ -11,6 +11,7 @@ mod edge;
 mod env;
 mod files;
 mod fonts;
+mod guard;
 mod locals;
 mod memory;
 mod netcalls;
@@ -100,6 +101,7 @@ fn main() -> i32 {
                 }
             };
         }
+        Some(n) if n.starts_with("guard-") => return guard::child(n, args.get(1).map(|a| a.as_str())),
         Some("edge") => return edge::run_all(),
         Some("wmstats") => return wm_stats_report(),
         Some("idle") => return idle_report(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10)),
@@ -549,6 +551,9 @@ fn orchestrate() -> i32 {
     check("getrandom returns fresh bytes", r1 != r2 && r1.iter().any(|&b| b != 0));
     check("pipes as a child's stdio", pipe_roundtrip());
     for (name, ok) in edge::checks() {
+        check(name, ok);
+    }
+    for (name, ok) in guard::checks() {
         check(name, ok);
     }
     for (name, ok) in env::checks() {
