@@ -78,6 +78,7 @@ pub fn key_of(name: &str) -> Option<usize> {
         "screen_main" => SCREEN_MAIN,
         "screen_order" => SCREEN_ORDER,
         "clip_history" => CLIP_HISTORY,
+        "keyboards" => KEYBOARDS,
         _ => return None,
     })
 }

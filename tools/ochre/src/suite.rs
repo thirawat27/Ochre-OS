@@ -366,6 +366,7 @@ const HOST_CRATES: &[&str] = &[
     "usbnet",
     "ip6conf",
     "usbhid",
+    "keymap",
     "permit",
     "sdcard",
     "browserdata",

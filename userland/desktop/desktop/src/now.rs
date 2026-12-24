@@ -181,11 +181,12 @@ fn switches(ui: &mut Ui, state: &mut State, wants: &mut Vec<Want>) {
     let theme = rt::config_get(config::THEME);
     let effects = rt::config_get(config::EFFECTS) == 1;
     let s = &state.status;
+    let layout = &keymap::LAYOUTS[s.keys];
     let all: [(Icon, &str, bool); 8] = [
         (icons::MOON, "Dark mode", theme & 1 != 0),
         (icons::BELL_OFF, "Do not disturb", s.quiet),
         (icons::SPARKLES, "Effects", effects),
-        (icons::KEYBOARD, "Thai keyboard", s.thai_keys),
+        (icons::KEYBOARD, layout.name, s.keys != 0),
         (icons::ETHERNET, "Network", s.online),
         (icons::CAMERA, "Screenshot", false),
         (icons::GEAR, "Settings", false),
@@ -197,7 +198,7 @@ fn switches(ui: &mut Ui, state: &mut State, wants: &mut Vec<Want>) {
     let cell = vec2(place.width() / COLUMNS as f32, 84.0);
     for (i, (icon, name, on)) in all.into_iter().enumerate() {
         let at = place.min + vec2((i % COLUMNS) as f32 * cell.x, 4.0 + (i / COLUMNS) as f32 * cell.y);
-        let r = ui.interact(ui.id().with(name), Rect::from_min_size(at, cell), Sense::Click);
+        let r = ui.interact(ui.id().with(i), Rect::from_min_size(at, cell), Sense::Click);
         let r = if name == "Network" { r.tooltip(ui, &s.address) } else { r };
         let plate = rect(at.x + 0.5 * cell.x - 32.0, at.y + 4.0, 64.0, 40.0);
         let (ink, accent) = (ui.surface.text(), ui.ctx.theme.accent);
@@ -216,7 +217,7 @@ fn switches(ui: &mut Ui, state: &mut State, wants: &mut Vec<Want>) {
             0 => _ = rt::settings::set("theme", theme ^ 1),
             1 => set("dnd", !on),
             2 => set("effects", !on),
-            3 => _ = rt::config_set(config::KBD_LAYOUT, i64::from(!on)),
+            3 => crate::state::change_keys(),
             4 => wants.extend([Want::Close(NOW), start("settings", &["network"])]),
             5 => wants.extend([Want::Close(NOW), start("shot", &["--choose"])]),
             6 => wants.extend([Want::Close(NOW), start("settings", &[])]),

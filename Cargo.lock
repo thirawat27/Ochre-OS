@@ -1105,6 +1105,7 @@ dependencies = [
  "gpt",
  "image",
  "ip6conf",
+ "keymap",
  "linked_list_allocator",
  "permit",
  "sdcard",
@@ -1114,6 +1115,13 @@ dependencies = [
  "usbhid",
  "usbnet",
  "windowing",
+]
+
+[[package]]
+name = "keymap"
+version = "0.1.0"
+dependencies = [
+ "abi",
 ]
 
 [[package]]

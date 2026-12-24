@@ -1661,7 +1661,7 @@ pub mod config {
     pub const EFFECTS: usize = 9;
     /// Display mode of the main screen: (w << 16) | h
     pub const RESOLUTION: usize = 5;
-    /// Keyboard layout currently active (0 = US, 1 = Kedmanee)
+    /// Keyboard layout currently active, by its number in the crate `keymap` (0 = US, 1 = Kedmanee, …)
     pub const KBD_LAYOUT: usize = 6;
     /// Master volume 0..100
     pub const VOLUME: usize = 7;
@@ -1785,6 +1785,10 @@ pub mod config {
     /// The list of what was copied: 0 = there is none, 1 = until the computer is switched off,
     /// 2 = until the screen locks.
     pub const CLIP_HISTORY: usize = 63;
+    /// The keyboard layouts to change between, a bit for the number of each.
+    pub const KEYBOARDS: usize = 64;
+    /// So many layouts there are.
+    pub const LAYOUTS: i64 = 9;
     /// As many screens as the window server uses.
     pub const MAX_SCREENS: usize = 8;
 
@@ -1794,7 +1798,7 @@ pub mod config {
     }
 
     /// Number of settings the kernel keeps.
-    pub const COUNT: usize = 64;
+    pub const COUNT: usize = 65;
 
     /// Bits of [`BAR_SHOWS`].
     pub mod show {
@@ -1854,6 +1858,8 @@ pub mod config {
             GLASS_TINT => 35,
             EFFECTS | BAR_SIZE | SOUNDS | STARTUP_SOUND | DESK_CLOCK | SNAP | CLIP_HISTORY => 1,
             BAR_SHOWS => 0b01_1111,
+            // English and Thai Kedmanee.
+            KEYBOARDS => 0b11,
             SOUND_EVENTS => 0b11_1111,
             DESK_ICONS => 2,
             GROUND => 0x1e_1a21,
@@ -1878,6 +1884,8 @@ pub mod config {
             MOTION_SPEED => (50, 300),
             GLASS_TINT | NIGHT_LIGHT => (0, 100),
             BAR_SIZE | FONT | CURSOR_SIZE | CLIP_HISTORY => (0, 2),
+            KBD_LAYOUT => (0, LAYOUTS - 1),
+            KEYBOARDS => (1, (1 << LAYOUTS) - 1),
             LOCK_AFTER => (0, 240),
             BAR_SHOWS => (0, 127),
             DARK_TIMES | NIGHT_TIMES => (0, span(1439, 1439)),

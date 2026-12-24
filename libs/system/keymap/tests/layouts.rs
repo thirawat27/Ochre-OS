@@ -321,3 +321,9 @@ fn any_keys_are_survived() {
         from_virtio(u16::from(scan) * 257);
     }
 }
+
+#[test]
+fn the_settings_know_how_many_there_are() {
+    assert_eq!(LAYOUTS.len() as i64, abi::config::LAYOUTS);
+    assert_eq!([keymap::next(0, 0b11, false), keymap::next(1, 0b11, false), keymap::next(0, 0b1001, true), keymap::next(4, 0, false)], [1, 0, 3, 4]);
+}

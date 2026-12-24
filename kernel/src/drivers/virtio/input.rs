@@ -60,7 +60,7 @@ fn handle(d: &mut Dev, kind: u16, code: u16, value: u32) {
             0x111 => crate::input::button(abi::button::RIGHT, value != 0),
             0x112 => crate::input::button(abi::button::MIDDLE, value != 0),
             _ => {
-                let hid = crate::input::evdev_key_to_hid(code);
+                let hid = keymap::from_virtio(code);
                 if hid != 0 && value != 2 {
                     crate::input::key_event(hid, value != 0);
                 } else if hid != 0 && value == 2 {

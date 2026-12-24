@@ -31,7 +31,8 @@ pub struct Status {
     pub address: String,
     pub volume: i64,
     pub has_sound: bool,
-    pub thai_keys: bool,
+    /// Number of the keyboard layout.
+    pub keys: usize,
     pub quiet: bool,
     /// In percent, and whether it is charging.
     pub battery: Option<(u8, bool)>,
@@ -75,7 +76,7 @@ impl State {
         self.windows = rt::win::windows();
         self.windows.retain(WinInfo::is_listed);
         self.windows.reverse();
-        self.status.thai_keys = rt::config_get(config::KBD_LAYOUT) == 1;
+        self.status.keys = keys();
     }
 
     /// The name of the program with a window that has this pid.
@@ -137,6 +138,17 @@ fn read_pins() -> Vec<String> {
     }
 }
 
+/// The keyboard layout in use.
+fn keys() -> usize {
+    (rt::config_get(config::KBD_LAYOUT) as usize).min(keymap::LAYOUTS.len() - 1)
+}
+
+/// Goes on to the next one of the layouts that the user has chosen.
+pub fn change_keys() {
+    let next = keymap::next(keys(), rt::config_get(config::KEYBOARDS) as u32, false);
+    _ = rt::config_set(config::KBD_LAYOUT, next as i64);
+}
+
 impl Status {
     fn now() -> Self {
         let (net, power) = (rt::net::info(), rt::power_info());
@@ -149,7 +161,7 @@ impl Status {
             },
             volume: rt::config_get(config::VOLUME),
             has_sound: rt::audio::info().present != 0,
-            thai_keys: rt::config_get(config::KBD_LAYOUT) == 1,
+            keys: keys(),
             quiet: rt::config_get(config::DND) == 1,
             battery: (power.batteries > 0 && power.percent <= 100).then_some((power.percent, power.ac == 1)),
         }

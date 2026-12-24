@@ -107,6 +107,12 @@ fn compose(mark: char, c: char) -> Option<char> {
     to.chars().nth(from.chars().position(|f| f == c)?)
 }
 
+/// The layout after one of the chosen ones, a bit for each, or the one before.
+pub fn next(layout: usize, chosen: u32, back: bool) -> usize {
+    let n = LAYOUTS.len();
+    (1..=n).map(|i| (layout + if back { n - i } else { i }) % n).find(|l| chosen & 1 << l != 0).unwrap_or(layout)
+}
+
 /// What programs hear about a key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stroke {
@@ -170,11 +176,8 @@ impl Keyboard {
         }
     }
 
-    /// The next one of the chosen layouts, or the one before.
     fn change(&mut self, back: bool) {
-        let n = LAYOUTS.len();
-        let next = (1..=n).map(|i| (self.layout + if back { n - i } else { i }) % n).find(|l| self.chosen & 1 << l != 0);
-        self.set_layout(next.unwrap_or(self.layout));
+        self.set_layout(next(self.layout, self.chosen, back));
     }
 
     /// The key left of 1 changes the layout where it does so on the keyboards that are sold.

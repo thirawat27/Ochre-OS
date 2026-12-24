@@ -320,9 +320,9 @@ impl Bar {
             *under = Some((tr("Keyboard").into(), plate.center().x));
         }
         ui.painter().stroke(plate, Corners::Round(round(7.0)), 1.0, faint);
-        text_in(ui, plate, if s.thai_keys { "ไทย" } else { "EN" }, SMALL.weight(Weight::Semibold), text);
+        text_in(ui, plate, keymap::LAYOUTS[s.keys].sign, SMALL.weight(Weight::Semibold), text);
         if keys.clicked {
-            _ = rt::config_set(config::KBD_LAYOUT, i64::from(!s.thai_keys));
+            crate::state::change_keys();
         }
         button + 46.0
     }

@@ -499,15 +499,10 @@ fn input(ui: &mut Ui) {
         switch(ui, tr("The page follows the wheel"), "scroll_natural", config::SCROLL_NATURAL);
     });
     ui.section(tr("Keyboard"), |ui| {
-        let mut thai = (get(config::KBD_LAYOUT) & 1) as usize;
-        row(ui, tr("Layout"), |ui| {
-            if ui.add(Segmented::new(&mut thai, &["English (US)", "ไทย เกษมณี"]).fit()).changed {
-                set("keyboard", thai as i64);
-            }
-        });
+        layouts(ui);
         slide(ui, tr("A held key repeats after"), "key_delay", config::KEY_DELAY, (150, 1000), 50, " ms");
         slide(ui, tr("How often in a second"), "key_rate", config::KEY_RATE, (5, 60), 5, "");
-        ui.caption(tr("The ` key at the upper left, or Alt+Shift, changes the layout while you type."));
+        ui.caption(tr("Win+Space changes the layout while you type. So does the ` key at the upper left, if one of them is Thai or Japanese."));
     });
     group(ui, tr("Shortcuts"));
     ui.section(tr("Shortcuts"), |ui| {
@@ -516,6 +511,7 @@ fn input(ui: &mut Ui) {
             ("Win+A", "Calendar, notifications and switches"),
             ("Win+V", "What was copied"),
             ("Win+L", "Lock the screen"),
+            ("Win+Space", "Another keyboard layout"),
             ("Alt+Tab", "Go to another window"),
             ("Win+←  Win+→", "Window on one half of the screen"),
             ("Win+↑  Win+↓", "Maximize or minimize"),
@@ -527,6 +523,37 @@ fn input(ui: &mut Ui) {
     });
 }
 
+/// The keyboard layout, and those to change between.
+fn layouts(ui: &mut Ui) {
+    let names = keymap::LAYOUTS.map(|l| l.name);
+    let mut now = (get(config::KBD_LAYOUT) as usize).min(names.len() - 1);
+    let chosen = get(config::KEYBOARDS);
+    row(ui, tr("Layout"), |ui| {
+        if ui.combo_sized(tr("Layout"), &mut now, &names, 200.0) {
+            // It has to be one of those to change between.
+            if chosen & 1 << now == 0 {
+                set("keyboards", chosen | 1 << now);
+            }
+            set("keyboard", now as i64);
+        }
+    });
+    let signs: Vec<&str> = keymap::LAYOUTS.iter().enumerate().filter(|(i, _)| chosen & 1 << i != 0).map(|(_, l)| l.sign).collect();
+    let mut new = chosen;
+    row(ui, tr("Layouts to change between"), |ui| {
+        MenuButton::new(signs.join(", ")).name(tr("Layouts to change between")).chevron().menu_width(200.0).show(ui, |ui| {
+            for (i, name) in names.iter().enumerate() {
+                if ui.add(MenuItem::new(*name).checked(chosen & 1 << i != 0).keep_open()).clicked {
+                    new ^= 1 << i;
+                }
+            }
+        });
+    });
+    // One is always left.
+    if new != chosen && new != 0 {
+        set("keyboards", new);
+    }
+}
+
 fn programs_for_files(ui: &mut Ui, openers: &mut Openers) {
     group(ui, tr("Open files with"));
     ui.section(tr("Open files with"), |ui| {
@@ -536,7 +563,7 @@ fn programs_for_files(ui: &mut Ui, openers: &mut Openers) {
                 "text" => tr("Text (.txt, .md, .csv, …)"),
                 "web" => tr("Web pages (.html)"),
                 "image" => tr("Pictures (.png, .jpg, .gif, .bmp)"),
-                "audio" => tr("Sound (.wav)"),
+                "audio" => tr("Songs (.mp3, .flac, .ogg, .m4a, .wav, …)"),
                 "video" => tr("Videos (.mp4, .webm, .mkv, .avi, …)"),
                 "json" => tr("Data (.json)"),
                 "contact" => tr("Contacts (.vcf)"),

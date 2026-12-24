@@ -10,7 +10,7 @@ type Entry = (Section, &'static str, &'static str);
 
 /// All that has a title on a page. The test below looks for each title in the source.
 #[rustfmt::skip]
-pub const ENTRIES: [Entry; 95] = {
+pub const ENTRIES: [Entry; 96] = {
     use Section::*;
     [
         (Look, "Looks", "theme style preset"),
@@ -75,7 +75,8 @@ pub const ENTRIES: [Entry; 95] = {
         (Input, "Main button", "mouse left handed right"),
         (Input, "Wheel speed", "mouse scroll"),
         (Input, "The page follows the wheel", "natural scroll mouse"),
-        (Input, "Layout", "keyboard thai kedmanee"),
+        (Input, "Layout", "keyboard thai kedmanee pattachote dvorak german french spanish japanese language"),
+        (Input, "Layouts to change between", "keyboard language switch"),
         (Input, "A held key repeats after", "keyboard delay"),
         (Input, "How often in a second", "keyboard repeat rate"),
         (Input, "Shortcuts", "keyboard keys"),

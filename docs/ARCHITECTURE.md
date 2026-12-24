@@ -58,6 +58,7 @@ listed in `Cargo.lock`.
 | `libs/storage/archive`, `libs/system/pkg` | zip, tar and gzip, with the feature `more` also reading xz, zstd and 7z (programs only, never the kernel), and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
 | `libs/web/web`, `libs/web/js`, `libs/web/browserdata` | The document that the scripts of a page see, the JavaScript engine, history and bookmarks of the Browser. Layout and drawing are Blitz's (`userland/apps/browser/src/page.rs`) |
 | `libs/system/permit` | What programs may do only if the user agrees: the rules, the answers, the question |
+| `libs/system/keymap` | What the keys type: the codes of PS/2 and virtio keyboards, nine layouts, dead keys, AltGr |
 | `libs/system/aml`, `libs/net/usbnet`, `libs/system/usbhid`, `libs/storage/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters and input devices, SD cards |
 | `userland/` | The programs, one folder each in `desktop`, `shell`, `apps`, `games` and `system`, on Rust's standard library (a workspace of its own): the desktop, Files, Terminal, Browser, ... `userland/system/system` links those of the system into one file, `userland/shell/tools` has the command-line tools |
 | `userland/system/selftest`, `userland/shell/usertools` | Programs on `rt` alone, built with the kernel: the self-test, and (`admin`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
