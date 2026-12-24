@@ -67,7 +67,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 
 | App | |
 |---|---|
-| Files | folders, search, copy / cut / paste, drag and drop, rename, trash, USB drives |
+| Files | folders, search, copy / cut / paste, drag and drop (also to the desktop and into other programs), rename, trash, USB drives |
 | Notepad | tabs, undo / redo, find and replace, line numbers, zoom, word wrap |
 | Terminal | shell with tabs, pipes, redirection, variables, aliases and completion (`help` lists the commands; `sudo`, `passwd`, `chmod`, `chown`, `ls -l` for users and permissions); a program typed by name runs in the foreground with live output and input (<kbd>Ctrl</kbd>+<kbd>D</kbd> ends input, <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it) |
 | Command-line tools | `grep`, `sed`, `find`, `sort`, `xargs`, `tar`, `zip`, `gzip`, `curl`, `wget`, `nc`, `less`, `top`, `diff`, `dd`, `expr`, `timeout`, `free`, `ss`, `lsof` and more; `useradd`, `usermod`, `userdel`, `groupadd` and `groupdel` for accounts; in `userland/shell/tools` |

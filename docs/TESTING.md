@@ -122,6 +122,7 @@ the whole suite.
 | `std` | core | a program built with Rust's standard library: arguments, collections, clocks, files and folders, working directory, and the file system's refusals as `std::io::ErrorKind`s (each check logged) |
 | `idle` | core | with Task Manager open, once a second for 20 s: CPU busy time of every CPU, free memory and which processes used CPU (`selftest idle`); the log shows what keeps an idle system busy (about 1 % with Task Manager drawing its graphs) |
 | `window-drag` | core | the pointer appears in screenshots where it moved; dragging the Terminal by its title bar moves it (gliding after the pointer, settling where it was left); compositor time per frame before and after |
+| `drag-between` | core | dragging between programs: a file from the desktop writes its path into the Terminal and opens in a tab of Notepad; marked text of Notepad goes into the line of the Terminal; a file from a Files window moves onto the desktop; Escape ends a drag without a drop |
 | `window-resize` | core | the Terminal's left edge and bottom-right corner dragged: the window grows that way; the pointer shows the resize arrows |
 | `window-menu` | core | a right click on a title bar opens the window menu (Escape closes it, Maximize maximizes); a middle click on a title bar sends the window back; a middle click on a program in the bar opens another window |
 | `text-select` | core | in Notepad a double click selects a word (replaced by typing) and a triple click a line; the saved file shows both |

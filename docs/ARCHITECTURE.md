@@ -241,7 +241,7 @@ subsystems.
 | local sockets, terminals | `LOCAL_LISTEN` 111, `LOCAL_CONNECT` 112, `LOCAL_ACCEPT` 113, `SOCKETPAIR` 114, `LOCAL_PEER` 115, `PTY_OPEN` 116, `PTY_CTL` 117 |
 | users | `GETUID` 118, `GETGID` 119, `SETUID` 120, `SETGID` 121, `CHMOD` 122, `CHOWN` 123, `ELEVATE` 124, `PASSWD` 125, `USER_NAME` 126, `GROUP_NAME` 127 |
 | power | `POWER_INFO` 130 |
-| windows | `WIN_CREATE` 50 … `LOCK_SCREEN` 69 (windows, clipboard, screen, timers, notifications), `WIN_GLASS` 150 … `WIN_HEADER` 155 |
+| windows | `WIN_CREATE` 50 … `LOCK_SCREEN` 69 (windows, clipboard, screen, timers, notifications), `WIN_GLASS` 150 … `WIN_HEADER` 155, `DRAG_START` 230, `DRAG_ANSWER` 231, `DRAG_TAKE` 232 |
 | network | `SOCKET` 70 … `NET_INFO6` 78, `NET_BIND` 140 … `NET_SHUTDOWN` 147 |
 | audio | `AUDIO_OPEN` 80 … `AUDIO_VOLUME` 83 |
 | disks | `DISK_LIST` 131, `DISK_OPEN` 132, `BOOT_FILE` 133 |
@@ -375,6 +375,7 @@ are clamped to 4096 pixels per side; a process has at most 64 timers.
 | `display.rs` | what a display offers (its outputs, showing a picture, the size, the pointer); the firmware framebuffer; dithering to the scan-out format |
 | `libs/graphics/gfx/src/screens.rs` | where several screens are, and which one a point or a window belongs to (host tests) |
 | `wallpaper.rs`, `bootscreen.rs` | wallpapers and the blurred backdrop; boot and power screens |
+| `carry.rs`, `libs/graphics/gfx/src/carry.rs` | dragging from one program to another; its rules (host tests) |
 | `notify.rs`, `lock.rs`, `shade.rs` | the list of notifications; the locked state and the password check; brightness and warm colours |
 
 With several outputs (virtio-gpu) the screens stand side by side as one desktop, their upper edges
@@ -385,6 +386,17 @@ handler calls `wm::screens_changed`, and the thread of the window server lays th
 windows stay on their screens, and those whose screen is gone come to the main one. `SCREENS` tells
 programs the places, `SCREEN_PART` gives a picture over several screens; `SCREEN_INFO`,
 `SCREEN_CAPTURE` and the setting `RESOLUTION` mean the main screen, as before.
+
+Dragging between programs goes through the window server, because only it knows the window under
+the pointer. A program hands it paths or text (256 KiB at most) with `DRAG_START`, which works only
+while its own window holds the pressed button. The window under the pointer hears `DRAG_OVER` with
+the kind and the place, not with the data, and says with `DRAG_ANSWER` whether it copies, moves or
+takes it; the pointer and the label next to it show that. When the button comes up, that window
+gets `DROP` and fetches the data once with `DRAG_TAKE`; the source gets `DRAG_END`. Escape, the lock
+screen, the end of one of the windows and a change of the screens end it with `DRAG_LEAVE` and
+`DRAG_END`, without a drop. Inside the window that it comes from a drag is ordinary pointer input. Only
+paths travel: a sandbox lets its program open no more files than before, and a program in one can
+only drag files that it may read. In a program, `alovira::drag` does all this for `Files` and `Text`.
 
 The window server draws no controls. A window's title bar is the top of its own buffer, drawn by
 the program (`libs/graphics/alovira-ochre/src/frame.rs`); the server knows where its buttons are, so moving,

@@ -444,7 +444,7 @@ pub mod local {
 /// folder, `w PATH` to change it too.
 pub mod sandbox {
     pub const NETWORK: usize = 1;
-    /// Windows, the clipboard, notifications, sound, the graphics card.
+    /// Windows, the clipboard, dragging, notifications, sound, the graphics card.
     pub const WINDOWS: usize = 2;
 }
 

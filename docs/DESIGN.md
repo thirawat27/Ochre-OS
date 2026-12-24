@@ -65,6 +65,15 @@ Bar, sheets, notifications and the lock screen are windows of one program, `user
 - Settings and forms are one column of at most 640 points (`kit::page`), not a grid of boxes.
 - An empty screen says what to do, with the button that does it (`kit::empty`).
 
+What can be selected can be dragged, also into another program: files, and marked text.
+
+- A label next to the pointer says what it is and what will happen: "Move 3 items", "Copy notes.txt".
+  Only its name shows when the target does something else with it, such as opening it. Where nothing
+  takes it, the pointer says so.
+- Files move within a disk and are copied to another one. Ctrl always copies.
+- Text moves within its text field. Into another one it is copied.
+- The place where it would go is marked while the pointer is over it. Escape ends a drag.
+
 The window server moves, sizes and closes windows itself, also when the program does not answer. So
 the title bar is drawn in one place, `libs/graphics/alovira-ochre/src/frame.rs`, and its buttons are where
 `kernel/src/wm/draw.rs` expects them.
