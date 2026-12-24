@@ -334,6 +334,7 @@ pub fn describe(d: &PciDevice) -> &'static str {
         (0x1af4, 0x1052, ..) => "virtio-input",
         (0x1af4, 0x1059, ..) => "virtio-sound",
         (0x8086, 0x100e, ..) => "Intel e1000",
+        (0x8086, 0x10c9, ..) => "Intel 82576",
         (_, _, 0x01, 0x06) => "AHCI SATA",
         (_, _, 0x01, 0x08) => "NVMe",
         (_, _, 0x0c, 0x03) => "USB controller",
