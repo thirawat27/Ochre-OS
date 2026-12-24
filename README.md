@@ -87,7 +87,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | JSON Viewer, Hex Viewer, Pattern Tester, Text Converter, Markdown Reader, Colour Picker, QR Maker, Network Tools, System Log | for people who write programs |
 | Piano, 3D Studio | keys for the pointer and the keyboard with a recorder; 3D shapes drawn by the CPU |
 | BASIC | scripts with blocks, functions, files, programs, HTTP and windows: `backup.bas` in Terminal or a double click in Files runs one, `basic` alone runs lines as they are typed; see [docs/BASIC.md](docs/BASIC.md) |
-| Help | 23 pages with search (English and Thai): <kbd>F1</kbd> opens the one about the program in front, the search for apps finds them, `help NAME` prints them in Terminal |
+| Help | 24 pages with search (English and Thai): <kbd>F1</kbd> opens the one about the program in front, the search for apps finds them, `help NAME` prints them in Terminal |
 | App Store, `pkg` | install, update and remove apps from the [registry](https://github.com/thirawat27/ochre-registry) and from signed repositories (`http://` / `https://`) |
 
 Everything above comes with the system. The App Store has the games (Chess, Sudoku, Mines, Snake,
@@ -191,7 +191,8 @@ the desktop), *text mode* (a terminal instead of the desktop) or *Install Ochre 
 The *Install* entry starts the installer instead of the desktop. It lists the disks
 (the one the system started from, disks in use and disks under 386 MiB cannot be
 chosen), asks before erasing the chosen one, and then writes a GUID partition table
-with a 256 MiB EFI system partition (Limine, the kernel and the system image) and
+with a 1 GiB EFI system partition, 256 MiB on disks under 4 GiB (Limine, and room for two
+versions of the kernel and the system image) and
 an ext4 `/home` on the rest. The installed disk starts with **UEFI** firmware (not
 legacy BIOS). Cancel or <kbd>Esc</kbd> goes on to the live desktop without touching any
 disk. From a terminal as root: `installer --list`, `installer --install <disk> --yes`.
@@ -200,6 +201,11 @@ disk. From a terminal as root: `installer --list`, `installer --install <disk> -
 line; `ochre run --text` tries it). `admin desktop install` (set a password with `passwd` first) adds the desktop later, from the install medium, a
 folder, an `.iso` file or a web address; `admin desktop remove` takes it out again and `desktop status`
 tells what is there.
+
+**Updates.** Settings › Updates, or `update check` and `admin update install` in Terminal, installs the
+newest [release](https://github.com/thirawat27/Ochre-OS/releases) beside the version that runs, if it is
+signed with the key of the project. The version before stays in the boot menu, and `admin update back`
+returns to it. [docs/RELEASING.md](docs/RELEASING.md) is about making one.
 
 Try it in QEMU: `ochre suite --only install` installs on a blank disk and then
 starts that disk on its own.

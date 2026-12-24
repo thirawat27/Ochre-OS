@@ -119,6 +119,8 @@ the whole suite.
 | `install` | core | the installer (boot entry *install*) on a blank 512 MiB disk; that disk then starts by itself through UEFI and passes the self-test |
 | `first-start` | core | the medium starts with the installer where no disk has a `/home`; the installed disk asks for language, name, password and look before the first desktop, refuses passwords that differ, and does not ask again (`tests/cases/installed/first-setup.test`) |
 | `desktop-install` | core | the installer with *Text only*; the installed disk starts in the text mode and passes the self-test there; `desktop install` is refused for an ordinary user, a changed description, another kernel, a damaged image and a full boot partition; a reset in the middle of copying leaves the text mode; then it is installed from a stick and the next start has the desktop; `desktop remove` goes back; it is installed again from the install medium and from a web server (`tests/cases/installed`) |
+| `update` | rest | the text-only system on a disk is updated from a release on a local server: a user, a missing release, a foreign signature, a changed description, an older version, another processor, a damaged kernel and a cut image are refused; a good one starts, is marked as good, keeps `/home`, and `update back` returns to the version before; a reset while it is written leaves a system that starts, and the next try works (`tests/cases/installed/update-*.test`) |
+| `update-desktop` | rest | the same with the desktop on a disk of 4 GiB (1 GiB boot partition): Settings shows the new version and, after the restart, the previous one |
 | `install-refusals` | core | a 64 MiB disk is too small and the /home disk is in use, so nothing can be chosen; Esc goes on to the desktop; the small disk is untouched |
 | `install-cancel` | core | answering No to "Erase everything" writes nothing |
 | `sandbox-wasm` | security | `contain` keeps a program from other files; a WebAssembly program writes only to the folder it was given |
@@ -335,6 +337,7 @@ failed post check fails the case.
 |---|---|---|
 | `fresh-home` | a new ext4 `/home`, which is thrown away after the case | |
 | `http` | `tests/fixtures/http_server.py` on the host | `HTTP_PORT` |
+| `update-web` | releases for `update install` in folders of a web server: `good` (this build with a higher number, signed with the key of this computer) and those that must be refused, `unsigned`, `forged`, `older`, `other`, `damaged`, `cut` | `HTTP_PORT`, `NEWER` |
 | `ipv6-router` | `tests/fixtures/ipv6_router.py` is the network of the first card: two IPv6 routers, a DHCPv6 and a name server, a web server that checks where a request comes from; no IPv4 | `NETDEV` (used by the suite in place of QEMU's own network) |
 | `burst` | `tests/fixtures/burst.py` is the network of the first card: it answers a ping of the guest with 200 at once, and itself only when all of them have been answered | `NETDEV` |
 | `tls` | `tests/fixtures/tls_server.py` (makes a test CA, certificates and revocation lists); the CA and its list are copied to `/home/certs`, a client certificate with its key to `/home/client.pem` | `TLS13_PORT`, `TLS12_PORT`, `EXPIRED_PORT`, `WRONGNAME_PORT`, `SELFSIGNED_PORT`, `REVOKED_PORT`, `LISTED_PORT`, `UNLISTED_PORT`, `NOLIST_PORT`, `CLIENT_PORT` |
