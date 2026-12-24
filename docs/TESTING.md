@@ -8,7 +8,7 @@ ochre suite --arch all
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
    `text`, `image`, `fat`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
-   `chess-rules`, `web`, `js`, `tls`, `usbnet`, `sdcard`, `browserdata`, `rt`, `virgl`,
+   `web`, `js`, `tls`, `usbnet`, `sdcard`, `browserdata`, `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
@@ -108,10 +108,9 @@ the whole suite.
 | `audio-sb16` | compatibility | the same through a Sound Blaster 16 (x86_64, ISA) |
 | `audio-ac97` | compatibility | the self-test's tone through an AC'97 controller (x86_64) reaches the recorded output |
 | `graphics-perf` | core | windows open, maximise and switch with Alt+Tab; `selftest wmstats` logs the compositor's frames and time per frame (drawing, present, flush), pixels and hidden areas; the self-test checks that the vector pixel conversion equals the per-pixel formula |
-| `everyday-apps` | core | the command-line modes of Clock, Calendar, Archives, System Log, Disks, Characters and Help: valid input works, and impossible times and dates, events without text, missing events, non-archives, files that already exist, unmounted volumes, surrogate code points and empty searches are refused; a Clock timer runs out on screen |
+| `disks-help` | core | the command-line modes of Disks and Help: `/home` is checked, a volume that is not mounted and an empty search are refused |
 | `settings-pages` | core | Settings: *Account and lock* refuses two different new passwords (and the password stays as it was), then other pages are opened with the mouse (USB tablet); the self-test refuses bad switch values, odd text settings and default apps that do not handle the kind |
-| `store` | core | `pkg` installs Unit Converter from the built-in repository and runs it; refuses unknown and malformed names, removing a system program, non-HTTP sources, an index changed after signing, one signed by an untrusted key, a package whose SHA-256 differs from its index; upgrades from an HTTP source, removes; Unit Converter refuses mass→length, non-numbers and temperatures below absolute zero; Sudoku solves a puzzle, refuses a contradictory and a short grid, makes a hard puzzle with one solution; the App Store window |
-| `chess` | core | Chess from the App Store: perft counts of both games, Fool's mate, illegal moves, empty boards and castling in makruk refused, unknown games, levels and move limits refused; the engine finds a mate in one and wins a hanging ruea; engine-against-engine games run; a move with the mouse, the computer's reply, and AI vs AI changing the board between screenshots |
+| `store` | core | `pkg` installs an app from an HTTP source and runs it, upgrades and removes it; refuses unknown and malformed names, removing a system program, non-HTTP sources, an index changed after signing, one signed by an untrusted key, a package whose SHA-256 differs from its index; the App Store installs the same app from its page |
 | `std` | core | a program built with Rust's standard library: arguments, collections, clocks, files and folders, working directory, and the file system's refusals as `std::io::ErrorKind`s (each check logged) |
 | `idle` | core | with Task Manager open, once a second for 20 s: CPU busy time of every CPU, free memory and which processes used CPU (`selftest idle`); the log shows what keeps an idle system busy (about 1 % with Task Manager drawing its graphs) |
 | `window-drag` | core | the pointer appears in screenshots where it moved; dragging the Terminal by its title bar moves it (gliding after the pointer, settling where it was left); compositor time per frame before and after |
@@ -139,7 +138,6 @@ the whole suite.
 | `libc` | core | the C library's test program passes (`ctest: PASS`, about 260 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a typed line and reports through `syslog` (`%m` included, filtered priorities dropped) |
 | `symlinks` | core | `ln -s` in the Terminal on ext4 `/home` and reading through the link; a missing folder and an existing name are refused; `e2fsck` clean |
 | `start-menu` | core | a right click on an app pins it to the bar and unpins it; the arrow keys choose an app, also when they are pressed faster than the screen is drawn, and Enter opens it |
-| `store-apps` | core | the twelve newer App Store apps install from the built-in repository and work from the Terminal (2048, Falling Blocks, Reversi, Memory, To-do, Focus Timer, Password Maker, Colour Picker, Hex Viewer, Markdown Reader, Maths Practice, Typing Practice), bad input is refused; Falling Blocks and 2048 take keys on screen |
 | `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; one appears on the screen and a click on it opens the Calculator; Do not disturb keeps a post without showing it |
 | `lock-screen` | security | Win+L locks over the session; nothing of the windows shows and keys reach no window; three wrong passwords are refused (each delayed), the right one unlocks; the password is removed again |
 
@@ -290,7 +288,7 @@ failed post check fails the case.
 | `sd-card` | a 64 MiB FAT32 SD card image with `/hello.txt` (`hello-from-sd`), used by the `sdcard` machine option | `SD_IMG_JSON` (its path, escaped for QMP JSON) |
 | `sd-card-hc` | the same as a 4 GiB (sparse) high-capacity card | `SD_IMG_JSON` |
 | `home-errors` | `/home` with the error flag set and a data block freed in the bitmap | |
-| `pkg-repo` | a static HTTP server (`static_server.py`) with package repositories made from the built-in one: `good/` (Unit Converter 1.1.0), `badsig/` (index changed after signing), `otherkey/` (signed with an untrusted key), `badhash/` (Sudoku 2.0.0 whose file differs from the index) | `${HTTP_PORT}` |
+| `pkg-repo` | a static HTTP server (`static_server.py`) with package repositories made from `userland/system/hello` under other names: `old/` and `good/` (Greeter 1.0.0 and 1.1.0), `badsig/` (index changed after signing), `otherkey/` (signed with an untrusted key), `badhash/` (Broken 2.0.0 whose file differs from the index) | `${HTTP_PORT}` |
 | `foreign-owners` | a fresh `/home` whose files belong to uid/gid 1001 (what `mkfs.ext4 -d` leaves when the build runs as an ordinary user, as on CI runners) | |
 | `app-files` | a fresh `/home` with `/hello.oapp`, made from `userland/system/hello`, and `/broken.oapp`, half of it; neither has the permission to run | |
 

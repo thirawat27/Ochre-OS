@@ -29,11 +29,25 @@ pub fn kind(path: &str) -> Option<&'static str> {
     })
 }
 
-/// The program for a kind: the chosen one if it can open that kind, else the default. So a wrong
-/// setting never starts something else.
+/// The program for a kind: the chosen one if it can open that kind, else the first that is
+/// installed. So a wrong setting never starts something else. If there is none, it is the default,
+/// which [`start`] shows in the App Store.
 pub fn choice(kind: &str, chosen: Option<&str>) -> Option<&'static str> {
+    choose(kind, chosen, crate::apps::is_installed)
+}
+
+fn choose(kind: &str, chosen: Option<&str>, has: impl Fn(&str) -> bool) -> Option<&'static str> {
     let (_, programs) = KINDS.iter().find(|k| k.0 == kind)?;
-    Some(chosen.and_then(|c| programs.iter().copied().find(|p| *p == c)).unwrap_or(programs[0]))
+    let own = chosen.and_then(|c| programs.iter().find(|p| **p == c && has(p)));
+    own.or_else(|| programs.iter().find(|p| has(p))).or(programs.first()).copied()
+}
+
+/// Starts a program by its name. One that is not installed is shown in the App Store.
+pub fn start(program: &str, args: &[&str]) -> Result<u32, isize> {
+    match rt::proc::spawn(program, args) {
+        Err(e) if e == -rt::abi::err::ENOENT => rt::proc::spawn("store", &[program]),
+        done => done,
+    }
 }
 
 /// The program that opens a file, as chosen in Settings.
@@ -51,7 +65,7 @@ pub fn open(path: &str) -> bool {
         return own.is_ok();
     }
     if let Some(program) = program_for(path) {
-        return rt::proc::spawn(program, &[path]).is_ok();
+        return start(program, &[path]).is_ok();
     }
     if let Some(app) = crate::apps::opener_of(path) {
         return rt::proc::spawn(&app, &[path]).is_ok();
@@ -133,6 +147,16 @@ mod tests {
         assert!(!has_ending("png", &png) && !has_ending(".png", &png) && !has_ending("a.txt", &png));
         assert_eq!(["a", "a.png", "a.BMP", "a.txt"].map(|n| with_ending(n, &png)), ["a.png", "a.png", "a.BMP", "a.txt.png"]);
         assert_eq!(with_ending("notes", &[]), "notes");
+    }
+
+    #[test]
+    fn a_kind_opens_with_what_is_installed() {
+        let of = |chosen, all: &'static [&'static str]| choose("image", chosen, |p| all.contains(&p));
+        assert_eq!(of(None, &["browser"]), Some("browser"));
+        assert_eq!(of(Some("paint"), &["browser", "imageview"]), Some("imageview"), "the chosen one is gone");
+        assert_eq!(of(Some("paint"), &["browser", "paint"]), Some("paint"));
+        assert_eq!(of(Some("terminal"), &["terminal"]), Some("imageview"), "to be found in the App Store");
+        assert_eq!(choose("nothing", None, |_| true), None);
     }
 
     #[test]

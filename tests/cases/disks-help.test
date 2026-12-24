@@ -1,0 +1,27 @@
+about: Disks and Help from the Terminal: Disks checks /home and refuses what is no volume, Help searches its pages and refuses an empty search
+arch: all
+markers: selftest: PASS
+after: disks: /home: no problems found | disks: refused to check "/nowhere": not a mounted volume | manual: refused an empty search | pages match
+forbidden: panic | recovery: crash report | (terminal) killed
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type disks --check /home
+key ret
+# The check takes 7 s on emulated AArch64: the next command waits for its result.
+wait disks: /home: no problems found
+sleep 1000
+type disks --check /nowhere
+key ret
+sleep 1200
+type manual --search
+key ret
+sleep 1200
+type manual --search sudo
+key ret
+sleep 1200

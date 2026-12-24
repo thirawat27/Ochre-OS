@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use alovira::prelude::*;
-use alovira::{files, icons, is_thai, kit, program_icon, waker};
+use alovira::{decode, files, icons, is_thai, kit, program_icon, waker};
 
 use ops::{Available, Catalog, Installed};
 
@@ -29,6 +29,8 @@ const CATEGORIES: [(&str, &str); 7] = [
 /// News from the threads that do the work.
 enum News {
     Catalog(Catalog, Vec<Installed>),
+    /// The icon of an app that is not installed.
+    Icon(String, Vec<u8>),
     /// How much of an app is here.
     Part(String, f32),
     Done(Vec<Installed>, Said),
@@ -86,6 +88,10 @@ struct Store {
     said: Option<Said>,
     /// The question whether to remove the app of the page.
     asks: bool,
+    /// Icons of apps that are not installed, as files.
+    icons: HashMap<String, Vec<u8>>,
+    /// Those that were drawn, by name and size.
+    drawn: HashMap<(String, u32), Option<ImageId>>,
     news: (Sender<News>, Receiver<News>),
 }
 
@@ -133,6 +139,8 @@ impl Store {
             work: HashMap::new(),
             said: None,
             asks: false,
+            icons: HashMap::new(),
+            drawn: HashMap::new(),
             news: channel(),
         };
         s.read();
@@ -159,8 +167,18 @@ impl Store {
         self.reading = true;
         let tell = self.news.0.clone();
         std::thread::spawn(move || {
-            _ = tell.send(News::Catalog(ops::catalog(), ops::installed()));
+            let (catalog, own) = (ops::catalog(), ops::installed());
+            let others: Vec<_> =
+                catalog.items.iter().filter(|a| a.is_from_outside() && !own.iter().any(|i| i.manifest.name == a.manifest.name)).cloned().collect();
+            _ = tell.send(News::Catalog(catalog, own));
             waker().wake();
+            for a in others {
+                let Some(icon) = ops::registry_icon(&a) else { continue };
+                if tell.send(News::Icon(a.manifest.name, icon)).is_err() {
+                    return;
+                }
+                waker().wake();
+            }
         });
     }
 
@@ -173,6 +191,10 @@ impl Store {
                     self.errors = cat.errors;
                     ops::log(&format!("store: {} apps available", self.all.len()));
                     self.own(own);
+                }
+                News::Icon(name, icon) => {
+                    self.drawn.retain(|k, _| k.0 != name);
+                    _ = self.icons.insert(name, icon);
                 }
                 News::Part(name, part) => _ = self.work.insert(name, part),
                 News::Done(own, said) => {
@@ -354,6 +376,17 @@ impl Store {
         }
     }
 
+    /// The icon of an app. One that is not here yet has a plain one until its own arrives.
+    fn icon(&mut self, ui: &mut Ui, e: &Entry, size: f32) -> Option<ImageId> {
+        let name = &e.manifest.name;
+        let Some(file) = self.icons.get(name).filter(|_| e.own.is_none()) else {
+            return program_icon(ui.ctx, name, size);
+        };
+        let pixels = (size * ui.ctx.pixels_per_point()).ceil() as u32;
+        let draw = || decode(file).and_then(|p| p.smaller(pixels).upload(ui.ctx));
+        *self.drawn.entry((name.clone(), pixels)).or_insert_with(draw)
+    }
+
     /// An app among the others: its icon, what it is, and what to do with it.
     fn tile(&mut self, ui: &mut Ui, e: &Entry) {
         let id = ui.name(("tile", &e.manifest.name));
@@ -363,7 +396,7 @@ impl Store {
         let ink = ui.surface.text();
         let over = ui.ctx.animate(id, if r.hovered { 0.09 } else { 0.05 }, Motion::new(0.2, 1.0));
         ui.painter().fill(place, Corners::Smooth(16.0), ink.alpha(over));
-        if let Some(icon) = icon(ui, e, 48.0) {
+        if let Some(icon) = self.icon(ui, e, 48.0) {
             ui.painter().image(rect(place.min.x + 14.0, place.min.y + 14.0, 48.0, 48.0), 0.0, icon);
         }
         ui.at(id.with("text"), rect(place.min.x + 74.0, place.min.y + 11.0, place.width() - 86.0, 60.0), |ui| {
@@ -400,7 +433,7 @@ impl Store {
                 ui.row(|ui| {
                     ui.spacing = 20.0;
                     let place = ui.allocate(vec2(96.0, 96.0));
-                    if let Some(icon) = icon(ui, e, 96.0) {
+                    if let Some(icon) = self.icon(ui, e, 96.0) {
                         ui.painter().image(place, 0.0, icon);
                     }
                     let width = ui.available_width();
@@ -455,11 +488,6 @@ impl Store {
             ui.setting(tr(what), |ui| _ = ui.secondary(value.as_str()));
         }
     }
-}
-
-/// Its icon: apps that are not here yet have a plain one, unless the system knows them.
-fn icon(ui: &mut Ui, e: &Entry, size: f32) -> Option<ImageId> {
-    program_icon(ui.ctx, &e.manifest.name, size)
 }
 
 pub fn main() {

@@ -9,7 +9,7 @@ use crate::apps::{self, App};
 
 /// Programs that stay in the bar, one in a line.
 const PINS: &str = "/home/.desktop/pins";
-const FIRST_PINS: [&str; 6] = ["files", "browser", "terminal", "notepad", "calc", "settings"];
+const FIRST_PINS: [&str; 6] = ["files", "browser", "terminal", "notepad", "store", "settings"];
 
 pub struct State {
     pub apps: Vec<App>,

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use crate::root;
 
-const GROUPS: [&str; 5] = ["apps", "desktop", "games", "shell", "system"];
+const GROUPS: [&str; 4] = ["apps", "desktop", "shell", "system"];
 
 /// Crates that do not use Rust's standard library. Cargo builds them with the kernel.
 pub const BARE: [&str; 2] = ["selftest", "usertools"];

@@ -2559,8 +2559,7 @@ fn run_action(action: &str, cred: crate::users::Cred) {
     let mut parts = action.splitn(2, ' ');
     let Some(prog) = parts.next().filter(|p| !p.is_empty() && !p.contains('/') && !p.contains("..")) else { return };
     let arg: Vec<String> = parts.next().map(|a| alloc::vec![String::from(a.trim())]).unwrap_or_default();
-    let path = ["/sys/apps/", "/home/apps/"].iter().map(|d| alloc::format!("{d}{prog}")).find(|p| crate::fs::stat(p).is_ok());
-    let Some(path) = path else {
+    let Some(path) = crate::syscall::program_named(prog) else {
         klog!("wm: notification action {} not found", prog);
         return;
     };

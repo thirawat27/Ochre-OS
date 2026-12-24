@@ -444,6 +444,7 @@ fn programs_for_files(ui: &mut Ui) {
             };
             let key = format!("default.{kind}");
             let chosen = files::choice(kind, rt::settings::get_str(&key).as_deref());
+            let all: Vec<&str> = all.iter().copied().filter(|p| Some(*p) == chosen || alovira::apps::is_installed(p)).collect();
             let names: Vec<_> = all.iter().map(|p| programs::title(p, is_thai()).unwrap_or(p)).collect();
             let mut now = all.iter().position(|p| Some(*p) == chosen).unwrap_or(0);
             row(ui, title, |ui| {

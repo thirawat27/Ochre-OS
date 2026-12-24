@@ -13,10 +13,10 @@ wait apps/settings
 sleep 2000
 key meta_l
 sleep 1500
-type calc
+type notepad
 sleep 500
 key ret
-wait apps/calc
+wait apps/notepad
 sleep 2000
 key meta_l
 sleep 1500

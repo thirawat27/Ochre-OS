@@ -47,7 +47,7 @@ In nearly every program:
 
 Your files are in `/home`: Documents, Pictures, Music and folders of your own. `/sys` holds the system and cannot be changed. `/tmp` is empty again after every start.
 
-Sticks and cards show up in Files when they are plugged in. Archives such as `.zip` and `.tar.gz` open in Archives. *Disks* shows how full every disk is, and looks for damage.
+Sticks and cards show up in Files when they are plugged in. Archives such as `.zip` and `.tar.gz` open in Archives, an app from the App Store; in the Terminal `unzip` and `tar` do it. *Disks* shows how full every disk is, and looks for damage.
 
 # Writing
 
@@ -58,14 +58,6 @@ Sticks and cards show up in Files when they are plugged in. Archives such as `.z
 - Word wrap, line numbers and the size of letters are in the menu (⋯).
 
 **Markdown Reader** shows `.md` files laid out, with their headings at the side. It comes from the App Store.
-
-# Clock and calendar
-
-**Clock** has the time in cities of the world, alarms, a stopwatch and timers. Alarms and timers ring while Clock is open, also when it is minimized.
-
-**Calendar** shows a month or a week. Choose a day and add an event, with a time or without. Events are kept in `/home/.calendar`. Calendar does not remind you of them.
-
-**To-do** keeps tasks in `/home/.todo`. It comes from the App Store.
 
 # Browser
 
@@ -78,7 +70,7 @@ Type an address or words to search for in the field at the top, and press Enter.
 
 # Apps
 
-The **App Store** installs more apps, updates them and removes them. Every list of apps is signed, and every app must be exactly the one that the list names. Anything else is refused.
+Ochre comes with what a computer needs to work. The **App Store** has the rest: Photos, Paint, Music, Calculator, Clock, Calendar, Archives, games and more. It installs apps, updates them and removes them. Every app must be exactly the file that the list names. Anything else is refused.
 
 In the Terminal, `pkg list`, `pkg install NAME` and `pkg remove NAME` do the same.
 

@@ -2,7 +2,7 @@ about: Notifications: refused when empty or too long, listed newest first, remov
 arch: all
 machine: usb-hid
 markers: selftest: PASS
-after: selftest: notes: PASS | wm: notify rate limited | wm: notify "Hello from the self-test" from selftest | wm: notification opened calc | wm: notify (quiet) "Hello from the self-test"
+after: selftest: notes: PASS | wm: notify rate limited | wm: notify "Hello from the self-test" from selftest | wm: notification opened notepad | wm: notify (quiet) "Hello from the self-test"
 forbidden: panic | selftest: notes: FAIL | (desktop) killed
 script:
 key meta_l
@@ -24,8 +24,8 @@ sleep 1000
 shot toast
 changed before-toast toast 1228 748 360 82
 click 1400 790
-wait wm: notification opened calc
-wait apps/calc
+wait wm: notification opened notepad
+wait apps/notepad
 sleep 2000
 # Close the Calculator so the Terminal has the keyboard again.
 key alt+f4

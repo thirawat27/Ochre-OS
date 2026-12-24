@@ -127,7 +127,9 @@ the user turned them off. `rt::audio::Stream` plays samples of your own.
 `rt::config_get(abi::config::…)`; `alovira::abi` has the names.
 
 **Languages.** `tr("Open")` gives the Thai of the system, from `assets/lang/th.txt`. A program of
-the system adds its texts there. An app of its own cannot add any: use `is_thai()`, as above.
+the system adds its texts there. An app of its own brings a file of the same form and names it once,
+at the start of `main`: `alovira::add_words(include_str!("th.txt"));`. For a few texts `is_thai()`,
+as above, is enough.
 
 `rt` is a library of its own. To use it, copy the line for `alovira` in your Cargo.toml to
 `rt = { path = "…/libs/system/rt" }`, with the same path before `libs`.

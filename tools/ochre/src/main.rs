@@ -10,7 +10,7 @@
 //!           [--net none|CARD[+CARD..]] (CARD: e1000|virtio|rtl8139|usb) [--audio hda|ac97|sb16|virtio|none]
 //!   debug   [--arch A]                       like run, with a GDB stub on :1234, CPU halted
 //!   test    [--arch A|all] [--board rpi4]    one headless boot test (serial markers + screenshot)
-//!   suite   [--arch A|all] [--only a,b] [--skip a,b] [--list] [--no-build]
+//!   suite   [--arch A|all] [--only a,b] [--skip a,b] [--list] [--no-build] [--cases DIR]
 //!                                            the full test suite (host tests + every boot case)
 //!   image   [--arch A] [--board rpi4]        only (re)build the boot image
 //!   disk    [--arch A] [--force]             create the ext4 /home data disk
@@ -121,6 +121,8 @@ pub struct Opts {
     /// `suite`: run only / skip these cases (names or prefixes).
     pub only: Vec<String>,
     pub skip: Vec<String>,
+    /// `suite`: the folder with the cases, if not `tests/cases`.
+    pub cases: String,
     /// `suite`: list the cases instead of running them.
     pub list: bool,
     /// `suite`: use the images already in build/.
@@ -154,6 +156,7 @@ impl Default for Opts {
             timeout: 120,
             only: vec![],
             skip: vec![],
+            cases: String::new(),
             list: false,
             no_build: false,
             out: String::new(),
@@ -340,6 +343,7 @@ fn parse_opts(args: &[String]) -> Opts {
             "--timeout" => o.timeout = val().parse().unwrap_or(120),
             "--only" => o.only = split_list(&val()),
             "--skip" => o.skip = split_list(&val()),
+            "--cases" => o.cases = val(),
             "--dir" => o.dir = val(),
             "--deep" => o.deep = true,
             "--list" => o.list = true,

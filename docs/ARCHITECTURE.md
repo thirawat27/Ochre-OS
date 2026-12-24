@@ -51,7 +51,6 @@ listed in `Cargo.lock`.
 | `libs/storage/archive`, `libs/system/pkg` | zip, tar and gzip, and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
 | `libs/web/web`, `libs/web/js`, `libs/web/browserdata` | The document that the scripts of a page see, the JavaScript engine, history and bookmarks of the Browser. Layout and drawing are Blitz's (`userland/apps/browser/src/page.rs`) |
 | `libs/system/aml`, `libs/net/usbnet`, `libs/storage/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters, SD cards |
-| `libs/system/chess-rules` | Rules and engine of Chess |
 | `userland/` | The programs, one folder each in `desktop`, `shell`, `apps`, `games` and `system`, on Rust's standard library (a workspace of its own): the desktop, Files, Terminal, Browser, ... `userland/system/system` links those of the system into one file, `userland/shell/tools` has the command-line tools |
 | `userland/system/selftest`, `userland/shell/usertools` | Programs on `rt` alone, built with the kernel: the self-test, and (`sudo`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
 | `userland/system/ctest` | The test of the C library, written in C. A folder with C files and no `Cargo.toml` is built as C |

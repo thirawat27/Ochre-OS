@@ -44,7 +44,7 @@ pub use alovira_widgets::*;
 pub use look::{ACCENTS, theme_of};
 
 pub use host::{App, close_window, handle, handle_of, redraw, waker};
-pub use lang::{is_thai, reload as reload_language, tr};
+pub use lang::{add_words, is_thai, reload as reload_language, tr};
 pub use sound::Ringing;
 
 /// The font file of the user (`abi::config::FONT` 2).

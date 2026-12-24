@@ -12,7 +12,7 @@ pub fn post(quiet: bool) -> i32 {
     if quiet {
         let _ = rt::config_set(rt::abi::config::DND, 1);
     }
-    let r = win::notify("Hello from the self-test", "Click to open the Calculator", "calc");
+    let r = win::notify("Hello from the self-test", "Click to open Notepad", "notepad");
     if quiet {
         let _ = rt::config_set(rt::abi::config::DND, 0);
     }

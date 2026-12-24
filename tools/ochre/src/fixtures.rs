@@ -234,40 +234,36 @@ fn half(file: &[u8]) -> &[u8] {
 }
 
 /// Package repositories served to the guest (with the `pkg-repo` fixture),
-/// made from the built-in one of the last build:
-/// - `good/`: Unit Converter 1.1.0 (an upgrade of the built-in 1.0.0);
+/// made from the program `hello` under other names:
+/// - `old/` and `good/`: Greeter 1.0.0 and 1.1.0, an upgrade;
 /// - `badsig/`: an index changed after it was signed;
 /// - `otherkey/`: an index signed with a key the system does not trust;
-/// - `badhash/`: Sudoku 2.0.0 whose file is not the one the index lists.
+/// - `badhash/`: Broken 2.0.0, whose file is not the one the index lists.
 fn pkg_repos(arch: Arch) -> Result<PathBuf, String> {
-    let builtin = crate::repo::builtin_repo_dir(arch);
     let seed = crate::repo::signing_seed();
-    let index = fs::read_to_string(builtin.join("index")).map_err(|e| format!("no built-in repository (build first): {e}"))?;
-    let idx = pkg::parse_index(&index).map_err(|e| e.to_string())?;
-    let program = |name: &str| -> Result<(pkg::Manifest, Vec<u8>), String> {
-        let e = idx.find(name, arch.name()).ok_or(format!("{name} is not in the built-in repository"))?;
-        let data = fs::read(builtin.join(&e.file)).map_err(|e| e.to_string())?;
-        let p = pkg::open_package(&data, Some(e), arch.name()).map_err(|e| e.to_string())?;
-        Ok((p.manifest, p.app))
+    let program = crate::stdport::build_program(arch, true, &crate::userland::folder("hello").ok_or("there is no hello")?, "hello");
+    let program = crate::image::strip(&program).ok_or("hello cannot be stripped")?;
+    let package = |name: &str, title: &str, version: &str| -> Result<(pkg::Manifest, Vec<u8>), String> {
+        let text = format!("name: {name}\nversion: {version}\narch: {}\ntitle: {title}\nsummary: Says hello\ncategory: other\n", arch.name());
+        Ok((pkg::parse_manifest(&text).map_err(|e| e.to_string())?, program.clone()))
     };
-    let (mut units, units_app) = program("units")?;
-    let (mut sudoku, sudoku_app) = program("sudoku")?;
-    units.version = pkg::Version::parse("1.1.0").unwrap();
-    sudoku.version = pkg::Version::parse("2.0.0").unwrap();
+    let greeter = package("greeter", "Greeter", "1.1.0")?;
+    let broken = package("broken", "Broken", "2.0.0")?;
     let root = build_dir().join(format!("pkg-fixture-{}", arch.name()));
     let _ = fs::remove_dir_all(&root);
-    crate::repo::write_repo(&root.join("good"), "Test repository", &[(units.clone(), units_app.clone())], &seed);
+    crate::repo::write_repo(&root.join("old"), "Test repository", &[package("greeter", "Greeter", "1.0.0")?], &seed);
+    crate::repo::write_repo(&root.join("good"), "Test repository", std::slice::from_ref(&greeter), &seed);
     // Changed after signing.
     let d = root.join("badsig");
-    crate::repo::write_repo(&d, "Test repository", &[(units.clone(), units_app.clone())], &seed);
+    crate::repo::write_repo(&d, "Test repository", std::slice::from_ref(&greeter), &seed);
     let t = fs::read_to_string(d.join("index")).unwrap().replace("summary: ", "summary: Free money! ");
     fs::write(d.join("index"), t).unwrap();
     // Signed, but not by a trusted key.
-    crate::repo::write_repo(&root.join("otherkey"), "Test repository", &[(units, units_app)], &[0x5a; 32]);
+    crate::repo::write_repo(&root.join("otherkey"), "Test repository", &[greeter], &[0x5a; 32]);
     // The index lists one package file, the server has another.
     let d = root.join("badhash");
-    crate::repo::write_repo(&d, "Test repository", &[(sudoku.clone(), sudoku_app.clone())], &seed);
-    let f = d.join(sudoku.file_name());
+    crate::repo::write_repo(&d, "Test repository", std::slice::from_ref(&broken), &seed);
+    let f = d.join(broken.0.file_name());
     let mut data = fs::read(&f).unwrap();
     let n = data.len() - 100;
     data[n] ^= 0x55;

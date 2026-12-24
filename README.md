@@ -69,20 +69,16 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Terminal | shell with tabs, pipes, redirection, variables, aliases and completion (`help` lists the commands; `sudo`, `passwd`, `chmod`, `chown`, `ls -l` for users and permissions); a program typed by name runs in the foreground with live output and input (<kbd>Ctrl</kbd>+<kbd>D</kbd> ends input, <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it) |
 | Command-line tools | `grep`, `sed`, `find`, `sort`, `xargs`, `tar`, `zip`, `gzip`, `curl`, `wget`, `nc`, `less`, `top`, `diff` and more, in `userland/shell/tools` |
 | Browser | pages laid out and drawn by [Blitz](https://github.com/DioxusLabs/blitz) (grid, flexbox, floats, sticky, gradients, shadows, transforms, web fonts, SVG), forms, cookies, a cache and our own JavaScript (modules, `fetch`, custom elements, storage), over HTTP and HTTPS; tabs, pages that load in the background, select and copy text, find in page, zoom, back / forward, history, bookmarks, suggestions while typing an address, downloads to `/home/Downloads` |
-| Photos, Paint, Music | PNG, JPEG, GIF and BMP viewer, paint with PNG save, WAV player |
-| Piano, 3D Studio | keys for the pointer and the keyboard with a recorder; 3D shapes drawn by the CPU |
 | Settings, Task Manager | looks, desktop, display, sound, network, time, language, startup, default apps; CPU and memory of each process |
-| Clock, Calendar | world clocks, alarms, stopwatch, timers; month and week with events (Buddhist era in Thai) |
-| Sticky Notes, Contacts, Money Book, Password Vault | notes, people (vCard), income and spending, passwords behind a master password |
-| Calculator, QR Maker, Characters, Magnifier | |
-| JSON Viewer, Pattern Tester, Text Converter, Compare Files, Network Tools | for people who write programs |
-| Mines, Snake | |
 | Screenshot | <kbd>PrintScreen</kbd> saves a 16-bit PNG to `/home/Pictures` |
-| Archives, Disk Usage | zip, tar, tar.gz: list, extract, pack a folder; what takes the space |
-| Disks, System Log, Repair & Recovery | disks and volumes with a check; the kernel log and crash reports with a filter; see above |
-| Help, Showcase | help pages with search (English and Thai); the widgets a program can use |
-| App Store, `pkg` | install, update and remove apps from signed repositories (the one built into the system, or `http://` / `https://` sources); fifteen apps come from it: 2048, Falling Blocks, Reversi, Memory, Sudoku, Chess (games), To-do, Markdown Reader (office), Focus Timer, Password Maker, Unit Converter (utilities), Colour Picker (graphics), Hex Viewer (development), Maths Practice, Typing Practice (education) |
-| Chess | Thai chess (makruk) and international chess: against the computer (three levels), two players, or computer against computer |
+| Disks, Repair & Recovery | disks and volumes with a check; see above |
+| Help | help pages with search (English and Thai) |
+| App Store, `pkg` | install, update and remove apps from the [registry](https://github.com/thirawat27/ochre-registry) and from signed repositories (`http://` / `https://`) |
+
+The system comes with these only. Everything else is in the App Store: Photos, Paint, Music,
+Calculator, Clock, Calendar, Archives, Notes, Contacts, Password Vault, Chess, Sudoku, 2048 and
+more, 41 apps of our own and those that others publish. Their sources are in the
+[registry](https://github.com/thirawat27/ochre-registry/tree/main/apps).
 
 Keys: <kbd>Win</kbd> the programs (type to search, arrow keys choose, <kbd>Enter</kbd> opens) ·
 <kbd>Win</kbd>+<kbd>A</kbd> notifications and switches · <kbd>Win</kbd>+<kbd>L</kbd> lock ·
@@ -253,7 +249,6 @@ userland/     the programs, a workspace of its own
   desktop/    the desktop, Installer, Repair & Recovery
   shell/      Terminal, the command-line tools, wasm, sudo and passwd
   apps/       Files, Browser, Notepad, Settings, ...
-  games/      Chess, Mines, Snake, ...
   system/     system (most programs linked into one file), selftest, ctest (in C), hello
   ports/      programs from elsewhere as app files: Player, SVG Viewer, SQLite
 assets/       fonts, dictionary, translations, icons, wallpapers, sounds; in source/ the

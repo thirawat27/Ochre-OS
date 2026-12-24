@@ -1,8 +1,0 @@
-[package]
-name = "showcase"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-
-[dependencies]
-alovira = { workspace = true }

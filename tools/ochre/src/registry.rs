@@ -178,6 +178,12 @@ fn take(web: &dyn Web, name: &str, a: &Asset) -> Result<(Value, pkg::Manifest, V
     Ok((entry, m, file))
 }
 
+/// The icon in the file of an app.
+fn icon_in(file: &[u8]) -> Option<Vec<u8>> {
+    let app = archive::app::App::open(file).ok()?;
+    app.read(file, app.part(archive::app::ICON)?, pkg::MAX_ICON).ok()
+}
+
 /// Checks a source with its newest release, for a pull request. Returns the report, and whether
 /// everything is right.
 pub fn check(web: &dyn Web, name: &str, source: &str) -> (String, bool) {
@@ -269,15 +275,15 @@ fn read_index(dir: &Path, name: &str) -> Result<Option<Value>, String> {
 /// Files that nothing here would ever read. Most often a name with a mistake in it.
 fn strays(dir: &Path) -> Vec<String> {
     let mut all = Vec::new();
-    for (folder, ending) in [("sources", ".txt"), ("index", ".json")] {
+    for (folder, endings) in [("sources", &[".txt"][..]), ("index", &[".json", ".png"])] {
         if fs::symlink_metadata(dir.join(folder)).is_ok_and(|m| !m.is_dir()) {
             all.push(format!("{folder} is not a folder"));
             continue;
         }
         for e in fs::read_dir(dir.join(folder)).into_iter().flatten().flatten() {
             let name = e.file_name();
-            if name != ".gitkeep" && !name.to_str().and_then(|n| n.strip_suffix(ending)).is_some_and(|n| !n.is_empty()) {
-                all.push(format!("{folder}/{}: a file there is called NAME{ending}", name.to_string_lossy()));
+            if name != ".gitkeep" && !name.to_str().is_some_and(|n| endings.iter().any(|e| n.strip_suffix(e).is_some_and(|n| !n.is_empty()))) {
+                all.push(format!("{folder}/{}: a file there is called NAME{}", name.to_string_lossy(), endings.join(" or NAME")));
             }
         }
     }
@@ -310,7 +316,7 @@ fn refresh_one(web: &dyn Web, dir: &Path, name: &str, done: &mut Refreshed) -> R
     let old = read_index(dir, name)?;
     let mut versions: Vec<Value> = old.as_ref().and_then(|o| o["versions"].as_array().cloned()).unwrap_or_default();
     let mut about = old.clone().unwrap_or(json!({}));
-    let mut newest: Option<pkg::Manifest> = None;
+    let mut newest: Option<(pkg::Manifest, Vec<u8>)> = None;
     for a in &found.assets {
         let known = versions.iter().find(|v| version_of(v).as_ref() == Some(&a.version));
         if let Some(k) = known {
@@ -320,11 +326,11 @@ fn refresh_one(web: &dyn Web, dir: &Path, name: &str, done: &mut Refreshed) -> R
             continue;
         }
         match take(web, name, a) {
-            Ok((entry, m, _)) => {
+            Ok((entry, m, file)) => {
                 versions.push(entry);
                 done.added.push(format!("{name} {}", a.version));
-                if newest.as_ref().is_none_or(|n| m.version > n.version) {
-                    newest = Some(m);
+                if newest.as_ref().is_none_or(|n| m.version > n.0.version) {
+                    newest = Some((m, file));
                 }
             }
             Err(e) => done.problems.push(format!("{name} {}: {e}", a.version)),
@@ -335,12 +341,17 @@ fn refresh_one(web: &dyn Web, dir: &Path, name: &str, done: &mut Refreshed) -> R
     }
     versions.sort_by_key(|v| std::cmp::Reverse(version_of(v)));
     // Titles come from the newest version, not from an old one that was published late.
-    if let Some(m) = newest.filter(|m| version_of(&versions[0]).as_ref() == Some(&m.version)) {
+    if let Some((m, file)) = newest.filter(|n| version_of(&versions[0]).as_ref() == Some(&n.0.version)) {
         about = json!({
             "name": name, "title": m.title, "title_th": m.title_th, "summary": m.summary, "summary_th": m.summary_th, "category": m.category,
         });
         if !m.opens.is_empty() {
             about["opens"] = json!(m.opens.join(" "));
+        }
+        let picture = dir.join(format!("index/{name}.png"));
+        match icon_in(&file) {
+            Some(icon) => fs::write(picture, icon).map_err(|e| e.to_string())?,
+            None => _ = fs::remove_file(picture),
         }
     }
     about["license"] = json!(found.license);
@@ -419,10 +430,14 @@ fn sound(dir: &Path, web: Option<&dyn Web>) -> Vec<String> {
             wrong.push(format!("sources/{name}.txt: {e}"));
         }
     }
+    let icons = names_in(&dir.join("index"), ".png").into_iter().map(|n| (dir.join(format!("index/{n}.json")).exists(), dir.join(format!("index/{n}.png")), n));
+    for (_, _, n) in icons.filter(|(known, file, _)| !known || !fs::symlink_metadata(file).is_ok_and(|m| m.is_file() && m.len() <= pkg::MAX_ICON)) {
+        wrong.push(format!("index/{n}.png: it has to be a picture of at most {} KB beside index/{n}.json", pkg::MAX_ICON >> 10));
+    }
     for name in names_in(&dir.join("index"), ".json") {
         let mut say = |what: String| wrong.push(format!("index/{name}.json: {what}"));
         if !sources.contains(&name) {
-            say(format!("there is no sources/{name}.txt (to take an app out, remove both files)"));
+            say(format!("there is no sources/{name}.txt (to take an app out, remove its files here too)"));
         }
         let v = match read_index(dir, &name) {
             Ok(v) => v.unwrap_or_default(),
@@ -516,13 +531,19 @@ pub fn review(web: &dyn Web, old: &Path, new: &Path) -> Review {
         let (Ok(before), Ok(after)) = (read_index(old, &name), read_index(new, &name)) else { continue };
         match (before, after) {
             (Some(_), None) if read_source(new, &name).is_ok_and(|s| s.is_some()) => {
-                wrong.push(format!("index/{name}.json is gone, and sources/{name}.txt is still there: to take an app out, remove both"));
+                wrong.push(format!("index/{name}.json is gone, and sources/{name}.txt is still there: to take an app out, remove that too"));
             }
             (None, Some(_)) => wrong.push(format!("index/{name}.json: the bot writes this file after the merge, take it out of the pull request")),
             (Some(b), Some(a)) if without_yanked(&b) != without_yanked(&a) => {
                 wrong.push(format!("index/{name}.json: the bot writes this file, and only yanked may be changed by hand"));
             }
             _ => {}
+        }
+    }
+    for name in names_in(&new.join("index"), ".png") {
+        let of = |dir: &Path| fs::read(dir.join(format!("index/{name}.png"))).ok();
+        if of(old) != of(new) {
+            wrong.push(format!("index/{name}.png: the bot takes this picture out of the app, leave it as it was"));
         }
     }
     let list = |dir: &Path| read_plain(&dir.join("packages.txt"), pkg::MAX_INDEX as u64).map(Option::unwrap_or_default);
@@ -732,7 +753,7 @@ mod tests {
         for (name, source, why) in [
             ("stars", "me/none", "404"),
             ("other", "me/stars", "other-VERSION.oapp"),
-            ("calc", "me/stars", "a program of Ochre"),
+            ("files", "me/stars", "a program of Ochre"),
             ("Stars", "me/stars", "not a valid package name"),
             ("stars", "@me <b>", "owner/repo"),
         ] {
@@ -758,6 +779,11 @@ mod tests {
         let first = d.read("index/stars.json");
         let list = pkg::parse_listing(&d.read("packages.txt")).unwrap();
         assert_eq!((list.len(), list[0].manifest.version.to_string().as_str()), (1, "1.10.0"));
+        let icon = d.0.join("index/stars.png");
+        assert!(fs::read(&icon).unwrap().starts_with(b"\x89PNG"));
+        fs::copy(&icon, d.0.join("index/moon.png")).unwrap();
+        assert!(verify(&d.0, None)[0].contains("index/moon.png"));
+        fs::remove_file(d.0.join("index/moon.png")).unwrap();
 
         // Nothing new: nothing changes.
         assert!(refresh(&web, &d.0, None).unwrap().added.is_empty());
@@ -869,12 +895,17 @@ mod tests {
         let (good, text) = after(&index, &list.replace("1.1.0", "9.9.9"));
         assert!(!good && text.contains("packages.txt"), "{text}");
         assert!(!after("{", &list).0);
+        let icon = fs::read(new.0.join("index/stars.png")).unwrap();
+        fs::write(new.0.join("index/stars.png"), b"another").unwrap();
+        assert!(after(&index, &list).1.contains("index/stars.png: the bot"));
+        fs::write(new.0.join("index/stars.png"), icon).unwrap();
 
-        // An app goes with both of its files.
+        // An app goes with all of its files.
         fs::write(new.0.join("packages.txt"), &list).unwrap();
         fs::remove_file(new.0.join("index/stars.json")).unwrap();
-        assert!(review(&web, &old.0, &new.0).report.contains("remove both"));
+        assert!(review(&web, &old.0, &new.0).report.contains("remove that too"));
         fs::remove_file(new.0.join("sources/stars.txt")).unwrap();
+        fs::remove_file(new.0.join("index/stars.png")).unwrap();
         let r = review(&web, &old.0, &new.0);
         assert!(r.good, "{}", r.report);
         fs::write(new.0.join("index/stars.json"), &index).unwrap();
@@ -909,7 +940,7 @@ mod tests {
 
     #[test]
     fn names_of_the_system_are_taken() {
-        for name in ["calc", "terminal", "system", "ochre", "sources"] {
+        for name in ["files", "terminal", "system", "ochre", "sources"] {
             assert!(check_name(name).is_err(), "{name}");
         }
         // Every name that a program of the system is started by, not only the folders.

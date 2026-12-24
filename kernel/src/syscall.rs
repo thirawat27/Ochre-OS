@@ -202,6 +202,13 @@ pub fn path_arg(ptr: usize, len: usize) -> Result<String, isize> {
     Ok(fs::normalize(&cwd, &s))
 }
 
+/// The file of a program with a bare name: one of the system, or an app of the user.
+pub fn program_named(name: &str) -> Option<String> {
+    let ending = archive::app::ENDING;
+    let places = [alloc::format!("/sys/apps/{name}"), alloc::format!("/home/apps/{name}"), alloc::format!("/home/apps/{name}.{ending}")];
+    places.into_iter().find(|c| fs::stat(c).is_ok_and(|s| s.is_dir == 0))
+}
+
 /// Program path and arguments of `SPAWN` / `SPAWN_EX`. Bare names are
 /// searched in /sys/apps and /home/apps, there also as an app file (`NAME.oapp`).
 fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(String, Vec<String>), isize> {
@@ -216,17 +223,7 @@ fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(Str
     } else {
         Vec::new()
     };
-    let resolved = if fs::stat(&p).is_ok_and(|s| s.is_dir == 0) {
-        p
-    } else {
-        let name = p.rsplit('/').next().unwrap_or("");
-        let ending = archive::app::ENDING;
-        [("/sys/apps/", ""), ("/home/apps/", ""), ("/home/apps/", ending)]
-            .iter()
-            .map(|(d, e)| if e.is_empty() { alloc::format!("{d}{name}") } else { alloc::format!("{d}{name}.{e}") })
-            .find(|c| fs::stat(c).is_ok_and(|s| s.is_dir == 0))
-            .ok_or(-err::ENOENT)?
-    };
+    let resolved = if fs::stat(&p).is_ok_and(|s| s.is_dir == 0) { p } else { program_named(p.rsplit('/').next().unwrap_or("")).ok_or(-err::ENOENT)? };
     // The program must be reachable and executable for the caller.
     let c = cred();
     let st = fs::lookup_as(c, &resolved)?.stat();

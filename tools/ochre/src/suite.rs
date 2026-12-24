@@ -14,6 +14,7 @@
 //! about: Notepad saves a file that is still there after a reboot
 //! arch: all                       (all | x86_64 | aarch64)
 //! fixture: fresh-home, http       (see fixtures::setup)
+//! apps: chess                     (app files of build/apps that are installed before)
 //! machine: usb-hid, wav           (usb-hid usb-hub wav gic2 acpi-off disk=nvme|ide audio=ac97 net=virtio gpu=std smp=1 boot=recovery)
 //! markers: selftest: PASS | net: IPv6 link-local
 //! after: edge: PASS               (must appear after the script)
@@ -43,6 +44,7 @@ pub struct Case {
     pub about: String,
     pub arches: Vec<Arch>,
     pub fixtures: Vec<String>,
+    pub apps: Vec<String>,
     pub machine: Vec<String>,
     pub markers: Vec<String>,
     pub after: Vec<String>,
@@ -103,6 +105,7 @@ pub fn parse_case(name: &str, text: &str) -> Result<Case, String> {
                         }
                     }
                     "fixture" => c.fixtures = list(v, ','),
+                    "apps" => c.apps = list(v, ','),
                     "machine" => c.machine = list(v, ','),
                     "markers" => c.markers = list(v, '|'),
                     "after" => c.after = list(v, '|'),
@@ -119,7 +122,7 @@ pub fn parse_case(name: &str, text: &str) -> Result<Case, String> {
     Ok(c)
 }
 
-/// Every case in tests/cases, sorted by name.
+/// Every case in a folder, sorted by name.
 pub fn load_cases(dir: &Path) -> Result<Vec<Case>, String> {
     let mut v = Vec::new();
     let rd = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -217,6 +220,29 @@ struct CaseResult {
     why: Vec<String>,
 }
 
+/// Installs the newest file that `ochre app` made of each app.
+fn put_apps(arch: Arch, apps: &[String]) -> Result<(), String> {
+    if apps.is_empty() {
+        return Ok(());
+    }
+    let folder = build_dir().join(format!("suite-apps-{}", arch.name()));
+    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let mut files = Vec::new();
+    for name in apps {
+        let of_app = |p: &PathBuf| {
+            p.file_name().and_then(|f| f.to_str()?.strip_prefix(&format!("{name}-"))).is_some_and(|f| f.starts_with(|c: char| c.is_ascii_digit()))
+        };
+        let all = fs::read_dir(build_dir().join("apps")).into_iter().flatten().flatten().map(|e| e.path()).filter(of_app);
+        let newest = all.max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok()).ok_or(format!("build/apps has no {name}: `ochre app` makes it"))?;
+        let file = folder.join(format!("{name}.{}", archive::app::ENDING));
+        fs::copy(newest, &file).map_err(|e| e.to_string())?;
+        files.push(file);
+    }
+    image::make_data_disk(arch, true);
+    image::put_files(arch, &files, "/apps/");
+    Ok(())
+}
+
 fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
     let t0 = Instant::now();
     let tag = format!("[{}] {}", arch.name(), case.name);
@@ -226,6 +252,7 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
         let (o, m, boot, wav, vars) = configure(case, arch, base)?;
         let mut fx = fixtures::setup(arch, &case.fixtures)?;
         fx.vars.extend(vars);
+        put_apps(arch, &case.apps)?;
         if boot.is_some() || m.cmdline.is_some() {
             image::make_boot_image_with(arch, boot.clone(), m.cmdline.as_deref());
         }
@@ -286,7 +313,6 @@ const HOST_CRATES: [&str; 26] = [
     "cmath",
     "archive",
     "pkg",
-    "chess-rules",
     "js",
     "web",
     "tls",
@@ -323,7 +349,8 @@ fn host_tests() -> CaseResult {
 
 /// Run the suite; true if everything passed.
 pub fn run(o: &Opts) -> bool {
-    let cases = match load_cases(&root().join("tests/cases")) {
+    let own = o.cases.is_empty();
+    let cases = match load_cases(&if own { root().join("tests/cases") } else { PathBuf::from(&o.cases) }) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("{e}");

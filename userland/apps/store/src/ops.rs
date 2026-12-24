@@ -167,6 +167,13 @@ fn fetch(web: &dyn Web, source: &str, file: &str, limit: u64) -> Result<Vec<u8>,
     if data.len() as u64 > limit { Err(format!("{file}: too large")) } else { Ok(data) }
 }
 
+/// The icon of an app that a registry offers: a PNG picture beside its list.
+pub fn registry_icon(a: &Available) -> Option<Vec<u8>> {
+    let list = if a.source == REGISTRY { REGISTRY_URL } else { &a.source };
+    let url = format!("{}index/{}.png", list.strip_suffix("packages.txt")?, a.manifest.name);
+    Internet.get(&url).ok().filter(|p| p.len() as u64 <= pkg::MAX_ICON)
+}
+
 /// How an app gets here.
 #[derive(Clone, Debug)]
 enum Way {
@@ -261,7 +268,7 @@ fn offered(web: &dyn Web, source: &str) -> Result<Vec<Available>, String> {
             size: e.size,
             source: source.into(),
             origin: origin.clone(),
-            license: "MIT".into(),
+            license: "GPL-3.0".into(),
             way: Way::Package(e),
         })
         .collect())

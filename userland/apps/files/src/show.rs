@@ -680,7 +680,7 @@ fn items_for(chosen: &[Entry], in_trash: bool, searches: bool) -> Vec<Vec<Item>>
         let known = files::kind(&e.name);
         let own = files::program_for(&e.path);
         let others = known.and_then(|k| files::KINDS.iter().find(|x| x.0 == k)).map_or(&["notepad"][..], |k| k.1);
-        for p in others.iter().filter(|p| Some(**p) != own) {
+        for p in others.iter().filter(|p| Some(**p) != own && alovira::apps::is_installed(p)) {
             let title = programs::title(p, alovira::is_thai()).unwrap_or(p);
             first.push((icons::APPS, format!("{} {title}", tr("Open with")), "", Act::OpenWith(p)));
         }

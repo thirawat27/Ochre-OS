@@ -572,7 +572,7 @@ impl Main {
     }
 
     fn spawn(&mut self, program: &str, args: &[&str]) {
-        if rt::proc::spawn(program, args).is_err() {
+        if alovira::files::start(program, args).is_err() {
             self.trouble("Cannot start program", program);
         }
     }

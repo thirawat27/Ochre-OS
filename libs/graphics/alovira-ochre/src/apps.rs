@@ -52,6 +52,12 @@ pub fn is_trusted(path: &str) -> bool {
     own_disk && rt::fs::stat(path).is_ok_and(|s| s.mode & 0o100 != 0)
 }
 
+/// Whether a program with this name can be started.
+pub fn is_installed(name: &str) -> bool {
+    let places = [format!("/sys/apps/{name}"), format!("{FOLDER}/{name}"), format!("{FOLDER}/{name}.{}", archive::app::ENDING)];
+    places.iter().any(|p| rt::fs::stat(p).is_ok())
+}
+
 /// The app of the user that says it opens files like this one: the first by name.
 pub fn opener_of(path: &str) -> Option<String> {
     let ending = path.rsplit('/').next()?.rsplit_once('.')?.1.to_ascii_lowercase();
