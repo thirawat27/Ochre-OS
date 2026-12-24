@@ -126,6 +126,11 @@ pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
                 desktop_files(arch, &dir)?;
                 a.start_server("static_server.py", &[dir.display().to_string()])?;
             }
+            "update-web" => {
+                let (dir, newer) = releases(arch)?;
+                a.vars.insert("NEWER".into(), newer);
+                a.start_server("static_server.py", &[dir.display().to_string()])?;
+            }
             "sd-card" | "sd-card-hc" => {
                 let img = sd_card_path(arch);
                 // 64 MiB is a standard-capacity card (byte addresses), 4 GiB
@@ -248,6 +253,88 @@ fn desktop_files(arch: Arch, dir: &Path) -> Result<(), String> {
     let _ = fs::remove_dir_all(dir);
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     crate::image::desktop_files(arch).iter().try_for_each(|(name, from)| fs::copy(from, dir.join(name)).map(drop)).map_err(|e| e.to_string())
+}
+
+/// Releases for `update install`, signed with the key of this computer. `good` is the system of this
+/// build with a higher number. The others must be refused: `unsigned` (by a key that no system has),
+/// `forged` (the description was changed), `older`, `other` (for another processor), `damaged` (one
+/// byte of the kernel differs) and `cut` (the image ends early). Returns the folder and the version
+/// of `good`.
+fn releases(arch: Arch) -> Result<(PathBuf, String), String> {
+    use pkg::update::{Part, Release, Sums, Update, description};
+    let root = build_dir().join(format!("update-fixture-{}", arch.name()));
+    let text = |e: std::io::Error| e.to_string();
+    let _ = fs::remove_dir_all(&root);
+    let newer = newer(abi::VERSION).ok_or("there is no higher number of the same length")?;
+    let (seed, version) = (crate::repo::signing_seed(), |v: &str| Release::parse(v).map_err(|e| e.to_string()));
+    let mut packed = Vec::new();
+    for part in Part::ALL {
+        let from = crate::release::built(arch, part);
+        let mut contents = fs::read(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+        renumber(&mut contents, abi::VERSION.as_bytes(), newer.as_bytes());
+        let file = archive::gzip(&contents);
+        packed.push((part.file(arch.name()), Sums::of(&contents, &file), file));
+    }
+    let number = newer.trim_start_matches("Ochre ");
+    let good = Update {
+        version: version(number)?,
+        arch: arch.name().into(),
+        minimum: version("0.1.0")?,
+        kernel: packed[0].1,
+        desktop: packed[1].1,
+        text: packed[2].1,
+        notes: vec!["A higher number, and nothing else.".into()],
+        notes_th: vec!["เลขรุ่นสูงขึ้นเท่านั้น".into()],
+    };
+    let other = Arch::ALL.into_iter().find(|a| *a != arch).ok_or("there is only one processor")?;
+    let signed = good.signed(&seed);
+    let all = [
+        ("good", signed.clone()),
+        ("unsigned", good.signed(&[9; 32])),
+        ("forged", signed.replace("minimum: 0.1.0", "minimum: 0.0.1")),
+        ("older", Update { version: version("0.0.9")?, ..good.clone() }.signed(&seed)),
+        ("other", Update { arch: other.name().into(), ..good.clone() }.signed(&seed)),
+        ("damaged", signed.clone()),
+        ("cut", signed),
+    ];
+    for (name, file) in all {
+        let dir = root.join(name);
+        fs::create_dir_all(&dir).map_err(text)?;
+        fs::write(dir.join(description(arch.name())), file).map_err(text)?;
+        if !["good", "damaged", "cut"].contains(&name) {
+            continue;
+        }
+        for (i, (file, _, data)) in packed.iter().enumerate() {
+            let mut data = data.clone();
+            let half = data.len() / 2;
+            match (name, i) {
+                ("damaged", 0) => data[half] ^= 1,
+                ("cut", 1..) => data.truncate(half),
+                _ => {}
+            }
+            fs::write(dir.join(file), data).map_err(text)?;
+        }
+    }
+    Ok((root, number.into()))
+}
+
+/// The same version with the last number one higher, if that is as long.
+fn newer(version: &str) -> Option<String> {
+    let (start, last) = version.rsplit_once('.')?;
+    let next = (last.parse::<u32>().ok()? + 1).to_string();
+    (next.len() == last.len()).then(|| format!("{start}.{next}"))
+}
+
+/// Puts `to` wherever `from` is. Both are as long.
+fn renumber(data: &mut [u8], from: &[u8], to: &[u8]) {
+    let mut at = 0;
+    while let Some(i) = data[at..].iter().position(|b| *b == from[0]) {
+        at += i;
+        if data[at..].starts_with(from) {
+            data[at..at + from.len()].copy_from_slice(to);
+        }
+        at += 1;
+    }
 }
 
 /// A FAT32 stick with the desktop in `good`, and with ones that must be refused: `damaged` (one
@@ -580,6 +667,15 @@ mod tests {
             d.extend_from_slice(&s.to_le_bytes());
         }
         d
+    }
+
+    #[test]
+    fn a_higher_number_of_the_same_length() {
+        assert_eq!(newer("Ochre 0.1.0").as_deref(), Some("Ochre 0.1.1"));
+        assert_eq!(newer("Ochre 0.1.9"), None);
+        let mut d = b"OOchre 1, Ochre 1O".to_vec();
+        renumber(&mut d, b"Ochre 1", b"Ochre 2");
+        assert_eq!(d, b"OOchre 2, Ochre 2O");
     }
 
     #[test]

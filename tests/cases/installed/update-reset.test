@@ -1,0 +1,69 @@
+about: The power fails while a new version is written: the system starts as before, and the next try works
+fixture: update-web
+machine: boot=text
+markers: selftest: PASS
+forbidden: selftest: FAIL | panic | (console) killed | (sh) killed | (update) killed
+after: expect: ok /home/again.txt
+timeout: 600
+script:
+sleep 1500
+type passwd
+key ret
+sleep 900
+key ret
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+waitn 1 password of uid 1000 changed
+sleep 700
+type admin sh
+key ret
+sleep 1200
+type abc123
+key ret
+waitn 1 (admin) became root
+sleep 1500
+type update install http://${HOST_IP}:${HTTP_PORT}/good
+key ret
+waitn 1 update command: writing
+sleep 700
+qmp {"execute":"system_reset"}
+waitn 2 console: ready
+waitn 2 selftest: PASS
+sleep 2000
+type user
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 2000
+type update > /home/before.txt; run selftest expect /home/before.txt "installs it"
+key ret
+wait expect: ok /home/before.txt
+type admin sh
+key ret
+sleep 1200
+type abc123
+key ret
+waitn 2 (admin) became root
+sleep 1500
+type update install http://${HOST_IP}:${HTTP_PORT}/good
+key ret
+waitn 1 update command: Ochre OS ${NEWER} is installed
+type reboot
+key ret
+waitn 3 console: ready
+waitn 3 selftest: PASS
+sleep 2000
+type user
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 2000
+type update > /home/again.txt; run selftest expect /home/again.txt "Ochre OS ${NEWER}"
+key ret
+wait expect: ok /home/again.txt

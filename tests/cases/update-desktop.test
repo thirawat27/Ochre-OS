@@ -1,0 +1,15 @@
+about: The same with the desktop, on a disk of 4 GiB, whose boot partition has 1 GiB: Settings shows the versions, and the desktop comes up after the update
+machine: boot=install, disk2=4096
+markers: init: install mode | ): ready
+forbidden: installer: failed
+after: installer: 100% Done
+timeout: 300
+script:
+wait installer: ready
+sleep 1500
+key ret
+sleep 1500
+key ret
+wait installer: installed on
+post:
+installed-runs update-desktop

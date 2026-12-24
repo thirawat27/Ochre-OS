@@ -1,0 +1,20 @@
+about: The text-only system on a disk is updated from a release on the network, goes back, and stays whole when the power fails in between (tests/cases/installed)
+machine: boot=install, disk2=512
+markers: init: install mode | ): ready
+forbidden: installer: failed
+after: installer: 100% Done
+timeout: 300
+script:
+wait installer: ready
+sleep 1500
+key right
+wait installer: system: boot/text.tar
+sleep 700
+key ret
+sleep 1500
+key ret
+waitn 1 installer: installed on
+post:
+installed-runs update-refused
+installed-runs update-install
+installed-runs update-reset

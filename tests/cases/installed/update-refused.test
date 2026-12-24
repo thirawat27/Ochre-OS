@@ -1,0 +1,79 @@
+about: What `update install` refuses: a user, a place without a release, one that is not signed by the makers, changed, older, for another processor, damaged or cut off. The system stays as it was
+fixture: update-web
+machine: boot=text
+markers: selftest: PASS | 'OCHRE BOOT' (fat32) on /boot
+forbidden: selftest: FAIL | panic | (console) killed | (sh) killed | (update) killed | update command: writing
+after: expect: ok /home/files.txt
+timeout: 300
+script:
+sleep 1500
+type update check http://${HOST_IP}:${HTTP_PORT}/good
+key ret
+wait update command: Ochre OS ${NEWER} is there
+sleep 700
+shot update-there
+type update install http://${HOST_IP}:${HTTP_PORT}/good
+key ret
+wait only root may do this: admin update install
+type passwd
+key ret
+sleep 900
+key ret
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+waitn 1 password of uid 1000 changed
+sleep 700
+type admin sh
+key ret
+sleep 1200
+type abc123
+key ret
+waitn 1 (admin) became root
+sleep 1500
+type update install http://${HOST_IP}:${HTTP_PORT}/nothing
+key ret
+wait the server answers 404
+type update install http://${HOST_IP}:${HTTP_PORT}/unsigned
+key ret
+wait is not signed by the makers
+type update install http://${HOST_IP}:${HTTP_PORT}/forged
+key ret
+waitn 2 is not signed by the makers
+type update install http://${HOST_IP}:${HTTP_PORT}/older
+key ret
+wait is the newest version
+type update install http://${HOST_IP}:${HTTP_PORT}/other
+key ret
+wait and this computer has
+type update install http://${HOST_IP}:${HTTP_PORT}/damaged
+key ret
+wait is damaged or incomplete
+type update install http://${HOST_IP}:${HTTP_PORT}/cut
+key ret
+waitn 2 is damaged or incomplete
+sleep 700
+shot update-refused
+type update back
+key ret
+wait there is no other version on this computer
+type ls /boot/boot > /home/files.txt; run selftest expect /home/files.txt text.tar
+key ret
+wait expect: ok /home/files.txt
+type exit
+key ret
+sleep 700
+type passwd
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 700
+key ret
+sleep 700
+key ret
+waitn 1 password of uid 1000 removed
+sleep 700
