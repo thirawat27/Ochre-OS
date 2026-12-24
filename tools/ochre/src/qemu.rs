@@ -646,7 +646,7 @@ pub struct Check {
 }
 
 impl Check {
-    pub fn from_env() -> Check {
+    pub fn from_env(text_only: bool) -> Check {
         let list = |k: &str| -> Vec<String> {
             std::env::var(k).map(|s| s.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()).unwrap_or_default()
         };
@@ -656,7 +656,7 @@ impl Check {
             forbidden: Vec::new(),
             script: std::env::var("OCHRE_TEST_SCRIPT").ok().map(|p| fs::read_to_string(&p).unwrap_or_else(|_| p.replace(';', "\n"))),
             recovery_boot: std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "recovery"),
-            text_mode: std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "text"),
+            text_mode: text_only || std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "text"),
             install_boot: std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "install"),
             boot_shots: list("OCHRE_BOOT_SHOTS"),
             hang_dump: std::env::var("OCHRE_HANG_DUMP").is_ok(),
@@ -756,7 +756,7 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
         markers.push("console: ready".into());
     } else if check.install_boot {
         markers.push("installer: ready".into());
-    } else if crate::stdport::linked_names().iter().any(|a| a == "desktop") {
+    } else if crate::stdport::links_to(crate::stdport::SYSTEM).iter().any(|a| a == "desktop") {
         markers.push("desktop: ready".into());
     }
     markers.extend(check.markers.iter().cloned());
@@ -886,7 +886,7 @@ fn boot_shots(port: u16, items: &[String], log: &Path) {
 
 /// `ochre test`: one boot test configured from the environment.
 pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
-    let out = boot_test(arch, o, &Machine::from_opts(o), &Check::from_env());
+    let out = boot_test(arch, o, &Machine::from_opts(o), &Check::from_env(o.text));
     println!("[{}] smoke test {}", arch.name(), if out.pass { "PASSED" } else { "FAILED" });
     for f in &out.failures {
         println!("[{}]   {f}", arch.name());

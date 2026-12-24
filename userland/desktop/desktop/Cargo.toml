@@ -8,5 +8,6 @@ license.workspace = true
 abi = { workspace = true }
 alovira = { workspace = true }
 archive = { workspace = true }
+installer = { path = "../installer" }
 pkg = { workspace = true }
 rt = { workspace = true }

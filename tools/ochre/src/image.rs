@@ -4,7 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::tar::Tar;
+use pkg::image::{DESKTOP_LIST, SHELL, Tar};
+
+use crate::stdport::SYSTEM;
 use crate::{Arch, Opts, build_dir, root, run_cmd, target_dir, userland};
 
 pub fn profile(release: bool) -> &'static str {
@@ -139,10 +141,11 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
             // Offered by the App Store instead of being part of the system.
             store.push((name.clone(), path.clone(), data));
         } else {
-            let part = if name == crate::stdport::SYSTEM { name.clone() } else { format!("apps/{name}") };
+            let is_linked = [SYSTEM, SHELL].contains(&name.as_str());
+            let part = if is_linked { name.clone() } else { format!("apps/{name}") };
             tar.add_file(&part, &data);
-            if name == crate::stdport::SYSTEM {
-                for linked in crate::stdport::linked_names() {
+            if is_linked {
+                for linked in crate::stdport::links_to(name) {
                     tar.add_link(&format!("apps/{linked}"), name);
                 }
             }
@@ -169,12 +172,66 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     tar.add_file(&format!("boot/{loader}"), &fs::read(limine_dir().join(loader)).unwrap());
     tar.add_file("boot/limine.conf", LIMINE_CONF.as_bytes());
     tar.add_file("version.txt", format!("Ochre 0.1 ({})\n", arch.name()).as_bytes());
+    let folders = DESKTOP_FOLDERS.map(|f| f.to_string());
+    let list: Vec<String> =
+        folders.into_iter().chain(tar.names().map(|n| n.trim_start_matches('/')).filter(|n| only_for_desktop(n)).map(String::from)).collect();
+    tar.add_file(DESKTOP_LIST, format!("{}\n", list.join("\n")).as_bytes());
     // Integrity manifest of everything above (checked by the Repair & Recovery app).
     let manifest = tar.manifest(&format!("Ochre 0.1 ({})", arch.name()));
     tar.add_file("manifest.txt", manifest.as_bytes());
     let out = build_dir().join(format!("initrd-{}.tar", arch.name()));
-    fs::write(&out, tar.finish()).unwrap();
+    let whole = tar.finish();
+    fs::write(&out, &whole).unwrap();
+    let text = pkg::image::text_only(&whole).unwrap_or_else(|e| panic!("the text-only system: {e}"));
+    fs::write(text_initrd(arch), &text).unwrap();
+    println!("system image: {} MiB, text only: {} MiB", whole.len() >> 20, text.len() >> 20);
+    // Lets the command `desktop` of an installed system take this image from the medium.
+    let kernel = fs::read(build_dir().join(format!("kernel-{}", arch.name()))).unwrap();
+    let desktop = pkg::desktop::Desktop {
+        version: format!("Ochre 0.1 ({})", arch.name()),
+        kernel: sha256::digest(&kernel),
+        size: whole.len() as u64,
+        sha256: sha256::digest(&whole),
+    };
+    write_desktop(&desktop_dir(arch), &desktop, &seed);
     out
+}
+
+/// Folders of the image that only the desktop needs. The font is for Chinese, Japanese and Korean,
+/// and larger than the whole text-only system.
+const DESKTOP_FOLDERS: [&str; 4] = ["dict", "help", "sounds", "wallpapers"];
+
+fn only_for_desktop(path: &str) -> bool {
+    let folder = path.split('/').next().unwrap_or_default();
+    match path {
+        SYSTEM | "fonts/NotoSansCJK-Regular.otf" => true,
+        // `info` shows it.
+        "icons/logo-128.png" => false,
+        _ => folder == "icons" || DESKTOP_FOLDERS.contains(&folder),
+    }
+}
+
+fn text_initrd(arch: Arch) -> PathBuf {
+    build_dir().join(format!("initrd-text-{}.tar", arch.name()))
+}
+
+/// Where the signed description of the image is.
+fn desktop_dir(arch: Arch) -> PathBuf {
+    build_dir().join(format!("desktop-{}", arch.name()))
+}
+
+/// The files that `desktop install` takes: their names on the medium, and where they are here.
+pub fn desktop_files(arch: Arch) -> [(&'static str, PathBuf); 3] {
+    use pkg::desktop::{IMAGE, SIGNATURE, TEXT};
+    let signed = desktop_dir(arch);
+    [(IMAGE, build_dir().join(format!("initrd-{}.tar", arch.name()))), (TEXT, signed.join(TEXT)), (SIGNATURE, signed.join(SIGNATURE))]
+}
+
+pub fn write_desktop(dir: &Path, desktop: &pkg::desktop::Desktop, seed: &[u8; 32]) {
+    fs::create_dir_all(dir).unwrap();
+    let text = desktop.to_text();
+    fs::write(dir.join(pkg::desktop::TEXT), &text).unwrap();
+    fs::write(dir.join(pkg::desktop::SIGNATURE), pkg::sign_index(seed, text.as_bytes())).unwrap();
 }
 
 // Quiet boot: no bootloader output; pressing a key within 2 s shows the
@@ -250,9 +307,9 @@ pub fn boot_entry_from_env() -> Option<String> {
 }
 
 /// The Limine configuration for the boot image, with `entry` (one of
-/// [`BOOT_ENTRIES`]) as the default entry.
-fn limine_conf(entry: Option<&str>, args: Option<&str>) -> String {
-    let mut conf = with_cmdline(&(String::from(LIMINE_CONF) + INSTALL_ENTRY), args);
+/// [`BOOT_ENTRIES`]) as the default entry. The text-only medium has no installer with windows.
+fn limine_conf(entry: Option<&str>, args: Option<&str>, text_only: bool) -> String {
+    let mut conf = with_cmdline(&(String::from(LIMINE_CONF) + if text_only { "" } else { INSTALL_ENTRY }), args);
     let Some(want) = entry.filter(|e| *e != "normal") else { return conf };
     match BOOT_ENTRIES.iter().position(|e| *e == want) {
         Some(i) => {
@@ -300,16 +357,26 @@ fn limine_tool() -> String {
     hostcmd::path(&out)
 }
 
-pub fn make_boot_image(arch: Arch, entry: Option<String>) -> PathBuf {
-    make_boot_image_with(arch, entry, None)
+/// The file that [`make_boot_image`] writes.
+pub fn boot_image(arch: Arch) -> PathBuf {
+    build_dir().join(match arch {
+        Arch::X86_64 => "ochre-x86_64.iso",
+        Arch::Aarch64 => "ochre-aarch64.img",
+    })
 }
 
-/// [`make_boot_image`] with extra kernel command line words in every entry.
-pub fn make_boot_image_with(arch: Arch, entry: Option<String>, args: Option<&str>) -> PathBuf {
+pub fn make_boot_image(arch: Arch, entry: Option<String>) -> PathBuf {
+    make_boot_image_with(arch, entry, None, false)
+}
+
+/// [`make_boot_image`] with extra kernel command line words in every entry, or with the system that
+/// has no desktop. It is written to the same file.
+pub fn make_boot_image_with(arch: Arch, entry: Option<String>, args: Option<&str>, text_only: bool) -> PathBuf {
     let entry = entry.as_deref();
     let b = build_dir();
     let kernel = b.join(format!("kernel-{}", arch.name()));
-    let initrd = b.join(format!("initrd-{}.tar", arch.name()));
+    let initrd = if text_only { text_initrd(arch) } else { b.join(format!("initrd-{}.tar", arch.name())) };
+    let signed = if text_only { vec![] } else { vec![pkg::desktop::TEXT, pkg::desktop::SIGNATURE] };
     match arch {
         Arch::X86_64 => {
             let iso_root = b.join("iso-x86_64");
@@ -318,13 +385,16 @@ pub fn make_boot_image_with(arch: Arch, entry: Option<String>, args: Option<&str
             fs::create_dir_all(iso_root.join("EFI/BOOT")).unwrap();
             fs::copy(&kernel, iso_root.join("boot/kernel")).unwrap();
             fs::copy(&initrd, iso_root.join("boot/initrd.tar")).unwrap();
-            fs::write(iso_root.join("boot/limine/limine.conf"), limine_conf(entry, args)).unwrap();
+            for f in signed {
+                fs::copy(desktop_dir(arch).join(f), iso_root.join("boot").join(f)).unwrap();
+            }
+            fs::write(iso_root.join("boot/limine/limine.conf"), limine_conf(entry, args, text_only)).unwrap();
             fs::copy(root().join("assets/boot/menu.png"), iso_root.join("boot/limine/menu.png")).unwrap();
             for f in ["limine-bios.sys", "limine-bios-cd.bin", "limine-uefi-cd.bin"] {
                 fs::copy(limine_dir().join(f), iso_root.join("boot/limine").join(f)).unwrap();
             }
             fs::copy(limine_dir().join("BOOTX64.EFI"), iso_root.join("EFI/BOOT/BOOTX64.EFI")).unwrap();
-            let iso = b.join("ochre-x86_64.iso");
+            let iso = boot_image(arch);
             run_cmd(
                 hostcmd::command("xorriso")
                     .args(["-as", "mkisofs", "-quiet", "-R", "-r", "-J", "-b", "boot/limine/limine-bios-cd.bin"])
@@ -339,7 +409,7 @@ pub fn make_boot_image_with(arch: Arch, entry: Option<String>, args: Option<&str
             iso
         }
         Arch::Aarch64 => {
-            let img = b.join("ochre-aarch64.img");
+            let img = boot_image(arch);
             let size_mb = 64 + (fs::metadata(&initrd).map(|m| m.len()).unwrap_or(0) / (1 << 20)) * 2;
             let size = size_mb << 20;
             gpt_image(&img, size, true);
@@ -353,8 +423,11 @@ pub fn make_boot_image_with(arch: Arch, entry: Option<String>, args: Option<&str
             mcopy(&spec, &limine_dir().join("BOOTAA64.EFI"), "::/EFI/BOOT/BOOTAA64.EFI");
             mcopy(&spec, &kernel, "::/boot/kernel");
             mcopy(&spec, &initrd, "::/boot/initrd.tar");
+            for f in signed {
+                mcopy(&spec, &desktop_dir(arch).join(f), &format!("::/boot/{f}"));
+            }
             let conf = b.join("limine.conf");
-            fs::write(&conf, limine_conf(entry, args)).unwrap();
+            fs::write(&conf, limine_conf(entry, args, text_only)).unwrap();
             mcopy(&spec, &conf, "::/boot/limine/limine.conf");
             mcopy(&spec, &root().join("assets/boot/menu.png"), "::/boot/limine/menu.png");
             img
@@ -526,7 +599,7 @@ pub fn build_all(arch: Arch, o: &Opts) {
     let b = build_dir();
     fs::copy(&k, b.join(format!("kernel-{}", arch.name()))).unwrap();
     build_initrd(arch, &apps);
-    let img = make_boot_image(arch, boot_entry_from_env());
+    let img = make_boot_image_with(arch, boot_entry_from_env(), None, o.text);
     println!("built {} ({} apps)", img.display(), apps.len());
 }
 
@@ -809,9 +882,9 @@ mod tests {
 
     #[test]
     fn extra_kernel_arguments_reach_every_entry() {
-        let plain = limine_conf(None, None);
+        let plain = limine_conf(None, None, false);
         assert_eq!(plain, String::from(LIMINE_CONF) + INSTALL_ENTRY);
-        let c = limine_conf(None, Some("usbnet=rndis"));
+        let c = limine_conf(None, Some("usbnet=rndis"), false);
         let entries = plain.matches("    path: boot():/boot/kernel").count();
         assert_eq!(c.matches("usbnet=rndis").count(), entries);
         // The normal entry gets a command line, the others keep theirs.
@@ -820,5 +893,18 @@ mod tests {
         assert!(c.contains("    cmdline: usbnet=rndis recovery\n"));
         assert!(c.contains("    cmdline: usbnet=rndis install\n"));
         assert_eq!(c.matches("    cmdline: ").count(), entries);
+        assert_eq!(limine_conf(None, None, true), LIMINE_CONF);
+    }
+
+    #[test]
+    fn the_text_system_keeps_what_it_needs() {
+        for of_desktop in ["system", "icons/files-32.png", "wallpapers/a.png", "sounds/a.wav", "fonts/NotoSansCJK-Regular.otf"] {
+            assert!(only_for_desktop(of_desktop), "{of_desktop}");
+        }
+        for kept in
+            ["shell", "apps/sh", "apps/selftest", "fonts/NotoSansMono-Regular.ttf", "icons/logo-128.png", "boot/limine.conf", "pkg/keys/ochre-build.pub"]
+        {
+            assert!(!only_for_desktop(kept), "{kept}");
+        }
     }
 }

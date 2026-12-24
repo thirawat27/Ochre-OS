@@ -20,5 +20,3 @@ shot = { path = "../../desktop/shot" }
 store = { path = "../../apps/store" }
 taskmgr = { path = "../../apps/taskmgr" }
 terminal = { path = "../../shell/terminal" }
-tools = { path = "../../shell/tools" }
-wasm = { path = "../../shell/wasm" }

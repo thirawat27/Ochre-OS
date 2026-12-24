@@ -243,6 +243,35 @@ fn put_apps(arch: Arch, apps: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn check_of(case: &Case, fx: &fixtures::Active, boot: Option<&str>) -> Check {
+    Check {
+        markers: case.markers.iter().map(|s| fx.expand(s)).collect(),
+        markers_after: case.after.iter().map(|s| fx.expand(s)).collect(),
+        // Every case: the kernel's own report of a sleeping lock taken inside a spin lock.
+        forbidden: case.forbidden.iter().map(|s| fx.expand(s)).chain(core::iter::once(String::from("BUG: sleeping lock"))).collect(),
+        script: (!case.script.trim().is_empty()).then(|| fx.expand(&case.script)),
+        recovery_boot: boot == Some("recovery"),
+        text_mode: boot == Some("text"),
+        install_boot: boot == Some("install"),
+        ..Check::default()
+    }
+}
+
+/// The post check `installed-runs NAME`: starts the disk that the case has installed on, with the
+/// steps of `tests/cases/installed/NAME.test`. There `boot=` tells what is expected to start.
+fn run_installed(arch: Arch, name: &str, base: &Opts) -> Result<(), String> {
+    let path = root().join("tests/cases/installed").join(format!("{name}.test"));
+    let case = parse_case(name, &fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?)?;
+    println!("[{}] installed-runs {name}: {} ...", arch.name(), case.about);
+    let (o, mut m, boot, _, vars) = configure(&case, arch, base)?;
+    let mut fx = fixtures::setup(arch, &case.fixtures)?;
+    fx.vars.extend(vars);
+    m.boot_from = Some(qemu::extra_disk_path(arch));
+    let out = qemu::boot_test(arch, &o, &m, &check_of(&case, &fx, boot.as_deref()));
+    let _ = fs::write(build_dir().join(format!("suite-{}-installed-{name}.log", arch.name())), &out.log);
+    if out.failures.is_empty() { Ok(()) } else { Err(out.failures.join("; ")) }
+}
+
 fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
     let t0 = Instant::now();
     let tag = format!("[{}] {}", arch.name(), case.name);
@@ -254,20 +283,10 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
         fx.vars.extend(vars);
         put_apps(arch, &case.apps)?;
         if boot.is_some() || m.cmdline.is_some() {
-            image::make_boot_image_with(arch, boot.clone(), m.cmdline.as_deref());
+            image::make_boot_image_with(arch, boot.clone(), m.cmdline.as_deref(), false);
         }
         image::make_data_disk(arch, false);
-        let check = Check {
-            markers: case.markers.iter().map(|s| fx.expand(s)).collect(),
-            markers_after: case.after.iter().map(|s| fx.expand(s)).collect(),
-            // Every case: the kernel's own report of a sleeping lock taken inside a spin lock.
-            forbidden: case.forbidden.iter().map(|s| fx.expand(s)).chain(core::iter::once(String::from("BUG: sleeping lock"))).collect(),
-            script: (!case.script.trim().is_empty()).then(|| fx.expand(&case.script)),
-            recovery_boot: boot.as_deref() == Some("recovery"),
-            text_mode: boot.as_deref() == Some("text"),
-            install_boot: boot.as_deref() == Some("install"),
-            ..Check::default()
-        };
+        let check = check_of(case, &fx, boot.as_deref());
         let out = qemu::boot_test(arch, &o, &m, &check);
         if boot.is_some() || m.cmdline.is_some() {
             image::make_boot_image(arch, None); // back to the normal default entry
@@ -277,7 +296,11 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
         why.extend(out.failures);
         drop(fx);
         for p in &case.post {
-            if let Err(e) = fixtures::post_check(arch, &fx_free_expand(p), wav.as_deref()) {
+            let done = match p.strip_prefix("installed-runs ") {
+                Some(name) => run_installed(arch, name.trim(), base),
+                None => fixtures::post_check(arch, &fx_free_expand(p), wav.as_deref()),
+            };
+            if let Err(e) = done {
                 why.push(format!("post check `{p}`: {e}"));
             }
         }
@@ -523,8 +546,9 @@ home-file /a.txt hi there
     #[test]
     fn every_case_file_parses() {
         let dir = root().join("tests/cases");
-        let cases = load_cases(&dir).unwrap();
+        let mut cases = load_cases(&dir).unwrap();
         assert!(!cases.is_empty(), "no cases in {}", dir.display());
+        cases.extend(load_cases(&dir.join("installed")).unwrap());
         for c in &cases {
             for item in &c.machine {
                 assert!(configure(c, Arch::X86_64, &Opts::default()).is_ok(), "{}: machine option {item}", c.name);

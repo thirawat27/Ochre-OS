@@ -13,6 +13,7 @@
 //!   suite   [--arch A|all] [--only a,b] [--skip a,b] [--list] [--no-build] [--cases DIR]
 //!                                            the full test suite (host tests + every boot case)
 //!   image   [--arch A] [--board rpi4]        only (re)build the boot image
+//!           [--text] (also build, run, test) the system without the desktop
 //!   disk    [--arch A] [--force]             create the ext4 /home data disk
 //!   put     [--arch A] FILE... DEST          copy host files into /home on the data disk
 //!   cat     [--arch A] PATH                  print a file from /home on the data disk
@@ -49,7 +50,6 @@ mod registry;
 mod repo;
 mod stdport;
 mod suite;
-mod tar;
 mod trace;
 mod userland;
 
@@ -112,6 +112,8 @@ pub struct Opts {
     /// Sound card (`hda`, `ac97`, `sb16`, `virtio`, `none`); empty: `OCHRE_AUDIO_DEV` or the default.
     pub audio: String,
     pub force: bool,
+    /// The system without the desktop.
+    pub text: bool,
     pub net: String,
     pub board: String,
     pub extra: Vec<String>,
@@ -149,6 +151,7 @@ impl Default for Opts {
             disk: String::new(),
             audio: String::new(),
             force: false,
+            text: false,
             net: "user".into(),
             board: String::new(),
             extra: vec![],
@@ -340,6 +343,7 @@ fn parse_opts(args: &[String]) -> Opts {
             "--net" => o.net = val(),
             "--board" => o.board = val(),
             "--force" => o.force = true,
+            "--text" => o.text = true,
             "--timeout" => o.timeout = val().parse().unwrap_or(120),
             "--only" => o.only = split_list(&val()),
             "--skip" => o.skip = split_list(&val()),
@@ -423,7 +427,7 @@ fn main() {
                 exit(2);
             }
             for a in opts.arches() {
-                image::make_boot_image(a, image::boot_entry_from_env());
+                image::make_boot_image_with(a, image::boot_entry_from_env(), None, opts.text);
             }
         }
         "disk" => {
