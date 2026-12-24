@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use alovira::drag;
 use alovira::prelude::*;
 use alovira::{Cursor, Key, MenuItem, icons, popup};
 use anyrender::ImageRenderer;
@@ -40,6 +41,8 @@ struct Press {
     place: Option<(f32, f32)>,
     /// The link that the menu is about.
     link: Option<String>,
+    /// Selected text was pressed. The page hears of it when it is let go: it may be dragged.
+    on_text: bool,
 }
 
 /// Two presses that are farther apart than this do not belong together.
@@ -423,10 +426,41 @@ impl Tab {
             let now = ui.ctx.time();
             press.count = if r.double_clicked || (press.count >= 2 && now - press.at < QUICK) { press.count % 3 + 1 } else { 1 };
             (press.at, press.down) = (now, true);
-            page.event(UiEventData::PointerDown(pointer_event(ui, at, scroll, true)));
+            press.on_text = press.count == 1 && !ui.ctx.input.modifiers.shift && page.is_selected_at(at.0, at.1);
+            press.down = !press.on_text;
+            if press.down {
+                page.event(UiEventData::PointerDown(pointer_event(ui, at, scroll, true)));
+            }
             if press.count > 1 && page.field().is_none() {
                 page.select_at(at.0, at.1, press.count == 3, |t, b| words::around(t, b, Dictionary::system()));
             }
+        }
+        if press.on_text {
+            if !ui.ctx.input.down {
+                press.on_text = false;
+                if r.released {
+                    page.event(UiEventData::PointerDown(pointer_event(ui, at, scroll, true)));
+                    press.down = true;
+                }
+            } else if p.distance(ui.ctx.input.press_origin) > 6.0 {
+                press.on_text = false;
+                if let Some(text) = page.selected_text().filter(|t| !t.is_empty()) {
+                    ui.ctx.start_drag(r.id, drag::Text(text));
+                }
+            }
+        }
+        if r.hovered
+            && ui.ctx.is_dragged_over::<drag::Text>(view)
+            && page.is_field_at(at.0, at.1)
+            && let Some(drag::Text(text)) = drag::take(ui.ctx, view, drag::Effect::Copy)
+        {
+            // A click puts the caret there.
+            for down in [true, false] {
+                let e = pointer_event(ui, at, scroll, down);
+                page.event(if down { UiEventData::PointerDown(e) } else { UiEventData::PointerUp(e) });
+            }
+            ui.ctx.set_focus(None);
+            page.event(UiEventData::Paste(text));
         }
         if (r.released || !ui.ctx.input.down) && std::mem::take(&mut press.down) {
             page.event(UiEventData::PointerUp(pointer_event(ui, at, scroll, false)));
