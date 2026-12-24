@@ -24,6 +24,7 @@ mod wallpaper;
 
 use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -253,7 +254,7 @@ type Caption = (u32, u8);
 
 /// A window drawn as a 3D card during an animation.
 struct Card {
-    px: Vec<Px>,
+    px: Arc<Vec<Px>>,
     w: i32,
     h: i32,
     quad: [(f32, f32); 4],
@@ -1340,7 +1341,7 @@ impl Wm {
             let from = self.anims.iter().find(|a| a.win == id).map(|a| a.current(now)).unwrap_or(anim::Xf::rest(r));
             self.anims.retain(|a| a.win != id);
             if let Some((px, gw, gh)) = self.snapshot(id) {
-                let ghost = anim::Ghost { px, w: gw, h: gh, rad, high };
+                let ghost = anim::Ghost { px: Arc::new(px), w: gw, h: gh, rad, high };
                 self.start_anim(id, anim::Kind::Close, from, anim::close_to(r, popup), anim::CLOSE_NS, Some(ghost), r.w, r.h);
             }
         } else {
@@ -2395,7 +2396,7 @@ impl Wm {
                 let Some(win) = self.get(id) else { continue };
                 let (rad, high) = (win.radius(), win.layer() > 1);
                 let Some((px, w, h)) = self.snapshot(id) else { continue };
-                (px, w, h, rad, high)
+                (Arc::new(px), w, h, rad, high)
             };
             let quad = anim::corners(w, h, &xf);
             let opacity = (gfx::g3d::clamp01(xf.opacity) * 65535.0) as u32;
