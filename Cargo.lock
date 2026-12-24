@@ -1678,6 +1678,7 @@ dependencies = [
  "brotli-decompressor",
  "encoding_rs",
  "miniz_oxide",
+ "permit",
  "tls",
 ]
 

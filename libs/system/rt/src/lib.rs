@@ -22,6 +22,7 @@ pub mod local;
 #[cfg(all(target_arch = "x86_64", target_env = "musl"))]
 mod mem;
 pub mod net;
+pub mod permission;
 pub mod proc;
 pub mod pty;
 pub mod settings;
@@ -263,18 +264,14 @@ pub fn dmesg() -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
-pub fn shutdown() -> ! {
-    sys::call0(sys::SHUTDOWN);
-    loop {
-        core::hint::spin_loop();
-    }
+/// Turns the computer off. It only returns if that was refused, with the error.
+pub fn shutdown() -> isize {
+    sys::call0(sys::SHUTDOWN)
 }
 
-pub fn reboot() -> ! {
-    sys::call0(sys::REBOOT);
-    loop {
-        core::hint::spin_loop();
-    }
+/// Starts the computer again. It only returns if that was refused, with the error.
+pub fn reboot() -> isize {
+    sys::call0(sys::REBOOT)
 }
 
 // Programs with the standard library (target `<arch>-unknown-ochre`) have

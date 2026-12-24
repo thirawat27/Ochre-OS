@@ -37,6 +37,14 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A file with commands. What it does is done for it and not for the user, who can be asked about it
+/// ([`rt::permission`]).
+#[derive(Debug)]
+pub struct Script {
+    path: String,
+    text: String,
+}
+
 /// What a shell remembers from line to line.
 #[derive(Debug, Clone)]
 pub struct Shell {
@@ -45,6 +53,10 @@ pub struct Shell {
     pub before: Option<String>,
     pub vars: BTreeMap<String, String>,
     pub aliases: Aliases,
+    /// The aliases that a file has set, and that file.
+    pub lent: BTreeMap<String, Arc<Script>>,
+    /// The file whose lines run now.
+    pub script: Option<Arc<Script>>,
     /// The result of the last command.
     pub status: i32,
     /// How long it took, in milliseconds.
@@ -59,6 +71,8 @@ impl Shell {
             before: None,
             vars: vars.iter().map(|(n, v)| ((*n).into(), (*v).into())).collect(),
             aliases: Aliases::new(),
+            lent: BTreeMap::new(),
+            script: None,
             status: 0,
             took: 0,
         }
@@ -301,7 +315,7 @@ impl Session {
             remember(&self.history, line);
         }
         let began = rt::time::uptime_ms();
-        let mut run = Runner::new(self);
+        let mut run = Runner::typed(self);
         run.line(&mut shell, line);
         drop(run);
         lock(&self.screen).settle();
@@ -448,11 +462,20 @@ pub struct Runner<'a> {
     terminal: Option<Terminal>,
     /// Files that run files.
     depth: usize,
+    /// The user has typed what runs.
+    typed: bool,
 }
 
 impl<'a> Runner<'a> {
     pub fn new(session: &'a Arc<Session>) -> Self {
-        Self { session, terminal: None, depth: 0 }
+        Self { session, terminal: None, depth: 0, typed: false }
+    }
+
+    /// For a line that the user has typed.
+    pub fn typed(session: &'a Arc<Session>) -> Self {
+        let mut new = Self::new(session);
+        new.typed = true;
+        new
     }
 }
 
@@ -480,12 +503,26 @@ impl Runner<'_> {
     /// Runs a line and leaves its result in the shell.
     pub fn line(&mut self, shell: &mut Shell, line: &str) {
         match lang::parse(line, &shell.aliases) {
-            Ok(steps) => self.steps(shell, &steps),
+            Ok(steps) => {
+                let mut acts = Vec::new();
+                for s in lenders(line, shell, &steps) {
+                    match rt::permission::act_for(&s.path, s.text.as_bytes(), self.typed) {
+                        Ok(a) => acts.push(a),
+                        Err(e) => return self.cannot_act(shell, &s.path, e),
+                    }
+                }
+                self.steps(shell, &steps);
+            }
             Err(e) => {
                 self.fail(&e.0);
                 shell.status = 2;
             }
         }
+    }
+
+    fn cannot_act(&self, shell: &mut Shell, path: &str, e: isize) {
+        self.fail(&format!("{path}: {}", why(e)));
+        shell.status = 1;
     }
 
     /// Runs the lines of a file.
@@ -503,8 +540,14 @@ impl Runner<'_> {
                 return;
             }
         };
+        let _acts = match rt::permission::act_for(path, text.as_bytes(), self.typed) {
+            Ok(a) => a,
+            Err(e) => return self.cannot_act(shell, path, e),
+        };
+        let script = Arc::new(Script { path: path.into(), text });
+        let before = shell.script.replace(script.clone());
         self.depth += 1;
-        for (i, line) in text.lines().enumerate() {
+        for (i, line) in script.text.lines().enumerate() {
             if self.session.stopped() || self.session.exit.load(Relaxed) {
                 break;
             }
@@ -517,6 +560,7 @@ impl Runner<'_> {
             }
         }
         self.depth -= 1;
+        shell.script = before;
     }
 
     fn steps(&mut self, shell: &mut Shell, steps: &[Step]) {
@@ -608,7 +652,7 @@ impl Runner<'_> {
             // What is typed is not for them, and a window has no terminal for what they write.
             let terminal = if self.session.outside { [-1, 1, 2] } else { [-1; 3] };
             let stdio = [0, 1, 2].map(|i| if let Stream::File(f) = &r.streams[i] { f.0 as i32 } else { terminal[i] });
-            match spawn(shell, &r.args, &r.vars, stdio) {
+            match spawn(shell, &r.args, &r.vars, stdio, false) {
                 Ok(pid) => self.session.print(&format!("started {} (pid {pid})\n", r.args[0]), GOOD),
                 Err((text, status)) => {
                     self.fail(&text);
@@ -659,7 +703,7 @@ impl Runner<'_> {
                 all.push(self.thread(shell, args, streams));
             } else {
                 let stdio = [0, 1, 2].map(|i| if let Stream::File(f) = &streams[i] { f.0 } else { terminal[i] } as i32);
-                all.push(match spawn(shell, &args, &vars, stdio) {
+                all.push(match spawn(shell, &args, &vars, stdio, self.typed) {
                     Ok(pid) => {
                         // Ctrl+C, new sizes and closing the window reach the last program.
                         let _ = rt::pty::set_foreground(self.terminal.as_ref().map_or(0, |t| t.ours.0), pid);
@@ -805,15 +849,31 @@ pub fn ending(code: i32) -> (i32, Option<String>) {
     }
 }
 
+/// The files whose aliases change what a line means.
+fn lenders(line: &str, shell: &Shell, steps: &[Step]) -> Vec<Arc<Script>> {
+    let mut all: Vec<Arc<Script>> = Vec::new();
+    for (name, script) in &shell.lent {
+        let mut others = shell.aliases.clone();
+        others.remove(name);
+        let is_same = lang::parse(line, &others).is_ok_and(|s| s == steps);
+        if !is_same && !all.iter().any(|s| Arc::ptr_eq(s, script)) {
+            all.push(script.clone());
+        }
+    }
+    all
+}
+
 /// Starts a program with the variables of the shell and `extra` ones. An error comes with the result it stands for.
-pub fn spawn(shell: &Shell, args: &[String], extra: &[(String, String)], stdio: [i32; 3]) -> Result<u32, (String, i32)> {
+/// `typed`: the user typed the command and waits for it.
+pub fn spawn(shell: &Shell, args: &[String], extra: &[(String, String)], stdio: [i32; 3], typed: bool) -> Result<u32, (String, i32)> {
     let name = &args[0];
     let path = if name.contains('/') { shell.path(name) } else { name.clone() };
     let rest: Vec<&str> = args[1..].iter().map(String::as_str).collect();
     let mut vars: BTreeMap<&str, &str> = shell.vars.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
     vars.extend(extra.iter().map(|(n, v)| (n.as_str(), v.as_str())));
     let vars: Vec<(&str, &str)> = vars.into_iter().collect();
-    rt::proc::spawn_env(&path, &rest, &shell.folder, stdio, &vars).map_err(|e| match e {
+    let start = if typed { rt::proc::spawn_typed } else { rt::proc::spawn_env };
+    start(&path, &rest, &shell.folder, stdio, &vars).map_err(|e| match e {
         e if e == -err::ENOENT && !name.contains('/') => (format!("{name}: command not found (try 'help')"), 127),
         e if e == -err::ENOENT => (format!("{name}: {}", why(e)), 127),
         e => (format!("{name}: {}", why(e)), 126),
@@ -877,6 +937,17 @@ mod tests {
         assert_eq!((s.var("PWD").as_deref(), s.before.as_deref()), (Some("/tmp"), Some("/home/a")));
         s.status = 7;
         assert_eq!(s.var("?").as_deref(), Some("7"));
+    }
+
+    #[test]
+    fn a_line_with_an_alias_from_a_file_is_done_for_the_file() {
+        let mut s = Shell::new("/home", "me");
+        let file = Arc::new(Script { path: "/home/start".into(), text: String::new() });
+        s.aliases.extend([("ll", "ls -l"), ("mine", "ls -a"), ("again", "ll")].map(|(n, v)| (n.into(), v.into())));
+        s.lent.insert("ll".into(), file);
+        let lent = |line: &str| lenders(line, &s, &lang::parse(line, &s.aliases).unwrap()).len();
+        assert_eq!([lent("ll"), lent("cd /; ll | wc"), lent("again")], [1, 1, 1]);
+        assert_eq!([lent("ls"), lent("mine"), lent("echo ll"), lent("'ll'"), lent("")], [0; 5]);
     }
 
     #[test]

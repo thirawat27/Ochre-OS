@@ -199,7 +199,7 @@ impl<'a> Typist<'a> {
                         shell::remember(&self.session.history, &line);
                     }
                     let began = rt::time::uptime_ms();
-                    Runner::new(self.session).line(shell, &line);
+                    Runner::typed(self.session).line(shell, &line);
                     shell.took = rt::time::uptime_ms().saturating_sub(began);
                 }
                 Typed::Left => shell.status = 128 + sig::INT as i32,
