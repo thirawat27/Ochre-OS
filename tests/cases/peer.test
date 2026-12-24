@@ -5,7 +5,7 @@ machine: boot=text, second
 markers: selftest: PASS | services: ready
 after: peer: off: PASS | peer: host: ready | peer: guest: PASS | peer: newkey: PASS | peer: after: PASS
 forbidden: panic | peer: host: FAIL | peer: guest: FAIL | peer: newkey: FAIL | peer: after: FAIL | (peerd) killed
-timeout: 900
+timeout: 600
 script:
 sleep 3000
 type selftest peer off

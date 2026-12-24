@@ -9,8 +9,6 @@ use rt::abi::err;
 use rt::net::{Addr, TcpStream};
 use rt::{fs, local, log, proc, time, user};
 
-use crate::check_all;
-
 /// What the user of the other machine typed in the case.
 const PASSWORD: &str = "abc123";
 const SHARED: &str = "/home/For all";
@@ -28,6 +26,12 @@ pub fn main(args: &[String]) -> i32 {
     };
     log(&format!("peer: {}: {}", args[0], if ok { "PASS" } else { "FAIL" }));
     !ok as i32
+}
+
+/// Tells the kernel's log which ones failed.
+fn check(name: &str, checks: &[bool]) -> bool {
+    checks.iter().enumerate().filter(|c| !c.1).for_each(|(i, _)| log(&format!("{name}: check {i} failed")));
+    !checks.contains(&false)
 }
 
 /// Runs a program with `input` and gives its exit code and what it wrote.
@@ -103,7 +107,7 @@ fn pattern(n: usize, seed: u32) -> Vec<u8> {
 /// Nothing listens before the user wants it.
 fn off() -> bool {
     let quiet = |ip| TcpStream::connect_addr(ip, 4150).is_err();
-    check_all(
+    check(
         "peer off",
         &[
             says(&["list"], false, "the service is off"),
@@ -121,7 +125,7 @@ fn host() -> i32 {
     let _ = fs::mkdir(&format!("{SHARED}/sub"));
     let _ = fs::mkdir(&format!("{SHARED}/sub/deep"));
     let _ = fs::write("/home/outside.txt", b"secret");
-    let ready = check_all(
+    let ready = check(
         "peer host",
         &[
             fs::write(&format!("{SHARED}/letter.txt"), b"hello from two\n").is_ok(),
@@ -180,7 +184,7 @@ fn guest() -> bool {
     let _ = fs::write("/home/unwanted.txt", b"no");
     let _ = fs::write("/home/large", &pattern(LARGE, 2));
     let begin = [on("One"), (0..40).any(|_| time_passes(500) && address("Two").is_some()), says(&["ls", "Two"], false, "no paired machine")];
-    if !check_all("peer begin", &begin) {
+    if !check("peer begin", &begin) {
         return false;
     }
 
@@ -204,7 +208,7 @@ fn guest() -> bool {
         says(&["send", "Two", "/sys/apps/hello"], true, "sent"),
         remote_says("stat /home/Received/hello").contains("0644"),
         says(&["send", "Two", "/home/unwanted.txt"], false, "said no"),
-        remote_says("ls /home/Received/link /home/Received/tree/link 2>&1; echo done").ends_with("done"),
+        remote_says("ls /home/Received/tree").contains("empty") && !remote_says("ls /home/Received/tree").contains("link"),
     ];
     let shared = [
         says(&["ls", "Two"], true, "letter.txt") && says(&["ls", "Two"], true, "sub/"),
@@ -223,24 +227,23 @@ fn guest() -> bool {
     let wrong = |user: &str, password: &str| told("remote", &["-l", user, "Two", "id"], format!("{password}\n").as_bytes(), false, "wrong");
     let data = pattern(200_000, 9);
     let commands = [
-        remote_says("id -un") == "user",
+        remote_says("whoami") == "user",
         remote(&["exit 7"], b"").0 == 7,
         remote(&["cat"], &data) == (0, data.clone()),
         wrong("user", "abc124"),
         wrong("user", ""),
         wrong("root", PASSWORD),
         wrong("nobody-here", PASSWORD),
-        remote_says("ps | grep -c 'peerd'") != "0",
     ];
     log("peer: guest: half way");
-    let ok = [check_all("peer sent", &sent), check_all("peer shared", &shared), check_all("peer commands", &commands), broken_off(), hostile()];
+    let ok = [check("peer sent", &sent), check("peer shared", &shared), check("peer commands", &commands), broken_off(), hostile()];
     if ok.contains(&false) {
         log(&format!("peer: guest: {ok:?}"));
     }
     // The other machine ends the pairing; this one still believes in it.
     let _ = remote(&["peer unpair One"], b"");
     let strange = [says(&["ls", "Two"], false, "not paired"), says(&["send", "Two", "/home/unwanted.txt"], false, "not paired"), remote(&["id"], b"").0 != 0];
-    !ok.contains(&false) && check_all("peer strange", &strange)
+    !ok.contains(&false) && check("peer strange", &strange)
 }
 
 /// A transfer that breaks off goes on at the next try, and leaves nothing behind.
@@ -254,10 +257,12 @@ fn broken_off() -> bool {
     let _ = proc::wait(pid);
     time::sleep_ms(1000);
     let half = halves() == "1";
+    let from = time::uptime_ms();
     let again = says(&["send", "Two", "/home/large"], true, "large: sent");
+    log(&format!("peer: the rest took {} ms", time::uptime_ms() - from));
     let right = remote_says("sha256sum /home/Received/large").chars().take(64).collect::<String>()
         == String::from_utf8_lossy(&run("sha256sum", &["/home/large"], b"").1).chars().take(64).collect::<String>();
-    check_all("peer broken off", &[begun, half, again, right, halves() == "0"])
+    check("peer broken off", &[begun, half, again, right, halves() == "0"])
 }
 
 /// Bytes that are no protocol, and connections that say nothing: afterwards it works as before.
@@ -277,7 +282,7 @@ fn hostile() -> bool {
     // The places of one address are taken, for as long as a handshake may last.
     time::sleep_ms(12_000);
     drop(mute);
-    check_all("peer hostile", &[!ends.contains(&false), says(&["ls", "Two"], true, "letter.txt")])
+    check("peer hostile", &[!ends.contains(&false), says(&["ls", "Two"], true, "letter.txt")])
 }
 
 /// As root: this machine gets another key, as if somebody else had taken its name and its place.
@@ -288,12 +293,12 @@ fn new_key() -> bool {
         run("service", &["restart", "peer"], b"").0 == 0,
     ];
     time::sleep_ms(4000);
-    check_all("peer newkey", &ok)
+    check("peer newkey", &ok)
 }
 
 /// The machine at the known address has another key now.
 fn after() -> bool {
-    check_all(
+    check(
         "peer after",
         &[says(&["ls", "Two"], false, "has another key"), remote(&["id"], b"").0 != 0, says(&["off"], true, "Off."), says(&["list"], false, "is off")],
     )

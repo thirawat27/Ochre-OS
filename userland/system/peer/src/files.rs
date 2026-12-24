@@ -163,8 +163,13 @@ impl Coming {
         if self.files == 0 && !self.folder || self.files > MOST_FILES || !self.folder && self.files != 1 {
             return Err(Why::Odd);
         }
-        let free = fs::space(into).map_err(|_| Why::Failed)?.free;
-        if self.bytes.saturating_add(SPARE) > free { Err(Why::NoSpace) } else { Ok(()) }
+        let free = match fs::space(into) {
+            Ok(s) => s.free,
+            // What is in memory, like /tmp, does not know; it says so when it is full.
+            Err(e) if e == -abi::err::EINVAL => u64::MAX,
+            Err(_) => return Err(Why::Failed),
+        };
+        if self.bytes > free.saturating_sub(SPARE) { Err(Why::NoSpace) } else { Ok(()) }
     }
 
     /// Where it grows: another one for each sender and each thing.
