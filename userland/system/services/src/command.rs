@@ -50,7 +50,8 @@ fn show(text: &str) {
     let _ = writeln!(std::io::stdout(), "{}", text.trim_end());
 }
 
-fn ask(line: &str) -> Result<String, isize> {
+/// What the manager answers: a line `ok` or `error`, and a text.
+pub fn ask(line: &str) -> Result<String, isize> {
     let s = fs::File::from_fd(local::connect(SERVICES, 0)?);
     s.write_all(format!("{line}\n").as_bytes())?;
     Ok(String::from_utf8_lossy(&s.read_to_end()?).into_owned())

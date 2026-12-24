@@ -11,5 +11,5 @@ mod log;
 mod manager;
 mod policy;
 
-pub use command::main as service;
-pub use manager::main as services;
+pub use command::{ask, main as service};
+pub use manager::{kill_tree, main as services};

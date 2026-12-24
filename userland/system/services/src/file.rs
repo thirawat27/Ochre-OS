@@ -20,6 +20,8 @@ pub struct Service {
     pub arguments: Vec<String>,
     /// The name of an account or a number.
     pub user: String,
+    /// Another account than root's that may start and stop it.
+    pub control: Option<String>,
     pub boot: bool,
     pub restart: Restart,
 }
@@ -32,7 +34,7 @@ pub fn is_name(s: &str) -> bool {
 /// Reads a service file. What is unknown, twice there or missing is an error, told with its line:
 /// a wrong word must not start something else than was meant.
 pub fn parse(text: &str) -> Result<Service, String> {
-    let (mut about, mut program, mut arguments, mut user, mut boot, mut restart) = (None, None, None, None, None, None);
+    let (mut about, mut program, mut arguments, mut user, mut control, mut boot, mut restart) = (None, None, None, None, None, None, None);
     for (i, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -47,8 +49,9 @@ pub fn parse(text: &str) -> Result<Service, String> {
             "about" => about.replace(value.to_owned()).is_none(),
             "program" => program.replace(program_path(value).map_err(at)?).is_none(),
             "arguments" => arguments.replace(words(value).map_err(at)?).is_none(),
-            "user" if value.is_empty() || value.contains(char::is_whitespace) => return Err(at("a name or number of a user is needed".into())),
+            "user" | "control" if value.is_empty() || value.contains(char::is_whitespace) => return Err(at("a name or number of a user is needed".into())),
             "user" => user.replace(value.to_owned()).is_none(),
+            "control" => control.replace(value.to_owned()).is_none(),
             "boot" => boot.replace(yes_no(value).map_err(at)?).is_none(),
             "restart" => restart.replace(restart_word(value).map_err(at)?).is_none(),
             _ => return Err(at(format!("unknown key '{key}'"))),
@@ -63,6 +66,7 @@ pub fn parse(text: &str) -> Result<Service, String> {
         arguments: arguments.unwrap_or_default(),
         // Never assumed, so that nothing runs as root because of a line that was forgotten.
         user: user.ok_or("there is no 'user'")?,
+        control,
         boot: boot.unwrap_or(false),
         restart: restart.unwrap_or(Restart::OnFailure),
     })
@@ -156,20 +160,20 @@ mod tests {
     use super::*;
 
     const WHOLE: &str =
-        "# a comment\n about = Says hello \r\nprogram=/sys/apps/hello\n\narguments = --serve \"a b\" \"\" c=d\nuser = 990\nboot = yes\nrestart = always\n";
+        "# a comment\n about = Says hello \r\nprogram=/sys/apps/hello\n\narguments = --serve \"a b\" \"\" c=d\nuser = 990\ncontrol = user\nboot = yes\nrestart = always\n";
 
     #[test]
     fn a_whole_file() {
         let s = parse(WHOLE).unwrap();
         assert_eq!((s.about.as_str(), s.program.as_str(), s.user.as_str()), ("Says hello", "/sys/apps/hello", "990"));
         assert_eq!(s.arguments, ["--serve", "a b", "", "c=d"]);
-        assert!(s.boot && s.restart == Restart::Always);
+        assert!(s.boot && s.restart == Restart::Always && s.control.as_deref() == Some("user"));
     }
 
     #[test]
     fn what_may_be_left_out() {
         let s = parse("program = /a\nuser = root").unwrap();
-        assert!(!s.boot && s.restart == Restart::OnFailure && s.arguments.is_empty() && s.about.is_empty());
+        assert!(!s.boot && s.restart == Restart::OnFailure && s.arguments.is_empty() && s.about.is_empty() && s.control.is_none());
         assert_eq!(parse("program = /a").unwrap_err(), "there is no 'user'");
         assert_eq!(parse("user = a").unwrap_err(), "there is no 'program'");
         assert!(parse("").is_err());
@@ -188,6 +192,8 @@ mod tests {
             "arguments = \"a",
             "about = a\u{1b}[2J",
             "user = root",
+            "control = ",
+            "control = a b",
             "= x",
         ] {
             assert!(with(line).starts_with("line 3: "), "{line}: {}", with(line));
