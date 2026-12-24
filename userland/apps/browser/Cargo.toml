@@ -1,0 +1,30 @@
+[package]
+name = "browser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+alovira = { workspace = true }
+browserdata = { path = "../../../libs/web/browserdata" }
+js = { path = "../../../libs/web/js" }
+notepad = { path = "../notepad" }
+rt = { workspace = true }
+web = { path = "../../../libs/web/web" }
+
+# The engine that lays pages out and draws them.
+anyrender = "0.16"
+anyrender_vello_cpu = { version = "0.20", default-features = false }
+blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["svg", "woff", "floats", "scrollbars", "complex-scripts", "text-transform-icu"] }
+blitz-html = { version = "=0.3.0-beta.8", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.8", default-features = false, features = ["svg"] }
+blitz-traits = "=0.3.0-beta.8"
+cursor-icon = "1.2"
+keyboard-types = "0.8"
+kurbo = "0.13.1"
+parley = { version = "0.14", default-features = false }
+peniko = "0.6.1"
+pictures = { package = "image", version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+stylo = "0.26"
+url = "2.5"

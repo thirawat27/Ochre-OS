@@ -1,7 +1,7 @@
 # The look of Ochre
 
 How the desktop and the programs are laid out, and the rules a new screen follows. They are
-drawn with [Alovira](https://github.com/thirawat27/Alovira) through `libs/alovira-ochre`; the
+drawn with [Alovira](https://github.com/thirawat27/Alovira) through `libs/graphics/alovira-ochre`; the
 kernel only composes windows (see [ARCHITECTURE.md](ARCHITECTURE.md)). How to write a program:
 [APPS.md](APPS.md).
 
@@ -48,7 +48,7 @@ user likes, so it is always clear what is the system and what is a program.
   columns from the upper left. The **lock screen** is the same picture, out of focus and darker,
   with the time, the user and the password field at the lower left.
 
-Bar, sheets, notifications and the lock screen are windows of one program, `stdapps/desktop`.
+Bar, sheets, notifications and the lock screen are windows of one program, `userland/desktop/desktop`.
 
 ## Windows
 
@@ -66,7 +66,7 @@ Bar, sheets, notifications and the lock screen are windows of one program, `stda
 - An empty screen says what to do, with the button that does it (`kit::empty`).
 
 The window server moves, sizes and closes windows itself, also when the program does not answer. So
-the title bar is drawn in one place, `libs/alovira-ochre/src/frame.rs`, and its buttons are where
+the title bar is drawn in one place, `libs/graphics/alovira-ochre/src/frame.rs`, and its buttons are where
 `kernel/src/wm/draw.rs` expects them.
 
 ## Material
@@ -102,7 +102,7 @@ A screen has to work with all of these, so take sizes and colors from `ui.ctx.th
 | Notifications | corner, 2 to 30 seconds, sound, do not disturb |
 
 The keys and limits are in `abi::config`, what they do to a theme in
-`libs/alovira-ochre/src/look.rs`. A *look* in Settings is many of them under one name; those that the
+`libs/graphics/alovira-ochre/src/look.rs`. A *look* in Settings is many of them under one name; those that the
 user keeps are files in `/home/Looks`.
 
 ## Words

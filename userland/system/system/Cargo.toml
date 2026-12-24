@@ -1,0 +1,50 @@
+[package]
+name = "system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+archives = { path = "../../apps/archives" }
+browser = { path = "../../apps/browser" }
+calc = { path = "../../apps/calc" }
+calendar = { path = "../../apps/calendar" }
+charmap = { path = "../../apps/charmap" }
+clock = { path = "../../apps/clock" }
+compare = { path = "../../apps/compare" }
+contacts = { path = "../../apps/contacts" }
+convert = { path = "../../apps/convert" }
+desktop = { path = "../../desktop/desktop" }
+disks = { path = "../../apps/disks" }
+files = { path = "../../apps/files" }
+imageview = { path = "../../apps/imageview" }
+installer = { path = "../../desktop/installer" }
+json = { path = "../../apps/json" }
+ledger = { path = "../../apps/ledger" }
+logs = { path = "../../apps/logs" }
+magnifier = { path = "../../apps/magnifier" }
+manual = { path = "../../apps/manual" }
+mines = { path = "../../games/mines" }
+network = { path = "../../apps/network" }
+notepad = { path = "../../apps/notepad" }
+notes = { path = "../../apps/notes" }
+opener = { path = "../../desktop/opener" }
+paint = { path = "../../apps/paint" }
+piano = { path = "../../apps/piano" }
+qr = { path = "../../apps/qr" }
+recovery = { path = "../../desktop/recovery" }
+regex = { path = "../../apps/regex" }
+rt = { workspace = true }
+settings = { path = "../../apps/settings" }
+shot = { path = "../../desktop/shot" }
+showcase = { path = "../../apps/showcase" }
+snake = { path = "../../games/snake" }
+store = { path = "../../apps/store" }
+studio3d = { path = "../../apps/studio3d" }
+taskmgr = { path = "../../apps/taskmgr" }
+terminal = { path = "../../shell/terminal" }
+tools = { path = "../../shell/tools" }
+usage = { path = "../../apps/usage" }
+vault = { path = "../../apps/vault" }
+wasm = { path = "../../shell/wasm" }
+wavplay = { path = "../../apps/wavplay" }

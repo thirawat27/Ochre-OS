@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Ochre icon set generator.
 
-Writes the SVG sources of every icon to art/icons/ and renders them with
+Writes the SVG sources of every icon to assets/source/icons/ and renders them with
 rsvg-convert into assets/icons/<name>-<size>.png (shipped in /sys/icons).
 Run from the repository root:  python3 tools/icons/gen.py [name...]
 
@@ -18,7 +18,7 @@ import sys
 from PIL import Image
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-SRC = os.path.join(ROOT, "art", "icons")
+SRC = os.path.join(ROOT, "assets", "source", "icons")
 OUT = os.path.join(ROOT, "assets", "icons")
 APP_SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128]
 
@@ -113,7 +113,7 @@ def star(x, y, r, inner=0.45, n=5):
 
 
 ICONS = {}
-# Icons that are made from a picture in art/ instead of being drawn here.
+# Icons that are made from a picture in assets/source/ instead of being drawn here.
 PICTURES = {"logo": "logo.png"}
 
 # ---- the system ----------------------------------------------------------------------
@@ -404,7 +404,7 @@ def main():
     for name, file in PICTURES.items():
         if only and name not in only:
             continue
-        im = Image.open(os.path.join(ROOT, "art", file)).convert("RGBA")
+        im = Image.open(os.path.join(ROOT, "assets", "source", file)).convert("RGBA")
         for s in APP_SIZES:
             bleed(im.resize((s, s), Image.LANCZOS)).save(os.path.join(OUT, f"{name}-{s}.png"), optimize=True)
         print("icon", name)

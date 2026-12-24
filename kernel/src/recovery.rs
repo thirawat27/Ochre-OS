@@ -27,7 +27,7 @@ pub fn configure(cmdline: &str) {
 }
 
 /// Whether the system was started to install itself (boot menu entry
-/// "Install Ochre OS").
+/// "Install Ochre-OS").
 pub fn install_mode() -> bool {
     INSTALL.load(Ordering::Relaxed)
 }

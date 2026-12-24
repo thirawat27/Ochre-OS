@@ -1,17 +1,18 @@
 [workspace]
 resolver = "3"
 members = [
-    "ochre",
     "kernel",
-    "libs/*",
-    "apps/*",
+    "libs/*/*",
     "tools/hostcmd",
+    "tools/ochre",
+    "userland/shell/usertools",
+    "userland/system/selftest",
 ]
 # std-ochre holds platform files for the standard library, not a crate;
-# stdapps is its own workspace (built for <arch>-unknown-ochre), and every app in ports is on its own.
-exclude = ["libs/std-ochre", "ports", "stdapps"]
+# userland is a workspace of its own (built for <arch>-unknown-ochre) but for two programs above.
+exclude = ["libs/system/std-ochre", "userland"]
 # Members that build and test on the host (the rest are cross-compiled by `ochre`).
-default-members = ["ochre", "libs/abi", "tools/hostcmd"]
+default-members = ["libs/system/abi", "tools/hostcmd", "tools/ochre"]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,7 +20,7 @@ edition = "2024"
 license = "GPL-3.0-only"
 
 [workspace.dependencies]
-abi = { path = "libs/abi" }
+abi = { path = "libs/system/abi" }
 hostcmd = { path = "tools/hostcmd" }
 
 [profile.dev]

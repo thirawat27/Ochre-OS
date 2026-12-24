@@ -1,7 +1,7 @@
 //! ext4 volumes in the VFS. Partitions are probed by the superblock magic
 //! (0xEF53 at byte 1080); the volume labelled "OCHRE HOME" (or the first
 //! ext4 volume on a fixed disk) becomes `/home`, removable ones `/usb`.
-//! The format logic lives in `libs/ext4`; this module adapts it to the
+//! The format logic lives in `libs/storage/ext4`; this module adapts it to the
 //! `Inode` / `FileSystem` traits. Metadata goes through the jbd2 journal on
 //! every sync (the VFS flusher syncs every few seconds).
 //!

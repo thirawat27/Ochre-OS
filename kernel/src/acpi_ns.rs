@@ -1,5 +1,5 @@
 //! The ACPI namespace: the AML of the DSDT and SSDTs, interpreted by
-//! `libs/aml`. Gives the sleep values for shutdown (`\_S5`, and `\_PTS` run
+//! `libs/system/aml`. Gives the sleep values for shutdown (`\_S5`, and `\_PTS` run
 //! before it), handles the power button (a fixed event through the SCI on
 //! PCs; a Generic Event Device notifying it on hardware-reduced systems such
 //! as QEMU's ARM machine), and reports batteries, the AC adapter and the lid.

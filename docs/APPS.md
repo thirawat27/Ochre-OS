@@ -1,7 +1,7 @@
 # Writing an app
 
 An app is a program in Rust that draws its window with [Alovira](https://crates.io/crates/alovira),
-through the bridge `libs/alovira-ochre`. It may use Rust's standard library. Programs in C work too,
+through the bridge `libs/graphics/alovira-ochre`. It may use Rust's standard library. Programs in C work too,
 without windows: see [below](#programs-in-c). How apps should look: [DESIGN.md](DESIGN.md).
 
 You need the source of Ochre and Rust. `ochre` runs in the folder of Ochre.
@@ -18,7 +18,7 @@ ochre run
 
 In Ochre, open the file in Files. The virtual machine has to be off while you `put` files.
 
-`ochre new-app stars`, with a name and no folder, makes a program of the system in `stdapps/`
+`ochre new-app stars`, with a name and no folder, makes a program of the system in `userland/`
 instead. `ochre build` puts it into `/sys/apps`. Names have up to 32 lower-case letters, digits
 and `-`, and start with a letter.
 
@@ -112,7 +112,7 @@ as the system sent them). A closure is a program too: `App::new("Hi").run(|ui: &
 and `ui.ctx.window()` tells which one it is; the first has the name `""`.
 
 **`kit`** has the layouts that programs share: `page`, `sections` with `sections_menu`, `beside`,
-`empty` and `shelf`. `stdapps/showcase` shows the widgets, and `ochre preview showcase` draws it.
+`empty` and `shelf`. `userland/apps/showcase` shows the widgets, and `ochre preview showcase` draws it.
 
 **Files.** Use `std::fs`. The files of the user are in `/home`; `/sys` cannot be written. A program
 opened with a file gets its path in `std::env::args`. `alovira::files::open(path)` opens a file with
@@ -130,7 +130,7 @@ the user turned them off. `rt::audio::Stream` plays samples of your own.
 the system adds its texts there. An app of its own cannot add any: use `is_thai()`, as above.
 
 `rt` is a library of its own. To use it, copy the line for `alovira` in your Cargo.toml to
-`rt = { path = "…/libs/rt" }`, with the same path before `libs`.
+`rt = { path = "…/libs/system/rt" }`, with the same path before `libs`.
 
 ## What is in an app file
 
@@ -179,5 +179,5 @@ summary: Says hi
 category: other
 ```
 
-`ochre.h` has windows, text and sound (`ports/life` is an example). It needs clang and ld.lld. More:
+`ochre.h` has windows, text and sound (`userland/ports/life` is an example). It needs clang and ld.lld. More:
 [C.md](C.md).

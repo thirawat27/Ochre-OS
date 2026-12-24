@@ -1,0 +1,12 @@
+[package]
+name = "alovira-virgl"
+description = "Lets wgpu draw on the graphics card that the kernel hands out"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../system/rt" }
+virgl = { path = "../virgl" }
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "custom"] }

@@ -15,7 +15,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 W, H = 1280, 800
 
 
-LOGO = os.path.join(ROOT, "art", "logo.png")
+LOGO = os.path.join(ROOT, "assets", "source", "logo.png")
 
 
 def background(cy, size):

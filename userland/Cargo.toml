@@ -1,0 +1,42 @@
+# Programs that use Rust's standard library on Ochre (target
+# <arch>-unknown-ochre; built by `ochre std` / `ochre build`).
+[workspace]
+resolver = "3"
+members = ["apps/*", "desktop/*", "games/*", "shell/terminal", "shell/tools", "shell/wasm", "system/hello", "system/system"]
+# Every app in ports is on its own; the other two are built with the kernel.
+exclude = ["ports", "shell/usertools", "system/selftest"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[workspace.dependencies]
+abi = { path = "../libs/system/abi" }
+archive = { path = "../libs/storage/archive" }
+pkg = { path = "../libs/system/pkg" }
+rt = { path = "../libs/system/rt" }
+alovira = { package = "alovira-ochre", path = "../libs/graphics/alovira-ochre" }
+
+# Knows that Ochre has threads but no static memory for each, see vendor/stylo/OCHRE.md.
+[patch.crates-io]
+stylo = { path = "vendor/stylo" }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = 3
+debug = 1
+
+# For previews on the computer of the author: quick to build, quick enough to draw.
+[profile.preview]
+inherits = "release"
+opt-level = 1
+debug = false
+codegen-units = 256
+incremental = true
+
+[profile.preview.package."*"]
+opt-level = 3

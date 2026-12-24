@@ -2,7 +2,7 @@
 //!
 //! The kernel then draws nothing itself. The screen, the keyboard and the serial port belong to
 //! root's programs, as the files `/dev/screen`, `/dev/keys` and `/dev/serial`, and init starts
-//! `console` (see `stdapps/terminal`) in place of the desktop.
+//! `console` (see `userland/shell/terminal`) in place of the desktop.
 //!
 //! The mode is chosen with `mode=text` or `mode=desktop` on the kernel's command line, else by
 //! the file that `mode` writes. A computer without a screen has only the text mode. `serial` on

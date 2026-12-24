@@ -1,4 +1,4 @@
-# Testing Ochre OS
+# Testing Ochre-OS
 
 Two layers, both run by one command:
 
@@ -42,7 +42,7 @@ Everything above works from PowerShell or any shell:
   bundled edk2 firmware is used. QMP runs over TCP on 127.0.0.1.
 - The image tools (mtools, xorriso, mkfs.ext4, debugfs, e2fsck, fsck.fat, a C compiler
   for Limine's installer) run inside WSL through `tools/hostcmd`, which translates
-  paths (`D:\OchreOS\build\x.img` → `/mnt/d/OchreOS/build/x.img`). The ext4 and FAT
+  paths (`D:\Ochre-OS\build\x.img` → `/mnt/d/Ochre-OS/build/x.img`). The ext4 and FAT
   library tests use the same route, so they check against the real e2fsprogs and
   mtools on Windows too.
 - The fixture servers are Python scripts run natively (the TLS one needs
@@ -145,12 +145,12 @@ the whole suite.
 
 ### What the self-test covers
 
-`apps/selftest` runs at every boot and prints `selftest: PASS` only if all of these hold:
+`userland/system/selftest` runs at every boot and prints `selftest: PASS` only if all of these hold:
 two processes interleave (preemption); executing a data page, passing a kernel pointer,
 writing through a null pointer and writing to code each kill only the offending process;
 W+X mappings are refused; FPU state is per process; threads and futex mutexes;
 `mprotect` RW→RX; `getrandom`; pipes as a child's standard I/O; audio plays in real time;
-signals (`apps/selftest/src/signals.rs`): a handler runs, integer and FPU registers are
+signals (`userland/system/selftest/src/signals.rs`): a handler runs, integer and FPU registers are
 identical with and without a signal in the middle of a computation, a blocked signal waits
 for unblocking, a null write reaches a `SIGSEGV` handler, `SIGTERM` ends a process, an
 ignored signal is dropped, `SLEEP` ends with `EINTR`, `SIGCHLD` reaches the parent; and the
@@ -158,36 +158,36 @@ negative cases: `SIGKILL`/stop signals and out-of-range numbers refused, kernel-
 handlers refused, no such process, `SIG_RETURN` without a frame ends the caller, a forged
 frame with a kernel program counter ends the caller, and a forged frame asking for IOPL 3 /
 EL1 and an invalid MXCSR resumes in user mode;
-`POLL` (`apps/selftest/src/polls.rs`): pipe readiness, `HUP`/`ERR` after the other end
+`POLL` (`userland/system/selftest/src/polls.rs`): pipe readiness, `HUP`/`ERR` after the other end
 closes, a poll sleeping until another thread writes (also with a timeout near 2^64 ms), the
 time limit, `EINTR` from a signal, and the negative cases: unopened descriptors give `NVAL`,
 negative ones are skipped, more than 256 entries or a count near 2^64 give `EINVAL`, and a
 kernel-address array ends the caller;
-file calls (`apps/selftest/src/files.rs`): `DUP`, `FCNTL` (`DUPFD`, `GETFL`), `FTRUNCATE`
+file calls (`userland/system/selftest/src/files.rs`): `DUP`, `FCNTL` (`DUPFD`, `GETFL`), `FTRUNCATE`
 shrinking and growing with zeros and `FSTAT` on `/tmp` and on ext4 `/home`, `CHDIR`/`GETCWD`
 with relative paths; and the negative cases: unopened descriptors, a full descriptor table
 (`EMFILE`), `DUPFD` past the table, sizes of 2^62 and 2^64, a read-only file, a pipe, `CHDIR`
 to a file or a missing directory, a too-small `GETCWD` buffer (nothing written) and a path
 that is not UTF-8; symbolic links on `/tmp` and ext4 (relative, absolute, chained, loops give
 `ELOOP`, an empty target given as a dangling pointer is `EINVAL`, not a kill);
-shared memory (`apps/selftest/src/shm.rs`): an object shared with a child, kept while mapped
+shared memory (`userland/system/selftest/src/shm.rs`): an object shared with a child, kept while mapped
 and freed after, a file mapping is a private copy; and the negative cases: past the end,
 misaligned offsets, W+X, a pipe, a write-only file, sizes of 0, 2^40 and more than memory;
-the machine to itself (`apps/selftest/src/netcalls.rs`): 300 KB over 127.0.0.1 and `::1`, a closed
+the machine to itself (`userland/system/selftest/src/netcalls.rs`): 300 KB over 127.0.0.1 and `::1`, a closed
 port, a datagram and a ping;
-local sockets (`apps/selftest/src/locals.rs`): a pair both ways, a client process talking to
+local sockets (`userland/system/selftest/src/locals.rs`): a pair both ways, a client process talking to
 a server (each sees the other's pid), data before a close then end of file and `EPIPE`, names
 taken (`EADDRINUSE`) and freed when the listener closes (a waiting client reads end of file),
 a full queue gives `EAGAIN`, `POLL` readiness, a signal ends a blocking accept or read with
 `EINTR`; and 17 refusals (empty, too long or NUL names, backlog 0 or too big, unknown flags,
 accept on a pipe or a connected socket, reading a listener, nobody listening);
-pseudo-terminals (`apps/selftest/src/ptys.rs`): lines and echo, Backspace (a whole UTF-8
+pseudo-terminals (`userland/system/selftest/src/ptys.rs`): lines and echo, Backspace (a whole UTF-8
 character), Ctrl+U, nothing readable before Enter, an end of file between two lines stays
 between them, raw mode (keys unechoed, Ctrl+C as a byte), CR LF output, Ctrl+C and a resize
 reaching a child as `SIGINT`/`SIGWINCH`, closing the master ending the child with `SIGHUP`;
 and the negative cases: an over-long line is cut at 4096 bytes, a flood of keys never blocks
 the typist, `ENOTTY` on a pipe, bad sizes, modes, commands and pids;
-users and permissions (`apps/selftest/src/perms.rs`, run as root, with children that switch
+users and permissions (`userland/system/selftest/src/perms.rs`, run as root, with children that switch
 to an ordinary user): account names, root's `chmod`/`chown`, and what another user is refused:
 reading a private file, writing a public one, creating, removing, renaming or linking in a
 directory not theirs, searching or listing a private folder, changing others' files, running
@@ -195,7 +195,7 @@ a file without execute permission (root too), removing or renaming root's file i
 `/tmp`; signals and kills to root's processes; `ELEVATE` with a wrong password (after a
 wait) and over-long input, `PASSWD` refusals, the account file unreadable; `/home` owners.
 It never sets a password: the `users` boot case does that on the test disk.
-Disks for the installer (`apps/selftest/src/disks.rs`): the disk list; `DISK_OPEN` refuses
+Disks for the installer (`userland/system/selftest/src/disks.rs`): the disk list; `DISK_OPEN` refuses
 an empty, over-long or non-UTF-8 name, bad flags, an unknown disk, the disk with `/home`
 and the boot disk (`EBUSY`), and every disk to an ordinary user (`EPERM`); on a free disk
 (only read, never written) partial sectors and unaligned offsets give `EINVAL`, the end
@@ -206,16 +206,16 @@ nothing, unknown files `EINVAL`; free space (`DISK_SPACE`): it falls and rises w
 every disk when it appears: reads past the end, with an overflowing LBA or of a partial
 sector must fail (`range checks ok`).
 
-Environment variables (`apps/selftest/src/env.rs`): a child gets those it was given, none, or
+Environment variables (`userland/system/selftest/src/env.rs`): a child gets those it was given, none, or
 32 KiB of them; `EINVAL` for text that is no variable and for unknown flags, `E2BIG` past the
 limit, a bad pointer kills; callers that do not know the flag go on working.
 
-Fonts (`apps/selftest/src/fonts.rs`): text in Cyrillic, Greek, Vietnamese, Thai, Chinese,
+Fonts (`userland/system/selftest/src/fonts.rs`): text in Cyrillic, Greek, Vietnamese, Thai, Chinese,
 Japanese and Korean has a glyph for every character and draws ink in regular and bold;
 unassigned (U+0378, U+10FFFF) and private-use characters have none, and drawing them or
 empty text does no harm.
 
-The C library (`capps/ctest/ctest.c`, built when clang is installed; without it the
+The C library (`userland/system/ctest/ctest.c`, built when clang is installed; without it the
 self-test says `no C programs in this build`): about 260 checks in twelve groups, each
 reported (`ctest: memory ok`): strings and character classes (also outside `unsigned
 char`); `strtol`/`strtod` with overflow (`ERANGE`), bad bases (`EINVAL`) and no digits;
@@ -234,7 +234,7 @@ and `getopt`; and `posix_spawn` with exit statuses, a pipe as the child's stdout
 that crash (`SIGSEGV`), abort or fail an `assert` (`SIGABRT`), `ECHILD`, `ENOENT`, and
 `fork`/`exec`/`system` refused with `ENOSYS`.
 
-And the system-call edge cases (`apps/selftest/src/edge.rs`, also `selftest edge`):
+And the system-call edge cases (`userland/system/selftest/src/edge.rs`, also `selftest edge`):
 
 | Check | Guards against |
 |---|---|
@@ -278,7 +278,7 @@ and the fixture variables (`${HTTP_PORT}`, `${TLS13_PORT}`, ...) are replaced
 everywhere. A kernel panic, a blank screen, a missing marker, a failed script step or a
 failed post check fails the case.
 
-**Fixtures** (`ochre/src/fixtures.rs`):
+**Fixtures** (`tools/ochre/src/fixtures.rs`):
 
 | Fixture | Effect | Variables |
 |---|---|---|
@@ -292,7 +292,7 @@ failed post check fails the case.
 | `home-errors` | `/home` with the error flag set and a data block freed in the bitmap | |
 | `pkg-repo` | a static HTTP server (`static_server.py`) with package repositories made from the built-in one: `good/` (Unit Converter 1.1.0), `badsig/` (index changed after signing), `otherkey/` (signed with an untrusted key), `badhash/` (Sudoku 2.0.0 whose file differs from the index) | `${HTTP_PORT}` |
 | `foreign-owners` | a fresh `/home` whose files belong to uid/gid 1001 (what `mkfs.ext4 -d` leaves when the build runs as an ordinary user, as on CI runners) | |
-| `app-files` | a fresh `/home` with `/hello.oapp`, made from `stdapps/hello`, and `/broken.oapp`, half of it; neither has the permission to run | |
+| `app-files` | a fresh `/home` with `/hello.oapp`, made from `userland/system/hello`, and `/broken.oapp`, half of it; neither has the permission to run | |
 
 **Machine options**: `usb-hid`, `usb-hub`, `wav` (record sound), `gic2`, `acpi-off`,
 `disk=virtio|ahci|nvme|ide`, `net=none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`,
@@ -308,7 +308,7 @@ card; the script gets it as `${FWD_PORT}`, e.g. for a `host` step that connects 
 in the guest). The `http` fixture also runs a UDP echo service (`${UDP_PORT}`). Interactive
 runs can forward ports with `OCHRE_HOSTFWD=tcp:127.0.0.1:8080-:80` (several separated by `;`).
 
-**Script steps** (`ochre/src/qmp.rs`): `key a` / `key ctrl+s` (QEMU qcodes), `type text`,
+**Script steps** (`tools/ochre/src/qmp.rs`): `key a` / `key ctrl+s` (QEMU qcodes), `type text`,
 `move x y`, `rel dx dy`, `screen w h`, `click` / `dclick` (or `click x y`: move, then
 click), `rclick` / `mclick` (right / middle button, optionally `x y`), `wheel n` /
 `hwheel n` (n steps; positive down or right), `down`, `up`, `device id`,
@@ -341,32 +341,32 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
 
 ## Host test details
 
-- `libs/ext4`: images made by `mkfs.ext4`, changed through the crate, then `e2fsck -fn`
+- `libs/storage/ext4`: images made by `mkfs.ext4`, changed through the crate, then `e2fsck -fn`
   must be clean and `debugfs` must read the same data; journal replay against logs
   written by `debugfs` and by a simulated crash; random damage must never panic and the
   checker must repair what `e2fsck` complains about.
-- `libs/fat`: interoperability with mtools and `fsck.fat`, an in-memory file system
+- `libs/storage/fat`: interoperability with mtools and `fsck.fat`, an in-memory file system
   model, and corruption/repair of the checker.
-- `libs/image`: round trips, every truncation of valid files, and mutated inputs must
+- `libs/graphics/image`: round trips, every truncation of valid files, and mutated inputs must
   not panic.
-- `libs/abi`: structure sizes (no hidden padding), saturating rectangle arithmetic.
-- `libs/aml`: AML encoded by hand from the specification's grammar: sleep packages,
+- `libs/system/abi`: structure sizes (no hidden padding), saturating rectangle arithmetic.
+- `libs/system/aml`: AML encoded by hand from the specification's grammar: sleep packages,
   methods with loops and arithmetic, name resolution (scopes, `^`, `\`), I/O and index
   fields, `Notify` from `_EVT`, devices by `_HID`, buffers and buffer fields, `_OSI`; and
   hostile tables: endless loops and recursion, 2000-deep nesting, huge buffers and
   packages, fields outside their region, every truncation and single-byte change of a
   table, 3000 random tables, looping aliases. None may panic.
-- `libs/sha256`: FIPS 180-4 vectors, HMAC (RFC 4231) and PBKDF2 (RFC 7914) vectors.
-- `libs/ext4` also checks owners and modes against `debugfs` (ids above 65535, sticky
+- `libs/system/sha256`: FIPS 180-4 vectors, HMAC (RFC 4231) and PBKDF2 (RFC 7914) vectors.
+- `libs/storage/ext4` also checks owners and modes against `debugfs` (ids above 65535, sticky
   bits, `chmod`/`chown` refusals).
 - `ochre`: command line, case files, QMP JSON escaping, screenshot and WAV analysis.
 - `tools/hostcmd`: Windows → WSL path translation.
-- `libs/sdcard`: SD command register encoding, CSD 1.0 and 2.0 capacities (64 MiB to 2 TiB),
+- `libs/storage/sdcard`: SD command register encoding, CSD 1.0 and 2.0 capacities (64 MiB to 2 TiB),
   write protection, CSD structures 2 and 3, impossible block lengths and all-zero/all-one
   registers refused; OCR and SEND_IF_COND checks, card status error bits, R6 addresses with
   error bits refused, byte addresses past 32 bits refused, clock dividers for 2.00 and 3.00
   controllers (never a zero divisor), the CID product name with non-ASCII bytes replaced.
-- `libs/usbnet`: CDC-ECM and RNDIS functions found in configuration descriptors (the three
+- `libs/net/usbnet`: CDC-ECM and RNDIS functions found in configuration descriptors (the three
   RNDIS class codes, a data interface without a union descriptor); ACM modems, mass
   storage, HID and vendor interfaces, missing or wrong-class data interfaces, interrupt
   pipes instead of bulk ones and zero packet sizes are refused; every truncation and
@@ -375,18 +375,18 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   packet messages with MessageLength 0, data outside the message or overflowing offsets
   end the transfer, frames under 14 or over 1514 bytes are dropped; MAC address strings
   (not hex, too short, multicast); ECM notifications; how frames end with a short packet.
-- `libs/alovira-virgl`: against a card that only checks the commands: everything they name
+- `libs/graphics/alovira-virgl`: against a card that only checks the commands: everything they name
   is there, nothing stays after 20 frames, a card that has stopped or has no memory left and
   everything that is not supported give an error, never a panic. What a real card draws is not
   covered by any automatic test: that needs QEMU with `virtio-gpu-gl-pci` and a display with
   OpenGL.
-- `libs/archive`: zip, tar, tar.gz and gzip written by `zip`, `tar` and `gzip` read
+- `libs/storage/archive`: zip, tar, tar.gz and gzip written by `zip`, `tar` and `gzip` read
   back; ours accepted by `unzip -t`, `tar` and `gzip -t`; names with `..`, absolute
   paths and drive letters refused (also from archives made by Python's zipfile and
   tarfile); a 50 MB zip bomb and too many entries stop at the limits; every
   truncation and 3000 single-byte changes of each kind give errors, never a panic;
   bad CRCs and header sums; encrypted entries refused.
-- `libs/cmath`: every function of `math.h` against the host's C library over 200 000
+- `libs/system/cmath`: every function of `math.h` against the host's C library over 200 000
   arguments each (spread over all binades, huge arguments for the trigonometric
   functions), worst error at most 1–3 ulps; the special values of C11 Annex F (signed
   zeros, infinities, NaN, poles); reference values for `erf`, `erfc`, `tgamma`,

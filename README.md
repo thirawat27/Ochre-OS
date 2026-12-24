@@ -1,4 +1,4 @@
-# Ochre OS
+# Ochre-OS
 
 A desktop operating system written in Rust: a monolithic kernel with its own
 compositing window server, 16-bit-per-channel colour, Thai-first text, its own
@@ -67,7 +67,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Files | folders, search, copy / cut / paste, drag and drop, rename, trash, USB drives |
 | Notepad | tabs, undo / redo, find and replace, line numbers, zoom, word wrap |
 | Terminal | shell with tabs, pipes, redirection, variables, aliases and completion (`help` lists the commands; `sudo`, `passwd`, `chmod`, `chown`, `ls -l` for users and permissions); a program typed by name runs in the foreground with live output and input (<kbd>Ctrl</kbd>+<kbd>D</kbd> ends input, <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it) |
-| Command-line tools | `grep`, `sed`, `find`, `sort`, `xargs`, `tar`, `zip`, `gzip`, `curl`, `wget`, `nc`, `less`, `top`, `diff` and more, in `stdapps/tools` |
+| Command-line tools | `grep`, `sed`, `find`, `sort`, `xargs`, `tar`, `zip`, `gzip`, `curl`, `wget`, `nc`, `less`, `top`, `diff` and more, in `userland/shell/tools` |
 | Browser | pages laid out and drawn by [Blitz](https://github.com/DioxusLabs/blitz) (grid, flexbox, floats, sticky, gradients, shadows, transforms, web fonts, SVG), forms, cookies, a cache and our own JavaScript (modules, `fetch`, custom elements, storage), over HTTP and HTTPS; tabs, pages that load in the background, select and copy text, find in page, zoom, back / forward, history, bookmarks, suggestions while typing an address, downloads to `/home/Downloads` |
 | Photos, Paint, Music | PNG, JPEG, GIF and BMP viewer, paint with PNG save, WAV player |
 | Piano, 3D Studio | keys for the pointer and the keyboard with a recorder; 3D shapes drawn by the CPU |
@@ -107,7 +107,7 @@ bare-metal targets). Everything else is driven by one command, `ochre`. Put it w
 keeps its programs, once, in the folder of this repository:
 
 ```sh
-cargo install --path ochre --debug --locked
+cargo install --path tools/ochre --debug --locked
 ```
 
 It always runs the tool from the source of the folder it is started in, so there is nothing
@@ -160,7 +160,7 @@ ochre cc     --arch x86_64 hello.c   # compile a C program (docs/C.md)
 Options for `run` / `test`: `--gpu std|virtio`, `--disk virtio|ahci|nvme|ide`,
 `--net none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`, `usb`; e.g. `--net usb`), `--audio hda|ac97|sb16|virtio|none`, `--headless`, `--timeout <s>`. Environment variables such as
 `OCHRE_USB_HID=1`, `OCHRE_ACCEL=auto|kvm|whpx|hvf|tcg` and the boot-test variables are listed in
-`ochre/src/main.rs`.
+`tools/ochre/src/main.rs`.
 
 Hardware acceleration is used by default when the guest has the host's
 architecture: KVM (if `/dev/kvm` can be opened) and HVF on macOS, falling
@@ -175,7 +175,7 @@ frame.
 
 Press a key within 2 seconds of the bootloader starting: *verbose boot* (kernel log
 instead of the splash), *safe mode* (one CPU), *recovery* (Repair & Recovery instead of
-the desktop), *text mode* (a terminal instead of the desktop) or *Install Ochre OS on a disk*.
+the desktop), *text mode* (a terminal instead of the desktop) or *Install Ochre-OS on a disk*.
 
 ### Installing
 
@@ -205,7 +205,7 @@ ochre app ../stars         # one file (.oapp) for both processors
 ```
 
 Apps are written in Rust with [Alovira](https://crates.io/crates/alovira) and Rust's standard
-library (`<arch>-unknown-ochre`, Ochre's own platform in `libs/std-ochre`):
+library (`<arch>-unknown-ochre`, Ochre's own platform in `libs/system/std-ochre`):
 
 ```rust
 use alovira::prelude::*;
@@ -224,7 +224,7 @@ fn main() {
 The guide, from the first line to the App Store: [docs/APPS.md](docs/APPS.md). Publishing:
 [ochre-registry](https://github.com/thirawat27/ochre-registry). Programs in C: [docs/C.md](docs/C.md).
 
-The programs of the system are in `stdapps/`. Those with `store = true` in the
+The programs of the system are in `userland/`. Those with `store = true` in the
 `[package.metadata.ochre]` of their Cargo.toml go into the signed repository that ships in
 `/sys/pkg/repo` (`build/repo-<arch>/`) instead of `/sys/apps`. The key for it is
 `build/pkg-signing.seed`, made on the first build; `OCHRE_PKG_KEY=<file>` uses another. On the
@@ -243,20 +243,24 @@ desktop and its programs driven by mouse and keyboard. See [docs/TESTING.md](doc
 
 ```
 kernel/       kernel: arch, memory, scheduler, VFS, drivers, network, audio, window server
-libs/         alovira-ochre (windows and widgets), alovira-soft (its renderer), std-ochre
-              (Rust's standard library), abi, rt, gfx, text, image, file systems, tls, web, js,
-              libc (the C library) and cmath (its mathematics), ...
-stdapps/      the programs; stdapps/system links most of them into one file
-apps/         selftest, and usertools (sudo, passwd, chmod, ...)
-capps/        programs written in C
-ports/        programs from elsewhere as app files: Player, SVG Viewer, SQLite
-ochre/        the build / run / test tool
-tools/        hostcmd (the image tools, natively or through WSL), generators for icons, boot art,
-              wallpapers and sounds
+libs/         crates that the kernel and the programs share
+  system/     abi, rt, std-ochre (Rust's standard library), libc (the C library), pkg, ...
+  storage/    file systems, partition tables, archives
+  net/        TLS, USB network adapters
+  graphics/   alovira-ochre (windows and widgets), alovira-soft (its renderer), text, pictures
+  web/        the document and the scripts of a page, history and bookmarks
+userland/     the programs, a workspace of its own
+  desktop/    the desktop, Installer, Repair & Recovery
+  shell/      Terminal, the command-line tools, wasm, sudo and passwd
+  apps/       Files, Browser, Notepad, Settings, ...
+  games/      Chess, Mines, Snake, ...
+  system/     system (most programs linked into one file), selftest, ctest (in C), hello
+  ports/      programs from elsewhere as app files: Player, SVG Viewer, SQLite
+assets/       fonts, dictionary, translations, icons, wallpapers, sounds; in source/ the
+              drawings that the icons are made from
+tools/        ochre (the build / run / test tool), hostcmd (image tools, natively or through
+              WSL), the Limine bootloader, generators for icons, boot art, wallpapers and sounds
 tests/        boot test cases and their fixtures
-assets/       fonts, dictionary, translations, icons, wallpapers, sounds
-art/          the logo and the drawings that the icons are made from
-third_party/  Limine
 docs/         apps, architecture, design, testing, roadmap, screenshots
 ```
 

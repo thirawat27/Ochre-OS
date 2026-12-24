@@ -2,17 +2,17 @@
 
 Ochre has a C library, so programs written in C (C11/C17 with the usual POSIX
 calls) compile for it and run on it. The library is written from the C
-standard and POSIX.1-2017 on top of Ochre's runtime (`libs/rt`) and system
+standard and POSIX.1-2017 on top of Ochre's runtime (`libs/system/rt`) and system
 calls; nothing is taken from another C library.
 
 | Part | Where |
 |---|---|
-| The library (`libc.a`) | `libs/libc` (Rust, `no_std`, built by Cargo like `rt`) |
-| Headers | `libs/libc/include` |
-| Mathematics (`math.h`) | `libs/cmath` (plain functions, tested on the host against its C library) |
-| Build glue | `ochre/src/cc.rs` |
-| C programs in the system image | `capps/<name>/*.c` → `/sys/apps/<name>` |
-| Test program | `capps/ctest/ctest.c`, run by the boot self-test |
+| The library (`libc.a`) | `libs/system/libc` (Rust, `no_std`, built by Cargo like `rt`) |
+| Headers | `libs/system/libc/include` |
+| Mathematics (`math.h`) | `libs/system/cmath` (plain functions, tested on the host against its C library) |
+| Build glue | `tools/ochre/src/cc.rs` |
+| C programs in the system image | `userland/system/<name>/*.c` → `/sys/apps/<name>` |
+| Test program | `userland/system/ctest/ctest.c`, run by the boot self-test |
 
 ## Building a C program
 
@@ -29,20 +29,20 @@ ochre put --arch x86_64 build/c-x86_64/hello /apps/   # into /home/apps on the d
 ```
 
 Then `hello` runs from the Terminal like any other program. Options after
-`--` go to clang. Programs placed in `capps/<name>/` are built by
+`--` go to clang. Programs placed in `userland/system/<name>/` are built by
 `ochre build` and become part of the system (`/sys/apps/<name>`).
 Without clang and ld.lld the build leaves the C programs out with a
 warning; the boot self-test then says that the C library was not checked.
 
 A folder with `.c` files and a `PACKAGE` file becomes an app in one file with
-`ochre app FOLDER` ([APPS.md](APPS.md)). `ports/life` is a small example with a
-window, `ports/sqlite` a large program.
+`ochre app FOLDER` ([APPS.md](APPS.md)). `userland/ports/life` is a small example with a
+window, `userland/ports/sqlite` a large program.
 
 Under the hood a C file is compiled with
 `clang --target=x86_64-unknown-elf` (or `aarch64-unknown-elf`) `-O2
 -std=gnu17 -fno-pic -fno-pie -ffunction-sections -fdata-sections
--fmath-errno -femulated-tls -nostdlibinc -isystem libs/libc/include -D__ochre__` and linked with
-`ld.lld -static -nostdlib --gc-sections -T libs/rt/link-<arch>.ld ...
+-fmath-errno -femulated-tls -nostdlibinc -isystem libs/system/libc/include -D__ochre__` and linked with
+`ld.lld -static -nostdlib --gc-sections -T libs/system/rt/link-<arch>.ld ...
 libc.a`. Programs are static ELF files, like the Rust ones; `_start` is in
 the library and calls `main(argc, argv, environ)`.
 
@@ -164,7 +164,7 @@ int main(void) {
 
 ## Tests
 
-- `capps/ctest/ctest.c` (about 360 checks) runs at every boot from the
+- `userland/system/ctest/ctest.c` (about 360 checks) runs at every boot from the
   self-test (`selftest: C library (ctest) ok`): strings, conversions with
   overflow and bad bases, memory with impossible sizes and alignments,
   formatting and scanning, streams, POSIX files and directories with

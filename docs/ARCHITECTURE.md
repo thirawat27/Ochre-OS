@@ -1,4 +1,4 @@
-# Ochre OS — architecture
+# Ochre-OS — architecture
 
 How the pieces fit together, for people and agents changing the system. Paths are
 relative to the repository root. Testing is described in [TESTING.md](TESTING.md), the look of
@@ -23,7 +23,7 @@ flowchart LR
 ```
 
 Everything inside the guest is this repository. Outside it: Limine (vendored in
-`third_party/limine`), the UEFI firmware and QEMU on the host, and the Rust crates
+`tools/limine`), the UEFI firmware and QEMU on the host, and the Rust crates
 listed in `Cargo.lock`.
 
 ## Repository map
@@ -31,38 +31,39 @@ listed in `Cargo.lock`.
 | Path | Role |
 |---|---|
 | `kernel/` | Monolithic kernel: architecture code, memory, scheduler, VFS, drivers, network, audio, window server |
-| `libs/abi` | System call numbers and the `#[repr(C)]` structures shared by kernel and apps |
-| `libs/rt` | App runtime: entry point, heap, threads, files, windows, sockets, HTTP(S), audio, settings; `host.rs` stands in for the kernel in `ochre preview` |
-| `libs/std-ochre` | Ochre's platform in Rust's standard library, and its targets `<arch>-unknown-ochre` |
-| `libs/alovira-ochre` | Windows, widgets, dialogs, title bars, themes and sounds for programs: connects [Alovira](https://github.com/thirawat27/Alovira) (from crates.io) to the window server. Programs use it under the name `alovira` |
-| `libs/alovira-soft` | Alovira's renderer for the CPU: paints what changed since the last frame |
-| `libs/alovira-virgl` | Lets `wgpu`, and so Alovira's own renderer, draw on a 3D graphics card that QEMU offers through virgl |
-| `libs/virgl` | Translates the shaders for such a card |
-| `libs/gfx` | What the kernel draws with: 64-bit canvas, blending, blur, shadows, pointer shapes, wallpapers to fall back on, software 3D (`g3d`, also for 3D Studio) |
-| `libs/text` | Glyph rasterizer (TrueType and CFF outlines read on demand), font fallback (Latin/Greek/Cyrillic, Thai, CJK loaded on first use), Thai shaping; for the kernel's own screens |
-| `libs/image` | PNG (8/16-bit, interlaced), JPEG, GIF and BMP decoders, PNG encoders, scaling |
-| `libs/fat` | FAT12/16/32 with long names, formatter, checker/repairer |
-| `libs/ext4` | ext4 with extents, `metadata_csum`, jbd2 journal, checker/repairer, formatter (`format`) |
-| `libs/gpt` | GUID partition tables (UEFI specification) and the installer's disk layout |
-| `libs/libc` | The C library (`libc.a` and the headers in `include/`), written from C11 and POSIX on top of `rt`; see [C.md](C.md) |
-| `libs/cmath` | The C library's mathematics: plain `no_std` functions, tested on the host against its C library |
-| `libs/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider) |
-| `libs/sha256` | SHA-256 (system file manifest), HMAC and PBKDF2 (passwords) |
-| `libs/archive`, `libs/pkg` | zip, tar and gzip, and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
-| `libs/web`, `libs/js`, `libs/browserdata` | The document that the scripts of a page see, the JavaScript engine, history and bookmarks of the Browser. Layout and drawing are Blitz's (`stdapps/browser/src/page.rs`) |
-| `libs/aml`, `libs/usbnet`, `libs/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters, SD cards |
-| `libs/chess-rules` | Rules and engine of Chess |
-| `stdapps/` | The programs, one crate each, on Rust's standard library (a workspace of its own): the desktop, Files, Terminal, Browser, ... `stdapps/system` links those of the system into one file, `stdapps/tools` has the command-line tools |
-| `apps/` | Programs on `rt` alone: `selftest`, and `usertools` (`sudo`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
-| `capps/` | Programs written in C, one folder each (`ctest`: the C library's test) |
-| `ochre/` | Build, run and test tool (`ochre`) |
+| `libs/system/abi` | System call numbers and the `#[repr(C)]` structures shared by kernel and apps |
+| `libs/system/rt` | App runtime: entry point, heap, threads, files, windows, sockets, HTTP(S), audio, settings; `host.rs` stands in for the kernel in `ochre preview` |
+| `libs/system/std-ochre` | Ochre's platform in Rust's standard library, and its targets `<arch>-unknown-ochre` |
+| `libs/graphics/alovira-ochre` | Windows, widgets, dialogs, title bars, themes and sounds for programs: connects [Alovira](https://github.com/thirawat27/Alovira) (from crates.io) to the window server. Programs use it under the name `alovira` |
+| `libs/graphics/alovira-soft` | Alovira's renderer for the CPU: paints what changed since the last frame |
+| `libs/graphics/alovira-virgl` | Lets `wgpu`, and so Alovira's own renderer, draw on a 3D graphics card that QEMU offers through virgl |
+| `libs/graphics/virgl` | Translates the shaders for such a card |
+| `libs/graphics/gfx` | What the kernel draws with: 64-bit canvas, blending, blur, shadows, pointer shapes, wallpapers to fall back on, software 3D (`g3d`, also for 3D Studio) |
+| `libs/graphics/text` | Glyph rasterizer (TrueType and CFF outlines read on demand), font fallback (Latin/Greek/Cyrillic, Thai, CJK loaded on first use), Thai shaping; for the kernel's own screens |
+| `libs/graphics/image` | PNG (8/16-bit, interlaced), JPEG, GIF and BMP decoders, PNG encoders, scaling |
+| `libs/storage/fat` | FAT12/16/32 with long names, formatter, checker/repairer |
+| `libs/storage/ext4` | ext4 with extents, `metadata_csum`, jbd2 journal, checker/repairer, formatter (`format`) |
+| `libs/storage/gpt` | GUID partition tables (UEFI specification) and the installer's disk layout |
+| `libs/system/libc` | The C library (`libc.a` and the headers in `include/`), written from C11 and POSIX on top of `rt`; see [C.md](C.md) |
+| `libs/system/cmath` | The C library's mathematics: plain `no_std` functions, tested on the host against its C library |
+| `libs/net/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider) |
+| `libs/system/sha256` | SHA-256 (system file manifest), HMAC and PBKDF2 (passwords) |
+| `libs/storage/archive`, `libs/system/pkg` | zip, tar and gzip, and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
+| `libs/web/web`, `libs/web/js`, `libs/web/browserdata` | The document that the scripts of a page see, the JavaScript engine, history and bookmarks of the Browser. Layout and drawing are Blitz's (`userland/apps/browser/src/page.rs`) |
+| `libs/system/aml`, `libs/net/usbnet`, `libs/storage/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters, SD cards |
+| `libs/system/chess-rules` | Rules and engine of Chess |
+| `userland/` | The programs, one folder each in `desktop`, `shell`, `apps`, `games` and `system`, on Rust's standard library (a workspace of its own): the desktop, Files, Terminal, Browser, ... `userland/system/system` links those of the system into one file, `userland/shell/tools` has the command-line tools |
+| `userland/system/selftest`, `userland/shell/usertools` | Programs on `rt` alone, built with the kernel: the self-test, and (`sudo`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
+| `userland/system/ctest` | The test of the C library, written in C. A folder with C files and no `Cargo.toml` is built as C |
+| `userland/ports/` | Programs from elsewhere as app files |
+| `tools/ochre` | Build, run and test tool (`ochre`) |
 | `tools/hostcmd` | Runs the image tools natively, or through WSL on Windows |
 | `tools/boot`, `tools/icons`, `tools/wallpapers`, `tools/sounds` | Generators for the boot artwork, the icon PNGs, the wallpapers and the sounds (Python) |
 | `tests/` | Boot test cases and their fixtures |
 | `assets/` | Fonts, dictionary, translations, icons, wallpapers, sounds (packed into the initrd) |
-| `art/` | The logo and the SVG sources of the icons |
+| `assets/source` | The logo and the SVG sources of the icons |
 
-The `libs/*` crates are `no_std` (+ `alloc`), except `alovira-ochre`, `alovira-soft`,
+The crates in `libs` are `no_std` (+ `alloc`), except `alovira-ochre`, `alovira-soft`,
 `alovira-virgl` and `virgl`.
 They depend on each other only like this: `alovira-ochre → alovira-soft, alovira-virgl, rt, abi,
 archive, image, pkg`, `alovira-virgl → virgl, rt, abi`, `rt → abi, tls, archive`,
@@ -87,22 +88,22 @@ in text mode, the terminals below).
 in `/home/.ochre/mode` (what `sudo mode text` writes) or where there is no screen, the window server
 does not start. The kernel gives the screen, the keys and the serial port as `/dev/screen`,
 `/dev/keys` and `/dev/serial`, only for root, and keeps the program `console` running
-(`stdapps/terminal/src/console.rs`): six terminals on Alt+F1 to Alt+F6 on the screen, and one of
+(`userland/shell/terminal/src/console.rs`): six terminals on Alt+F1 to Alt+F6 on the screen, and one of
 80 x 24 on the serial port with `serial` on the command line. Each runs `login`, which asks for a
 password if the user has one, and then the shell `sh`. A program that ends too often gives way to
 the desktop; `sudo mode desktop -n` goes there at once.
 
 The boot menu (press a key within 2 s) offers verbose, safe mode (one CPU),
 recovery, text mode and, on the boot medium only, install. `ochre` writes the Limine configuration
-(`ochre/src/image.rs`).
+(`tools/ochre/src/image.rs`).
 
-**Installing** (`stdapps/installer`): the kernel lists whole disks (`DISK_LIST`: size,
+**Installing** (`userland/desktop/installer`): the kernel lists whole disks (`DISK_LIST`: size,
 removable, *boot* = the disk Limine loaded the kernel from by its GPT disk GUID or MBR
 signature, or one holding the boot volume, *mounted*) and gives root raw access to a disk
 that is neither (`DISK_OPEN`, one writer at a time, whole sectors). The installer reads
 the kernel and the initrd exactly as Limine loaded them (`BOOT_FILE`) and the boot
 loader, its menu (without the install entry) and artwork from `/sys/boot`, checks
-everything it can before the first write, then writes a GPT (`libs/gpt`), formats a
+everything it can before the first write, then writes a GPT (`libs/storage/gpt`), formats a
 256 MiB FAT32 EFI system partition (`OCHRE BOOT`), copies and reads back the files, and
 formats the rest as ext4 (`OCHRE HOME`, `ext4::format`). At the next start the boot volume
 is recognised and not mounted, and the ext4 volume becomes `/home`. Only UEFI starts an
@@ -140,7 +141,7 @@ The four-level page-table walker is shared (`kernel/src/mm/paging.rs`).
   through the direct map; SMAP/PAN stay on. A bad pointer is `EFAULT` and kills the
   caller; a string that is not UTF-8 or too long is `EINVAL` and does not.
 
-User layout (`libs/abi`, `layout`): programs from `0x40_0000`, `mmap` area from
+User layout (`libs/system/abi`, `layout`): programs from `0x40_0000`, `mmap` area from
 `0x1000_0000_0000`, stacks below `0x7fff_ff00_0000`, user space ends at
 `0x8000_0000_0000`.
 
@@ -170,7 +171,7 @@ User layout (`libs/abi`, `layout`): programs from `0x40_0000`, `mmap` area from
   handles it; otherwise, or when it faults again inside that handler, the process
   ends with a crash report. `SLEEP` and `WAIT` end early with `EINTR`. Stop
   signals are not supported (`ENOSYS`). Ctrl+C in the Terminal sends `SIGINT`.
-- `kernel/src/acpi_ns.rs` with `libs/aml`: the ACPI namespace. At start the DSDT and
+- `kernel/src/acpi_ns.rs` with `libs/system/aml`: the ACPI namespace. At start the DSDT and
   SSDTs are loaded by the AML interpreter (bounded: a step budget, a nesting limit and size
   limits, so a broken table gives an error). It supplies `\_S5` and runs `\_PTS` for
   power-off, finds power buttons, batteries, AC adapters, lids and Generic Event Devices,
@@ -192,7 +193,7 @@ User layout (`libs/abi`, `layout`): programs from `0x40_0000`, `mmap` area from
 
 ## System call interface
 
-Defined once in `libs/abi` and used verbatim by both sides. x86_64: `syscall`, number in
+Defined once in `libs/system/abi` and used verbatim by both sides. x86_64: `syscall`, number in
 `rax`, arguments in `rdi rsi rdx r10 r8 r9`. AArch64: `svc #0`, number in `x8`, arguments
 in `x0..x5`. Results are `isize`; negative values are `-errno`. Dispatch is in
 `kernel/src/syscall.rs`, with the window, network and audio groups delegated to their
@@ -221,7 +222,7 @@ from `GETENV` and uses its defaults. Rust's `Command` always passes its variable
 `DISK_SPACE` tells the size and the free space of the file system behind a path (`EINVAL` for
 `/`, `/sys` and `/tmp`, which are not on a disk).
 
-The C library (`libs/libc`, details in [C.md](C.md)) maps POSIX onto these calls:
+The C library (`libs/system/libc`, details in [C.md](C.md)) maps POSIX onto these calls:
 `open` flags to `OPEN` flags (mode bits through `CHMOD` after creating), `posix_spawn`
 to `SPAWN_EX` (descriptors 0..2 and the working directory; there is no `fork`),
 `waitpid` statuses from exit codes (`-signal` and `-(100 + fault)` become
@@ -231,7 +232,7 @@ Rust (C variadic functions such as `printf` are stable Rust since 1.99) and read
 `long double` arguments by the ABI's rules (x87 80-bit on x86_64, binary128 on AArch64).
 
 Structures copied to user space have no hidden padding (every byte is a named field;
-`libs/abi` tests check the sizes), so no kernel memory leaks through them.
+`libs/system/abi` tests check the sizes), so no kernel memory leaks through them.
 
 Users and permissions (`kernel/src/users.rs`): every process has a uid and gid,
 inherited by its children; the kernel starts the desktop as `user` (uid 1000) and the boot
@@ -274,13 +275,13 @@ never calls into a file system while holding its mount-table spin lock.
 Partitions (MBR or GPT) are probed by content: an ext4 superblock first, then a FAT boot
 sector.
 
-- **ext4** (`libs/ext4`, adapted in `kernel/src/fs/ext4.rs`): extent trees of any depth,
+- **ext4** (`libs/storage/ext4`, adapted in `kernel/src/fs/ext4.rs`): extent trees of any depth,
   64bit, flex_bg, sparse_super, `metadata_csum`; htree folders are read linearly and
   turned into linear folders on first change. Writes are jbd2 transactions in ordered
   mode: the flusher syncs every 3 s, the journal is replayed at mount, and a volume with
   recorded errors is checked and repaired before it is mounted. Volumes with features
   the crate does not support are mounted read-only.
-- **FAT** (`libs/fat`, `kernel/src/fs/fat.rs`): FAT12/16/32 with long names, a
+- **FAT** (`libs/storage/fat`, `kernel/src/fs/fat.rs`): FAT12/16/32 with long names, a
   write-back cache and the "in use" mark; a volume that was not unmounted cleanly is
   checked and repaired at mount.
 - The **Repair & Recovery** app checks and repairs volumes (`DISK_CHECK`), verifies
@@ -294,7 +295,7 @@ A device whose interrupt cannot be set up is polled.
 | Area | Drivers (`kernel/src/drivers`) |
 |---|---|
 | Storage | virtio-blk, AHCI, NVMe, parallel ATA / IDE (PIO, LBA28/48, x86 I/O ports), USB mass storage, SD cards in SD host controllers (`sdhci.rs`: programmed I/O, card detect and removal polled, standard and high capacity; removable, so a FAT card mounts on `/usb`); every request is range-checked by the block layer (`block::in_range`), and each disk is probed with out-of-range reads when it is registered |
-| USB | xHCI, hubs (nested), HID keyboard / mouse / tablet (report-descriptor driven), network adapters (CDC-ECM and RNDIS, i.e. phone tethering; framing in the host-tested `libs/usbnet`), hot-plug |
+| USB | xHCI, hubs (nested), HID keyboard / mouse / tablet (report-descriptor driven), network adapters (CDC-ECM and RNDIS, i.e. phone tethering; framing in the host-tested `libs/net/usbnet`), hot-plug |
 | Input | PS/2, virtio-input, USB HID |
 | Display | virtio-gpu (2D, hardware cursor, mode setting; 3D for programs where the host offers virgl, `virtio/gpu3d.rs`), Bochs/QEMU standard VGA (mode setting), or the firmware framebuffer |
 | Network | e1000, Realtek RTL8139 and RTL8168/8111, virtio-net, USB (CDC-ECM, RNDIS); TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP, IPv6 SLAAC). One card is in use: the first with a link; the others are spares that take over when it is unplugged or has had no link for 3 s (`net/device.rs`); a change of card starts a new interface (sockets closed, DHCP again) |
@@ -326,9 +327,9 @@ are clamped to 4096 pixels per side; a process has at most 64 timers.
 | `notify.rs`, `lock.rs`, `shade.rs` | the list of notifications; the locked state and the password check; brightness and warm colours |
 
 The window server draws no controls. A window's title bar is the top of its own buffer, drawn by
-the program (`libs/alovira-ochre/src/frame.rs`); the server knows where its buttons are, so moving,
+the program (`libs/graphics/alovira-ochre/src/frame.rs`); the server knows where its buttons are, so moving,
 sizing and closing work also when the program does not answer. The bar, the sheets, the
-notifications and the lock screen are windows of `stdapps/desktop`, which gets events for them
+notifications and the lock screen are windows of `userland/desktop/desktop`, which gets events for them
 (`START_MENU`, `SWITCHER`, `WINDOW_MENU`, `WINDOWS_CHANGED`, `NOTIFICATIONS_CHANGED`, `LOCKED`, ...).
 While the screen is locked the server shows and serves only the window with `win::LOCK`.
 
@@ -338,7 +339,7 @@ draw, `alovira-soft` paints what is different from the last frame into the windo
 
 If the user has chosen it in Settings (*Display*), or with `OCHRE_DRAW=gpu` in the environment, a
 program draws with `alovira-wgpu` instead, where the kernel
-hands out a 3D graphics card (`libs/alovira-ochre/src/painter.rs`). A thread opens the card and
+hands out a 3D graphics card (`libs/graphics/alovira-ochre/src/painter.rs`). A thread opens the card and
 draws a test picture on it while the processor draws the first frames. Each picture comes back into
 memory that the card and the program share, and what has changed goes into the window's buffer.
 After any error the processor goes on with the same frame. The card is not the default because the
@@ -356,13 +357,13 @@ card, but there has to be one. In user
 space, `rt::http` speaks HTTP/1.1 (redirects, `Content-Length`, chunked, gzip, deflate, brotli,
 connections that are used again, and cookies and a cache for a client that wants them; bodies
 are capped at 16 MiB and every size from the server is checked before arithmetic) and
-`rt::net::tls_connect` runs `libs/tls` over a socket. Certificates are always
+`rt::net::tls_connect` runs `libs/net/tls` over a socket. Certificates are always
 verified against Mozilla's roots plus `*.pem` / `*.crt` in `/sys/certs` and
 `/home/certs`.
 
 ## Build tool
 
-`ochre` (`ochre ...`, see `ochre/src/main.rs` for every command and variable):
+`ochre` (`ochre ...`, see `tools/ochre/src/main.rs` for every command and variable):
 
 | Module | Role |
 |---|---|
@@ -371,11 +372,11 @@ verified against Mozilla's roots plus `*.pem` / `*.crt` in `/sys/certs` and
 | `qemu.rs` | QEMU and firmware discovery, the `Machine` and `Check` descriptions, `run`, the boot test |
 | `qmp.rs` | QMP client over TCP and the UI script language |
 | `suite.rs` | the test suite runner |
-| `stdport.rs` | Rust's standard library for Ochre, the programs in `stdapps/`, and the links to `/sys/system` |
+| `stdport.rs` | Rust's standard library for Ochre, the programs in `userland/`, and the links to `/sys/system` |
 | `repo.rs` | the signed package repository in the image |
 | `newapp.rs`, `preview.rs`, `appfile.rs`, `registry.rs` | for authors of apps: a new project, pictures without booting, `.oapp` files, the registry ([APPS.md](APPS.md)) |
 | `fixtures.rs` | test servers, prepared and damaged disks, checks after a run |
-| `cc.rs` | C programs: clang and ld.lld against `libc.a` (`capps/`, `ochre cc`) |
+| `cc.rs` | C programs: clang and ld.lld against `libc.a` (`userland/system/`, `ochre cc`) |
 | `tar.rs` | ustar writer |
 
 Image tools go through `tools/hostcmd`: they run directly where the host has them, on
@@ -388,7 +389,7 @@ Recorded, not yet acted on (each needs its own change):
 
 | Item | Evidence | Impact | Direction |
 |---|---|---|---|
-| Large modules | `kernel/src/wm/mod.rs` (~2 550 lines: windows, input, timers, compositor, syscalls), `libs/ext4/src/check.rs` (~2 700), `kernel/src/drivers/usb/xhci.rs` (~1 650) | every change touches a large file; review is harder | split along the existing responsibilities (e.g. `wm/syscall.rs`, `wm/input.rs`), one move at a time, with the suite as the safety net |
+| Large modules | `kernel/src/wm/mod.rs` (~2 550 lines: windows, input, timers, compositor, syscalls), `libs/storage/ext4/src/check.rs` (~2 700), `kernel/src/drivers/usb/xhci.rs` (~1 650) | every change touches a large file; review is harder | split along the existing responsibilities (e.g. `wm/syscall.rs`, `wm/input.rs`), one move at a time, with the suite as the safety net |
 | Window-server lock held across user copies | `kernel/src/wm/mod.rs` `syscall`: `WM.lock()` is held while reading `WinCreate` / titles from user memory | latency for every app while one app's page is faulted in | copy arguments in before taking the lock |
 | Bootloader memory not reclaimed | the kernel never returns Limine's reclaimable regions to the frame allocator | a few MiB unused | reclaim once nothing references Limine's responses |
 | Exit codes kept for the last 128 processes | `kernel/src/proc.rs` `EXITED` | a parent that waits after more than 128 other processes have ended gets `ECHILD` instead of the code | keep the code with the parent until it waits (zombie entry) |

@@ -4,7 +4,7 @@
 //! A tool runs directly where the host has it. Windows has none of them, so
 //! there a tool runs inside WSL: [`command`] returns `wsl.exe -e <tool>` and
 //! every path handed to the tool must go through [`path`], which turns
-//! `D:\OchreOS\build\x.img` into `/mnt/d/OchreOS/build/x.img`. Environment
+//! `D:\Ochre-OS\build\x.img` into `/mnt/d/Ochre-OS/build/x.img`. Environment
 //! variables set with [`env`] are forwarded into WSL (`WSLENV`).
 //!
 //! Only these tools go through WSL. Cargo, QEMU and Python run natively on
@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn drive_paths() {
-        assert_eq!(windows_to_wsl(r"D:\OchreOS\build\x.img"), "/mnt/d/OchreOS/build/x.img");
+        assert_eq!(windows_to_wsl(r"D:\Ochre-OS\build\x.img"), "/mnt/d/Ochre-OS/build/x.img");
         assert_eq!(windows_to_wsl(r"c:\Users\a b\t"), "/mnt/c/Users/a b/t");
         assert_eq!(windows_to_wsl(r"\\?\C:\x\y"), "/mnt/c/x/y");
         assert_eq!(windows_to_wsl(r"E:\"), "/mnt/e/");

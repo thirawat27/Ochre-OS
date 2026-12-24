@@ -17,16 +17,16 @@ debug-checks = []
 
 [dependencies]
 abi = { workspace = true }
-gfx = { path = "../libs/gfx" }
-text = { path = "../libs/text" }
-image = { path = "../libs/image" }
-fat = { path = "../libs/fat" }
-ext4 = { path = "../libs/ext4" }
-sha256 = { path = "../libs/sha256" }
-archive = { path = "../libs/archive" }
-aml = { path = "../libs/aml" }
-usbnet = { path = "../libs/usbnet" }
-sdcard = { path = "../libs/sdcard" }
+gfx = { path = "../libs/graphics/gfx" }
+text = { path = "../libs/graphics/text" }
+image = { path = "../libs/graphics/image" }
+fat = { path = "../libs/storage/fat" }
+ext4 = { path = "../libs/storage/ext4" }
+sha256 = { path = "../libs/system/sha256" }
+archive = { path = "../libs/storage/archive" }
+aml = { path = "../libs/system/aml" }
+usbnet = { path = "../libs/net/usbnet" }
+sdcard = { path = "../libs/storage/sdcard" }
 linked_list_allocator = { version = "0.10.6", default-features = false, features = ["const_mut_refs"] }
 # TCP/IP stack (Ethernet, dual-stack IPv4/IPv6, TCP/UDP/ICMP/ICMPv6,
 # DHCPv4, IPv6 SLAAC and DNS clients). Room for 127.0.0.1, an IPv4, a

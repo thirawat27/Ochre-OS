@@ -1,0 +1,16 @@
+[package]
+name = "selftest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "selftest"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+rt = { path = "../../../libs/system/rt" }
+gfx = { path = "../../../libs/graphics/gfx" }
+text = { path = "../../../libs/graphics/text" }

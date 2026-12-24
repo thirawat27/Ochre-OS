@@ -8,7 +8,7 @@ use gfx::icons;
 use gfx::{Canvas, color};
 
 /// Caption buttons: [close, maximize, minimize] (None when not shown). They
-/// are where `libs/alovira-ochre/src/frame.rs` draws them.
+/// are where `libs/graphics/alovira-ochre/src/frame.rs` draws them.
 pub fn caption_buttons(r: Rect, flags: u32) -> [Option<Rect>; 3] {
     const APART: i32 = 32;
     let left = crate::config::get(config::BUTTONS_LEFT) == 1;
