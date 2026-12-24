@@ -105,6 +105,7 @@ fn manifest_of(dir: &Path) -> Result<pkg::Manifest, String> {
         return pkg::parse_app(&text).map_err(|e| format!("{MANIFEST}: {e}"));
     }
     let toml = fs::read_to_string(dir.join("Cargo.toml")).map_err(|_| format!("{} has neither {MANIFEST} nor Cargo.toml", dir.display()))?;
+    let toml = repo::with_version(&toml, dir);
     let name = image::bin_names(dir, &crate_name(&toml).ok_or("Cargo.toml has no name")?).remove(0);
     let m = repo::parse_table(&toml).ok_or("Cargo.toml needs a title in [package.metadata.ochre]")?;
     let manifest = pkg::Manifest {
