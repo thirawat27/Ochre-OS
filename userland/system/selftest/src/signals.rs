@@ -44,7 +44,8 @@ pub fn checks() -> [(&'static str, bool); 12] {
         ("registers survive a handler", crate::run(&["sig-regs"]) == 0),
         ("blocked signal waits", crate::run(&["sig-block"]) == 0),
         ("SIGSEGV handler gets fault", crate::run(&["sig-segv"]) == 42),
-        ("SIGTERM default ends process", default_term()),
+        ("SIGTERM default ends process", ended_by_term("spin")),
+        ("SIGTERM ends one that waits", ended_by_term("sig-wait")),
         ("ignored signal is dropped", crate::run(&["sig-ign"]) == 0),
         ("sleep interrupted -> EINTR", sleep_interrupted()),
         ("SIGCHLD reaches the parent", crate::run(&["sig-chld"]) == 0),
@@ -92,6 +93,11 @@ pub fn child(name: &str) -> i32 {
             let r = sys::call1(sys::SLEEP, 20_000);
             (r == -err::EINTR && HITS.load(Ordering::SeqCst) == 1) as i32 ^ 1
         }
+        // On a word that nobody changes, as for a thread that does not end.
+        "sig-wait" => loop {
+            let word = 0u32;
+            sys::call3(sys::FUTEX_WAIT, &raw const word as usize, 0, usize::MAX);
+        },
         "sig-chld" => {
             signal::handle(sig::CHLD, count).unwrap();
             let pid = proc::spawn("/sys/apps/selftest", &["wx"]).unwrap();
@@ -160,8 +166,8 @@ fn bad_calls() -> i32 {
     failed.is_some() as i32
 }
 
-fn default_term() -> bool {
-    let Ok(pid) = proc::spawn("/sys/apps/selftest", &["spin"]) else { return false };
+fn ended_by_term(what: &str) -> bool {
+    let Ok(pid) = proc::spawn("/sys/apps/selftest", &[what]) else { return false };
     rt::time::sleep_ms(200);
     signal::send(pid, sig::TERM).is_ok() && proc::wait_timeout(pid, 10_000) == Ok(-(sig::TERM as i32))
 }
