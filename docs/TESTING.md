@@ -8,7 +8,7 @@ ochre suite --arch all
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
    `text`, `image`, `fat`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
-   `web`, `js`, `tls`, `usbnet`, `usbhid`, `sdcard`, `browserdata`, `rt`, `virgl`,
+   `web`, `js`, `tls`, `usbnet`, `ip6conf`, `usbhid`, `sdcard`, `browserdata`, `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a

@@ -345,6 +345,7 @@ const HOST_CRATES: [&str; 26] = [
     "web",
     "tls",
     "usbnet",
+    "ip6conf",
     "usbhid",
     "sdcard",
     "browserdata",

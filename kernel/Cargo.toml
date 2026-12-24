@@ -28,21 +28,22 @@ archive = { path = "../libs/storage/archive" }
 aml = { path = "../libs/system/aml" }
 usbhid = { path = "../libs/system/usbhid" }
 usbnet = { path = "../libs/net/usbnet" }
+ip6conf = { path = "../libs/net/ip6conf" }
 sdcard = { path = "../libs/storage/sdcard" }
 linked_list_allocator = { version = "0.10.6", default-features = false, features = ["const_mut_refs"] }
 # TCP/IP stack (Ethernet, dual-stack IPv4/IPv6, TCP/UDP/ICMP/ICMPv6,
-# DHCPv4, IPv6 SLAAC and DNS clients). Room for 127.0.0.1, an IPv4, a
-# link-local and two SLAAC addresses, and a default route per family.
+# DHCPv4 and DNS clients). Room for 127.0.0.1, an IPv4, a link-local
+# address and those of ip6conf, and a default route per family.
 smoltcp = { version = "0.14", default-features = false, features = [
     "alloc",
     "medium-ethernet",
     "proto-ipv4",
     "proto-dhcpv4",
     "proto-ipv6",
-    "proto-ipv6-slaac",
-    "iface-max-addr-count-5",
+    "iface-max-addr-count-8",
     "iface-max-route-count-4",
     "proto-dns",
+    "dns-max-server-count-4",
     "socket-tcp",
     "socket-udp",
     "socket-icmp",

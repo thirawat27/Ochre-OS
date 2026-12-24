@@ -1,0 +1,8 @@
+[package]
+name = "ip6conf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The IPv6 addresses, routers and name servers of a network card: router advertisements, SLAAC, DHCPv6 and the choice of a source address"
+
+[dependencies]
