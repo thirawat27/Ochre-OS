@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+basic = { path = "../../shell/basic" }
 httpd = { path = "../httpd" }
 installer = { path = "../../desktop/installer" }
 rt = { workspace = true }

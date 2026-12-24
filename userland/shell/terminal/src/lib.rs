@@ -44,6 +44,16 @@ pub fn main() {
     if args.first().is_some_and(|a| a == "--do") {
         std::process::exit(shell::alone(&args[1..]));
     }
+    // Files opens scripts with this.
+    if let [run, file] = &args[..]
+        && run == "--run"
+    {
+        let file = shell::normal(file);
+        let (folder, name) = file.rsplit_once('/').unwrap_or(("", &file));
+        let program = Terminal::new(if folder.is_empty() { "/".into() } else { folder.into() });
+        program.tabs[0].session.enter(format!("basic {}", lang::quote(&format!("./{name}"))));
+        return App::new("Terminal").size(780.0, 480.0).run_program(program);
+    }
     let folder = args.first().filter(|a| !a.is_empty()).map(|a| shell::normal(a)).filter(|p| rt::fs::stat(p).is_ok_and(|s| s.is_dir != 0));
     let program = Terminal::new(folder.unwrap_or_else(|| "/home".into()));
     App::new("Terminal").size(780.0, 480.0).run_program(program);

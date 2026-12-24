@@ -1,5 +1,6 @@
 //! Asks before an app from outside starts for the first time, and puts apps in one file among the
-//! others: `opener FILE.oapp`, `opener --remove FILE.oapp`.
+//! others: `opener FILE.oapp`, `opener --remove FILE.oapp`. It asks in the same way about scripts:
+//! `opener FILE.bas`.
 
 use alovira::apps::{self, AppInfo};
 use alovira::prelude::*;
@@ -104,13 +105,58 @@ impl Opener {
     }
 }
 
+/// Asks whether a script runs, in a Terminal. It could also be read first.
+fn script(path: String) {
+    let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+    let mut failed = None;
+    App::new("Run a script").size(480.0, 250.0).fixed_size().run(move |ui: &mut Ui| {
+        ui.padded(24.0, |ui| {
+            ui.heading(name.as_str());
+            ui.space(10.0);
+            match &failed {
+                Some(text) => _ = Banner::error(String::as_str(text)).show(ui),
+                None => {
+                    _ = ui.secondary(tr(
+                        "You open this script for the first time. It can read and change your files, so run it only if you trust where it comes from.",
+                    ));
+                }
+            }
+        });
+        let all = ui.area();
+        let mut begun = None;
+        ui.at(ui.id().with("buttons"), rect(all.min.x + 24.0, all.max.y - 60.0, all.width() - 48.0, 40.0), |ui| {
+            ui.row_right(|ui| {
+                if ui.add(Button::new(tr("Cancel"))).clicked {
+                    close_window("");
+                }
+                if ui.add(Button::new(tr("Edit")).icon(icons::PENCIL)).clicked {
+                    begun = Some(files::start("notepad", &[&path]));
+                }
+                if ui.add(Button::new(tr("Run")).prominent()).clicked {
+                    apps::trust(&path);
+                    rt::println!("opener: runs {name}");
+                    begun = Some(rt::proc::spawn("terminal", &["--run", &path]));
+                }
+            });
+        });
+        match begun {
+            Some(Ok(_)) => close_window(""),
+            Some(Err(e)) => failed = Some(rt::abi::err::name(e).to_owned()),
+            None => {}
+        }
+    });
+}
+
 pub fn main() {
     let args = rt::args();
     let removes = args.first().is_some_and(|a| a == "--remove");
     let Some(path) = args.get(usize::from(removes)).cloned() else {
-        rt::println!("usage: opener [--remove] FILE.oapp");
+        rt::println!("usage: opener [--remove] FILE.oapp | FILE.bas");
         return;
     };
+    if files::is_script(&path) {
+        return script(path);
+    }
     let info = AppInfo::read(&path);
     if let Err(e) = &info {
         rt::println!("opener: {path}: {e}");

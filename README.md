@@ -75,7 +75,8 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Settings, Task Manager | looks, desktop, display, sound, network, time, language, startup, default apps; CPU and memory of each process |
 | Screenshot | <kbd>PrintScreen</kbd> saves a 16-bit PNG to `/home/Pictures` |
 | Disks, Repair & Recovery | disks and volumes with a check; see above |
-| Help | 22 pages with search (English and Thai): <kbd>F1</kbd> opens the one about the program in front, the search for apps finds them, `help NAME` prints them in Terminal |
+| BASIC | scripts with blocks, functions, files, programs, HTTP and windows: `backup.bas` in Terminal or a double click in Files runs one, `basic` alone runs lines as they are typed; see [docs/BASIC.md](docs/BASIC.md) |
+| Help | 23 pages with search (English and Thai): <kbd>F1</kbd> opens the one about the program in front, the search for apps finds them, `help NAME` prints them in Terminal |
 | App Store, `pkg` | install, update and remove apps from the [registry](https://github.com/thirawat27/ochre-registry) and from signed repositories (`http://` / `https://`) |
 
 The system comes with these only. Everything else is in the App Store: Photos, Paint, Music,
@@ -255,16 +256,16 @@ libs/         crates that the kernel and the programs share
   web/        the document and the scripts of a page, history and bookmarks
 userland/     the programs, a workspace of its own
   desktop/    the desktop, Installer, Repair & Recovery
-  shell/      Terminal, the command-line tools, wasm, sudo and passwd
+  shell/      Terminal, BASIC, the command-line tools, wasm, sudo and passwd
   apps/       Files, Browser, Notepad, Settings, ...
   system/     system (most programs linked into one file), selftest, ctest (in C), hello
   ports/      programs from elsewhere as app files: Player, SVG Viewer, SQLite
-assets/       fonts, dictionary, translations, icons, wallpapers, sounds; in source/ the
+assets/       fonts, dictionary, translations, icons, wallpapers, sounds, example scripts; in source/ the
               drawings that the icons are made from
 tools/        ochre (the build / run / test tool), hostcmd (image tools, natively or through
               WSL), the Limine bootloader, generators for icons, boot art, wallpapers and sounds
 tests/        boot test cases and their fixtures
-docs/         apps, architecture, design, testing, roadmap, screenshots
+docs/         apps, architecture, BASIC, design, testing, roadmap, screenshots
 ```
 
 How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

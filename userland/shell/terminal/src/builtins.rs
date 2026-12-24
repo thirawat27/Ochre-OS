@@ -434,6 +434,8 @@ fn tell_type(name: &str, c: &mut Context) -> i32 {
         format!("{name} is a part of the terminal")
     } else if let Some(p) = program_path(name) {
         format!("{name} is {p}")
+    } else if let Some(p) = basic::script(name, &c.shell.folder) {
+        format!("{name} is {p}, a script that basic runs")
     } else {
         return c.fail(&format!("type: {name}: not found"));
     };

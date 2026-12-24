@@ -6,7 +6,7 @@ Two layers, both run by one command:
 ochre suite --arch all
 ```
 
-1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
+1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `basiclang`, `gfx`,
    `text`, `image`, `fat`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
    `web`, `js`, `tls`, `usbnet`, `usbhid`, `sdcard`, `browserdata`, `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
@@ -115,6 +115,7 @@ the whole suite.
 | `audio-ac97` | compatibility | the self-test's tone through an AC'97 controller (x86_64) reaches the recorded output |
 | `graphics-perf` | core | windows open, maximise and switch with Alt+Tab; `selftest wmstats` logs the compositor's frames and time per frame (drawing, present, flush), pixels and hidden areas; the self-test checks that the vector pixel conversion equals the per-pixel formula |
 | `help` | core | F1 opens the page about the program in front, the search for apps finds pages of Help, `help NAME` in Terminal explains a command, prints a page, and says when there is nothing |
+| `basic` | core | scripts in BASIC: started by their name with its ending (arguments, a loop, files, running a program, in a pipe), `backup` alone names `backup.bas`, a mistake tells its line and gives 1, one in the script itself 2, Ctrl+C 130; `open` asks before a script runs for the first time, then runs it in a Terminal |
 | `disks-help` | core | the command-line modes of Disks and Help: `/home` is checked, a volume that is not mounted and an empty search are refused |
 | `settings-pages` | core | Settings: *Account and lock* refuses two different new passwords (and the password stays as it was), then other pages are opened with the mouse (USB tablet); the self-test refuses bad switch values, odd text settings and default apps that do not handle the kind |
 | `store` | core | `pkg` installs an app from an HTTP source and runs it, upgrades and removes it; refuses unknown and malformed names, removing a system program, non-HTTP sources, an index changed after signing, one signed by an untrusted key, a package whose SHA-256 differs from its index; the App Store installs the same app from its page |
@@ -380,6 +381,10 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   hostile tables: endless loops and recursion, 2000-deep nesting, huge buffers and
   packages, fields outside their region, every truncation and single-byte change of a
   table, 3000 random tables, looping aliases. None may panic.
+- `libs/system/basiclang`: every statement and function of BASIC, about 80 wrong scripts with the
+  line and the message they give, the limits (calls, texts, arrays, memory, nesting), 150,000 scripts
+  of random words, random characters and damaged examples, the scripts of `assets/basic`, and
+  `docs/BASIC.md` (its examples are right and it has every word).
 - `libs/system/sha256`: FIPS 180-4 vectors, HMAC (RFC 4231) and PBKDF2 (RFC 7914) vectors.
 - `libs/storage/ext4` also checks owners and modes against `debugfs` (ids above 65535, sticky
   bits, `chmod`/`chown` refusals).

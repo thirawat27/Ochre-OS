@@ -44,6 +44,7 @@ listed in `Cargo.lock`.
 | `libs/storage/fat` | FAT12/16/32 with long names, formatter, checker/repairer |
 | `libs/storage/ext4` | ext4 with extents, `metadata_csum`, jbd2 journal, checker/repairer, formatter (`format`) |
 | `libs/storage/gpt` | GUID partition tables (UEFI specification) and the installer's disk layout |
+| `libs/system/basiclang` | The script language: compiles BASIC to small steps and runs them within limits; the system behind a trait; see [BASIC.md](BASIC.md) |
 | `libs/system/libc` | The C library (`libc.a` and the headers in `include/`), written from C11 and POSIX on top of `rt`; see [C.md](C.md) |
 | `libs/system/cmath` | The C library's mathematics: plain `no_std` functions, tested on the host against its C library |
 | `libs/net/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider) |
