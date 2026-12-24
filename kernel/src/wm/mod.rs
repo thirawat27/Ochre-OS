@@ -417,9 +417,9 @@ fn ask(p: &Arc<proc::Process>, num: usize, a: [usize; 6]) -> Result<isize, isize
             if a[0] == abi::wm::RELOAD_WALLPAPER {
                 permission::check(SETTINGS)?;
             }
-            if a[0] == abi::wm::CLOSE
-                && let Some(owner) = WM.lock().as_ref().and_then(|wm| wm.get(a[1] as u32).map(|w| w.pid))
-            {
+            // The lock is free again below: a question to the user needs it.
+            let owner = WM.lock().as_ref().and_then(|wm| wm.get(a[1] as u32).map(|w| w.pid));
+            if let Some(owner) = owner.filter(|_| a[0] == abi::wm::CLOSE) {
                 // The desktop closes windows of root, too.
                 if !permission::who().is_user() {
                     proc::may_end(owner)?;
