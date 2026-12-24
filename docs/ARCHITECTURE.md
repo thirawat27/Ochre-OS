@@ -92,6 +92,10 @@ does not start. The kernel gives the screen, the keys and the serial port as `/d
 password if the user has one, and then the shell `sh`. A program that ends too often gives way to
 the desktop; `sudo mode desktop -n` goes there at once.
 
+**Services** (`kernel/src/services.rs`): after the self-test the kernel keeps the program `services`
+running, which starts and watches the programs that need no screen, and it lets it end them before
+the power goes off. See [SERVICES.md](SERVICES.md).
+
 The boot menu (press a key within 2 s) offers verbose, safe mode (one CPU),
 recovery, text mode and, on the boot medium only, install. `ochre` writes the Limine configuration
 (`tools/ochre/src/image.rs`).
@@ -146,7 +150,7 @@ User layout (`libs/system/abi`, `layout`): programs from `0x40_0000`, `mmap` are
 
 ## Processes and scheduling
 
-- `kernel/src/proc.rs`: processes own an address space, file descriptors (up to 64:
+- `kernel/src/proc.rs`: processes own an address space, file descriptors (up to 256:
   files, sockets, pipes, audio streams), a working directory and threads. A reaper
   thread finalises exited processes: descriptors, windows, timers, audio streams and
   futex state are released there.
@@ -216,7 +220,15 @@ subsystems.
 Environment variables go to a new process with `SPAWN_EX` when the flag `spawn::ENV` is set
 (the block is then a `SpawnEnv`), as UTF-8 text of `NAME=value` with a NUL after each, 32 KiB
 at most. The kernel hands on nothing by itself: a process that was given none gets `ENOENT`
-from `GETENV` and uses its defaults. Rust's `Command` always passes its variables on.
+from `GETENV` and uses its defaults. Rust's `Command` always passes its variables on. With
+`spawn::AS` (the block is a `SpawnAs`) root starts the program as another user and group.
+
+A TCP socket has 96 KiB of buffers from the start, and so has each place in the queue of a listener:
+16 usually (1.5 MiB), 64 at most (6 MiB). All of them together get an eighth of the memory, 128 MiB
+at most; past that `SOCKET`, `NET_LISTEN` and `NET_ACCEPT` give `ENOMEM`. A client that finds the
+queue full is refused. A descriptor costs 16 bytes, once the table has grown to it.
+
+Only root may listen on local names that begin with `ochre.` (`EPERM`).
 
 `DISK_SPACE` tells the size and the free space of the file system behind a path (`EINVAL` for
 `/`, `/sys` and `/tmp`, which are not on a disk).

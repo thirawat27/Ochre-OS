@@ -1,0 +1,8 @@
+# A web server for the files of a folder. It is off until: sudo service enable httpd
+about = Web server for /home/www
+program = /sys/apps/httpd
+arguments = -p 80 /home/www
+# A number without an account: it owns nothing and cannot become anybody else.
+user = 990
+boot = no
+restart = on-failure
