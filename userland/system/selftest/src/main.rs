@@ -23,6 +23,7 @@ mod services;
 mod shm;
 mod signals;
 
+use alloc::format;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 use rt::{println, proc};
@@ -504,9 +505,10 @@ fn audio_tone() -> bool {
     drop(s); // the queued tail plays out after close
     println!("selftest: audio {} {} Hz {} ch: wrote {}/{} frames in {} ms", name, info.rate, info.channels, done, n, ms);
     // Of the second of sound, 250 ms stay in the stream's buffer and 40 ms in the device's, so about
-    // 700 ms have to be played before all is written. An emulated card takes some tens of ms more
-    // into buffers of its own, at once when it was late. One that plays twice too fast needs 350 ms.
-    done == n && (550..3500).contains(&ms)
+    // 710 ms have to be played before all is written. An emulated card also takes some into buffers
+    // of its own, at once when it was late: 557 ms were seen on a busy computer. One that plays
+    // twice too fast needs 355 ms at most.
+    done == n && (400..3500).contains(&ms)
 }
 
 fn run(args: &[&str]) -> i32 {
