@@ -661,6 +661,9 @@ fn inline_data() {
     assert_eq!(debugfs_cat(&fx.t.path("inline-no-attribute.img"), "/dir2/sub/leaf.txt"), fx.files["dir2/sub/leaf.txt"][..60]);
     let r = scenario(&fx, "inline-bad-attribute", &["dir2/sub/leaf.txt"], true, |img| patch(img, "/dir2/sub/leaf.txt", 128 + 32 + 4 + 8, &[0xFF; 4]));
     assert!(has(&r, IssueKind::Xattr));
+    // The attribute of a short file is empty; its place is wrong.
+    let r = scenario(&fx, "inline-empty-attribute", &[], true, |img| patch(img, "/Documents/welcome.txt", 128 + 32 + 4 + 2, &[0xEC, 0]));
+    assert!(has(&r, IssueKind::Xattr));
     // Files in blocks with the flag, with and without the other one.
     let r = scenario(&fx, "inline-flag-on-blocks", &[], true, |img| {
         debugfs_w(img, &["sif /victim2.bin flags 0x10080000".into(), "sif /victim.txt flags 0x10000000".into()]);

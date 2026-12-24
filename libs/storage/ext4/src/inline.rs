@@ -76,6 +76,7 @@ pub fn parse_attrs(b: &[u8], base: usize, first: usize) -> (Vec<Attr>, bool) {
     let mut v: Vec<Attr> = Vec::new();
     // Where each value lies, to refuse values on top of entries.
     let mut lowest = b.len();
+    let mut ok = true;
     let mut off = first;
     loop {
         if off + 4 > b.len() {
@@ -102,11 +103,12 @@ pub fn parse_attrs(b: &[u8], base: usize, first: usize) -> (Vec<Attr>, bool) {
             value = b[start..start + size as usize].to_vec();
             lowest = lowest.min(start);
         }
+        // An empty value outside the area loses nothing: the entry is kept.
+        ok &= size > 0 || base + offs <= b.len();
         v.push(Attr { index: b[off + 1], name: b[off + ENTRY..off + ENTRY + nl].to_vec(), hash, inum, size, value });
         off = next;
     }
-    let ok = off + 4 <= lowest;
-    (v, ok)
+    (v, ok && off + 4 <= lowest)
 }
 
 impl Inode {
