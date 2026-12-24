@@ -153,7 +153,8 @@ impl Out {
         if self.text.is_empty() {
             return;
         }
-        let have = self.text.len() - self.text.trim_end_matches('\n').len();
+        // No further back than it matters: a message can have a million empty lines.
+        let have = self.text.bytes().rev().take(empty + 1).take_while(|b| *b == b'\n').count();
         (have..=empty).for_each(|_| self.text.push('\n'));
     }
 
@@ -324,7 +325,8 @@ mod tests {
         assert_eq!(to_text("<script>never ends"), "");
         assert_eq!(to_text("&#x110000; &#0; &nothing; &"), "&#x110000; &#0; &nothing; &");
         for part in ["<div>", "<a href=http://x>", "<b", "&", "</p>", "<pre>\n", "<script>", "<div style=display:none>", "<ก"] {
-            to_text(&part.repeat(20_000));
+            // So many that anything but one pass through them takes too long.
+            to_text(&part.repeat(200_000));
         }
     }
 }
