@@ -126,6 +126,7 @@ the whole suite.
 | `window-resize` | core | the Terminal's left edge and bottom-right corner dragged: the window grows that way; the pointer shows the resize arrows |
 | `window-menu` | core | a right click on a title bar opens the window menu (Escape closes it, Maximize maximizes); a middle click on a title bar sends the window back; a middle click on a program in the bar opens another window |
 | `text-select` | core | in Notepad a double click selects a word (replaced by typing) and a triple click a line; the saved file shows both |
+| `spelling` | core | Notepad marks English words that are wrong; its right-click menu puts another word in the place of one and adds one to `/home/.notepad/words.txt` (both files are checked), and the switch in the menu takes the marks away and is remembered |
 | `context-menu` | core | Notepad's right-click menu: Select all, Copy and Paste double the text (checked in the saved file); a menu at the screen's bottom-right corner opens above-left; the Browser's address field menu pastes |
 | `terminal-tools` | core | `top` fills the window and ends with `q`; `sed`, `xargs`, `printf`, `bc`, `paste` and `nc` over the loopback write what they should |
 | `basic-tools` | core | in the text mode: `dd`, `tac`, `expr`, `strings`, `hostname`, `nproc`, `groups`, `timeout`, `mount`, `free` and `sync` write what they should; `ss` and `lsof` show the user's own programs, those of root only with `sudo` |

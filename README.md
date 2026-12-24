@@ -68,7 +68,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | App | |
 |---|---|
 | Files | folders, search, copy / cut / paste, drag and drop, rename, trash, USB drives |
-| Notepad | tabs, undo / redo, find and replace, line numbers, zoom, word wrap |
+| Notepad | tabs, undo / redo, find and replace, line numbers, zoom, word wrap, spell check for English |
 | Terminal | shell with tabs, pipes, redirection, variables, aliases and completion (`help` lists the commands; `sudo`, `passwd`, `chmod`, `chown`, `ls -l` for users and permissions); a program typed by name runs in the foreground with live output and input (<kbd>Ctrl</kbd>+<kbd>D</kbd> ends input, <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it) |
 | Command-line tools | `grep`, `sed`, `find`, `sort`, `xargs`, `tar`, `zip`, `gzip`, `curl`, `wget`, `nc`, `less`, `top`, `diff`, `dd`, `expr`, `timeout`, `free`, `ss`, `lsof` and more; `useradd`, `usermod`, `userdel`, `groupadd` and `groupdel` for accounts; in `userland/shell/tools` |
 | Browser | pages laid out and drawn by [Blitz](https://github.com/DioxusLabs/blitz) (grid, flexbox, floats, sticky, gradients, shadows, transforms, web fonts, SVG), forms, cookies, a cache and our own JavaScript (modules, `fetch`, custom elements, storage), over HTTP and HTTPS; tabs, pages that load in the background, select and copy text, find in page, zoom, back / forward, history, bookmarks, suggestions while typing an address, downloads to `/home/Downloads` |
@@ -260,7 +260,7 @@ userland/     the programs, a workspace of its own
   apps/       Files, Browser, Notepad, Settings, ...
   system/     system (most programs linked into one file), selftest, ctest (in C), hello
   ports/      programs from elsewhere as app files: Player, SVG Viewer, SQLite
-assets/       fonts, dictionary, translations, icons, wallpapers, sounds, example scripts; in source/ the
+assets/       fonts, dictionaries, translations, icons, wallpapers, sounds, example scripts; in source/ the
               drawings that the icons are made from
 tools/        ochre (the build / run / test tool), hostcmd (image tools, natively or through
               WSL), the Limine bootloader, generators for icons, boot art, wallpapers and sounds
@@ -290,6 +290,7 @@ Copyright (c) 2026 Thirawat Sinlapasomsak. Ochre is free software under the GNU 
 License, version 3 (GPL-3.0-only, see [LICENSE](LICENSE)); it comes without any warranty.
 Third-party parts keep their own licences: Limine
 (BSD-2-Clause), Noto fonts (SIL OFL), the Thai word list from hunspell-th (LGPL,
-`assets/dict/COPYING`), Rust crates under their licences (Mozilla's root list via
+`assets/dict/COPYING`), the English dictionary made from SCOWL (its own free licence,
+`assets/dict/README_en_US.txt`), Rust crates under their licences (Mozilla's root list via
 `webpki-roots`, CDLA-Permissive-2.0).
 

@@ -1,0 +1,66 @@
+about: Notepad checks the spelling: a right click on a wrong word puts the suggestion in its place, another word goes to the list of the user, and the switch in the menu takes the marks away; the text, the list and the setting are on the disk
+arch: all
+fixture: fresh-home
+machine: usb-hid
+markers: selftest: PASS
+after: notepad: dictionary ready | expect: ok /home/Documents/spell.txt | expect: ok /home/.notepad/words.txt | expect: ok /home/settings.ini
+forbidden: panic | expect: FAIL
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type write /home/Documents/spell.txt recieve the blorfy mail
+key ret
+sleep 1000
+type notepad /home/Documents/spell.txt
+key ret
+wait apps/notepad
+wait notepad: dictionary ready
+sleep 3000
+shot marked
+rclick 380 131
+sleep 4000
+shot menu
+click 420 148
+sleep 1500
+shot fixed
+rclick 455 131
+sleep 4000
+shot menu-own
+click 500 189
+sleep 3000
+shot added
+changed fixed added 437 135 13 6
+key ctrl+end
+sleep 600
+key spc
+type wrold
+key spc
+sleep 2500
+shot wrong
+key ctrl+s
+sleep 1500
+click 984 92
+sleep 2000
+shot switch
+click 850 528
+sleep 4000
+shot off
+changed wrong off 368 154 34 5
+click 1088 92
+sleep 1500
+click 700 300
+sleep 1000
+type run selftest expect /home/Documents/spell.txt receive the blorfy mail
+key ret
+sleep 1500
+type run selftest expect /home/.notepad/words.txt blorfy
+key ret
+sleep 1500
+type run selftest expect /home/settings.ini notepad.spelling=0
+key ret
+sleep 1500
