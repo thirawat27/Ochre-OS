@@ -18,11 +18,13 @@ mod drivers;
 #[cfg(target_arch = "aarch64")]
 mod dtb;
 mod elf;
+mod filelock;
 mod fs;
 mod futex;
 mod hal;
 mod input;
 mod irq;
+mod itimer;
 mod kept;
 mod local;
 mod mm;
@@ -112,6 +114,7 @@ extern "C" fn kmain() -> ! {
 
     sched::spawn_kernel("reaper", proc::reaper_main);
     sched::spawn_kernel("flusher", fs::flusher_main);
+    sched::spawn_kernel("timers", itimer::main);
     net::start();
     textmode::configure(boot.cmdline);
     match find_display(boot.fb.as_ref()) {

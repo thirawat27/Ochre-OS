@@ -171,7 +171,17 @@ pub fn run(args: &[String], c: &mut Context) -> i32 {
         }
         "exit" | "logout" => {
             c.session.exit.store(true, Relaxed);
-            0
+            match first {
+                // As it was after the command before.
+                None => c.shell.status,
+                Some(n) => match n.parse::<i32>() {
+                    Ok(n) => n & 255,
+                    Err(_) => {
+                        c.fail(&format!("exit: {n}: not a number"));
+                        2
+                    }
+                },
+            }
         }
         "echo" => {
             let (text, end) = if first == Some("-n") { (&rest[1..], "") } else { (rest, "\n") };

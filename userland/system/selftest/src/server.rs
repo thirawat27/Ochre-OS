@@ -12,7 +12,7 @@ const ME: [u8; 4] = [127, 0, 0, 1];
 
 pub fn main() -> i32 {
     let mut failed = 0;
-    for (name, ok) in [("connections", connections()), ("burst", burst()), ("places", places()), ("full", full()), ("memory", memory())] {
+    for (name, ok) in [("connections", connections()), ("burst", burst()), ("places", places()), ("full", full()), ("rest", rest()), ("memory", memory())] {
         log(&format!("server: {name}: {}", if ok { "ok" } else { "FAILED" }));
         failed += !ok as i32;
     }
@@ -78,6 +78,32 @@ fn full() -> bool {
     let late = TcpStream::connect(ME, port);
     log(&format!("server: a client of a full queue: {:?} after {} ms", late.as_ref().err().map(|e| err::name(*e)), time::uptime_ms() - began));
     before.len() == 2 && taker.is_ok() && late.is_ok() && time::uptime_ms() - began >= 1000
+}
+
+/// A client that is slow to read gets all that was sent before the server closed.
+fn rest() -> bool {
+    const SENT: usize = 88 << 10;
+    let Ok(l) = TcpListener::listen(0, 2) else { return false };
+    let Ok(c) = TcpStream::connect(ME, l.port()) else { return false };
+    let Ok((s, _)) = l.accept(2000) else { return false };
+    let (piece, mut sent) = ([7; 4096], 0);
+    while sent < SENT {
+        match s.send(&piece) {
+            Ok(n) if n > 0 => sent += n,
+            _ => return false,
+        }
+    }
+    drop(s);
+    time::sleep_ms(7000);
+    let (mut b, mut got) = ([0; 4096], 0);
+    while let Ok(n) = c.recv(&mut b) {
+        if n == 0 {
+            break;
+        }
+        got += n;
+    }
+    log(&format!("server: a slow client got {got} of {sent} bytes"));
+    got == sent
 }
 
 /// Listeners without end are refused at some point, and the system goes on.

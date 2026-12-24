@@ -8,6 +8,7 @@ mod desktop;
 mod find;
 mod look;
 mod looks;
+mod machines;
 mod permissions;
 mod startup;
 mod system;
@@ -35,6 +36,7 @@ enum Section {
     Startup,
     Storage,
     Programs,
+    Machines,
     Permissions,
     Backup,
     About,
@@ -42,7 +44,7 @@ enum Section {
 
 impl Section {
     /// What it is called on the command line, its title, its icon, and words to find it by.
-    const ALL: [(Self, &str, &str, Icon, &str); 17] = [
+    const ALL: [(Self, &str, &str, Icon, &str); 18] = [
         (
             Self::Look,
             "look",
@@ -63,6 +65,7 @@ impl Section {
         (Self::Startup, "startup", "Startup", icons::POWER, "start boot login programs autostart"),
         (Self::Storage, "storage", "Storage", icons::DRIVE, "disk space volumes"),
         (Self::Programs, "apps", "Default apps", icons::APPS, "open files with"),
+        (Self::Machines, "machines", "Other machines", icons::LAPTOP, "peer pair send files share folder remote computers nearby"),
         (
             Self::Permissions,
             "permissions",
@@ -102,6 +105,7 @@ struct Settings {
     desktop: desktop::Desktop,
     system: system::System,
     startup: startup::Page,
+    machines: machines::Page,
     permissions: permissions::Page,
     backup: backup::Page,
 }
@@ -242,6 +246,7 @@ impl Settings {
     fn turned(&mut self) {
         self.resets = false;
         self.startup.leave();
+        self.machines.leave();
         self.permissions.leave();
         self.system.look_again();
     }
@@ -287,8 +292,8 @@ impl Program for Settings {
         let shown = self.section;
         // The parts of the program are taken apart: the side column needs some, the page the rest.
         let (search, hit, seeks, finding) = (&mut self.search, &mut self.hit, &mut self.seeks, &mut self.finding);
-        let (look, desk, system, startup, backup, resets) =
-            (&mut self.look, &mut self.desktop, &mut self.system, &mut self.startup, &mut self.backup, &mut self.resets);
+        let (look, desk, system, startup) = (&mut self.look, &mut self.desktop, &mut self.system, &mut self.startup);
+        let (machines, backup, resets) = (&mut self.machines, &mut self.backup, &mut self.resets);
         let permissions = &mut self.permissions;
         kit::beside(
             ui,
@@ -310,6 +315,7 @@ impl Program for Settings {
                         Section::Bar => desktop::bar(ui),
                         Section::Windows => desktop::windows(ui),
                         Section::Startup => startup.ui(ui),
+                        Section::Machines => machines.ui(ui),
                         Section::Permissions => permissions.ui(ui),
                         Section::Backup => backup.ui(ui),
                         _ => system.page(ui, which),
@@ -349,6 +355,7 @@ impl Program for Settings {
             &mut self.desktop.wrong,
             &mut self.system.wrong,
             &mut self.startup.wrong,
+            &mut self.machines.wrong,
             &mut self.backup.wrong,
             &mut self.permissions.wrong,
         ]
@@ -455,6 +462,7 @@ pub fn main() {
         desktop: desktop::Desktop::default(),
         system: system::System::new(),
         startup: startup::Page::default(),
+        machines: machines::Page::default(),
         permissions: permissions::Page::default(),
         backup: backup::Page::default(),
     });

@@ -25,11 +25,14 @@
 //! s.write_all(b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n")?;
 //! let n = s.read(&mut buf)?;
 //! ```
+//!
+//! [`pinned`] is for two machines that know each other's key, without certificates.
 #![no_std]
 
 extern crate alloc;
 
 mod keys;
+pub mod pinned;
 pub mod provider;
 mod revocation;
 mod stream;

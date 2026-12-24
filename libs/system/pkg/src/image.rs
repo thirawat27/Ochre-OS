@@ -13,9 +13,9 @@ pub const DESKTOP_LIST: &str = "desktop.txt";
 /// The program that holds the shell and the tools, in every image.
 pub const SHELL: &str = "shell";
 const MANIFEST: &str = "manifest.txt";
-/// Links to programs of the desktop that [`SHELL`] has too, as plain commands. Without the desktop
+/// Links to programs of the desktop that [`SHELL`] has too, without windows. Without the desktop
 /// they lead there.
-const COMMANDS: [&str; 2] = ["apps/desktop", "apps/installer"];
+const COMMANDS: [&str; 3] = ["apps/desktop", "apps/installer", "apps/peerd"];
 
 #[derive(Default)]
 pub struct Tar {

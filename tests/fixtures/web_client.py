@@ -140,7 +140,17 @@ def many():
     for _ in range(150):
         at_once.append(connect())
         at_once[-1].sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-    check("150 at once", all(answer(c)[2] == INDEX for c in at_once))
+    began = time.time()
+    wrong = []
+    for i, c in enumerate(at_once):
+        try:
+            got = answer(c)
+        except OSError as e:
+            got = e
+        if isinstance(got, OSError) or got[2] != INDEX:
+            wrong.append(f"  {i} from port {c.getsockname()[1]} after {time.time() - began:.1f} s: {got!r}")
+    print(*wrong[:5], sep="\n", end="\n" if wrong else "")
+    check(f"150 at once, {len(wrong)} wrong", not wrong)
     for c in at_once:
         c.close()
 

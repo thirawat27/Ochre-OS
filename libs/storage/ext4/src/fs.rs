@@ -715,6 +715,59 @@ impl<D: BlockDev> Ext4Fs<D> {
         self.maybe_commit()
     }
 
+    /// Set the time of the last access and of the last change (unix seconds, `None` leaves it).
+    pub fn set_times(&mut self, n: Node, atime: Option<i64>, mtime: Option<i64>) -> Result<(), Error> {
+        self.check_writable()?;
+        let mut ind = self.inode_of(n)?;
+        // What 32 bits and the two extra ones hold.
+        let fit = |t: i64| t.clamp(i32::MIN as i64, i32::MAX as i64 + (3 << 32));
+        if let Some(t) = atime {
+            ind.set_atime(fit(t));
+        }
+        if let Some(t) = mtime {
+            ind.set_mtime(fit(t));
+        }
+        ind.set_ctime(self.now());
+        self.write_inode(&mut ind)?;
+        self.maybe_commit()
+    }
+
+    /// Give the file `n` (no directory) the name `name` in `dir` as well.
+    pub fn link(&mut self, dir: Node, name: &str, n: Node) -> Result<(), Error> {
+        self.check_writable()?;
+        let nb = Self::check_name(name)?;
+        let mut d = self.inode_of(dir)?;
+        if !d.is_dir() {
+            return Err(Error::NotDir);
+        }
+        let mut ind = self.inode_of(n)?;
+        if ind.is_dir() {
+            return Err(Error::IsDir);
+        }
+        if self.dir_lookup(&d, nb)?.is_some() {
+            return Err(Error::Exists);
+        }
+        let links = ind.links();
+        if links >= LINK_MAX {
+            return Err(Error::NoSpace);
+        }
+        let now = self.now();
+        // The count first: too high a one is harmless, with too low a one the file would go while
+        // it still has a name.
+        ind.set_links(links + 1);
+        ind.set_ctime(now);
+        self.write_inode(&mut ind)?;
+        if let Err(e) = self.dir_add(&mut d, nb, ind.ino, ftype_of_mode(ind.mode())) {
+            ind.set_links(links);
+            let _ = self.write_inode(&mut ind);
+            return Err(e);
+        }
+        d.set_mtime(now);
+        d.set_ctime(now);
+        self.write_inode(&mut d)?;
+        self.maybe_commit()
+    }
+
     /// Create a file or directory `name` in `dir` with the given owner and
     /// permissions (`None`: owned like `dir`, 0644 / 0755).
     pub fn create_as(&mut self, dir: Node, name: &str, is_dir: bool, owner: Option<crate::Owner>) -> Result<Node, Error> {

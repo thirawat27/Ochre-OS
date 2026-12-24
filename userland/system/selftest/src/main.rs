@@ -18,6 +18,7 @@ mod locals;
 mod memory;
 mod netcalls;
 mod notes;
+mod peers;
 mod perms;
 mod polls;
 mod ptys;
@@ -132,6 +133,7 @@ fn main() -> i32 {
         Some("ask") => return asks::ask(args.get(1).map_or("", |a| a.as_str())),
         Some("perm-as") => return perms::as_child(),
         Some("server") => return server::main(),
+        Some("peer") => return peers::main(&args[1..]),
         Some("service") => return services::main(&args[1..]),
         Some("box-outer") => return boxes::outer(),
         Some("box-inner") => return boxes::inner(),

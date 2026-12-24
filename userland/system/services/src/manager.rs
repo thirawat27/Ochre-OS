@@ -378,8 +378,11 @@ impl Manager {
             return Some(Ok(self.list()));
         }
         let found = self.units.iter().position(|u| u.name == name);
-        let owner = found.and_then(|i| self.units[i].file.as_ref().ok()).and_then(|s| who(&s.user)).map(|w| w.0);
-        if !control::allowed(what, uid, owner) {
+        // Nobody, if the file is wrong or there is no such account.
+        let file = found.and_then(|i| self.units[i].file.as_ref().ok());
+        let owner = file.and_then(|s| who(&s.user)).map(|w| w.0);
+        let control = file.and_then(|s| who(s.control.as_ref()?)).map(|w| w.0);
+        if !control::allowed(what, uid, owner, control) {
             return Some(Err(if what == Do::Log {
                 "service: only root and the user of the service may read its log"
             } else {
@@ -562,7 +565,7 @@ fn end_children_of(old: u32) {
 }
 
 /// Kills every process that `pid` started, and what those started.
-fn kill_tree(pid: u32) {
+pub fn kill_tree(pid: u32) {
     let all = proc::ps();
     let mut from = vec![pid];
     while let Some(parent) = from.pop() {

@@ -52,6 +52,7 @@ pub struct FatVolume {
     fs: Mutex<FatFs<Dev>>,
     pub label: String,
     pub dev_name: String,
+    dev: u64,
     /// Only for root: the boot partition of the running system.
     private: bool,
     /// Changed since the last flush.
@@ -122,6 +123,19 @@ impl Inode for FatInode {
             },
             Err(_) => Stat::default(),
         }
+    }
+    /// Where its entry is: FAT gives files no number.
+    fn id(&self) -> Option<(u64, u64)> {
+        Some((self.vol.dev, self.node().id()))
+    }
+    /// Only the time of the last change: FAT has no other one worth the name.
+    fn set_times(&self, _atime: Option<i64>, mtime: Option<i64>) -> FsResult<()> {
+        let (node, Some(t)) = (self.node(), mtime) else { return Ok(()) };
+        // The root has no entry that could keep one.
+        if node.is_root() {
+            return Err(-err::EPERM);
+        }
+        self.vol.modify(|fs| fs.set_modified(node, t.max(0) as u64))
     }
     fn read_at(&self, off: u64, buf: &mut [u8]) -> FsResult<usize> {
         self.vol.fs.lock().read(self.node(), off, buf).map_err(map_err)
@@ -396,6 +410,7 @@ fn try_mount(d: Arc<dyn BlockDevice>, loaded_from: bool) -> Option<Arc<FatVolume
         fs: Mutex::new(fs),
         label,
         dev_name: name,
+        dev: super::new_dev(),
         private,
         dirty: AtomicBool::new(false),
         marked: AtomicBool::new(false),

@@ -51,7 +51,8 @@ fn show(text: &str) {
     let _ = writeln!(std::io::stdout(), "{}", text.trim_end());
 }
 
-fn ask(line: &str) -> Result<String, isize> {
+/// What the manager answers: a line `ok` or `error`, and a text.
+pub fn ask(line: &str) -> Result<String, isize> {
     // The queue is full until the manager has looked at those before.
     let mut tries = 0;
     let fd = loop {

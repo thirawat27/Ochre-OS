@@ -9,11 +9,12 @@
 
 use core::ffi::c_int;
 
+use crate::time::timeval;
 use crate::{EINVAL, set_errno, sysret};
 use rt::sys::{self, call2, call3};
 
 pub type sigset_t = u64;
-type Handler = usize;
+pub(crate) type Handler = usize;
 
 const SIG_ERR: Handler = usize::MAX;
 const MAX: c_int = abi::sig::MAX as c_int;
@@ -22,7 +23,7 @@ fn valid(s: c_int) -> bool {
     (1..=MAX).contains(&s)
 }
 
-fn set_handler(s: c_int, h: Handler) -> Result<Handler, ()> {
+pub(crate) fn set_handler(s: c_int, h: Handler) -> Result<Handler, ()> {
     if !valid(s) {
         set_errno(EINVAL);
         return Err(());
@@ -171,9 +172,59 @@ pub unsafe extern "C" fn psignal(s: c_int, msg: *const core::ffi::c_char) {
     }
 }
 
-/// There is no alarm timer: `alarm` cannot fail, so it does nothing and
-/// reports no earlier alarm.
+// ---- the timer (`alarm`, and `setitimer` of `sys/time.h`) --------------------------------------
+
+/// Sets the process's timer; what it was.
+fn timer(new: Option<abi::Timer>) -> Option<abi::Timer> {
+    let mut old = abi::Timer::default();
+    let new = new.as_ref().map_or(0, |t| t as *const _ as usize);
+    (sysret(call2(sys::ITIMER, new, &mut old as *mut _ as usize)) >= 0).then_some(old)
+}
+
+/// Gives the seconds that an earlier alarm still had, at least 1.
 #[unsafe(no_mangle)]
-pub extern "C" fn alarm(_secs: core::ffi::c_uint) -> core::ffi::c_uint {
+pub extern "C" fn alarm(secs: core::ffi::c_uint) -> core::ffi::c_uint {
+    let old = timer(Some(abi::Timer { value: secs as u64 * 1_000_000_000, interval: 0 }));
+    old.map_or(0, |t| t.value.div_ceil(1_000_000_000) as core::ffi::c_uint)
+}
+
+#[repr(C)]
+pub struct itimerval {
+    it_interval: timeval,
+    it_value: timeval,
+}
+
+/// Only this clock: the others count the time that a process uses the processor.
+const ITIMER_REAL: c_int = 0;
+
+fn to_c(t: abi::Timer) -> itimerval {
+    // Rounded up: 0 would say that it is off.
+    let time = |ns: u64| {
+        let us = ns.div_ceil(1000);
+        timeval { tv_sec: (us / 1_000_000) as i64, tv_usec: (us % 1_000_000) as _ }
+    };
+    itimerval { it_interval: time(t.interval), it_value: time(t.value) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn setitimer(which: c_int, new: *const itimerval, old: *mut itimerval) -> c_int {
+    let time = |t: &timeval| {
+        let sec = u64::try_from(t.tv_sec).ok()?.checked_mul(1_000_000_000)?;
+        (0..1_000_000).contains(&t.tv_usec).then(|| sec.checked_add(t.tv_usec as u64 * 1000)).flatten()
+    };
+    let set = unsafe { new.as_ref() }.map(|n| Some(abi::Timer { value: time(&n.it_value)?, interval: time(&n.it_interval)? }));
+    if which != ITIMER_REAL || set == Some(None) {
+        set_errno(EINVAL);
+        return -1;
+    }
+    let Some(was) = timer(set.flatten()) else { return -1 };
+    if let Some(o) = unsafe { old.as_mut() } {
+        *o = to_c(was);
+    }
     0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn getitimer(which: c_int, out: *mut itimerval) -> c_int {
+    unsafe { setitimer(which, core::ptr::null(), out) }
 }

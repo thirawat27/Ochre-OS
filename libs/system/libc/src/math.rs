@@ -6,6 +6,7 @@
 
 use core::ffi::{c_char, c_int, c_long, c_longlong, c_void};
 
+use crate::fenv::to_integer;
 use crate::{EDOM, ERANGE, set_errno};
 
 /// errno for result `r` of arguments `args`; `under`: a zero result from
@@ -117,8 +118,8 @@ quiet! {
     ceil / ceilf => cmath::ceil;
     trunc / truncf => cmath::trunc;
     round / roundf => cmath::round;
-    rint / rintf => cmath::rint;
-    nearbyint / nearbyintf => cmath::rint;
+    rint / rintf => to_integer;
+    nearbyint / nearbyintf => to_integer;
 }
 
 fn exp10_(x: f64) -> f64 {
@@ -290,11 +291,11 @@ fn to_long(r: f64) -> c_long {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn lrint(x: f64) -> c_long {
-    to_long(cmath::rint(x))
+    to_long(to_integer(x))
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn llrint(x: f64) -> c_longlong {
-    to_long(cmath::rint(x))
+    to_long(to_integer(x))
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn lround(x: f64) -> c_long {

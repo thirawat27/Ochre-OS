@@ -8,6 +8,7 @@ license.workspace = true
 basic = { path = "../../shell/basic" }
 httpd = { path = "../httpd" }
 installer = { path = "../../desktop/installer" }
+peer = { path = "../peer" }
 rt = { workspace = true }
 services = { path = "../services" }
 store = { path = "../../apps/store" }

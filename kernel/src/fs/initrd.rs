@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use super::{FileSystem, FsResult, Inode, dirent};
 use abi::{DirEntry, Stat, err};
@@ -16,6 +17,7 @@ pub enum Node {
 }
 
 pub struct InitrdInode {
+    number: u64,
     node: spin_free::Cell<Node>,
 }
 
@@ -53,6 +55,9 @@ impl Inode for InitrdInode {
             Node::Link { target, mtime } => Stat { size: target.len() as u64, mtime: *mtime, is_link: 1, read_only: 1, mode: 0o777, ..Default::default() },
             Node::Dir { .. } => Stat { is_dir: 1, read_only: 1, mode: 0o755, ..Default::default() },
         }
+    }
+    fn id(&self) -> Option<(u64, u64)> {
+        Some((super::DEV_INITRD, self.number))
     }
     fn read_at(&self, off: u64, buf: &mut [u8]) -> FsResult<usize> {
         match self.node.get() {
@@ -134,8 +139,13 @@ fn cstr(b: &[u8]) -> &str {
     core::str::from_utf8(&b[..n]).unwrap_or("")
 }
 
+fn new_node(node: Node) -> Arc<InitrdInode> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    Arc::new(InitrdInode { number: NEXT.fetch_add(1, Ordering::Relaxed), node: spin_free::Cell::new(node) })
+}
+
 fn dir_node() -> Arc<InitrdInode> {
-    Arc::new(InitrdInode { node: spin_free::Cell::new(Node::Dir { children: BTreeMap::new() }) })
+    new_node(Node::Dir { children: BTreeMap::new() })
 }
 
 /// Adds a file or a link, or a folder for `None`.
@@ -151,7 +161,7 @@ fn insert(root: &Arc<InitrdInode>, path: &str, mut node: Option<Node>) {
             let Node::Dir { children } = (unsafe { cur.node.get_mut() }) else { return };
             if last {
                 let n = match node.take() {
-                    Some(n) => Arc::new(InitrdInode { node: spin_free::Cell::new(n) }),
+                    Some(n) => new_node(n),
                     None => children.get(*c).cloned().unwrap_or_else(dir_node),
                 };
                 children.insert(String::from(*c), n);

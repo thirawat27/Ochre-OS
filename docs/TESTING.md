@@ -8,7 +8,7 @@ ochre suite --arch all
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `basiclang`, `gfx`,
    `text`, `image`, `fat`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
-   `web`, `js`, `tls`, `usbnet`, `ip6conf`, `usbhid`, `permit`, `sdcard`, `browserdata`, `rt`, `virgl`,
+   `web`, `js`, `tls`, `peers`, `usbnet`, `ip6conf`, `usbhid`, `permit`, `sdcard`, `browserdata`, `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
@@ -154,10 +154,11 @@ the whole suite.
 | `panic-restart` | incident | the kernel fails once: a restart after 10 s, the desktop, and the report in `/home/logs` |
 | `panic-stop` | incident | the kernel fails at every start: halted after three, with the reason on the screen (standard VGA; virtio-gpu cannot show it) |
 | `panic-hang` | incident | one processor hangs with interrupts off: another one notices, then as in `panic-restart` |
-| `libc` | core | the C library's test program passes (`ctest: PASS`, about 260 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a typed line and reports through `syslog` (`%m` included, filtered priorities dropped) |
+| `libc` | core | the C library's test program passes (`ctest: PASS`, about 460 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a key with a time limit in raw mode and then a typed line, and reports through `syslog` (`%m` included, filtered priorities dropped) |
 | `symlinks` | core | `ln -s` in the Terminal on ext4 `/home` and reading through the link; a missing folder and an existing name are refused; `e2fsck` clean |
 | `services` | core | three boots in text mode: a service that crashes comes back, one that always crashes is given up, an ordinary user is refused every change (also by raw requests and with the places for clients taken), a stubborn one is killed, the killed manager comes back, `disable` and `enable` last over a boot; `httpd` serves the host (`tests/fixtures/web_client.py`: ranges, dates, keep-alive, ways out of the folder, wrong requests, 300 clients that vanish, 300 that say nothing, slow ones, 150 at once) |
-| `server-limits` | core | `selftest server`: 220 sockets in one program, 64 clients at once, clients that vanish before they are accepted, one that finds the queue full and gets in later, listeners until the memory for them is used up; logs what a socket costs |
+| `peer` | core | two machines on one network, in text mode (`selftest peer`): nothing listens before `peer on`; both show the same code when they pair; a folder is sent and compared, never overwritten, refused by the user, and goes on after it broke off; the shared folder without hidden files and links; commands with the right password only, not as root; noise and mute connections; an ended pairing and another key are refused |
+| `server-limits` | core | `selftest server`: 220 sockets in one program, 64 clients at once, clients that vanish before they are accepted, one that finds the queue full and gets in later, one that reads the end after the server has closed, listeners until the memory for them is used up; logs what a socket costs |
 | `start-menu` | core | a right click on an app pins it to the bar and unpins it; the arrow keys choose an app, also when they are pressed faster than the screen is drawn, and Enter opens it |
 | `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; one appears on the screen and a click on it opens Notepad; Do not disturb keeps a post without showing it |
 | `permissions` | security | a program that is not of the system asks before a picture of the screen: refused with Enter, not asked again, also not for the `shot` that it starts, while a typed `shot` works; settings are allowed with Tab and Space; both answers are there after a restart; Settings changes one; a changed file is asked about again |
@@ -243,7 +244,7 @@ unassigned (U+0378, U+10FFFF) and private-use characters have none, and drawing 
 empty text does no harm.
 
 The C library (`userland/system/ctest/ctest.c`, built when clang is installed; without it the
-self-test says `no C programs in this build`): about 260 checks in twelve groups, each
+self-test says `no C programs in this build`): about 460 checks in 23 groups, each
 reported (`ctest: memory ok`): strings and character classes (also outside `unsigned
 char`); `strtol`/`strtod` with overflow (`ERANGE`), bad bases (`EINVAL`) and no digits;
 `malloc` of impossible sizes and alignments (`ENOMEM`, `EINVAL`, the old block kept by a
@@ -259,7 +260,11 @@ arguments the compiler cannot fold); `setjmp`, `sigsetjmp` and signals (handlers
 and then delivered, `SIGKILL` and bad numbers refused); the environment, the "C" locale
 and `getopt`; and `posix_spawn` with exit statuses, a pipe as the child's stdout, children
 that crash (`SIGSEGV`), abort or fail an `assert` (`SIGABRT`), `ECHILD`, `ENOENT`, and
-`fork`/`exec`/`system` refused with `ENOSYS`.
+`fork`/`exec` refused with `ENOSYS`; locks (`locks`) seen from another program, given back at
+any close, a circle of two programs (`EDEADLK`), a wait that a signal ends (`EINTR`); `alarm`
+and `setitimer` (`timers`); two names of one file, file times, four threads that create the same
+files with `O_EXCL`, `F_SETFL` (`names`, in `/tmp` and `/home`); `system` and `popen` (`shell`);
+`termios.h`, `fenv.h` and `complex.h`.
 
 And the system-call edge cases (`userland/system/selftest/src/edge.rs`, also `selftest edge`):
 
@@ -276,6 +281,7 @@ And the system-call edge cases (`userland/system/selftest/src/edge.rs`, also `se
 | a file that somebody else makes between the look and the creation of `open(CREATE)` keeps its rights; a link that leads nowhere is `ENOENT` (`guard.rs`) | the second look without a permission check |
 | a futex wait with a timeout near 2^64 ms waits and is woken | deadline overflow (an immediate time-out) |
 | waiting for a process with a timeout near 2^64 ms waits until it ends | the same, in `WAIT` |
+| a process cannot take unlimited file locks (`ENOLCK`); ranges, kinds and commands that are none are `EINVAL` | the same, in `FILE_LOCK` |
 | a process cannot create unlimited timers | unbounded kernel memory per process |
 | a write at offset 2^62, 2^63−1 or 1 TiB in `/tmp` (and past ext4's limit in `/home`) gives `ENOSPC`; the file stays usable | the RAM file system resizing without checks: one write panicked the kernel |
 
@@ -339,7 +345,9 @@ the `sd-card` fixture's image in its slot as `sdcard0` when there is one),
 line of every boot entry; lower-case letters, digits and `=._-`), `disk2=<MiB>` (a blank
 extra virtio disk), `fwd=tcp:PORT` (a free host port reaches the guest's PORT on the first
 card; the script gets it as `${FWD_PORT}`, e.g. for a `host` step that connects to a server
-in the guest). The `http` fixture also runs a UDP echo service (`${UDP_PORT}`). Interactive
+in the guest), `second` (a second machine with a `/home` of its own on the same virtual network,
+without a way to the host; script steps that begin with `2 ` are for it, and its log is added to that
+of the case). The `http` fixture also runs a UDP echo service (`${UDP_PORT}`). Interactive
 runs can forward ports with `OCHRE_HOSTFWD=tcp:127.0.0.1:8080-:80` (several separated by `;`).
 
 **Script steps** (`tools/ochre/src/qmp.rs`): `key a` / `key ctrl+s` (QEMU qcodes), `type text`,

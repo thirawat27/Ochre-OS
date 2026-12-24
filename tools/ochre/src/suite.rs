@@ -15,7 +15,7 @@
 //! arch: all                       (all | x86_64 | aarch64)
 //! fixture: fresh-home, http       (see fixtures::setup)
 //! apps: chess                     (app files of build/apps that are installed before)
-//! machine: usb-hid, wav           (usb-hid usb-hub wav gic2 acpi-off disk=nvme|ide|scsi audio=ac97 net=virtio gpu=std smp=1 screens=2 boot=recovery)
+//! machine: usb-hid, wav           (usb-hid usb-hub wav gic2 acpi-off disk=nvme|ide|scsi audio=ac97 net=virtio gpu=std smp=1 screens=2 boot=recovery second)
 //! markers: selftest: PASS | net: IPv6 link-local
 //! after: edge: PASS               (must appear after the script)
 //! forbidden: killed               (must never appear)
@@ -202,6 +202,7 @@ fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Opt
             Some(("rng", v)) if v == "on" || v == "slow" => m.rng = Some(v.into()),
             Some(("rng", v)) => return Err(format!("bad rng '{v}' (on or slow)")),
             None if item == "rng" => m.rng = Some("on".into()),
+            None if item == "second" => m.second = true,
             None if item == "sdcard" => m.sdcard = true,
             None if item == "usb-hid" => m.usb_hid = true,
             None if item == "usb-hub" => m.usb_hub = true,
@@ -347,6 +348,7 @@ const HOST_CRATES: &[&str] = &[
     "image",
     "fat",
     "ext4",
+    "filelock",
     "gpt",
     "sha256",
     "aml",
@@ -356,6 +358,7 @@ const HOST_CRATES: &[&str] = &[
     "js",
     "web",
     "tls",
+    "peers",
     "usbnet",
     "ip6conf",
     "usbhid",
