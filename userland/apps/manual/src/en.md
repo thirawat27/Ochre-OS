@@ -285,7 +285,7 @@ In the Terminal: `disks --list`, and `disks --check /home`.
 - **Disks**: checks a disk and repairs it.
 - **Verify system files**: compares every file of the system with what it should be.
 - **Reset settings**: back to the first ones. A backup of yours is kept.
-- **Reset Ochre-OS**: as if it had just been installed. All files, apps, accounts and settings are deleted, only the language stays. In a terminal: `resetos`.
+- **Reset Ochre OS**: as if it had just been installed. All files, apps, accounts and settings are deleted, only the language stays. In a terminal: `resetos`.
 - **Crash reports**: what happened when a program failed.
 
 If the system does not start, choose *recovery* or *safe mode* in the menu at the start of the computer.
@@ -298,7 +298,7 @@ There, Alt+F1, Alt+F2 and so on go to another terminal, and you log in with your
 
 # Installing Ochre {installer}
 
-Start the computer from the medium with Ochre and choose *Install Ochre-OS* in its menu. The installer shows the disks and asks before it changes anything.
+Start the computer from the medium with Ochre and choose *Install Ochre OS* in its menu. The installer shows the disks and asks before it changes anything.
 
 **Everything on the disk that you choose is erased.** Copy what you want to keep to another disk before.
 

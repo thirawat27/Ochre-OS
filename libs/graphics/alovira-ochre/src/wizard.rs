@@ -92,7 +92,7 @@ fn panel(ui: &mut Ui, id: Id, r: Rect, about: &str, steps: &[&str], at: usize) {
         let white = Color::WHITE;
         let x = r.min.x + 28.0;
         let mut y = r.min.y + 28.0;
-        let name = ui.layout_text("Ochre-OS", &TextStyle::new(20.0).weight(Weight::Bold), None);
+        let name = ui.layout_text("Ochre OS", &TextStyle::new(20.0).weight(Weight::Bold), None);
         ui.painter().text(vec2(x, y), &name, white);
         y += name.size.y + 2.0;
         let text = ui.layout_text(about, &TextStyle::new(13.0), Some(r.width() - 48.0));

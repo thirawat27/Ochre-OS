@@ -91,7 +91,7 @@ impl Setup {
             0 => {
                 wizard::question(
                     ui,
-                    tr("Welcome to Ochre-OS"),
+                    tr("Welcome to Ochre OS"),
                     tr("A few questions, then the computer is ready. Everything can be changed later in Settings."),
                 );
                 let mut thai = usize::from(get(config::LANGUAGE) == 1);
@@ -137,7 +137,7 @@ impl Setup {
                 }
             }
             _ => {
-                wizard::question(ui, tr("Ochre-OS is ready"), tr("Three things that are good to know:"));
+                wizard::question(ui, tr("Ochre OS is ready"), tr("Three things that are good to know:"));
                 for (icon, title, text) in [
                     (icons::SEARCH, tr("The Windows key opens the Start menu"), tr("Type there to find apps and files.")),
                     (icons::BAG, tr("More programs are in the App Store"), tr("Games and special tools, all free.")),
@@ -203,7 +203,7 @@ impl Setup {
     fn foot(&mut self, ui: &mut Ui) {
         let entered = std::mem::take(&mut self.entered);
         let back = self.page > 0 && ui.button(tr("Back")).clicked;
-        let label = if self.page == LAST { tr("Start using Ochre-OS") } else { tr("Continue") };
+        let label = if self.page == LAST { tr("Start using Ochre OS") } else { tr("Continue") };
         let next = ui.add(Button::new(label).prominent().min_width(110.0)).clicked;
         if back {
             self.wrong = None;
@@ -233,7 +233,7 @@ pub fn main() {
     rt::settings::apply_all();
     let (width, height) = wizard::size();
     rt::log("setup: ready");
-    App::new("Set up Ochre-OS").size(width, height).run_program(Setup::default());
+    App::new("Set up Ochre OS").size(width, height).run_program(Setup::default());
 }
 
 #[cfg(test)]

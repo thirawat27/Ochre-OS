@@ -1,4 +1,4 @@
-# Ochre-OS — architecture
+# Ochre OS — architecture
 
 How the pieces fit together, for people and agents changing the system. Paths are
 relative to the repository root. Testing is described in [TESTING.md](TESTING.md), the look of

@@ -3,4 +3,4 @@ fixture: home-errors
 markers: problems, repaired | on /home | selftest: PASS
 post:
 e2fsck-clean
-home-file /Documents/welcome.txt Welcome to Ochre-OS
+home-file /Documents/welcome.txt Welcome to Ochre OS

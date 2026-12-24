@@ -104,7 +104,7 @@ pub const ENTRIES: [Entry; 92] = {
         (About, "Restart", "reboot"),
         (About, "Shut down", "power off"),
         (About, "Repair & recovery", "fix"),
-        (About, "Reset Ochre-OS", "factory erase delete everything reinstall new"),
+        (About, "Reset Ochre OS", "factory erase delete everything reinstall new"),
     ]
 };
 

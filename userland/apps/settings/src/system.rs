@@ -363,7 +363,7 @@ impl System {
                 let room = ui.available_width();
                 ui.column(room, |ui| {
                     ui.spacing = 4.0;
-                    ui.heading("Ochre-OS");
+                    ui.heading("Ochre OS");
                     ui.secondary(format!("{}  ·  {}", word(&i.version), if i.arch == 1 { "x86_64" } else { "AArch64" }));
                 });
             });
@@ -381,14 +381,14 @@ impl System {
             ui.ctx.copy_text(about::text(&all));
             ui.toast_with(icons::CHECK, tr("Copied"));
         }
-        for title in ["Restart", "Shut down", "Repair & recovery", "Reset Ochre-OS"] {
+        for title in ["Restart", "Shut down", "Repair & recovery", "Reset Ochre OS"] {
             group(ui, tr(title));
         }
         ui.flow(4, |ui, i| match i {
             0 if ui.add(Button::new(tr("Restart")).icon(icons::REFRESH)).clicked => self.leaving = Some(false),
             1 if ui.add(Button::new(tr("Shut down")).icon(icons::POWER)).clicked => self.leaving = Some(true),
             2 if ui.add(Button::new(tr("Repair & recovery")).icon(icons::WRENCH)).clicked => start("recovery", &[], &mut self.wrong),
-            3 if ui.add(Button::new(tr("Reset Ochre-OS")).icon(icons::ROTATE_LEFT)).clicked => start("recovery", &["reset"], &mut self.wrong),
+            3 if ui.add(Button::new(tr("Reset Ochre OS")).icon(icons::ROTATE_LEFT)).clicked => start("recovery", &["reset"], &mut self.wrong),
             _ => {}
         });
         let Some(off) = self.leaving else { return };

@@ -1,10 +1,10 @@
-# Ochre-OS
+# Ochre OS
 
 A desktop operating system written in Rust: a monolithic kernel with its own
 compositing window server, 16-bit-per-channel colour, Thai-first text, its own
 programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 
-![Ochre-OS in a minute: start, files, windows, settings, lock screen, text mode](docs/screenshots/showcase.webp)
+![Ochre OS in a minute: start, files, windows, settings, lock screen, text mode](docs/screenshots/showcase.webp)
 
 | | | |
 |---|---|---|
@@ -65,7 +65,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 - **Sandboxes**: `contain` starts a program that reaches only the files, and the network or
   windows, that it is given; `/proc` and `/dev` are there for scripts and ports.
 - **Self-repair**: a Repair & Recovery app (disk check and repair, system file
-  verification, settings reset, crash reports) and a recovery boot entry. *Reset Ochre-OS* there,
+  verification, settings reset, crash reports) and a recovery boot entry. *Reset Ochre OS* there,
   in Settings › About and as `resetos` puts the system back to as if just installed.
 
 ## Apps
@@ -184,7 +184,7 @@ frame.
 
 Press a key within 2 seconds of the bootloader starting: *verbose boot* (kernel log
 instead of the splash), *safe mode* (one CPU), *recovery* (Repair & Recovery instead of
-the desktop), *text mode* (a terminal instead of the desktop) or *Install Ochre-OS on a disk*.
+the desktop), *text mode* (a terminal instead of the desktop) or *Install Ochre OS on a disk*.
 
 ### Installing
 

@@ -136,7 +136,7 @@ fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
 /// expect of every browser.
 pub fn user_agent() -> String {
     let arch = if cfg!(target_arch = "aarch64") { "aarch64" } else { "x86_64" };
-    format!("Mozilla/5.0 (Ochre-OS; {arch}) Ochre/{}", env!("CARGO_PKG_VERSION"))
+    format!("Mozilla/5.0 (Ochre OS; {arch}) Ochre/{}", env!("CARGO_PKG_VERSION"))
 }
 
 /// GET `url`, following redirects (including from `http://` to `https://`, but not back).

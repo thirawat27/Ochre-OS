@@ -1,4 +1,4 @@
-# Testing Ochre-OS
+# Testing Ochre OS
 
 Two layers, both run by one command:
 

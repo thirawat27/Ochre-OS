@@ -212,7 +212,7 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    const START: &str = "/Ochre-OS\n    module_path: boot():/boot/text.tar\n\n/Ochre-OS (verbose)\n    module_path: boot():/boot/text.tar\n";
+    const START: &str = "/Ochre OS\n    module_path: boot():/boot/text.tar\n\n/Ochre OS (verbose)\n    module_path: boot():/boot/text.tar\n";
 
     /// A boot partition in a folder, whose power goes off after so many writes.
     fn esp(name: &str) -> (Esp, Rc<Cell<usize>>) {

@@ -1,5 +1,5 @@
 SVG Viewer draws with resvg 0.51.0 (https://github.com/linebender/resvg), used unchanged.
-The program itself is a part of Ochre-OS and under the GNU General Public License 3.0
+The program itself is a part of Ochre OS and under the GNU General Public License 3.0
 (https://github.com/thirawat27/Ochre-OS/blob/main/LICENSE).
 These are the licences of everything in the program. Where there is a choice, it is used under MIT.
 
@@ -371,7 +371,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-the parts of Ochre-OS
+the parts of Ochre OS
 ------------------------------------------------------------------------------
 MIT License
 
