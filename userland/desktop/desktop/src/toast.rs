@@ -90,7 +90,12 @@ impl Toasts {
 
 /// The icon, title and text of a notification.
 pub fn note(ui: &mut Ui, place: Rect, n: &Notification) {
-    let icon = program_icon(ui.ctx, if n.app == "system" { "info" } else { &n.app }, 32.0);
+    let name = match n.app.as_str() {
+        "system" => "info",
+        "update" => "settings",
+        name => name,
+    };
+    let icon = program_icon(ui.ctx, name, 32.0);
     if let Some(icon) = icon {
         ui.painter().image(rect(place.min.x + 14.0, place.min.y + 14.0, 32.0, 32.0), 0.0, icon);
     }

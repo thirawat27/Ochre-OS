@@ -2067,6 +2067,7 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "alovira-ochre",
+ "archive",
  "ext4",
  "fat",
  "gpt",

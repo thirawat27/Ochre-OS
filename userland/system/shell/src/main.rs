@@ -101,6 +101,7 @@ programs! {
     true = tools::system::succeed,
     uniq = tools::text::uniq,
     unzip = tools::archives::unzip,
+    update = installer::update::main,
     useradd = tools::accounts::useradd,
     userdel = tools::accounts::userdel,
     usermod = tools::accounts::usermod,

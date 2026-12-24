@@ -14,6 +14,7 @@ pub mod command;
 mod esp;
 mod ops;
 mod source;
+pub mod update;
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
