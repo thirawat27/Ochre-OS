@@ -95,7 +95,7 @@ fn check_name(name: &str) -> Result<(), String> {
 fn own_names() -> &'static [String] {
     static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     NAMES.get_or_init(|| {
-        let mut all = stdport::linked_names();
+        let mut all = [stdport::SYSTEM, pkg::image::SHELL].map(stdport::links_to).concat();
         for dir in userland::folders() {
             let name = userland::name_of(&dir);
             all.extend(image::bin_names(&dir, &name));
@@ -972,7 +972,7 @@ mod tests {
             assert!(check_name(name).is_err(), "{name}");
         }
         // Every name that a program of the system is started by, not only the folders.
-        assert!(stdport::linked_names().iter().all(|n| check_name(n).is_err()));
+        assert!([stdport::SYSTEM, pkg::image::SHELL].iter().all(|h| stdport::links_to(h).iter().all(|n| check_name(n).is_err())));
         assert!(check_name("stars").is_ok());
     }
 

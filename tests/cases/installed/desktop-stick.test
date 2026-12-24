@@ -1,0 +1,144 @@
+about: Without the desktop: the refusals, a reset while copying, installing from a stick, the desktop after a restart, and back
+fixture: desktop-stick
+machine: boot=text
+markers: selftest: PASS | 'OCHRE BOOT' (fat32) on /boot
+forbidden: selftest: FAIL | panic | (console) killed | (sh) killed
+after: desktop command: The desktop was removed
+timeout: 300
+script:
+sleep 1500
+type desktop status
+key ret
+wait desktop command: The desktop is not installed
+type desktop install /usb/good
+key ret
+wait desktop command: desktop: only root may do this
+type cat /boot/boot/kernel | wc -c > /home/kernel.txt; run selftest expect /home/kernel.txt 0
+key ret
+wait expect: ok /home/kernel.txt
+# sudo needs a password. The shell of root then needs none.
+type passwd
+key ret
+sleep 900
+key ret
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+sleep 1500
+type sudo sh
+key ret
+sleep 1200
+type abc123
+key ret
+sleep 1500
+type desktop install /usb/forged
+key ret
+wait is not signed by the makers of this system
+type desktop install /usb/other
+key ret
+wait is from another build than this system
+type desktop install /usb/damaged
+key ret
+waitn 1 the file is damaged or incomplete
+type cp /usb/good/initrd.tar /boot/a; cp /usb/good/initrd.tar /boot/b; desktop install /usb/good
+key ret
+waitn 1 desktop command: desktop: the boot partition has
+sleep 700
+shot text-refusals
+type rm /boot/a /boot/b; desktop install /usb/good
+key ret
+waitn 2 desktop command: copying
+sleep 700
+qmp {"execute":"system_reset"}
+waitn 2 console: ready
+waitn 2 selftest: PASS
+sleep 2000
+type user
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 2000
+type sudo sh
+key ret
+sleep 1200
+type abc123
+key ret
+sleep 1500
+type desktop install /usb/good
+key ret
+waitn 1 desktop command: The desktop is installed. It begins with the next start
+sleep 700
+shot text-installed
+type exit
+key ret
+sleep 700
+type passwd
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 700
+key ret
+sleep 700
+key ret
+sleep 1500
+type reboot
+key ret
+waitn 1 desktop: ready
+sleep 3000
+shot desktop-installed
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type passwd
+key ret
+sleep 900
+key ret
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+sleep 1500
+type sudo sh
+key ret
+sleep 1200
+type abc123
+key ret
+sleep 1500
+type desktop remove
+key ret
+waitn 1 desktop command: The desktop was removed
+sleep 700
+shot desktop-removed
+type exit
+key ret
+sleep 700
+type passwd
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 700
+key ret
+sleep 700
+key ret
+sleep 1500
+type reboot
+key ret
+waitn 3 console: ready
+sleep 1500
+type desktop status
+key ret
+waitn 2 desktop command: The desktop is not installed
+sleep 700
+shot text-again

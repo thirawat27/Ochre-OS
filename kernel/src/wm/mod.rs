@@ -2294,11 +2294,11 @@ impl Wm {
 
     /// Advance the boot / power screen: spin, then fade into the desktop once
     /// it has drawn its first frame (or after 60 s without one). In recovery
-    /// mode there is no desktop: the first window drawn (Repair & Recovery)
-    /// ends the splash.
+    /// and install mode there is no desktop: the first window drawn (Repair &
+    /// Recovery, the installer) ends the splash.
     fn tick_boot(&mut self, now: u64) {
-        let recovery = crate::recovery::active();
-        let desktop_up = self.windows.iter().any(|w| (recovery || w.flags & win::DESKTOP != 0) && w.presented);
+        let alone = crate::recovery::active() || crate::recovery::install_mode();
+        let desktop_up = self.windows.iter().any(|w| (alone || w.flags & win::DESKTOP != 0) && w.presented);
         let Some(b) = self.boot.as_mut() else { return };
         match b.phase {
             bootscreen::Phase::Show => {
