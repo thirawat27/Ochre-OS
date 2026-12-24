@@ -178,7 +178,8 @@ pub mod sys {
     pub const LOCAL_ACCEPT: usize = 113;
     /// A connected pair of local sockets: `(*mut [u32; 2], flags)`.
     pub const SOCKETPAIR: usize = 114;
-    /// Process id of the other end of a connected local socket: `(fd)`.
+    /// Who has the other end of a connected local socket: `(fd, what)`, see
+    /// [`local::PEER_PID`](crate::local::PEER_PID).
     pub const LOCAL_PEER: usize = 115;
     /// New pseudo-terminal: `(*mut [u32; 2], flags)` <- (master, slave);
     /// `flags`: [`pty::MASTER_NONBLOCK`](crate::pty::MASTER_NONBLOCK). The program
@@ -415,6 +416,10 @@ pub mod local {
     pub const SERVICES: &str = "ochre.services";
     /// Longest queue of connections waiting for `LOCAL_ACCEPT`.
     pub const MAX_BACKLOG: usize = 128;
+    /// `LOCAL_PEER`: the process id (0 until it was accepted).
+    pub const PEER_PID: usize = 0;
+    /// `LOCAL_PEER`: the user that it ran as when it connected (`ENOTCONN` until it was accepted).
+    pub const PEER_USER: usize = 1;
     /// Flag: reads, writes and accepts return `EAGAIN` instead of waiting.
     pub const NONBLOCK: usize = 1;
 }

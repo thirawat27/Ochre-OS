@@ -51,7 +51,7 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::LOCAL_CONNECT => crate::local::sys_connect(a[0], a[1], a[2]),
         sys::LOCAL_ACCEPT => crate::local::sys_accept(a[0], a[1]),
         sys::SOCKETPAIR => crate::local::sys_socketpair(a[0], a[1]),
-        sys::LOCAL_PEER => crate::local::sys_peer(a[0]),
+        sys::LOCAL_PEER => crate::local::sys_peer(a[0], a[1]),
         sys::PTY_OPEN => crate::pty::sys_open(a[0], a[1]),
         sys::PTY_CTL => crate::pty::sys_ctl(a[0], a[1], a[2]),
         sys::GETUID => Ok(cred().uid as isize),

@@ -53,6 +53,7 @@ fn pair_both_ways() -> bool {
         fs::write_fd(b, b"pong!") == Ok(5),
         read_exact(a, 5) == b"pong!",
         local::peer(a) == Ok(me) && local::peer(b) == Ok(me),
+        local::peer_user(a) == Ok(rt::user::uid()) && local::peer_user(b) == Ok(rt::user::uid()),
     ];
     fs::close_fd(a);
     fs::close_fd(b);
@@ -73,7 +74,7 @@ fn with_child() -> bool {
         Ok(c) => {
             let hello = read_exact(c, 5) == b"hello";
             let wrote = fs::write_fd(c, b"world") == Ok(5);
-            let peer = local::peer(c) == Ok(child);
+            let peer = local::peer(c) == Ok(child) && local::peer_user(c) == Ok(rt::user::uid());
             fs::close_fd(c);
             [hello, wrote, peer]
         }
