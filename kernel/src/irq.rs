@@ -30,7 +30,9 @@ pub fn register(irq: u32, h: Handler, ctx: usize) {
             return;
         }
     }
-    panic!("irq {}: too many shared handlers", irq);
+    drop(t);
+    // The device goes without interrupts: better than a computer that does not start.
+    klog!("irq {}: too many devices share it", irq);
 }
 
 pub fn dispatch(irq: u32) {

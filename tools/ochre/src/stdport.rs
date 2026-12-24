@@ -14,6 +14,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use pkg::image::SHELL;
+
 use crate::{Arch, build_dir, root, run_cmd, userland};
 
 /// (file under library/std, text to find, text to put before it).
@@ -214,14 +216,20 @@ pub fn target_json(arch: Arch) -> PathBuf {
     root().join(format!("libs/system/std-ochre/targets/{}-unknown-ochre.json", arch.name()))
 }
 
-/// The program that holds the ones of [`linked_names`]. They share most of their code (Alovira and
-/// the standard library), which would be in the system image once for each otherwise.
+/// The program that holds the ones of the desktop, as [`pkg::image::SHELL`] holds the tools. They
+/// share most of their code (Alovira and the standard library), which would be in the system image
+/// once for each otherwise.
 pub const SYSTEM: &str = "system";
 
-/// Programs that are a part of [`SYSTEM`], as its source lists them. In the image each is a link to
-/// it, and the name it is started by tells which one to be.
-pub fn linked_names() -> Vec<String> {
-    listed(&fs::read_to_string(root().join("userland/system/system/src/main.rs")).unwrap_or_default()).into_iter().map(|p| p.0).collect()
+fn list_in(holder: &str) -> Vec<(String, String)> {
+    listed(&fs::read_to_string(root().join(format!("userland/system/{holder}/src/main.rs"))).unwrap_or_default())
+}
+
+/// The links to [`SYSTEM`] or [`SHELL`]: the programs that are a part of it, as its source lists
+/// them. The name that it is started by tells which one to be. What both have is that of the desktop.
+pub fn links_to(holder: &str) -> Vec<String> {
+    let desktop = if holder == SHELL { list_in(SYSTEM) } else { Vec::new() };
+    list_in(holder).into_iter().map(|p| p.0).filter(|n| !desktop.iter().any(|d| d.0 == *n)).collect()
 }
 
 /// Every `name = crate::…` in `programs! { … }`: the name and the crate.
@@ -293,15 +301,22 @@ mod tests {
     /// A program that is missing in one of the lists would build and then not start.
     #[test]
     fn the_system_holds_every_linked_program() {
-        let read = |p: &str| fs::read_to_string(root().join("userland/system/system").join(p)).unwrap();
-        let (list, toml) = (listed(&read("src/main.rs")), read("Cargo.toml"));
-        assert!(list.iter().any(|p| p.0 == "desktop") && !list.iter().any(|p| p.0 == SYSTEM));
-        for (name, krate) in &list {
-            assert!(toml.contains(&format!("\n{krate} = ")), "{name}: {krate} is not in the dependencies of userland/system/system");
+        let mut held = Vec::new();
+        for holder in [SYSTEM, SHELL] {
+            let toml = fs::read_to_string(root().join(format!("userland/system/{holder}/Cargo.toml"))).unwrap();
+            let list = list_in(holder);
+            for (name, krate) in &list {
+                assert!(toml.contains(&format!("\n{krate} = ")), "{name}: {krate} is not in the dependencies of userland/system/{holder}");
+            }
+            held.extend(list);
         }
+        let (desktop, shell) = (links_to(SYSTEM), links_to(SHELL));
+        assert!(desktop.iter().any(|n| n == "desktop") && shell.iter().any(|n| n == "sh"));
+        assert!(!desktop.iter().chain(&shell).any(|n| n == SYSTEM || n == SHELL));
+        assert!(!shell.iter().any(|n| desktop.contains(n)));
         // Every crate with only a library is in there.
         for c in crates().iter().filter(|c| !has_program(c)) {
-            assert!(list.iter().any(|p| p.1 == *c), "{c} is not in userland/system/system/src/main.rs");
+            assert!(held.iter().any(|p| p.1 == *c), "{c} is not in userland/system/system or shell");
         }
     }
 }

@@ -1,10 +1,14 @@
 //! Apps in one file (`.oapp`): what they are called, and which ones the user trusts.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::Path;
+use std::rc::Rc;
 
 use rt::app::AppFile;
 
 use crate::lang::{is_thai, tr};
+use crate::programs;
 
 /// Where the apps of the user are.
 const FOLDER: &str = "/home/apps";
@@ -55,7 +59,45 @@ pub fn is_trusted(path: &str) -> bool {
 /// Whether a program with this name can be started.
 pub fn is_installed(name: &str) -> bool {
     let places = [format!("/sys/apps/{name}"), format!("{FOLDER}/{name}"), format!("{FOLDER}/{name}.{}", archive::app::ENDING)];
-    places.iter().any(|p| rt::fs::stat(p).is_ok())
+    places.iter().any(|p| is_file(p))
+}
+
+fn is_file(path: &str) -> bool {
+    rt::fs::stat(path).is_ok_and(|s| s.is_dir == 0)
+}
+
+/// What an app of the user says about itself, by the name it is started by.
+pub fn manifest(name: &str) -> Option<pkg::Manifest> {
+    let found = if is_file(&format!("{FOLDER}/{name}")) {
+        pkg::parse_manifest(&std::fs::read_to_string(format!("{FOLDER}/.pkg/{name}/PACKAGE")).ok()?).ok()?
+    } else {
+        pkg::parse_app(&AppFile::open(&format!("{FOLDER}/{name}.{}", archive::app::ENDING)).ok()?.manifest()?).ok()?
+    };
+    (found.name == name).then_some(found)
+}
+
+thread_local! {
+    /// By name, and whether it is the Thai one.
+    static TITLES: RefCell<HashMap<(String, bool), Rc<str>>> = RefCell::default();
+}
+
+/// What a program is called on the screen, or its name where nobody knows more. It is kept until
+/// [`forget_titles`], so it can be asked for in every frame.
+pub fn title_of(name: &str) -> Rc<str> {
+    let key = (name.to_owned(), is_thai());
+    if let Some(known) = TITLES.with_borrow(|t| t.get(&key).cloned()) {
+        return known;
+    }
+    let title: Rc<str> = match programs::title(name, key.1) {
+        Some(t) => t.into(),
+        None => manifest(name).map_or(name.into(), |m| m.title_in(if key.1 { "th" } else { "en" }).into()),
+    };
+    TITLES.with_borrow_mut(|t| t.insert(key, title.clone()));
+    title
+}
+
+pub fn forget_titles() {
+    TITLES.with_borrow_mut(HashMap::clear);
 }
 
 /// The app of the user that says it opens files like this one: the first by name.
@@ -131,6 +173,22 @@ mod tests {
         for no in ["/sys/apps/paint", "/home/apps/paint", "/home/apps/../x.oapp", "/home/x.oapp", "/home/apps/.oapp", "/home/appsx/a.oapp"] {
             assert!(!can_remove(no), "{no}");
         }
+    }
+
+    #[test]
+    fn a_folder_is_no_program() {
+        let folder = std::env::temp_dir().join(format!("ochre-is-file-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        std::fs::write(folder.join("app"), "x").expect("a file");
+        let is = |p: &Path| is_file(&p.to_str().expect("a plain name").replace('\\', "/"));
+        let found = (is(&folder), is(&folder.join("app")), is(&folder.join("none")));
+        std::fs::remove_dir_all(&folder).expect("cleaned up");
+        assert_eq!(found, (false, true, false));
+    }
+
+    #[test]
+    fn a_program_that_nobody_knows_has_its_name() {
+        assert_eq!((&*title_of("no-such-app"), &*title_of("store")), ("no-such-app", programs::title("store", is_thai()).expect("a title")));
     }
 
     #[test]

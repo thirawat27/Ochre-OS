@@ -1,0 +1,11 @@
+about: What servers may count on: 220 sockets in one program, 64 clients that come at once, clients that vanish before they are accepted, and an end to the memory that sockets take
+machine: boot=text
+fixture: fresh-home
+markers: selftest: PASS | console: ready
+after: server: PASS
+forbidden: panic | server: FAIL
+script:
+sleep 3000
+type selftest server
+key ret
+wait server: PASS

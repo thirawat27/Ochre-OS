@@ -55,6 +55,10 @@ struct Desktop {
 }
 
 pub fn main() {
+    // With words after it, it is the command of the same name (`desktop status`).
+    if std::env::args().len() > 1 {
+        return installer::command::main();
+    }
     rt::settings::apply_all();
     let state = State::new();
     let desktop = Desktop {

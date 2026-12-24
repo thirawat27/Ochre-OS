@@ -132,10 +132,10 @@ impl Display for Bga {
     fn size(&self) -> (u32, u32) {
         (self.fb.width, self.fb.height)
     }
-    fn present(&mut self, back: &[Px], stride: usize, r: Rect) {
-        self.fb.present(back, stride, r);
+    fn present(&mut self, output: u32, back: &[Px], stride: usize, r: Rect) {
+        self.fb.present(output, back, stride, r);
     }
-    fn set_mode(&mut self, w: u32, h: u32) -> bool {
+    fn set_mode(&mut self, _output: u32, w: u32, h: u32) -> bool {
         if !w.is_multiple_of(8) || w > 0xffff || h > 0xffff || (w as usize) * (h as usize) * 4 > self.vram_size {
             return false;
         }

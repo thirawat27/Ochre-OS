@@ -20,7 +20,7 @@ pub fn login() {
             let end = i.version.iter().position(|b| *b == 0).unwrap_or(i.version.len());
             println!("{} ({})\n", String::from_utf8_lossy(&i.version[..end]), if i.arch == 1 { "x86_64" } else { "aarch64" });
             if o.has('a') && rt::user::login(USUAL, "").is_ok() {
-                return shell(USUAL);
+                return shell(USUAL, "/home");
             }
             let mut given = o.rest.first().cloned();
             loop {
@@ -34,7 +34,7 @@ pub fn login() {
                 };
                 let Some(password) = ask("Password: ", false)? else { return Ok(0) };
                 match rt::user::login(&name, &password) {
-                    Ok(_) => return shell(&name),
+                    Ok(uid) => return shell(&name, &crate::accounts::home_of(&name, uid)),
                     // The same words for both, so that nobody learns which names there are.
                     Err(_) => println!("The name or the password is wrong.\n"),
                 }
@@ -60,9 +60,9 @@ fn ask(what: &str, shown: bool) -> std::io::Result<Option<String>> {
     Ok((n? > 0).then(|| line.trim_end_matches(['\n', '\r']).to_owned()))
 }
 
-fn shell(name: &str) -> Ended {
+fn shell(name: &str, home: &str) -> Ended {
     println!("'help' lists the commands, 'info' shows this computer.\n");
-    let status = std::process::Command::new("/sys/apps/sh").env("USER", name).env("HOME", "/home").current_dir("/home").status()?;
+    let status = std::process::Command::new("/sys/apps/sh").env("USER", name).env("HOME", home).current_dir(home).status()?;
     Ok(status.code().unwrap_or(1))
 }
 
@@ -79,6 +79,9 @@ pub fn mode() {
             };
             if !matches!(wanted.as_str(), "text" | "desktop") || o.rest.len() > 1 {
                 return misuse("the modes are text and desktop");
+            }
+            if wanted == "desktop" && !std::fs::exists("/sys/system").unwrap_or(false) {
+                return say("the desktop is not in this system. Install it first: sudo desktop install");
             }
             if o.has('n') && wanted == "text" {
                 return misuse("the text mode begins with the next start: 'reboot'");

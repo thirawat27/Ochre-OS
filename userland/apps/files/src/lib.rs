@@ -184,6 +184,8 @@ struct Main {
     large: bool,
     /// Where the menu was opened, and whether it is for files.
     menu: (Vec2, bool),
+    /// Other programs that open the chosen file, looked up when the menu opens.
+    others: Vec<&'static str>,
     cut: HashSet<String>,
     grid: bool,
     sort: Sort,
@@ -231,6 +233,7 @@ impl Main {
             typing: None,
             large: false,
             menu: (Vec2::ZERO, false),
+            others: Vec::new(),
             cut: HashSet::new(),
             grid: setting("files.grid", 0) != 0,
             sort: Sort { column: sort / 2, descending: sort % 2 == 1 },
@@ -850,6 +853,7 @@ impl Main {
             }
             Did::Menu(at, on_files) => {
                 self.menu = (at, on_files);
+                self.others = if on_files { show::others_for(&self.tab().chosen()) } else { Vec::new() };
                 ui.ctx.set_open(Self::menu_id(), true);
             }
             Did::Drop(paths, onto) => {

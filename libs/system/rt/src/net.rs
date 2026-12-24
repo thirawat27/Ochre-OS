@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 
 pub use tls::{ErrorKind as TlsErrorKind, SessionInfo};
 
-use crate::sys::{self, call1, call3, call4, check};
+use crate::sys::{self, call1, call2, call3, call4, check};
 use abi::{NetInfo, NetInfo6};
 
 /// An IPv4 or IPv6 address.
@@ -112,6 +112,10 @@ impl TcpStream {
         }
         Ok(())
     }
+    /// Calls give `EAGAIN` instead of waiting.
+    pub fn set_nonblocking(&self) -> Result<(), isize> {
+        check(call3(sys::NET_SETOPT, self.fd, abi::sock::OPT_NONBLOCK, 1)).map(|_| ())
+    }
     /// Receive; returns 0 when the peer closed the connection.
     pub fn recv(&self, buf: &mut [u8]) -> Result<usize, isize> {
         check(call3(sys::RECV, self.fd, buf.as_mut_ptr() as usize, buf.len()))
@@ -131,6 +135,42 @@ impl TcpStream {
 }
 
 impl Drop for TcpStream {
+    fn drop(&mut self) {
+        call1(sys::CLOSE, self.fd);
+    }
+}
+
+/// A TCP socket that waits for connections on every address of the machine.
+pub struct TcpListener {
+    fd: usize,
+}
+
+impl TcpListener {
+    /// Listens on `port` (0: a free one) with room for `backlog` connections that wait.
+    pub fn listen(port: u16, backlog: usize) -> Result<TcpListener, isize> {
+        let l = TcpListener { fd: check(call1(sys::SOCKET, abi::sock::TCP))? };
+        check(call2(sys::NET_BIND, l.fd, port as usize))?;
+        check(call2(sys::NET_LISTEN, l.fd, backlog))?;
+        Ok(l)
+    }
+    pub fn fd(&self) -> usize {
+        self.fd
+    }
+    pub fn port(&self) -> u16 {
+        let mut a = abi::SockAddr::default();
+        call2(sys::NET_SOCKNAME, self.fd, &mut a as *mut abi::SockAddr as usize);
+        a.port
+    }
+    /// The next connection, and who is at the other end. Waits so long at most (0: not at all, `EAGAIN`).
+    pub fn accept(&self, timeout_ms: usize) -> Result<(TcpStream, Addr), isize> {
+        let mut a = abi::SockAddr::default();
+        let fd = check(call3(sys::NET_ACCEPT, self.fd, &mut a as *mut abi::SockAddr as usize, timeout_ms))?;
+        let from = if a.family as usize == abi::sock::AF_INET6 { Addr::V6(a.ip) } else { Addr::V4([a.ip[0], a.ip[1], a.ip[2], a.ip[3]]) };
+        Ok((TcpStream { fd }, from))
+    }
+}
+
+impl Drop for TcpListener {
     fn drop(&mut self) {
         call1(sys::CLOSE, self.fd);
     }

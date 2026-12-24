@@ -1,0 +1,60 @@
+about: Basic commands in the text mode: dd, tac, expr, strings, hostname, nproc, groups, timeout, mount, free and sync write what they should; ss and lsof show the user's own programs, and those of root only with sudo
+machine: boot=text
+fixture: fresh-home
+markers: selftest: PASS
+after: expect: ok /tmp/b | expect: ok /tmp/t | expect: ok /tmp/m | expect: ok /tmp/g | expect: ok /tmp/d | expect: ok /tmp/s | expect: ok /tmp/o | expect: ok /tmp/p | expect: ok /tmp/q
+forbidden: panic | expect: FAIL | (console) killed | (sh) killed
+script:
+sleep 1500
+type dd if=/dev/zero bs=1K count=3 status=none | wc -c > /tmp/a; printf "a\nb\nc" | tac >> /tmp/a; expr 7 "*" 6 >> /tmp/a; hostname >> /tmp/a; nproc | grep -c "^[1-9]" >> /tmp/a; groups >> /tmp/a
+key ret
+sleep 2500
+type paste -s -d, /tmp/a > /tmp/b; run selftest expect /tmp/b 3072,c,b,a,42,ochre,1,user
+key ret
+wait expect: ok /tmp/b
+type timeout 1 sleep 60; echo $? > /tmp/a; timeout 30 false; echo $? >> /tmp/a; timeout x true; echo $? >> /tmp/a; paste -s -d, /tmp/a > /tmp/t; run selftest expect /tmp/t 124,1,2
+key ret
+wait expect: ok /tmp/t
+type mount -t ext4 > /tmp/m; run selftest expect /tmp/m on /home type ext4 (rw)
+key ret
+wait expect: ok /tmp/m
+type sync && free -m | grep -c Memory: > /tmp/g; run selftest expect /tmp/g 1
+key ret
+wait expect: ok /tmp/g
+type strings -n 8 /sys/apps/selftest | grep "perm: ids" > /tmp/d; run selftest expect /tmp/d perm: ids
+key ret
+wait expect: ok /tmp/d
+type nc -l 7777 > /tmp/n &
+key ret
+sleep 1500
+type ss -l > /tmp/s; run selftest expect /tmp/s *:7777
+key ret
+wait expect: ok /tmp/s
+type lsof /tmp/n > /tmp/o; run selftest expect /tmp/o nc
+key ret
+wait expect: ok /tmp/o
+# Nothing of root's: the console is one of its programs.
+type lsof | grep -c console > /tmp/p; run selftest expect /tmp/p 0
+key ret
+wait expect: ok /tmp/p
+type passwd
+key ret
+sleep 900
+key ret
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+sleep 1500
+type sudo lsof > /tmp/q
+key ret
+sleep 1200
+type abc123
+key ret
+sleep 2500
+type run selftest expect /tmp/q /sys/apps/console
+key ret
+wait expect: ok /tmp/q
+shot basic-tools

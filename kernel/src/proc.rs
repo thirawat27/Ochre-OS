@@ -49,7 +49,7 @@ pub struct SpawnOpts {
     pub cred: Option<crate::users::Cred>,
 }
 
-pub const MAX_FDS: usize = 64;
+pub const MAX_FDS: usize = abi::MAX_OPEN;
 const MAX_EVENTS: usize = 512;
 
 pub struct Process {
@@ -301,11 +301,16 @@ pub fn spawn_ex(path: &str, args: &[String], ppid: u32, opts: SpawnOpts) -> Resu
 
 /// Create an extra thread in the current process.
 pub fn thread_create(entry: usize, stack_top: usize, arg: usize) -> Result<u32, isize> {
+    // The end of a stack is the address behind it.
+    let stack = stack_top & !0xf;
+    if !crate::mm::user::is_addr(entry) || !stack.checked_sub(16).is_some_and(crate::mm::user::is_addr) {
+        return Err(-err::EINVAL);
+    }
     let p = current_process().ok_or(-err::EINVAL)?;
     if p.killed.load(Ordering::Relaxed) {
         return Err(-err::ESRCH);
     }
-    let frame = <Arch as Context>::new_user_frame(entry, stack_top & !0xf, arg, 0);
+    let frame = <Arch as Context>::new_user_frame(entry, stack, arg, 0);
     p.live_threads.fetch_add(1, Ordering::AcqRel);
     let t = match sched::spawn_user(p.clone(), &p.name, frame) {
         Some(t) => t,
@@ -352,6 +357,8 @@ fn finalize(p: Arc<Process>) {
     crate::wm::process_exited(p.pid);
     crate::audio::process_exited(p.pid);
     crate::futex::process_exited(p.pid);
+    // Before `wait` returns, so that the next program can have the memory.
+    p.aspace.lock().clear();
     // Tell the parent first: once `wait` can see the exit code (on another
     // CPU it may look at any moment), `SIGCHLD` must already be pending.
     if let Some(parent) = get(p.ppid) {
@@ -374,7 +381,7 @@ fn finalize(p: Arc<Process>) {
         crate::wm::notify_crash(p.pid, &p.name, crash);
     }
     EXIT_WQ.wake_all();
-    // `p` (and with it the address space) is dropped here.
+    // `p` (and with it the page tables) is dropped here.
 }
 
 /// Exit the current process.
@@ -503,6 +510,8 @@ pub fn user_fault(kind: i32, addr: usize, pc: usize) -> ! {
     if let Some(p) = current_process() {
         klog!("proc: pid {} ({}) killed: {} at {:#x} (pc {:#x})", p.pid, p.name, abi::fault::name(kind), addr, pc);
         p.crashed.store(kind, Ordering::Relaxed);
+        // `exit_current` never returns: what is held here would keep the process and its memory.
+        drop(p);
         exit_current(-(100 + kind));
     }
     panic!("user fault without a process");

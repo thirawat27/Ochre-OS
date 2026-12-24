@@ -21,7 +21,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   futexes, pipes, W^X everywhere, SMEP/SMAP (x86) and PAN/PXN/UXN (ARM), guard-paged
   kernel stacks, a crash in one app never takes the system down.
 - **Window server** in the kernel: blurred glass, shadows, 3D window animations, edge
-  snapping, notifications, a lock screen. Colour is 16 bits per channel end to end,
+  snapping, notifications, a lock screen, several screens (virtio-gpu). Colour is 16 bits per channel end to end,
   dithered for 8-bit displays.
 - **Desktop**: a bar along the lower edge, and three sheets that stand on it: the programs
   with a search, what is going on now (notifications, month, volume, switches), and the open
@@ -53,6 +53,8 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 - **Text mode**: the system without a desktop, for small machines and servers: terminals on
   Alt+F1 to Alt+F6 or on the serial port, with a login. `sudo mode text` and `sudo mode desktop`
   change what starts.
+- **Services**: programs that start with the computer and come back after a crash, controlled with
+  `service`; the first one is a small web server. See [docs/SERVICES.md](docs/SERVICES.md).
 - **At a glance**: `info` shows the computer and its system beside the logo, `beep` sounds the
   speaker of a PC.
 - **Sandboxes**: `contain` starts a program that reaches only the files, and the network or
@@ -67,7 +69,7 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Files | folders, search, copy / cut / paste, drag and drop, rename, trash, USB drives |
 | Notepad | tabs, undo / redo, find and replace, line numbers, zoom, word wrap |
 | Terminal | shell with tabs, pipes, redirection, variables, aliases and completion (`help` lists the commands; `sudo`, `passwd`, `chmod`, `chown`, `ls -l` for users and permissions); a program typed by name runs in the foreground with live output and input (<kbd>Ctrl</kbd>+<kbd>D</kbd> ends input, <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it) |
-| Command-line tools | `grep`, `sed`, `find`, `sort`, `xargs`, `tar`, `zip`, `gzip`, `curl`, `wget`, `nc`, `less`, `top`, `diff` and more, in `userland/shell/tools` |
+| Command-line tools | `grep`, `sed`, `find`, `sort`, `xargs`, `tar`, `zip`, `gzip`, `curl`, `wget`, `nc`, `less`, `top`, `diff`, `dd`, `expr`, `timeout`, `free`, `ss`, `lsof` and more; `useradd`, `usermod`, `userdel`, `groupadd` and `groupdel` for accounts; in `userland/shell/tools` |
 | Browser | pages laid out and drawn by [Blitz](https://github.com/DioxusLabs/blitz) (grid, flexbox, floats, sticky, gradients, shadows, transforms, web fonts, SVG), forms, cookies, a cache and our own JavaScript (modules, `fetch`, custom elements, storage), over HTTP and HTTPS; tabs, pages that load in the background, select and copy text, find in page, zoom, back / forward, history, bookmarks, suggestions while typing an address, downloads to `/home/Downloads` |
 | Settings, Task Manager | looks, desktop, display, sound, network, time, language, startup, default apps; CPU and memory of each process |
 | Screenshot | <kbd>PrintScreen</kbd> saves a 16-bit PNG to `/home/Pictures` |
@@ -182,6 +184,11 @@ with a 256 MiB EFI system partition (Limine, the kernel and the system image) an
 an ext4 `/home` on the rest. The installed disk starts with **UEFI** firmware (not
 legacy BIOS). Cancel or <kbd>Esc</kbd> goes on to the live desktop without touching any
 disk. From a terminal as root: `installer --list`, `installer --install <disk> --yes`.
+
+*Text only* installs a much smaller system with terminals and no desktop (`--text` on the command
+line; `ochre run --text` tries it). `sudo desktop install` (set a password with `passwd` first) adds the desktop later, from the install medium, a
+folder, an `.iso` file or a web address; `sudo desktop remove` takes it out again and `desktop status`
+tells what is there.
 
 Try it in QEMU: `ochre suite --only install` installs on a blank disk and then
 starts that disk on its own.

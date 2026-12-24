@@ -18,7 +18,7 @@ const DIR: &str = "/tmp/.perm";
 const STRANGER: u32 = 2000;
 
 /// Every check: (name, passed).
-pub fn checks() -> [(&'static str, bool); 6] {
+pub fn checks() -> [(&'static str, bool); 7] {
     // Wrong passwords are answered after a deliberate wait: run that child
     // while the other checks go on, so boot is not slowed down.
     let elevate = proc::spawn("/sys/apps/selftest", &["perm-elevate", "user"]);
@@ -27,6 +27,7 @@ pub fn checks() -> [(&'static str, bool); 6] {
         ("perm: ids and account names", ids()),
         ("perm: root's chmod / chown", root_attrs()),
         ("perm: what another user is refused", stranger()),
+        ("perm: programs started as another user", started_as()),
         ("perm: signals only to own processes", crate::run(&["perm-signal", &format!("{}", proc::getpid())]) == 0),
         ("perm: elevate / passwd refusals", elevate.and_then(proc::wait) == Ok(0) && elevate_stranger.and_then(proc::wait) == Ok(0)),
         ("perm: /home owners", home()),
@@ -42,6 +43,9 @@ fn ids() -> bool {
             user::name_of(0).as_deref() == Ok("root"),
             user::name_of(user::DEFAULT_UID).as_deref() == Ok("user"),
             user::name_of(424_242) == Err(-err::ENOENT),
+            user::group_name(0).as_deref() == Ok("root") && user::group_name(user::DEFAULT_GID).as_deref() == Ok("user"),
+            user::group_name(424_242) == Err(-err::ENOENT),
+            sys::call3(sys::GROUP_NAME, 0, small.as_mut_ptr() as usize, small.len()) == -err::ERANGE,
             sys::call3(sys::USER_NAME, 0, small.as_mut_ptr() as usize, small.len()) == -err::ERANGE,
             sys::call3(sys::USER_NAME, 1 << 40, small.as_mut_ptr() as usize, small.len()) == -err::ENOENT,
             // Kernel-made and initial files: the system image is root's and read-only.
@@ -100,7 +104,17 @@ fn stranger() -> bool {
     let ready = prepare();
     // Root itself may not run a file nobody may execute.
     let root_noexec = proc::spawn(&format!("{}/prog", DIR), &[]) == Err(-err::EACCES);
-    let code = crate::run(&["perm-user"]);
+    // Things that the child must not see: root's open file, and a socket (if there is a network).
+    let secret = fs::File::open_read(&format!("{}/secret", DIR));
+    let fd = secret.as_ref().map_or(0, |f| f.fd());
+    let own_file = fs::read_link(&format!("/proc/self/fd/{fd}")).as_deref() == Ok(&format!("{}/secret", DIR));
+    let socket = sys::call1(sys::SOCKET, rt::abi::sock::UDP);
+    let own_socket = socket < 0 || fs::read_to_string("/proc/sockets").is_ok_and(|s| s.lines().any(|l| l.ends_with(&format!(" {}", proc::getpid()))));
+    let code = crate::run(&["perm-user", &format!("{}", proc::getpid()), &format!("{fd}")]);
+    if socket >= 0 {
+        fs::close_fd(socket as usize);
+    }
+    drop(secret);
     if code != 0 {
         rt::println!("selftest: perm-user failed at check {}", code - 10);
     }
@@ -109,7 +123,40 @@ fn stranger() -> bool {
     let _ = fs::remove_all(DIR);
     let _ = fs::remove("/tmp/.perm-roots");
     let _ = fs::remove("/tmp/.perm-mine");
-    check_all("perm stranger", &[ready, root_noexec, code == 0, runs])
+    check_all("perm stranger", &[ready, root_noexec, code == 0, runs, own_file, own_socket])
+}
+
+fn start_as(path: &str, args: &[&str], uid: u32) -> Result<u32, isize> {
+    proc::spawn_as(path, args, "/", [-1; 3], &[], (uid, uid))
+}
+
+/// Root starts a program as somebody else, and what that one may not run is not run.
+fn started_as() -> bool {
+    let private = "/tmp/.perm-program";
+    let ready = fs::copy("/sys/apps/whoami", private).is_ok() && user::chmod(private, 0o700).is_ok();
+    let ok = [
+        start_as("/sys/apps/selftest", &["perm-as"], STRANGER).and_then(proc::wait) == Ok(0),
+        user::uid() == user::ROOT,
+        ready && start_as(private, &[], STRANGER) == Err(-err::EACCES),
+        start_as("/sys/apps/selftest", &["perm-as"], user::KEEP) == Err(-err::EINVAL),
+    ];
+    let _ = fs::remove(private);
+    check_all("perm as", &ok)
+}
+
+/// Child `selftest perm-as`, started as `STRANGER`.
+pub fn as_child() -> i32 {
+    let is_stranger = user::uid() == STRANGER && user::gid() == STRANGER && user::set_uid(0) == Err(-err::EPERM);
+    let ok = [
+        is_stranger,
+        // Not even as itself.
+        start_as("/sys/apps/whoami", &[], 0) == Err(-err::EPERM),
+        start_as("/sys/apps/whoami", &[], STRANGER) == Err(-err::EPERM),
+        // The names of the system.
+        rt::local::listen("ochre.services", 1) == Err(-err::EPERM),
+        rt::local::listen("ochre.anything", 1) == Err(-err::EPERM),
+    ];
+    !check_all("perm as another", &ok) as i32
 }
 
 fn drop_to(uid: u32) -> bool {
@@ -118,7 +165,7 @@ fn drop_to(uid: u32) -> bool {
 
 /// Child `selftest perm-user`: runs as `STRANGER`; returns 0, or 10 + the
 /// index of the first failed check.
-pub fn user_child() -> i32 {
+pub fn user_child(root_pid: u32, root_fd: usize) -> i32 {
     if !drop_to(STRANGER) {
         return 9;
     }
@@ -165,6 +212,9 @@ pub fn user_child() -> i32 {
         fs::remove("/tmp/.perm-mine").is_ok(),
         // Creating with CREATE where it is allowed gives a file we own.
         open("/tmp/.perm-mine", CREATE | WRITE).is_ok() && fs::remove("/tmp/.perm-mine").is_ok(),
+        // What root's programs have open, and their sockets.
+        root_pid > 0 && fs::read_dir(&format!("/proc/{root_pid}/fd")).is_err() && fs::read_link(&format!("/proc/{root_pid}/fd/{root_fd}")).is_err(),
+        fs::read_to_string("/proc/sockets").is_ok_and(|s| !s.lines().any(|l| l.ends_with(&format!(" {root_pid}")))),
     ];
     match ok.iter().position(|x| !x) {
         None => 0,
@@ -219,6 +269,10 @@ pub fn elevate_child(who: Option<&str>) -> i32 {
                 // The account file is root's alone.
                 fs::read("/home/.ochre/passwd").is_err(),
                 fs::read_dir("/home/.ochre").is_err(),
+                // Nor can another folder take its place.
+                fs::mkdir("/home/.ochre") == Err(-err::EEXIST),
+                fs::write("/home/.ochre/passwd", b"").is_err() && fs::write("/home/.ochre/groups", b"").is_err(),
+                fs::rename("/home/.ochre", "/home/.selftest-taken").is_err(),
             ];
             match ok.iter().position(|x| !x) {
                 None => 0,
@@ -250,7 +304,8 @@ fn home() -> bool {
     let ok = [
         h.uid == 0 && h.mode == 0o1777,
         fs::stat("/home/Documents").is_ok_and(|s| s.uid == user::DEFAULT_UID),
-        fs::stat("/home/.ochre").map_or(true, |s| s.uid == 0 && s.mode == 0o700),
+        // There from the start, so that nobody else can make it.
+        fs::stat("/home/.ochre").is_ok_and(|s| s.uid == 0 && s.mode == 0o700),
     ];
     check_all("perm home", &ok)
 }

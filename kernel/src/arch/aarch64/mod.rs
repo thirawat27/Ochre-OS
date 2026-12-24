@@ -325,6 +325,7 @@ fn counter() -> u64 {
 
 impl Mmu for Arch {
     const SHARED_KERNEL_ROOT: bool = false;
+    const PTE_VALID: u64 = paging::VALID;
     fn pte_table(pa: usize, user: bool) -> u64 {
         paging::pte_table(pa, user)
     }
@@ -615,11 +616,16 @@ unsafe extern "C" fn ap_entry(info: *const crate::boot::limine::MpInfo) -> ! {
     crate::smp::ap_main(idx)
 }
 
-pub fn tlb_shootdown_user(_asid: u16) {
-    // TLBI ... IS instructions are broadcast in the inner shareable domain.
+/// The TLBI ... IS instructions of `flush_page` reach all processors, and their DSB has waited.
+#[must_use]
+pub fn tlb_shootdown_user(_root: usize) -> bool {
+    true
 }
 
-pub fn tlb_shootdown_kernel() {}
+#[must_use]
+pub fn tlb_shootdown_kernel() -> bool {
+    true
+}
 
 /// A hardware random number from RNDR (ARMv8.5-RNG), if implemented.
 pub fn hw_random() -> Option<u64> {

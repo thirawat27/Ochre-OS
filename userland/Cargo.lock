@@ -881,6 +881,7 @@ dependencies = [
  "abi",
  "alovira-ochre",
  "archive",
+ "installer",
  "manual",
  "pkg",
  "rt",
@@ -1477,6 +1478,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "httpd"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+]
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1747,6 +1756,7 @@ dependencies = [
  "ext4",
  "fat",
  "gpt",
+ "pkg",
  "rt",
  "sha256",
 ]
@@ -2923,6 +2933,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "services"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+]
+
+[[package]]
 name = "servo_arc"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2955,6 +2973,20 @@ dependencies = [
 [[package]]
 name = "sha256"
 version = "0.1.0"
+
+[[package]]
+name = "shell"
+version = "0.1.0"
+dependencies = [
+ "httpd",
+ "installer",
+ "rt",
+ "services",
+ "store",
+ "terminal",
+ "tools",
+ "wasm",
+]
 
 [[package]]
 name = "shlex"
@@ -3432,8 +3464,6 @@ dependencies = [
  "store",
  "taskmgr",
  "terminal",
- "tools",
- "wasm",
 ]
 
 [[package]]

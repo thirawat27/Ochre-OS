@@ -15,7 +15,10 @@ use linked_list_allocator::Heap;
 use super::{PAGE_SIZE, frame, p2v};
 use crate::sync::SpinLock;
 
-const MAX_REGIONS: usize = 32;
+const MAX_REGIONS: usize = 64;
+/// The heap grows by at least this, or by [`LEAST_GROWTH`] when the memory has no such piece.
+const GROWTH: usize = 16 << 20;
+const LEAST_GROWTH: usize = 1 << 20;
 const MAX_CPUS: usize = crate::percpu::MAX_CPUS;
 
 struct Regions {
@@ -70,9 +73,9 @@ impl KernelAllocator {
                     }
                 }
             }
-            // Grow: at least 16 MiB or twice the request.
-            let want = (layout.size() + layout.align()).saturating_mul(2).max(16 << 20);
-            if !grow(want) {
+            // Grow: twice the request, or what it needs (the heap has some words of its own).
+            let least = layout.size().saturating_add(layout.align()).saturating_add(PAGE_SIZE);
+            if !grow(least.saturating_mul(2).max(GROWTH)) && !grow(least.max(LEAST_GROWTH)) {
                 return core::ptr::null_mut();
             }
         }

@@ -11,6 +11,7 @@ use alovira::{ACCENTS, FileDialog, WALLPAPERS, files, icons};
 use rt::settings::{get_str, key_of, store_str};
 
 use crate::looks;
+use crate::system::System;
 use crate::{Section, account, get, set};
 
 const HEAD: &str = "ochre-settings";
@@ -55,10 +56,15 @@ fn all() -> impl Iterator<Item = &'static str> {
     Section::ALL.iter().flat_map(|s| names(s.0)).copied().chain(["language"])
 }
 
-fn is_usual(section: Section) -> bool {
+fn is_usual(section: Section, system: &mut System) -> bool {
     let own = names(section).iter().filter_map(|n| key_of(n)).all(|k| get(k) == config::usual(k));
-    own && (section != Section::Programs
-        || files::KINDS.iter().all(|(kind, _)| get_str(&format!("default.{kind}")).is_none_or(|p| Some(p.as_str()) == files::choice(kind, None))))
+    own && (section != Section::Programs || system.has_first_openers())
+}
+
+/// Whether nobody has chosen another program for a kind of file. What is installed does not matter:
+/// the first one opens the files again as soon as it is there.
+pub fn is_first(all: &[&str], chosen: Option<&str>) -> bool {
+    chosen.is_none_or(|c| all.first() == Some(&c))
 }
 
 fn reset(section: Section) {
@@ -68,21 +74,19 @@ fn reset(section: Section) {
         }
     }
     if section == Section::Programs {
-        for (kind, _) in files::KINDS {
-            if let Some(p) = files::choice(kind, None) {
-                _ = store_str(&format!("default.{kind}"), p);
-            }
+        for (kind, all) in files::KINDS {
+            _ = store_str(&format!("default.{kind}"), all[0]);
         }
     }
     rt::println!("settings: page back to its first values");
 }
 
 /// The button at the end of a page that makes everything on it as it was at first.
-pub fn reset_button(ui: &mut Ui, section: Section, asks: &mut bool) {
+pub fn reset_button(ui: &mut Ui, section: Section, system: &mut System, asks: &mut bool) {
     if names(section).is_empty() && section != Section::Programs {
         return;
     }
-    let usual = is_usual(section);
+    let usual = is_usual(section, system);
     // A look is also about the bar and the windows, so there are two ways back.
     ui.flow(if section == Section::Look { 2 } else { 1 }, |ui, i| match i {
         0 if ui.enabled(!usual, |ui| ui.add(Button::new(tr("Reset this page")).icon(icons::UNDO)).clicked) => *asks = true,
@@ -96,6 +100,7 @@ pub fn reset_button(ui: &mut Ui, section: Section, asks: &mut bool) {
     match ui.alert(asks, tr("Reset this page?"), text, &[tr("Cancel"), tr("Reset")]) {
         Some(1) => {
             reset(section);
+            system.look_again();
             *asks = false;
         }
         Some(_) => *asks = false,
@@ -359,6 +364,15 @@ mod tests {
         let without = [config::RESOLUTION];
         assert_eq!((1..=last).filter(|k| !keys.contains(k)).collect::<Vec<_>>(), without);
         assert!(keys.iter().all(|k| is_good(*k, config::usual(*k))));
+    }
+
+    #[test]
+    fn a_reset_does_not_choose_what_stands_in() {
+        // Without Photos a picture opens in Browser, but Browser is not what the reset leaves.
+        let (_, all) = files::KINDS.into_iter().find(|k| k.0 == "image").unwrap();
+        assert_eq!(files::choose("image", Some(all[0]), |p| p == "browser"), Some("browser"));
+        assert_eq!(files::choose("image", Some(all[0]), |_| true), Some("imageview"));
+        assert!(is_first(all, None) && is_first(all, Some("imageview")) && !is_first(all, Some("browser")));
     }
 
     #[test]

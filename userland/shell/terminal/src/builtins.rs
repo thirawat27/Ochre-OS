@@ -257,7 +257,7 @@ fn set(key: usize, name: &str, value: i64, c: &mut Context) -> i32 {
 
 /// What the terminal can do itself, and how it is written.
 const COMMANDS: [(&str, &str); 26] = [
-    ("help [name]", "show this help, or explain one command"),
+    ("help [name], man [name]", "show this help, or explain one command"),
     ("ls [-l] [-a] [dir]", "list files (-l: permissions and owners, -a: hidden ones)"),
     ("cd <dir> / cd - / pwd", "change / go back / show directory"),
     ("cat <file>", "print a file"),
@@ -281,8 +281,8 @@ const COMMANDS: [(&str, &str); 26] = [
     ("alias ll='ls -l', unalias, type", "short names; what a name stands for"),
     ("NAME=value, export, unset, $NAME", "variables of the terminal"),
     ("source <file>", "run the lines of a file"),
-    ("echo, clear, history [-c]", ""),
-    ("shutdown, reboot, exit", ""),
+    ("echo [-n] <text>, clear, history [-c]", "print a text, empty the screen, lines typed before (-c: forget them)"),
+    ("shutdown, reboot, exit, logout", "turn off or start again the computer, close the terminal"),
 ];
 
 /// How commands go together.
@@ -675,6 +675,7 @@ fn list(path: &str, long: bool, hidden: bool, names_only: bool, c: &mut Context)
         owners.push((uid, n.clone()));
         n
     };
+    let group = |gid: u32| rt::user::group_name(gid).unwrap_or_else(|_| gid.to_string());
     // Other programs want names, people want to know more.
     let short = !long && (names_only || !c.out.is_screen());
     // A narrow window has less room for the names.
@@ -696,7 +697,7 @@ fn list(path: &str, long: bool, hidden: bool, names_only: bool, c: &mut Context)
             let mode = rt::user::mode_string(s.mode, s.is_dir != 0);
             let mode = if link.is_some() { format!("l{}", mode.get(1..).unwrap_or_default()) } else { mode };
             let size = if s.is_dir != 0 { "-".into() } else { alovira::files::size(s.size) };
-            c.out.line(&format!("  {mode} {:<8} {:<8} {size:>10}  {target}", owner(s.uid), owner(s.gid)));
+            c.out.line(&format!("  {mode} {:<8} {:<8} {size:>10}  {target}", owner(s.uid), group(s.gid)));
         } else if link.is_some() {
             c.out.styled(&format!("  {target}"), DIM);
         } else if e.is_dir != 0 {
@@ -1017,8 +1018,9 @@ mod tests {
         let how = |name: &str| lines_about(name).map(|l| l.0).collect::<Vec<_>>();
         assert_eq!(how("chown"), how("chmod"));
         assert_eq!(how("ping6"), how("ip"));
+        assert!(COMMANDS.iter().all(|(_, does)| !does.is_empty()));
         assert!(how("dir").is_empty() && how("").is_empty());
-        assert!(["cd", "pwd", "whoami", "mem", "unset", "reboot"].iter().all(|n| how(n).len() == 1));
+        assert!(["cd", "pwd", "whoami", "mem", "unset", "reboot", "man", "logout"].iter().all(|n| how(n).len() == 1));
     }
 
     fn words(s: &str) -> Vec<String> {

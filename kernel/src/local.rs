@@ -131,6 +131,9 @@ pub fn sys_listen(name: usize, len: usize, backlog: usize) -> Result<isize, isiz
         return Err(-err::EINVAL);
     }
     let p = cur()?;
+    if name.starts_with(local::SYSTEM) && !p.cred().is_root() {
+        return Err(-err::EPERM);
+    }
     let l = Arc::new(Listener { name: name.clone(), queue: SpinLock::new(VecDeque::new()), backlog, wq: WaitQueue::new() });
     {
         let mut names = NAMES.lock();

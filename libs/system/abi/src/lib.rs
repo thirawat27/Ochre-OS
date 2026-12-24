@@ -101,7 +101,7 @@ pub mod sys {
     /// Shown as a toast (unless Do Not Disturb is on) and kept in the list;
     /// clicking the toast starts the action (`program [argument]`). Title
     /// ≤ 100 characters, body ≤ 500, action ≤ 256 bytes; more than 10 posts
-    /// a minute from one process: `EAGAIN`.
+    /// a minute from one process: `EAGAIN`. From a sandbox the action is left out.
     pub const NOTIFY: usize = 66;
     /// `NOTIFY_LIST(buf, len)` -> full length of the list as text, newest
     /// first: `id \t unix time \t app \t title \t body` lines (line breaks
@@ -216,9 +216,18 @@ pub mod sys {
     pub const SANDBOX: usize = 159;
     /// (name, len, password, len): root becomes this account. Returns its uid.
     pub const LOGIN: usize = 165;
+    /// `SCREENS(*mut ScreenPlace, n)` -> how many screens there are: the place of each on the
+    /// desktop ([`crate::ScreenPlace`]), the main one first. `SCREEN_INFO` and `SCREEN_CAPTURE`
+    /// know only that one, which begins at (0, 0).
+    pub const SCREENS: usize = 170;
+    /// `SCREEN_PART(*const Rect, *mut u64, n)` -> pixels: a picture of a part of the desktop, over
+    /// several screens if it is so large. What no screen shows is 0.
+    pub const SCREEN_PART: usize = 171;
     /// `(uid, *mut u8, len)` -> length of the account name of `uid`
     /// (`ENOENT` for an unknown id).
     pub const USER_NAME: usize = 126;
+    /// `(gid, *mut u8, len)` -> length of the name of group `gid` (`ENOENT` for an unknown one).
+    pub const GROUP_NAME: usize = 127;
     /// `(*mut PowerInfo)`: power button, batteries, AC adapter and lid as
     /// ACPI reports them.
     pub const POWER_INFO: usize = 130;
@@ -408,6 +417,11 @@ pub mod pty {
 pub mod local {
     /// Longest name (as a Unix-domain socket path).
     pub const MAX_NAME: usize = 108;
+    /// Names that begin like this can only be taken by root (`EPERM`), so that who connects to
+    /// one knows that a program of the system answers.
+    pub const SYSTEM: &str = "ochre.";
+    /// Where the service manager listens.
+    pub const SERVICES: &str = "ochre.services";
     /// Longest queue of connections waiting for `LOCAL_ACCEPT`.
     pub const MAX_BACKLOG: usize = 128;
     /// Flag: reads, writes and accepts return `EAGAIN` instead of waiting.
@@ -696,6 +710,9 @@ pub struct SpawnEx {
 pub mod spawn {
     /// The block is a [`SpawnEnv`](crate::SpawnEnv).
     pub const ENV: u32 = 1;
+    /// The block is a [`SpawnAs`](crate::SpawnAs): the new process runs as another user. Only for
+    /// root (`EPERM`).
+    pub const AS: u32 = 2;
 }
 
 /// Parameters of `SPAWN_EX` with [`spawn::ENV`]. What stands behind [`SpawnEx`] is only read with
@@ -708,6 +725,15 @@ pub struct SpawnEnv {
     /// all that the new process would have by itself.
     pub env_ptr: u64,
     pub env_len: u64,
+}
+
+/// Parameters of `SPAWN_EX` with [`spawn::AS`]. The variables count only with [`spawn::ENV`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SpawnAs {
+    pub env: SpawnEnv,
+    pub uid: u32,
+    pub gid: u32,
 }
 
 /// Environment variables between programs: UTF-8, `NAME=value` with a NUL after each. A name is
@@ -1262,6 +1288,20 @@ pub struct ScreenInfo {
     pub refresh: u32,
 }
 
+/// A screen on the desktop (`SCREENS`). Screens stand side by side, their upper edges at y = 0.
+/// The main one begins at (0, 0); what is left of it has negative places.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScreenPlace {
+    /// Number of the output of the graphics card.
+    pub output: u32,
+    /// 1: the main screen.
+    pub main: u32,
+    pub rect: Rect,
+    /// What the bar leaves of it for windows.
+    pub room: Rect,
+}
+
 /// What the compositor has done since boot (`WM_STATS`): frames composed,
 /// time spent composing them (nanoseconds), pixels redrawn.
 #[repr(C)]
@@ -1358,7 +1398,7 @@ pub mod config {
     pub const WALLPAPER: usize = 4;
     /// Animations / transparency effects (1 = on).
     pub const EFFECTS: usize = 9;
-    /// Display mode: (w << 16) | h
+    /// Display mode of the main screen: (w << 16) | h
     pub const RESOLUTION: usize = 5;
     /// Keyboard layout currently active (0 = US, 1 = Kedmanee)
     pub const KBD_LAYOUT: usize = 6;
@@ -1472,6 +1512,23 @@ pub mod config {
     pub const WINDOW_GLASS: usize = 58;
     /// Programs that start from now on draw on the 3D graphics card, if there is one (1).
     pub const DRAW_ON_CARD: usize = 59;
+    /// Number of the output whose screen is the main one, with the bar. While that is not plugged
+    /// in, it is the first one.
+    pub const SCREEN_MAIN: usize = 60;
+    /// The outputs from left to right: 4 bits for each, from the lowest ones on, with its number
+    /// and one. Those that are missing come at the right.
+    pub const SCREEN_ORDER: usize = 61;
+    /// Display mode of an output: [`screen_size`]. It may be one that is not plugged in yet. Reads
+    /// as the last one that was set.
+    pub const SCREEN_SIZE: usize = 62;
+    /// As many screens as the window server uses.
+    pub const MAX_SCREENS: usize = 8;
+
+    /// A value for [`SCREEN_SIZE`]. That of output 0 is one for [`RESOLUTION`], too.
+    pub const fn screen_size(output: u32, w: u32, h: u32) -> i64 {
+        (output as i64) << 32 | (w as i64 & 0xffff) << 16 | h as i64 & 0xffff
+    }
+
     /// Number of settings the kernel keeps.
     pub const COUNT: usize = 64;
 
@@ -1571,6 +1628,9 @@ pub mod config {
             SOUND_EVENTS => (0, 63),
             TOAST_TIME => (2, 30),
             CORNERS => (0, 0xffff),
+            SCREEN_MAIN => (0, MAX_SCREENS as i64 - 1),
+            SCREEN_ORDER => (0, 0xffff_ffff),
+            SCREEN_SIZE => (0, screen_size(MAX_SCREENS as u32 - 1, 0xffff, 0xffff)),
             _ => (i64::MIN, i64::MAX),
         }
     }
@@ -1589,8 +1649,11 @@ pub mod sock {
     /// receive an IPv6 address (AAAA record) when the name has no IPv4
     /// address. The call then returns 4 (address in the first 4 bytes) or 6.
     pub const RESOLVE_ANY: usize = 1;
-    /// Most connections a listening socket keeps waiting.
-    pub const MAX_BACKLOG: usize = 16;
+    /// Most connections a listening socket keeps waiting. Each place has the buffers of a
+    /// connection (96 KiB) from the start.
+    pub const MAX_BACKLOG: usize = 64;
+    /// What programs ask for that do not say how many.
+    pub const USUAL_BACKLOG: usize = 16;
     /// Largest UDP datagram sent or received (no IP fragmentation).
     pub const MAX_DATAGRAM: usize = 1472;
     /// `NET_SETOPT` options.
@@ -1665,6 +1728,8 @@ pub const VERSION: &str = "Ochre 0.1";
 /// Longest path (in bytes) a system call accepts, and the longest symbolic
 /// link target. The C library's `PATH_MAX` is the same value.
 pub const MAX_PATH: usize = 4096;
+/// Most descriptors that a process has open.
+pub const MAX_OPEN: usize = 256;
 
 #[cfg(test)]
 mod tests {
@@ -1718,6 +1783,7 @@ mod tests {
         // (kernel memory would leak through it): every byte is a named field.
         assert_eq!(core::mem::size_of::<SpawnEx>(), 3 * 4 + 4 + 8 + 8);
         assert_eq!(core::mem::size_of::<SpawnEnv>(), core::mem::size_of::<SpawnEx>() + 8 + 8);
+        assert_eq!(core::mem::size_of::<SpawnAs>(), core::mem::size_of::<SpawnEnv>() + 4 + 4);
         assert_eq!(core::mem::size_of::<DiskSpace>(), 8 + 8);
         assert_eq!(core::mem::size_of::<PollFd>(), 4 + 2 + 2);
         assert_eq!(core::mem::size_of::<ProcInfo>(), 6 * 4 + 8 + 8 + 32);
@@ -1726,6 +1792,7 @@ mod tests {
         assert_eq!(core::mem::size_of::<PowerInfo>(), 4 + 6 + 2);
         assert_eq!(core::mem::size_of::<Stat>(), 8 + 8 + 4 + 4 + 2 + 1 + 1 + 1 + 3);
         assert_eq!(core::mem::size_of::<ScreenInfo>(), 6 * 4);
+        assert_eq!(core::mem::size_of::<ScreenPlace>(), 2 * 4 + 2 * 16);
         assert_eq!(core::mem::size_of::<WmStats>(), 8 * 8);
         assert_eq!(core::mem::size_of::<WinInfo>(), 4 + 4 + 16 + 4 + 4 + 64 + 32 + 4 + 4);
         assert_eq!(core::mem::size_of::<NetInfo>(), 4 + 4 + 4 + 4 + 4 + 4 + 6 + 2 + 8 + 8 + 16);

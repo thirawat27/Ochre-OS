@@ -45,10 +45,10 @@ impl Drop for ShmObj {
     }
 }
 
-/// Largest object or file mapping: half of the free memory (the kernel must
-/// keep working) and never more than 1 TiB.
+/// Largest object or file mapping: half of what programs can still
+/// take and never more than 1 TiB.
 fn limit() -> usize {
-    (frame::stats().1 / 2).min(1 << 40)
+    (frame::free_for_programs() / 2).min(1 << 40)
 }
 
 /// `SHM_CREATE(len)` -> descriptor of a new zero-filled object of `len` bytes
@@ -61,7 +61,7 @@ pub fn sys_create(len: usize) -> Result<isize, isize> {
     let mut frames = Vec::new();
     frames.try_reserve_exact(pages).map_err(|_| -err::ENOMEM)?;
     for _ in 0..pages {
-        match frame::alloc_zeroed() {
+        match frame::alloc_for_program() {
             Some(pa) => frames.push(pa),
             None => {
                 // Dropping the partial object frees what was taken.

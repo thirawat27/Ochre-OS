@@ -7,6 +7,7 @@ pub mod devfs;
 pub mod ext4;
 pub mod fat;
 pub mod initrd;
+pub mod private;
 pub mod procfs;
 pub mod ramfs;
 
@@ -399,6 +400,8 @@ fn mount_of(path: &str) -> String {
 pub struct OpenFile {
     pub inode: Arc<dyn Inode>,
     pub flags: usize,
+    /// What it was opened as (empty for a whole disk), for `/proc/PID/fd`.
+    pub path: String,
     pub offset: SpinLock<u64>,
     /// Directory listing snapshot for readdir.
     pub dir: SpinLock<Option<(Vec<DirEntry>, usize)>>,
@@ -407,7 +410,7 @@ pub struct OpenFile {
 impl OpenFile {
     /// An open file on `inode` at offset 0.
     pub fn new(inode: Arc<dyn Inode>, flags: usize) -> OpenFile {
-        OpenFile { inode, flags, offset: SpinLock::new(0), dir: SpinLock::new(None) }
+        OpenFile { inode, flags, path: String::new(), offset: SpinLock::new(0), dir: SpinLock::new(None) }
     }
     pub fn read(&self, buf: &mut [u8]) -> FsResult<usize> {
         if self.flags & abi::open::READ == 0 {
@@ -477,21 +480,20 @@ fn kernel_owner(path: &str, dir: bool) -> Option<Owner> {
 fn open_inner(path: &str, flags: usize, cred: Option<Cred>) -> FsResult<Arc<OpenFile>> {
     use abi::open::*;
     let owner = cred.map(|c| Owner::of(c, false));
+    let check = |i: &Arc<dyn Inode>| {
+        // Without READ or WRITE a file is opened for reading.
+        let mut want = 0;
+        if flags & READ != 0 || flags & (READ | WRITE) == 0 {
+            want |= R;
+        }
+        if flags & WRITE != 0 {
+            want |= W;
+        }
+        if cred.is_some_and(|c| !users::may(c, &i.stat(), want)) { Err(-err::EACCES) } else { Ok(()) }
+    };
     let ino = match resolve(path, true, cred, flags & (WRITE | TRUNCATE) != 0) {
         Ok(i) => {
-            if let Some(c) = cred {
-                // Without READ or WRITE a file is opened for reading.
-                let mut want = 0;
-                if flags & READ != 0 || flags & (READ | WRITE) == 0 {
-                    want |= R;
-                }
-                if flags & WRITE != 0 {
-                    want |= W;
-                }
-                if !users::may(c, &i.stat(), want) {
-                    return Err(-err::EACCES);
-                }
-            }
+            check(&i)?;
             if flags & CREATE != 0 && flags & DIRECTORY == 0 && i.stat().is_dir != 0 && flags & WRITE != 0 {
                 return Err(-err::EISDIR);
             }
@@ -507,7 +509,13 @@ fn open_inner(path: &str, flags: usize, cred: Option<Cred>) -> FsResult<Arc<Open
                 return Err(-err::EACCES);
             }
             match dir.lookup(n) {
-                Ok(i) => i,
+                // A link that leads nowhere.
+                Ok(i) if i.stat().is_link != 0 => return Err(-err::ENOENT),
+                // Somebody made it a moment ago: its rights count like those of any other file.
+                Ok(i) => {
+                    check(&i)?;
+                    i
+                }
                 Err(_) => dir.create(n, false, owner.or(kernel_owner(path, false)))?,
             }
         }
@@ -527,7 +535,7 @@ fn open_inner(path: &str, flags: usize, cred: Option<Cred>) -> FsResult<Arc<Open
     if fl & (READ | WRITE) == 0 {
         fl |= READ;
     }
-    Ok(Arc::new(OpenFile { inode: ino, flags: fl, offset: SpinLock::new(0), dir: SpinLock::new(None) }))
+    Ok(Arc::new(OpenFile { inode: ino, flags: fl, path: String::from(path), offset: SpinLock::new(0), dir: SpinLock::new(None) }))
 }
 
 pub fn stat(path: &str) -> FsResult<Stat> {

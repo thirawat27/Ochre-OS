@@ -399,6 +399,10 @@ impl Host {
                     refresh: 60,
                 },
             ),
+            sys::SCREENS => {
+                let rect = abi::Rect::new(0, 0, self.screen.0, self.screen.1);
+                give(&[abi::ScreenPlace { output: 0, main: 1, rect, room: rect }], a[0], a[1])
+            }
             sys::SCREEN_CAPTURE => {
                 let (w, h) = (self.screen.0 as usize, self.screen.1 as usize);
                 let out = bytes_of::<u64>(a[0], a[1].min(w * h));
@@ -542,7 +546,7 @@ impl Host {
                 give(lines.as_bytes(), a[0], a[1])
             }
             sys::GETUID | sys::GETGID => 1000,
-            sys::USER_NAME => give(if a[0] == 0 { b"root" } else { b"user" }, a[1], a[2]),
+            sys::USER_NAME | sys::GROUP_NAME => give(if a[0] == 0 { b"root" } else { b"user" }, a[1], a[2]),
             sys::GETRANDOM => {
                 let mut x = self.start.elapsed().as_nanos() as u64 | 1;
                 for b in bytes_of::<u8>(a[0], a[1]) {

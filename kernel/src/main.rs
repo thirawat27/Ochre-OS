@@ -37,6 +37,7 @@ mod random;
 mod recovery;
 mod sandbox;
 mod sched;
+mod services;
 mod shm;
 mod signal;
 mod smp;
@@ -102,6 +103,7 @@ extern "C" fn kmain() -> ! {
 
     drivers::init();
     fs::fat::ensure_home();
+    fs::private::prepare();
     smp::start(boot.cmdline);
 
     sched::spawn_kernel("reaper", proc::reaper_main);
@@ -144,6 +146,7 @@ fn init_main() {
     {
         let _ = proc::wait(pid, Some(60_000));
     }
+    services::start();
     if textmode::active() {
         textmode::run();
         if textmode::active() {

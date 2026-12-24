@@ -9,7 +9,13 @@ struct Bitmap {
     free: usize,
     total: usize,
     hint: usize,
+    /// So many frames programs may not take: without memory the kernel cannot go on.
+    reserve: usize,
 }
+
+/// The kernel keeps this part of the memory for itself, at most [`MOST_RESERVED`].
+const RESERVED_PART: usize = 32;
+const MOST_RESERVED: usize = 64 << 20;
 
 static FRAMES: SpinLock<Option<Bitmap>> = SpinLock::named("frames", None);
 
@@ -30,7 +36,7 @@ pub fn init(regions: &[Region]) {
     let bm_base = align_up(host.base, PAGE_SIZE);
     let bits = unsafe { core::slice::from_raw_parts_mut(p2v(bm_base) as *mut u64, words) };
     bits.fill(!0);
-    let mut b = Bitmap { bits, nframes, free: 0, total: 0, hint: 0 };
+    let mut b = Bitmap { bits, nframes, free: 0, total: 0, hint: 0, reserve: 0 };
     for r in regions {
         let s = align_up(r.base, PAGE_SIZE) / PAGE_SIZE;
         let e = align_down(r.base + r.len, PAGE_SIZE) / PAGE_SIZE;
@@ -48,6 +54,7 @@ pub fn init(regions: &[Region]) {
         }
     }
     b.total = b.free;
+    b.reserve = (b.total / RESERVED_PART).min(MOST_RESERVED / PAGE_SIZE);
     *FRAMES.lock() = Some(b);
 }
 
@@ -134,6 +141,21 @@ pub fn alloc_zeroed() -> Option<usize> {
     Some(pa)
 }
 
+/// Allocate one zeroed frame for a program. `None` as soon as only the reserve of the kernel is
+/// left.
+pub fn alloc_for_program() -> Option<usize> {
+    let pa = {
+        let mut g = FRAMES.lock();
+        let b = g.as_mut().unwrap();
+        if b.free <= b.reserve {
+            return None;
+        }
+        b.alloc_one()? * PAGE_SIZE
+    };
+    unsafe { core::ptr::write_bytes(p2v(pa) as *mut u8, 0, PAGE_SIZE) };
+    Some(pa)
+}
+
 /// Allocate `n` physically contiguous frames aligned to `align` bytes.
 pub fn alloc_contig(n: usize, align: usize) -> Option<usize> {
     FRAMES.lock().as_mut().unwrap().alloc_contig(n, align / PAGE_SIZE).map(|f| f * PAGE_SIZE)
@@ -159,6 +181,13 @@ pub fn free_contig(pa: usize, n: usize) {
     for i in 0..n {
         b.clear(pa / PAGE_SIZE + i);
     }
+}
+
+/// What programs can still take, in bytes.
+pub fn free_for_programs() -> usize {
+    let g = FRAMES.lock();
+    let b = g.as_ref().unwrap();
+    b.free.saturating_sub(b.reserve) * PAGE_SIZE
 }
 
 /// (total, free) in bytes.

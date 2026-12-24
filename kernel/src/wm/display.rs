@@ -3,21 +3,37 @@
 //! The compositor works in 64-bit colour; backends convert to the 32-bit
 //! scan-out format with ordered dithering.
 
+use alloc::vec::Vec;
+
 use abi::Rect;
 use gfx::Px;
 
+/// An output of a display by its number, and the size of the screen on it.
+pub type Output = (u32, (u32, u32));
+
 pub trait Display: Send {
+    /// Size of the first screen.
     fn size(&self) -> (u32, u32);
-    /// Copy `r` from the 64-bit back buffer (stride = screen width) to the screen.
-    fn present(&mut self, back: &[Px], stride: usize, r: Rect);
+    /// The outputs that have a screen: at least one, by their numbers.
+    fn outputs(&self) -> Vec<Output> {
+        alloc::vec![(0, self.size())]
+    }
+    /// Looks which screens are plugged in after [`super::screens_changed`]. Whether `outputs` are
+    /// other ones now.
+    fn look_again(&mut self) -> bool {
+        false
+    }
+    /// Copy `r` from the 64-bit back buffer (stride = screen width) to the screen of an output.
+    fn present(&mut self, output: u32, back: &[Px], stride: usize, r: Rect);
     /// Called once per frame after all `present` calls.
     fn flush(&mut self) {}
     /// Hardware cursor (32x32 ARGB8). Returns true if supported.
     fn set_cursor(&mut self, _img: &[u32], _hot: (u32, u32)) -> bool {
         false
     }
-    fn move_cursor(&mut self, _x: i32, _y: i32) {}
-    fn set_mode(&mut self, _w: u32, _h: u32) -> bool {
+    /// Shows it at a place on the screen of an output, and on no other one.
+    fn move_cursor(&mut self, _output: u32, _x: i32, _y: i32) {}
+    fn set_mode(&mut self, _output: u32, _w: u32, _h: u32) -> bool {
         false
     }
     fn name(&self) -> &'static str;
@@ -63,7 +79,7 @@ impl Display for LinearFb {
     fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
-    fn present(&mut self, back: &[Px], stride: usize, r: Rect) {
+    fn present(&mut self, _output: u32, back: &[Px], stride: usize, r: Rect) {
         let r = r.intersect(&Rect::new(0, 0, self.width as i32, self.height as i32));
         if r.is_empty() {
             return;

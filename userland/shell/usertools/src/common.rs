@@ -47,11 +47,21 @@ pub fn why(e: isize) -> &'static str {
 /// A user given as a number or an account name.
 #[allow(dead_code)]
 pub fn parse_user(s: &str) -> Option<u32> {
+    parse_id(s, rt::user::name_of)
+}
+
+/// A group given as a number or a name.
+#[allow(dead_code)]
+pub fn parse_group(s: &str) -> Option<u32> {
+    parse_id(s, rt::user::group_name)
+}
+
+fn parse_id(s: &str, name: fn(u32) -> Result<String, isize>) -> Option<u32> {
     if let Ok(n) = s.parse::<u32>() {
         return Some(n);
     }
     // Accounts have small ids: root, and the desktop's from 1000 up.
-    core::iter::once(0).chain(1000..1100).find(|&u| rt::user::name_of(u).is_ok_and(|n| n == s))
+    core::iter::once(0).chain(1000..1100).find(|&u| name(u).is_ok_and(|n| n == s))
 }
 
 /// `path` made absolute against the working directory.

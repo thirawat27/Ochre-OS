@@ -61,7 +61,9 @@ fn dither() -> bool {
 
 fn scripts(f: &mut text::FontSet) -> bool {
     let mut ok = true;
-    for s in SAMPLES {
+    // The large font for Chinese, Japanese and Korean comes with the desktop.
+    let desktop = rt::fs::exists("/sys/system");
+    for s in SAMPLES.into_iter().filter(|s| desktop || !s.chars().any(|c| c >= '\u{2e80}')) {
         let covered = s.chars().filter(|c| !c.is_whitespace() && *c != ',').all(|c| f.covers(c));
         let drawn = ink(f, s, text::Style::Regular) > 40 && ink(f, s, text::Style::Bold) > 40;
         if !covered || !drawn {

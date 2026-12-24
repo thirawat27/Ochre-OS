@@ -5,7 +5,9 @@ use alloc::vec::Vec;
 
 use crate::hal::TrapFrame;
 use crate::mm::user::{self, Fault};
+use crate::mm::vmm::VmError;
 use crate::proc::{self, FdObj};
+use crate::users::Cred;
 use crate::{fs, sched};
 use abi::{err, sys};
 
@@ -63,6 +65,7 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::LOGIN => crate::users::sys_login(a[0], a[1], a[2], a[3]),
         sys::PASSWD => crate::users::sys_passwd(a[0], a[1], a[2], a[3]),
         sys::USER_NAME => crate::users::sys_user_name(a[0], a[1], a[2]),
+        sys::GROUP_NAME => crate::users::sys_group_name(a[0], a[1], a[2]),
         sys::SANDBOX => crate::sandbox::sys_sandbox(a[0], a[1], a[2]),
         sys::POWER_INFO => user::write_val(a[0], &crate::acpi_ns::power_info()).map(|_| 0).map_err(|f| f.into()),
         sys::LSTAT => path_arg(a[0], a[1]).and_then(|p| fs::lookup_nofollow_as(cred(), &p)).and_then(|i| {
@@ -125,7 +128,7 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::MOUNTS => sys_mounts(a[0], a[1]),
         sys::DISK_SPACE => sys_disk_space(a[0], a[1], a[2]),
         // ---- windows
-        sys::WIN_CREATE..=sys::LOCK_SCREEN | sys::WIN_GLASS..=sys::WIN_HEADER => crate::wm::syscall(num, a),
+        sys::WIN_CREATE..=sys::LOCK_SCREEN | sys::WIN_GLASS..=sys::WIN_HEADER | sys::SCREENS | sys::SCREEN_PART => crate::wm::syscall(num, a),
         // ---- network
         sys::SOCKET..=sys::NET_INFO6 | sys::NET_BIND..=sys::NET_SHUTDOWN => crate::net::syscall(num, a),
         // ---- audio
@@ -151,12 +154,14 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::BOOT_FILE => sys_boot_file(a[0], a[1], a[2], a[3]),
         sys::SHUTDOWN => {
             klog!("system: shutdown requested by pid {}", proc::current_pid());
+            crate::services::stop();
             fs::shutdown_all();
             crate::wm::power_screen(false);
             crate::power::shutdown()
         }
         sys::REBOOT => {
             klog!("system: reboot requested by pid {}", proc::current_pid());
+            crate::services::stop();
             fs::shutdown_all();
             crate::wm::power_screen(true);
             crate::power::reboot()
@@ -188,7 +193,7 @@ fn cur() -> alloc::sync::Arc<proc::Process> {
 }
 
 /// The caller's credentials.
-fn cred() -> crate::users::Cred {
+fn cred() -> Cred {
     cur().cred()
 }
 
@@ -209,9 +214,18 @@ pub fn program_named(name: &str) -> Option<String> {
     places.into_iter().find(|c| fs::stat(c).is_ok_and(|s| s.is_dir == 0))
 }
 
+/// Whether a user can reach a program and may start it.
+pub fn may_start(c: crate::users::Cred, path: &str) -> Result<(), isize> {
+    let st = fs::lookup_as(c, path)?.stat();
+    if st.is_dir != 0 || !crate::users::may(c, &st, crate::users::X) {
+        return Err(-err::EACCES);
+    }
+    Ok(())
+}
+
 /// Program path and arguments of `SPAWN` / `SPAWN_EX`. Bare names are
 /// searched in /sys/apps and /home/apps, there also as an app file (`NAME.oapp`).
-fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(String, Vec<String>), isize> {
+fn spawn_args(c: Cred, path: usize, plen: usize, args: usize, alen: usize) -> Result<(String, Vec<String>), isize> {
     let p = path_arg(path, plen)?;
     if alen > user::MAX_STR {
         return Err(-err::E2BIG); // never pass a silently truncated argument list
@@ -224,25 +238,27 @@ fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(Str
         Vec::new()
     };
     let resolved = if fs::stat(&p).is_ok_and(|s| s.is_dir == 0) { p } else { program_named(p.rsplit('/').next().unwrap_or("")).ok_or(-err::ENOENT)? };
-    // The program must be reachable and executable for the caller.
-    let c = cred();
-    let st = fs::lookup_as(c, &resolved)?.stat();
-    if st.is_dir != 0 || !crate::users::may(c, &st, crate::users::X) {
-        return Err(-err::EACCES);
-    }
+    // The program must be reachable and executable for the one that it runs as.
+    may_start(c, &resolved)?;
     Ok((resolved, argv))
 }
 
 fn sys_spawn(path: usize, plen: usize, args: usize, alen: usize) -> SysResult {
-    let (resolved, argv) = spawn_args(path, plen, args, alen)?;
+    let (resolved, argv) = spawn_args(cred(), path, plen, args, alen)?;
     proc::spawn(&resolved, &argv, proc::current_pid()).map(|pid| pid as isize)
 }
 
 fn sys_spawn_ex(path: usize, plen: usize, args: usize, alen: usize, exp: usize) -> SysResult {
-    let (resolved, argv) = spawn_args(path, plen, args, alen)?;
     let ex: abi::SpawnEx = user::read_val(exp)?;
     let p = cur();
     let mut opts = proc::SpawnOpts::default();
+    if ex.flags & !(abi::spawn::ENV | abi::spawn::AS) != 0 {
+        return Err(-err::EINVAL);
+    }
+    if ex.flags & abi::spawn::AS != 0 {
+        opts.cred = Some(other_user(&user::read_val(exp)?)?);
+    }
+    let (resolved, argv) = spawn_args(opts.cred.unwrap_or(p.cred()), path, plen, args, alen)?;
     for (i, &fd) in ex.stdio.iter().enumerate() {
         if fd >= 0 {
             opts.stdio[i] = Some(p.get_fd(fd as usize)?);
@@ -255,12 +271,22 @@ fn sys_spawn_ex(path: usize, plen: usize, args: usize, alen: usize, exp: usize) 
         }
         opts.cwd = Some(c);
     }
-    opts.env = match ex.flags {
-        0 => None,
-        abi::spawn::ENV => Some(spawn_env(&user::read_val(exp)?)?),
-        _ => return Err(-err::EINVAL),
-    };
+    if ex.flags & abi::spawn::ENV != 0 {
+        opts.env = Some(spawn_env(&user::read_val(exp)?)?);
+    }
     proc::spawn_ex(&resolved, &argv, p.pid, opts).map(|pid| pid as isize)
+}
+
+/// Whom a program of root starts another one as. A sandbox forbids it like `SETUID`.
+fn other_user(ex: &abi::SpawnAs) -> Result<Cred, isize> {
+    crate::sandbox::check_call(sys::SETUID)?;
+    if !cred().is_root() {
+        return Err(-err::EPERM);
+    }
+    if ex.uid == abi::user::KEEP || ex.gid == abi::user::KEEP {
+        return Err(-err::EINVAL);
+    }
+    Ok(Cred { uid: ex.uid, gid: ex.gid })
 }
 
 /// The environment variables of `SPAWN_EX`, checked: `GETENV` gives them to the program as they are.
@@ -368,7 +394,11 @@ fn sys_munmap(addr: usize, len: usize) -> SysResult {
     let p = cur();
     let mut a = p.aspace.lock();
     // Window buffers (shared areas) are released with WIN_DESTROY only.
-    a.unmap_anon(addr, len).map(|_| 0).map_err(|_| -err::EINVAL)
+    match a.unmap_anon(addr, len) {
+        // Gone for the program in any case.
+        Ok(()) | Err(VmError::Busy) => Ok(0),
+        Err(_) => Err(-err::EINVAL),
+    }
 }
 
 fn sys_open(path: usize, len: usize, flags: usize) -> SysResult {

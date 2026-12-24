@@ -8,7 +8,7 @@ ochre suite --arch all
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
    `text`, `image`, `fat`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
-   `web`, `js`, `tls`, `usbnet`, `sdcard`, `browserdata`, `rt`, `virgl`,
+   `web`, `js`, `tls`, `usbnet`, `usbhid`, `sdcard`, `browserdata`, `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
@@ -58,6 +58,7 @@ the whole suite.
 |---|---|---|
 | `boot` | core | boots to the desktop; the self-test passes (with the C library test); `/home` mounts; IPv6 link-local; no crash report is written (the self-test's deliberate crashes are marked as expected) |
 | `edge-runtime` | edge | the system-call edge cases again while the desktop is running |
+| `memory-full` | core | programs that take all the memory are ended or refused; the kernel keeps a reserve and the desktop goes on |
 | `stress` | core | 25 s of 8 threads (heap, mmap, futexes, FP, files) plus children spawned and killed |
 | `persist-reboot` | core | a file written in `/home` survives a clean reboot; `e2fsck` is clean |
 | `power-cut` | incident | hard reset right after a write: synced data survives, ext4 stays consistent |
@@ -88,6 +89,8 @@ the whole suite.
 | `users` | core | `sudo` refused without a password; `passwd` sets one; a wrong password refused, the right one runs `id` as root; `passwd` removes it; passwords never shown |
 | `terminal-pty` | core | programs run by the Terminal see a terminal of the window's size and are its foreground process; raw keys (a, ↑ as `ESC [ A`, Ctrl+C as `03`), then line mode again |
 | `gpu-virtio` | core | x86_64 on the paravirtual GPU (the default display): hardware cursor, 1280×800, 1920×1080 and back to 1600×900; 9000×9000 and 0×0 are refused |
+| `screens` | core | a second monitor (1280×720) is plugged into a virtio-gpu while the system runs; the Terminal is dragged over to it and maximised there, and comes back when it is pulled out; `selftest screens` logs the screens and windows, and pictures of parts that no screen has are refused |
+| `screens-layout` | core | the main screen, the order and the size of the second screen are chosen in Settings and are the same after a restart |
 | `net-rtl8139` | compatibility | DHCP, IPv6, HTTP and ping through a Realtek RTL8139; a 404 and a closed port give errors |
 | `net-usb` | compatibility | QEMU's USB network adapter (CDC-ECM) as the only card: DHCP, IPv6 SLAAC, HTTP (a 404 too) and ping; the USB keyboard and tablet beside it are not taken for network cards, no frame is dropped |
 | `net-usb-rndis` | compatibility | the same adapter through RNDIS (Android tethering's protocol, chosen with the kernel word `usbnet=rndis`): initialise, MAC query, packet filter, DHCP, SLAAC, HTTP; a closed port gives an error |
@@ -102,6 +105,7 @@ the whole suite.
 | `audio-capture` | core | the self-test's tone reaches the sound card (recorded to a WAV file) |
 | `disk-ide` | compatibility | `/home` on a parallel ATA disk (PIIX3, x86_64); reads past the end, with an overflowing LBA or of a partial sector are refused (every boot checks this on each disk: `range checks FAILED` fails a case) |
 | `install` | core | the installer (boot entry *install*) on a blank 512 MiB disk; that disk then starts by itself through UEFI and passes the self-test |
+| `desktop-install` | core | the installer with *Text only*; the installed disk starts in the text mode and passes the self-test there; `desktop install` is refused for an ordinary user, a changed description, another kernel, a damaged image and a full boot partition; a reset in the middle of copying leaves the text mode; then it is installed from a stick and the next start has the desktop; `desktop remove` goes back; it is installed again from the install medium and from a web server (`tests/cases/installed`) |
 | `install-refusals` | core | a 64 MiB disk is too small and the /home disk is in use, so nothing can be chosen; Esc goes on to the desktop; the small disk is untouched |
 | `install-cancel` | core | answering No to "Erase everything" writes nothing |
 | `sandbox-wasm` | security | `contain` keeps a program from other files; a WebAssembly program writes only to the folder it was given |
@@ -121,6 +125,8 @@ the whole suite.
 | `text-select` | core | in Notepad a double click selects a word (replaced by typing) and a triple click a line; the saved file shows both |
 | `context-menu` | core | Notepad's right-click menu: Select all, Copy and Paste double the text (checked in the saved file); a menu at the screen's bottom-right corner opens above-left; the Browser's address field menu pastes |
 | `terminal-tools` | core | `top` fills the window and ends with `q`; `sed`, `xargs`, `printf`, `bc`, `paste` and `nc` over the loopback write what they should |
+| `basic-tools` | core | in the text mode: `dd`, `tac`, `expr`, `strings`, `hostname`, `nproc`, `groups`, `timeout`, `mount`, `free` and `sync` write what they should; `ss` and `lsof` show the user's own programs, those of root only with `sudo` |
+| `accounts` | core | `useradd`, `usermod`, `groupadd` and their opposites; a new user logs in to a folder of their own; refused: bad and taken names, root, the desktop's user, who is logged in, an ordinary user; `userdel -r` follows no link; e2fsck |
 | `app-menus` | core | right-click menus of the desktop (Open Terminal), the Terminal (Clear) and a Files folder (New folder) |
 | `tooltip` | core | resting on the Browser's Forward button shows "Forward"; moving straight onto Back shows "Back"; a click hides it |
 | `caption-buttons` | core | a right click on a window's Close button opens the window menu and the window stays open |
@@ -137,10 +143,14 @@ the whole suite.
 | `std-server` | core | a `std::net::TcpListener` in the guest answers two connections from the host through a forwarded port (`fwd=tcp:8090`) |
 | `no-network` | incident | a machine without a network card boots, the self-test passes (socket checks skipped) and the Browser says there is no network connection |
 | `home-owners` | core | a `/home` whose files belong to uid 1001 (as `mkfs.ext4 -d` leaves it on CI runners) is given to the desktop's account on first boot and the self-test's owner checks pass |
+| `system-folder` | core | in a `/home/.ochre` of root, foreign files for group names and the start mode are moved aside and have no effect; the account file beside them is used |
+| `system-folder-foreign` | core | a `/home/.ochre` of another user is moved aside as a whole and does not rename an account |
 | `libc` | core | the C library's test program passes (`ctest: PASS`, about 260 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a typed line and reports through `syslog` (`%m` included, filtered priorities dropped) |
 | `symlinks` | core | `ln -s` in the Terminal on ext4 `/home` and reading through the link; a missing folder and an existing name are refused; `e2fsck` clean |
+| `services` | core | three boots in text mode: a service that crashes comes back, one that always crashes is given up, an ordinary user is refused every change (also by raw requests and with the places for clients taken), a stubborn one is killed, the killed manager comes back, `disable` and `enable` last over a boot; `httpd` serves the host (`tests/fixtures/web_client.py`: ranges, dates, keep-alive, ways out of the folder, wrong requests, 300 clients that vanish, 300 that say nothing, slow ones, 150 at once) |
+| `server-limits` | core | `selftest server`: 220 sockets in one program, 64 clients at once, clients that vanish before they are accepted, listeners until the memory for them is used up; logs what a socket costs |
 | `start-menu` | core | a right click on an app pins it to the bar and unpins it; the arrow keys choose an app, also when they are pressed faster than the screen is drawn, and Enter opens it |
-| `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; one appears on the screen and a click on it opens the Calculator; Do not disturb keeps a post without showing it |
+| `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; one appears on the screen and a click on it opens Notepad; Do not disturb keeps a post without showing it |
 | `lock-screen` | security | Win+L locks over the session; nothing of the windows shows and keys reach no window; three wrong passwords are refused (each delayed), the right one unlocks; the password is removed again |
 
 ### What the self-test covers
@@ -193,7 +203,8 @@ reading a private file, writing a public one, creating, removing, renaming or li
 directory not theirs, searching or listing a private folder, changing others' files, running
 a file without execute permission (root too), removing or renaming root's file in sticky
 `/tmp`; signals and kills to root's processes; `ELEVATE` with a wrong password (after a
-wait) and over-long input, `PASSWD` refusals, the account file unreadable; `/home` owners.
+wait) and over-long input, `PASSWD` refusals, programs started as another user (only by root, and only
+ones that this user may run), the names of the system's sockets, the account file unreadable; `/home` owners.
 It never sets a password: the `users` boot case does that on the test disk.
 Disks for the installer (`userland/system/selftest/src/disks.rs`): the disk list; `DISK_OPEN` refuses
 an empty, over-long or non-UTF-8 name, bad flags, an unknown disk, the disk with `/home`
@@ -244,6 +255,9 @@ And the system-call edge cases (`userland/system/selftest/src/edge.rs`, also `se
 | touching the unmapped page faults | stale mappings |
 | `munmap` / `mprotect` with a length near 2^64 give `EINVAL` and change nothing | address arithmetic overflow |
 | `munmap` of nothing, misaligned or empty gives `EINVAL` | |
+| while two threads write to an area that a third one unmaps, new memory of another process stays zero (`guard.rs`; `selftest guard-long MS` goes on for so long) | pages given back before every processor had forgotten them |
+| a thread with an entry or a stack outside of user space is `EINVAL`; a program whose entry is not in an executable segment, or with a segment in the last page of user space, is `ENOEXEC` (`guard.rs`) | addresses taken over unchecked: an x86 processor faults on some of them while still in the kernel |
+| a file that somebody else makes between the look and the creation of `open(CREATE)` keeps its rights; a link that leads nowhere is `ENOENT` (`guard.rs`) | the second look without a permission check |
 | a futex wait with a timeout near 2^64 ms waits and is woken | deadline overflow (an immediate time-out) |
 | waiting for a process with a timeout near 2^64 ms waits until it ends | the same, in `WAIT` |
 | a process cannot create unlimited timers | unbounded kernel memory per process |
@@ -292,6 +306,8 @@ failed post check fails the case.
 | `home-errors` | `/home` with the error flag set and a data block freed in the bitmap | |
 | `pkg-repo` | a static HTTP server (`static_server.py`) with package repositories made from `userland/system/hello` under other names: `old/` and `good/` (Greeter 1.0.0 and 1.1.0), `badsig/` (index changed after signing), `otherkey/` (signed with an untrusted key), `badhash/` (Broken 2.0.0 whose file differs from the index) | `${HTTP_PORT}` |
 | `foreign-owners` | a fresh `/home` whose files belong to uid/gid 1001 (what `mkfs.ext4 -d` leaves when the build runs as an ordinary user, as on CI runners) | |
+| `system-folder` | a fresh `/home` with `/home/.ochre` of root: a valid `passwd` with one more account (`kept`, 1005), and `groups` and `mode` of uid 1000 | |
+| `foreign-system-folder` | the same, but all of it belongs to uid 1000 and `passwd` gives that account another name | |
 | `app-files` | a fresh `/home` with `/hello.oapp`, made from `userland/system/hello`, and `/broken.oapp`, half of it; neither has the permission to run | |
 
 **Machine options**: `usb-hid`, `usb-hub`, `wav` (record sound), `gic2`, `acpi-off`,
@@ -313,7 +329,8 @@ runs can forward ports with `OCHRE_HOSTFWD=tcp:127.0.0.1:8080-:80` (several sepa
 click), `rclick` / `mclick` (right / middle button, optionally `x y`), `wheel n` /
 `hwheel n` (n steps; positive down or right), `down`, `up`, `device id`,
 `press key` / `release key` (hold a key, e.g. Alt for the switcher), `sleep ms`, `wait text` (30 s, fails the case if it never appears), `waitn n text`
-(until it appears n times, e.g. after a reboot), `shot name`, `changed a b x y w h`
+(until it appears n times, e.g. after a reboot), `shot name` (`shot name 1` for the second output), `monitor 1 1280 720` and `monitor 1 off`
+(plug a monitor into an output, with `machine: screens=2`), `changed a b x y w h`
 (fails unless that area differs between screenshots `a` and `b`: catches windows that
 stop repainting), `qmp {json}`, `host command` (a shell command on the host with
 `$OCHRE_HOME_IMG` set; in WSL on Windows). Pointer moves are absolute: a case that
@@ -325,7 +342,9 @@ skipped.
 `sd-file PATH TEXT` (the file on the SD card image contains TEXT), `wav-sound`,
 `disk2-blank` (the extra disk is still all zeros), `installed-boots` (QEMU starts again from
 the extra disk alone, without the boot medium and the /home disk, and must reach the
-self-test's PASS with `/home` on that disk; log in `build/suite-<arch>-installed-boot.log`).
+self-test's PASS with `/home` on that disk; log in `build/suite-<arch>-installed-boot.log`), `installed-runs NAME` (the same
+disk again, with the machine and the steps of `tests/cases/installed/NAME.test`; `boot=text` there means
+that the text mode is expected).
 
 Tips:
 
@@ -366,6 +385,11 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   registers refused; OCR and SEND_IF_COND checks, card status error bits, R6 addresses with
   error bits refused, byte addresses past 32 bits refused, clock dividers for 2.00 and 3.00
   controllers (never a zero divisor), the CID product name with non-ASCII bytes replaced.
+- `libs/storage/gpt`: tables as the installer writes them, and tables with impossible entry sizes, cut
+  off or random: only partitions that are on the disk are found.
+- `libs/system/usbhid`: the reports of a mouse and a tablet; every change of one byte in their
+  descriptors, sizes and counts that overflow, and random descriptors with random reports never
+  panic, and the number of fields has a limit.
 - `libs/net/usbnet`: CDC-ECM and RNDIS functions found in configuration descriptors (the three
   RNDIS class codes, a data interface without a union descriptor); ACM modems, mass
   storage, HID and vendor interfaces, missing or wrong-class data interfaces, interrupt

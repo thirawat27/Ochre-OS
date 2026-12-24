@@ -55,7 +55,7 @@ fn grow(d: &mut Vec<u8>, len: u64) -> FsResult<()> {
         return Ok(());
     }
     let more = len - d.len();
-    let (_, free) = crate::mm::frame::stats();
+    let free = crate::mm::frame::free_for_programs();
     if more > free / 2 {
         return Err(-err::ENOSPC);
     }

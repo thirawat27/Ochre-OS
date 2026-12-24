@@ -50,7 +50,7 @@ listed in `Cargo.lock`.
 | `libs/system/sha256` | SHA-256 (system file manifest), HMAC and PBKDF2 (passwords) |
 | `libs/storage/archive`, `libs/system/pkg` | zip, tar and gzip, and apps in one file (`.oapp`); App Store packages (`.opk`) and signed repositories |
 | `libs/web/web`, `libs/web/js`, `libs/web/browserdata` | The document that the scripts of a page see, the JavaScript engine, history and bookmarks of the Browser. Layout and drawing are Blitz's (`userland/apps/browser/src/page.rs`) |
-| `libs/system/aml`, `libs/net/usbnet`, `libs/storage/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters, SD cards |
+| `libs/system/aml`, `libs/net/usbnet`, `libs/system/usbhid`, `libs/storage/sdcard` | The parts of drivers that need no hardware: ACPI's AML, USB network adapters and input devices, SD cards |
 | `userland/` | The programs, one folder each in `desktop`, `shell`, `apps`, `games` and `system`, on Rust's standard library (a workspace of its own): the desktop, Files, Terminal, Browser, ... `userland/system/system` links those of the system into one file, `userland/shell/tools` has the command-line tools |
 | `userland/system/selftest`, `userland/shell/usertools` | Programs on `rt` alone, built with the kernel: the self-test, and (`sudo`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
 | `userland/system/ctest` | The test of the C library, written in C. A folder with C files and no `Cargo.toml` is built as C |
@@ -92,6 +92,10 @@ does not start. The kernel gives the screen, the keys and the serial port as `/d
 password if the user has one, and then the shell `sh`. A program that ends too often gives way to
 the desktop; `sudo mode desktop -n` goes there at once.
 
+**Services** (`kernel/src/services.rs`): after the self-test the kernel keeps the program `services`
+running, which starts and watches the programs that need no screen, and it lets it end them before
+the power goes off. See [SERVICES.md](SERVICES.md).
+
 The boot menu (press a key within 2 s) offers verbose, safe mode (one CPU),
 recovery, text mode and, on the boot medium only, install. `ochre` writes the Limine configuration
 (`tools/ochre/src/image.rs`).
@@ -105,8 +109,24 @@ loader, its menu (without the install entry) and artwork from `/sys/boot`, check
 everything it can before the first write, then writes a GPT (`libs/storage/gpt`), formats a
 256 MiB FAT32 EFI system partition (`OCHRE BOOT`), copies and reads back the files, and
 formats the rest as ext4 (`OCHRE HOME`, `ext4::format`). At the next start the boot volume
-is recognised and not mounted, and the ext4 volume becomes `/home`. Only UEFI starts an
+is recognised and mounted on `/boot`, and the ext4 volume becomes `/home`. Only UEFI starts an
 installed disk; there is no legacy BIOS boot code on it.
+
+**A system without the desktop.** There are two system images. The whole one (`boot/initrd.tar`) has the
+programs of the desktop in `/sys/system` and the shell and the tools in `/sys/shell`. The text-only one
+(`boot/text.tar`) is made out of it by leaving out what `/sys/desktop.txt` lists (`pkg::image::text_only`):
+the programs, icons, sounds, wallpapers, the dictionaries, the handbook and the large font. The kernel is the
+same and starts in the text mode if there is no `/sys/system`. The installer writes one of the two, and
+the boot menu names it; `ochre build` makes both, and `--text` boots the smaller one.
+On an installed system the boot partition is mounted on `/boot`, only for root. `sudo desktop install`
+(`userland/desktop/installer/src/command.rs`) takes the whole image from the install medium, a folder, an
+`.iso` file or a web address. A signed description beside it (`desktop.txt`, `desktop.sig`) has its
+size, its SHA-256 and that of the kernel it was built with, which has to be the running one. The image
+is written to a new file, read back, renamed, and only then does the boot menu change, with a second
+complete menu in place while it does (`esp.rs`): a stop at any time leaves a system that starts.
+`sudo desktop remove` is the way back: it makes the text-only image from the running one, changes the menu
+and deletes the whole image. Files in `/home` stay. A desktop of another build is refused: there is
+no update of the kernel through this command.
 
 ## Hardware abstraction
 
@@ -137,6 +157,11 @@ The four-level page-table walker is shared (`kernel/src/mm/paging.rs`).
   first touch) or shared (window buffers). Every page is writable or executable, never
   both. `munmap` and `mprotect` act on exactly the pages they name, splitting areas;
   lengths are checked for overflow before any arithmetic.
+  `munmap` first makes the entries invalid, then lets the processors that have this address
+  space loaded forget them, and only then gives the pages back. On x86 that is an interrupt to
+  exactly those processors, so none for a program that runs on one; ARM does it in hardware. If
+  a processor does not answer within seconds the pages are never used again (a line in the log).
+  The last page of user space stays empty.
 - **User memory access** (`mm/user.rs`): the kernel never dereferences a user pointer.
   Each page is checked against the areas, faulted in if needed, translated and copied
   through the direct map; SMAP/PAN stay on. A bad pointer is `EFAULT` and kills the
@@ -148,7 +173,7 @@ User layout (`libs/system/abi`, `layout`): programs from `0x40_0000`, `mmap` are
 
 ## Processes and scheduling
 
-- `kernel/src/proc.rs`: processes own an address space, file descriptors (up to 64:
+- `kernel/src/proc.rs`: processes own an address space, file descriptors (up to 256:
   files, sockets, pipes, audio streams), a working directory and threads. A reaper
   thread finalises exited processes: descriptors, windows, timers, audio streams and
   futex state are released there.
@@ -209,7 +234,7 @@ subsystems.
 | memory | `MMAP` 20, `MUNMAP` 21, `MPROTECT` 22 |
 | files | `OPEN` 30, `READ` 31, `WRITE` 32, `CLOSE` 33, `SEEK` 34, `READDIR` 35, `MKDIR` 36, `UNLINK` 37, `RENAME` 38, `STAT` 39, `FSYNC` 40, `MOUNTS` 41, `PIPE` 42, `DUP2` 43, `POLL` 44, `DUP` 45, `FCNTL` 46, `FTRUNCATE` 47, `FSTAT` 48, `CHDIR` 49, and `GETCWD` 105, `SYMLINK` 106, `READLINK` 107, `LSTAT` 108, `SHM_CREATE` 109, `MMAP_FD` 110, `DISK_SPACE` 157 |
 | local sockets, terminals | `LOCAL_LISTEN` 111, `LOCAL_CONNECT` 112, `LOCAL_ACCEPT` 113, `SOCKETPAIR` 114, `LOCAL_PEER` 115, `PTY_OPEN` 116, `PTY_CTL` 117 |
-| users | `GETUID` 118, `GETGID` 119, `SETUID` 120, `SETGID` 121, `CHMOD` 122, `CHOWN` 123, `ELEVATE` 124, `PASSWD` 125, `USER_NAME` 126 |
+| users | `GETUID` 118, `GETGID` 119, `SETUID` 120, `SETGID` 121, `CHMOD` 122, `CHOWN` 123, `ELEVATE` 124, `PASSWD` 125, `USER_NAME` 126, `GROUP_NAME` 127 |
 | power | `POWER_INFO` 130 |
 | windows | `WIN_CREATE` 50 … `LOCK_SCREEN` 69 (windows, clipboard, screen, timers, notifications), `WIN_GLASS` 150 … `WIN_HEADER` 155 |
 | network | `SOCKET` 70 … `NET_INFO6` 78, `NET_BIND` 140 … `NET_SHUTDOWN` 147 |
@@ -221,7 +246,15 @@ subsystems.
 Environment variables go to a new process with `SPAWN_EX` when the flag `spawn::ENV` is set
 (the block is then a `SpawnEnv`), as UTF-8 text of `NAME=value` with a NUL after each, 32 KiB
 at most. The kernel hands on nothing by itself: a process that was given none gets `ENOENT`
-from `GETENV` and uses its defaults. Rust's `Command` always passes its variables on.
+from `GETENV` and uses its defaults. Rust's `Command` always passes its variables on. With
+`spawn::AS` (the block is a `SpawnAs`) root starts the program as another user and group.
+
+A TCP socket has 96 KiB of buffers from the start, and so has each place in the queue of a listener:
+16 usually (1.5 MiB), 64 at most (6 MiB). All of them together get an eighth of the memory, 128 MiB
+at most; past that `SOCKET`, `NET_LISTEN` and `NET_ACCEPT` give `ENOMEM`. A client that finds the
+queue full is refused. A descriptor costs 16 bytes, once the table has grown to it.
+
+Only root may listen on local names that begin with `ochre.` (`EPERM`).
 
 `DISK_SPACE` tells the size and the free space of the file system behind a path (`EINVAL` for
 `/`, `/sys` and `/tmp`, which are not on a disk).
@@ -246,8 +279,16 @@ permission, creating, removing and renaming need write permission on the directo
 sticky directory (`/tmp`, `/home`) only an entry's owner may remove or rename it. Running a
 program needs an execute bit (root too). Root passes every other check. Signals and kills
 go only to one's own processes unless root. `CHOWN` is root-only, `CHMOD` owner-only.
+What the system believes without asking is in `/home/.ochre` (`kernel/src/fs/private.rs`):
+accounts, names of groups, the mode to start in, root's services. The folder is made before the
+first program runs, for root only; at every start, foreign files in it, or the whole folder if it
+is not root's, are renamed to `<name>.aside-<number>` with a line in the log, and only files of
+root that nobody else may write are read. On a FAT `/home`, which has no owners, none of it counts.
 Passwords (PBKDF2-HMAC-SHA256, root-only `/home/.ochre/passwd`) are needed only to become
-root (`ELEVATE`, used by `sudo`); a wrong one costs a second. The kernel's own file calls are
+root (`ELEVATE`, used by `sudo`); a wrong one costs a second. `useradd` and the like
+(`userland/shell/tools/src/accounts.rs`) change that file as root, writing it new and renaming it.
+Groups made by `groupadd` have their names in `/home/.ochre/groups` (`name:gid`); every other
+account is in the group with its own number, and nobody is in more than one. The kernel's own file calls are
 unchecked; what it creates in `/home` belongs to the desktop's account. Shutting down,
 settings and screen capture remain open to every process that is not in a sandbox.
 
@@ -273,7 +314,7 @@ never calls into a file system while holding its mount-table spin lock.
 | `/home` | ext4 volume labelled `OCHRE HOME` on a fixed disk (RAM-backed if there is none) |
 | `/usb` | FAT32 or ext4 on removable USB storage, mounted and unmounted on hot-plug |
 | `/tmp` | RAM file system |
-| `/proc` | what the kernel knows, as text (`fs/procfs.rs`): `version`, `cmdline`, `uptime`, `meminfo`, `cpuinfo`, `loadavg` (what is ready to run now, not an average), `stat`, `mounts`, `filesystems`, and for each process `cmdline`, `comm`, `status`, `environ`, `maps`, `cwd`, `exe`, `fd` |
+| `/proc` | what the kernel knows, as text (`fs/procfs.rs`): `version`, `cmdline`, `uptime`, `meminfo`, `cpuinfo`, `loadavg` (what is ready to run now, not an average), `stat`, `mounts`, `filesystems`, `sockets` (a line `kind state local remote pid` for each network socket of the reader's own processes, of all for root), and for each process `cmdline`, `comm`, `status`, `environ`, `maps`, `cwd`, `exe`, `fd` (links to what is open; only for the owner and root) |
 | `/dev` | `null`, `zero`, `full`, `random`, `urandom`, and `speaker` on x86_64 (`fs/devfs.rs`) |
 
 Partitions (MBR or GPT) are probed by content: an ext4 superblock first, then a FAT boot
@@ -327,9 +368,19 @@ are clamped to 4096 pixels per side; a process has at most 64 timers.
 | `mod.rs` | windows, focus, input routing, timers, compositor, system calls |
 | `draw.rs` | where the buttons of a title bar are, the pointer |
 | `anim.rs` | 3D open / close / minimise transitions |
-| `display.rs` | firmware framebuffer / virtio-gpu, dithering to the scan-out format |
+| `display.rs` | what a display offers (its outputs, showing a picture, the size, the pointer); the firmware framebuffer; dithering to the scan-out format |
+| `libs/graphics/gfx/src/screens.rs` | where several screens are, and which one a point or a window belongs to (host tests) |
 | `wallpaper.rs`, `bootscreen.rs` | wallpapers and the blurred backdrop; boot and power screens |
 | `notify.rs`, `lock.rs`, `shade.rs` | the list of notifications; the locked state and the password check; brightness and warm colours |
+
+With several outputs (virtio-gpu) the screens stand side by side as one desktop, their upper edges
+at y = 0. The main one, with the bar, begins at (0, 0), so a program that knows of one screen only
+finds it there; what is left of it has negative places. Each screen has its own size, picture,
+wallpaper and damaged areas. When a monitor is plugged in or pulled out, the display's interrupt
+handler calls `wm::screens_changed`, and the thread of the window server lays the screens out again:
+windows stay on their screens, and those whose screen is gone come to the main one. `SCREENS` tells
+programs the places, `SCREEN_PART` gives a picture over several screens; `SCREEN_INFO`,
+`SCREEN_CAPTURE` and the setting `RESOLUTION` mean the main screen, as before.
 
 The window server draws no controls. A window's title bar is the top of its own buffer, drawn by
 the program (`libs/graphics/alovira-ochre/src/frame.rs`); the server knows where its buttons are, so moving,

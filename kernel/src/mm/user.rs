@@ -16,6 +16,12 @@ use abi::layout;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fault;
 
+/// Whether a program can have something at `addr`: the only addresses that a processor may be sent
+/// to in user mode. With others some of them fault while still in the kernel.
+pub fn is_addr(addr: usize) -> bool {
+    (layout::USER_MIN..layout::USER_MAX).contains(&addr)
+}
+
 fn check_range(addr: usize, len: usize) -> Result<(), Fault> {
     // Nothing is read or written for an empty range, so its address does not
     // matter (an empty slice or `""` in Rust has a dangling pointer).

@@ -59,6 +59,8 @@ pub enum VmError {
     NoMemory,
     Overlap,
     Invalid,
+    /// Another processor did not answer. What it may still use is not given back.
+    Busy,
 }
 
 impl AddressSpace {
@@ -103,7 +105,8 @@ impl AddressSpace {
             return Err(VmError::Invalid);
         }
         let end = page_end(start, len)?;
-        if !start.is_multiple_of(PAGE_SIZE) || start < layout::USER_MIN || end > layout::USER_MAX {
+        // The last page stays empty: what follows an instruction there is no address of a program.
+        if !start.is_multiple_of(PAGE_SIZE) || start < layout::USER_MIN || end > layout::USER_MAX - PAGE_SIZE {
             return Err(VmError::Invalid);
         }
         if self.overlaps(start, end) {
@@ -176,7 +179,11 @@ impl AddressSpace {
     pub fn map_frames(&mut self, addr: usize, frames: &[usize], fl: usize) -> Result<(), VmError> {
         self.add_vma(addr, frames.len() * PAGE_SIZE, fl, VmaKind::Shared)?;
         for (i, &pa) in frames.iter().enumerate() {
-            self.pt.map(addr + i * PAGE_SIZE, pa, fl | flags::USER).map_err(|_| VmError::NoMemory)?;
+            if self.pt.map(addr + i * PAGE_SIZE, pa, fl | flags::USER).is_err() {
+                // The caller gives the frames to somebody else.
+                let _ = self.unmap(addr, frames.len() * PAGE_SIZE);
+                return Err(VmError::NoMemory);
+            }
         }
         Ok(())
     }
@@ -201,7 +208,8 @@ impl AddressSpace {
         let Some(fl) = self.find(addr).filter(|v| v.start == addr && v.kind == VmaKind::Shared).map(|v| v.flags) else { return };
         // A thread that comes here in between waits for this in `handle_fault`.
         new.iter().for_each(|(page, _)| _ = self.pt.unmap(addr + page * PAGE_SIZE));
-        crate::arch::tlb_shootdown_user(self.asid);
+        // Without an answer a processor may see the old frames for longer: they stay as they are.
+        let _ = crate::arch::tlb_shootdown_user(self.pt.root);
         // The tables are there, so mapping needs no memory and cannot fail.
         new.iter().for_each(|(page, pa)| _ = self.pt.map(addr + page * PAGE_SIZE, *pa, fl));
     }
@@ -239,7 +247,9 @@ impl AddressSpace {
             }
             va += PAGE_SIZE;
         }
-        crate::arch::tlb_shootdown_user(self.asid);
+        if !crate::arch::tlb_shootdown_user(self.pt.root) {
+            return Err(VmError::Busy);
+        }
         Ok(())
     }
 
@@ -267,7 +277,7 @@ impl AddressSpace {
         if hit.is_empty() || (anon_only && hit.iter().any(|v| v.kind == VmaKind::Shared)) {
             return Err(VmError::Invalid);
         }
-        for v in hit {
+        for v in &hit {
             self.vmas.remove(&v.start);
             if v.start < start {
                 self.vmas.insert(v.start, Vma { end: start, ..v.clone() });
@@ -275,23 +285,39 @@ impl AddressSpace {
             if v.end > end {
                 self.vmas.insert(end, Vma { start: end, ..v.clone() });
             }
-            self.release_pages(&Vma { start: v.start.max(start), end: v.end.min(end), ..v });
         }
-        crate::arch::tlb_shootdown_user(self.asid);
+        // Pages may be used for something else only when no processor can write to them any more.
+        if self.pt.revoke(start, end) > 0 && !crate::arch::tlb_shootdown_user(self.pt.root) {
+            self.pt.take_revoked(start, end, |_| ());
+            // The frames of an object go with its last owner.
+            hit.into_iter().filter_map(|v| v.owner).for_each(core::mem::forget);
+            return Err(VmError::Busy);
+        }
+        for v in &hit {
+            self.release_pages(&Vma { start: v.start.max(start), end: v.end.min(end), ..v.clone() });
+        }
         Ok(())
     }
 
+    /// Gives back the pages of an area whose mappings were revoked.
     fn release_pages(&mut self, v: &Vma) {
-        let mut va = v.start;
-        while va < v.end {
-            if let Some(pa) = self.pt.unmap(va)
-                && v.kind == VmaKind::Anon
-            {
+        let resident = &mut self.resident;
+        self.pt.take_revoked(v.start, v.end, |pa| {
+            if v.kind == VmaKind::Anon {
                 frame::free(pa);
-                self.resident -= 1;
+                *resident -= 1;
             }
-            va += PAGE_SIZE;
+        });
+    }
+
+    /// Gives every page back. No thread of the program may run any more, so no processor has the
+    /// table loaded: a thread counts as ended only after the switch to another table.
+    pub fn clear(&mut self) {
+        for v in core::mem::take(&mut self.vmas).values() {
+            self.pt.revoke(v.start, v.end);
+            self.release_pages(v);
         }
+        Arch::flush_user_asid(self.asid);
     }
 
     /// Populate the page containing `va` for an access. Returns false if the
@@ -311,7 +337,7 @@ impl AddressSpace {
             return false;
         }
         let fl = v.flags;
-        let Some(pa) = frame::alloc_zeroed() else { return false };
+        let Some(pa) = frame::alloc_for_program() else { return false };
         if self.pt.map(page, pa, fl).is_err() {
             frame::free(pa);
             return false;
@@ -345,7 +371,7 @@ impl AddressSpace {
                 Some((pa, _)) => pa,
                 None => {
                     let v = self.find(va).ok_or(VmError::Invalid)?.clone();
-                    let pa = frame::alloc_zeroed().ok_or(VmError::NoMemory)?;
+                    let pa = frame::alloc_for_program().ok_or(VmError::NoMemory)?;
                     self.pt.map(va, pa, v.flags).map_err(|_| VmError::NoMemory)?;
                     self.resident += 1;
                     pa
@@ -379,12 +405,7 @@ impl AddressSpace {
 
 impl Drop for AddressSpace {
     fn drop(&mut self) {
-        let vmas: Vec<Vma> = self.vmas.values().cloned().collect();
-        for v in &vmas {
-            self.release_pages(v);
-        }
-        self.vmas.clear();
-        Arch::flush_user_asid(self.asid);
+        self.clear();
         let pt = core::mem::replace(&mut self.pt, PageTable { root: 0 });
         pt.destroy_user();
     }
