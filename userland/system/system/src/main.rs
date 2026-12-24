@@ -60,6 +60,7 @@ programs! {
     units = units::main,
     usage = usage::main,
     vault = vault::main,
+    video = video::main,
     wavplay = wavplay::main,
 }
 

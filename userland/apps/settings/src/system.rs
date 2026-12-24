@@ -537,6 +537,7 @@ fn programs_for_files(ui: &mut Ui, openers: &mut Openers) {
                 "web" => tr("Web pages (.html)"),
                 "image" => tr("Pictures (.png, .jpg, .gif, .bmp)"),
                 "audio" => tr("Sound (.wav)"),
+                "video" => tr("Videos (.mp4, .webm, .mkv, .avi, …)"),
                 "json" => tr("Data (.json)"),
                 "contact" => tr("Contacts (.vcf)"),
                 "pdf" => tr("Documents (.pdf)"),

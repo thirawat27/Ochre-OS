@@ -51,4 +51,5 @@ todo = { path = "../../apps/todo" }
 units = { path = "../../apps/units" }
 usage = { path = "../../apps/usage" }
 vault = { path = "../../apps/vault" }
+video = { path = "../../apps/video" }
 wavplay = { path = "../../apps/wavplay" }

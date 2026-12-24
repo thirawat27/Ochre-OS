@@ -140,6 +140,7 @@ pub fn kind(name: &str, is_dir: bool) -> String {
     match (files::kind(name), name.rsplit_once('.').filter(|n| !n.0.is_empty())) {
         (Some("image"), _) => tr("Picture").into(),
         (Some("audio"), _) => tr("Sound").into(),
+        (Some("video"), _) => tr("Video").into(),
         (Some("web"), _) => tr("Web page").into(),
         (Some("archive"), _) => tr("Archive").into(),
         (_, Some((_, "txt" | "md"))) => tr("Text").into(),
