@@ -89,7 +89,10 @@ pub fn serve(o: &Options) -> io::Result<()> {
         // No descriptor or no memory for one more: wait a little instead of asking again at once.
         let open = now >= rest && (all.len() < o.most || victim(&all, now).is_some());
         wait(&mut all, Some(woken), open.then(|| listener.fd()), &root, o.list);
-        while open {
+        if !open {
+            continue;
+        }
+        loop {
             // Without a place for it a client stays in the queue: once accepted it is owed an answer.
             let gone = if all.len() < o.most { None } else { victim(&all, Instant::now()) };
             if all.len() >= o.most && gone.is_none() {

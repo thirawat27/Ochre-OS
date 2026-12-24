@@ -315,7 +315,7 @@ impl Recovery {
             if v.kind == "ext4" {
                 about = format!("{about}  ·  {}", tr("lost files are moved to lost+found"));
             } else if !v.checkable() {
-                about = format!("{about}  ·  {}", tr("checking is available for FAT and ext4 disks only"));
+                about = format!("{about}  ·  {}", tr("checking is available for FAT, exFAT and ext4 disks only"));
             }
             ui.secondary(about);
             let (can, mount) = (free && v.checkable(), v.mount.clone());
