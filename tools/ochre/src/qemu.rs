@@ -159,6 +159,9 @@ pub struct Machine {
     /// slot when that exists. (QEMU refuses read-only SD cards, so a
     /// write-protected card cannot be emulated.)
     pub sdcard: bool,
+    /// Another machine like this one, on the same network and on no other: neither has a way out.
+    /// It has its own copy of the `/home` data disk.
+    pub second: bool,
 }
 
 impl Machine {
@@ -191,6 +194,7 @@ impl Machine {
             cmdline: None,
             rng: var("OCHRE_RNG"),
             sdcard: var("OCHRE_SDCARD").is_some(),
+            second: false,
         }
     }
 
@@ -450,7 +454,8 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
         push("usb-tablet,bus=xhci.0");
     }
     let usb = usb_stick_path(arch);
-    if usb.exists() {
+    // Two machines cannot have one stick.
+    if usb.exists() && !m.second {
         push("-drive");
         push(&format!("file={},format=raw,if=none,id=usb0", usb.display()));
         push("-device");
@@ -584,6 +589,26 @@ fn net_args(net: &str, netdev: Option<&str>, hostfwd: &[String], arch: Arch) -> 
     Ok(a)
 }
 
+/// The network cards of two machines are joined by a connection on this port of 127.0.0.1.
+fn link_arg(port: u16) -> String {
+    format!("socket,listen=127.0.0.1:{port}")
+}
+
+/// The second machine: the arguments of the first with files of its own, the other end of the network,
+/// and another hardware address.
+fn second_args(arch: Arch, first: &[String]) -> Vec<String> {
+    let own = |p: PathBuf| (p.display().to_string(), p.with_extension("second").display().to_string());
+    let files = [own(data_disk_path(arch)), own(firmware(arch).1)];
+    for (from, to) in &files {
+        fs::copy(from, to).unwrap_or_else(|e| panic!("{from}: {e}"));
+    }
+    let change = |a: &String| {
+        let a = files.iter().fold(a.replace("socket,listen=", "socket,connect="), |a, (from, to)| a.replace(from, to));
+        if a.ends_with(",id=nic0") { format!("{a},mac=52:54:00:12:34:57") } else { a }
+    };
+    first.iter().map(change).collect()
+}
+
 /// The SD card image used with `sdcard` when it exists.
 pub fn sd_card_path(arch: Arch) -> PathBuf {
     crate::image_path(&format!("sd-{}.img", arch.name()))
@@ -695,6 +720,12 @@ fn wait_markers(log: &Path, markers: &[String], child: &mut Child, timeout: Dura
     }
 }
 
+/// What both machines wrote.
+fn read_logs(log: &Path, twin: &Option<(Child, PathBuf, u16)>) -> String {
+    let read = |p: &Path| fs::read_to_string(p).unwrap_or_default();
+    read(log) + &twin.as_ref().map(|t| read(&t.1)).unwrap_or_default()
+}
+
 /// Analyse a PPM screenshot: (width, height, distinct colour count).
 pub fn analyse_ppm(p: &Path) -> Option<(usize, usize, usize)> {
     let mut d = Vec::new();
@@ -736,7 +767,9 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
     let _ = fs::remove_file(&log);
     let _ = fs::remove_file(&shot);
     let port = qmp::free_port();
-    let (bin, mut args) = qemu_args(arch, o, m, true);
+    let joined = Machine { netdev: Some(link_arg(qmp::free_port())), ..m.clone() };
+    let (bin, mut args) = qemu_args(arch, o, if m.second { &joined } else { m }, true);
+    let mut second = m.second.then(|| (second_args(arch, &args), b.join(format!("serial-{name}-2.log")), qmp::free_port()));
     args.extend(["-serial".into(), format!("file:{}", log.display()), "-qmp".into(), qmp::qemu_arg(port)]);
     let mut child = match Command::new(&bin).args(&args).stdin(Stdio::null()).spawn() {
         Ok(c) => c,
@@ -748,6 +781,13 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
             };
         }
     };
+    let mut twin = second.take().map(|(mut args, log, port)| {
+        let _ = fs::remove_file(&log);
+        args.extend(["-serial".into(), format!("file:{}", log.display()), "-qmp".into(), qmp::qemu_arg(port)]);
+        // It connects to the first one, which has to listen by then.
+        std::thread::sleep(Duration::from_secs(1));
+        (Command::new(&bin).args(&args).stdin(Stdio::null()).spawn().expect("QEMU started once already"), log, port)
+    });
     let timeout = Duration::from_secs(o.timeout);
     let mut markers = vec![BOOT_MARKER.to_string()];
     if check.recovery_boot {
@@ -766,7 +806,10 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
         let log = log.clone();
         std::thread::spawn(move || boot_shots(port, &items, &log))
     });
-    let booted = wait_markers(&log, &markers, &mut child, timeout);
+    let mut booted = wait_markers(&log, &markers, &mut child, timeout);
+    if let Some((child, log, _)) = &mut twin {
+        booted &= wait_markers(log, &markers, child, timeout);
+    }
     if let Some(h) = boot_shots {
         let _ = h.join();
     }
@@ -776,11 +819,21 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
         if booted {
             if let Some(script) = &check.script {
                 let env = ScriptEnv { log: &log, home: &data_disk_path(arch), shots: &b };
-                failures.extend(qmp::run_script(&mut q, script, &env).into_iter().map(|f| format!("script step failed: {f}")));
+                let failed = match &twin {
+                    None => qmp::run_script(&mut q, script, &env),
+                    Some((_, log, port)) => match Qmp::connect(*port) {
+                        Some(mut other) => {
+                            let home = data_disk_path(arch).with_extension("second");
+                            qmp::run_script_on_two([&mut q, &mut other], script, [&env, &ScriptEnv { log, home: &home, shots: &b }])
+                        }
+                        None => vec!["the second machine does not answer".into()],
+                    },
+                };
+                failures.extend(failed.into_iter().map(|f| format!("script step failed: {f}")));
                 // Give jobs started by the script time to report.
                 let after_deadline = Instant::now() + timeout;
                 while Instant::now() < after_deadline {
-                    let t = fs::read_to_string(&log).unwrap_or_default();
+                    let t = read_logs(&log, &twin);
                     if check.markers_after.iter().all(|m| t.contains(m.as_str())) || t.contains(PANIC_TEXT) {
                         break;
                     }
@@ -790,7 +843,7 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
             std::thread::sleep(Duration::from_millis(1500));
         }
         let after_ok = {
-            let t = fs::read_to_string(&log).unwrap_or_default();
+            let t = read_logs(&log, &twin);
             check.markers_after.iter().all(|m| t.contains(m.as_str()))
         };
         // A failed boot: record every CPU's registers twice, a second apart
@@ -819,7 +872,21 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
     let _ = child.kill();
     let _ = child.wait();
 
-    let text = fs::read_to_string(&log).unwrap_or_default();
+    let mut text = fs::read_to_string(&log).unwrap_or_default();
+    if let Some((mut child, log, port)) = twin {
+        if let Some(mut q) = Qmp::connect(port) {
+            q.screendump(&b.join(format!("screen-{name}-2.ppm")));
+            std::thread::sleep(Duration::from_millis(500));
+            q.quit();
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        text += &format!("\n---- the second machine ----\n{}", fs::read_to_string(&log).unwrap_or_default());
+        for p in [data_disk_path(arch), firmware(arch).1] {
+            let _ = fs::remove_file(p.with_extension("second"));
+        }
+    }
     if text.contains(PANIC_TEXT) {
         failures.push("kernel panic".into());
     }
@@ -939,6 +1006,12 @@ mod tests {
         let with_wav = Machine { audio_wav: Some(PathBuf::from("out.wav")), ..Machine::default() };
         assert_eq!(with_wav.audio_backend(true), "wav,path=out.wav");
         assert_eq!(o.smp, 4);
+    }
+
+    #[test]
+    fn two_machines_on_one_network() {
+        let j = net_args("user", Some(&link_arg(7)), &[], Arch::X86_64).unwrap().join(" ");
+        assert_eq!(j, "-netdev socket,listen=127.0.0.1:7,id=net0 -device e1000,netdev=net0,id=nic0");
     }
 
     #[test]
