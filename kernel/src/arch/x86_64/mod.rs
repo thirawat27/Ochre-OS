@@ -23,6 +23,16 @@ pub struct Arch;
 pub const NAME: &str = "x86_64";
 pub const ABI_ARCH: u32 = 1;
 
+/// What the processor calls itself.
+pub fn cpu_name() -> alloc::string::String {
+    if port::cpuid(0x8000_0000, 0).0 < 0x8000_0004 {
+        return NAME.into();
+    }
+    let words = (0x8000_0002..=0x8000_0004).flat_map(|leaf| <[u32; 4]>::from(port::cpuid(leaf, 0)));
+    let bytes: alloc::vec::Vec<u8> = words.flat_map(u32::to_le_bytes).filter(|b| (0x20..0x7f).contains(b)).collect();
+    alloc::string::String::from_utf8_lossy(&bytes).trim().into()
+}
+
 static SMAP: AtomicBool = AtomicBool::new(false);
 static SMEP: AtomicBool = AtomicBool::new(false);
 static PERCPU_READY: AtomicBool = AtomicBool::new(false);

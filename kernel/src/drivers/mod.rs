@@ -15,7 +15,11 @@ pub mod pci;
 pub mod ps2;
 pub mod rtl8139;
 pub mod rtl8168;
+#[cfg(target_arch = "x86_64")]
+pub mod sb16;
 pub mod sdhci;
+#[cfg(target_arch = "x86_64")]
+pub mod speaker;
 pub mod usb;
 #[cfg(target_arch = "x86_64")]
 pub mod vbox;
@@ -67,4 +71,6 @@ pub fn init() {
     for d in pci::find(|d| d.class == 0x04 && d.subclass == 0x01) {
         ac97::probe(d);
     }
+    #[cfg(target_arch = "x86_64")]
+    sb16::probe();
 }

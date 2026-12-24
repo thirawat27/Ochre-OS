@@ -77,6 +77,8 @@ pub struct Process {
     pub sig: crate::signal::ProcSignals,
     /// User and group (`users::Cred`, packed).
     cred: AtomicU64,
+    /// What it may see and do, if not everything.
+    pub sandbox: SpinLock<Option<Arc<crate::sandbox::Sandbox>>>,
 }
 
 impl Process {
@@ -262,6 +264,7 @@ pub fn spawn_ex(path: &str, args: &[String], ppid: u32, opts: SpawnOpts) -> Resu
     let fds: Vec<Option<FdObj>> = if stdio.iter().any(|s| s.is_some()) { stdio.into_iter().collect() } else { Vec::new() };
 
     let cred = opts.cred.or_else(|| get(ppid).map(|pp| pp.cred())).unwrap_or(crate::users::Cred::USER);
+    let sandbox = get(ppid).and_then(|pp| pp.sandbox.lock().clone());
     let pid = NEXT_PID.fetch_add(1, Ordering::Relaxed);
     let file = path.rsplit('/').next().unwrap_or(path);
     let name = String::from(archive::app::stem(file).unwrap_or(file));
@@ -286,6 +289,7 @@ pub fn spawn_ex(path: &str, args: &[String], ppid: u32, opts: SpawnOpts) -> Resu
         event_wq: WaitQueue::new(),
         sig: crate::signal::ProcSignals::new(),
         cred: AtomicU64::new(cred.pack()),
+        sandbox: SpinLock::new(sandbox),
     });
     let t = sched::spawn_user(p.clone(), &name, frame).ok_or(-err::ENOMEM)?;
     p.threads.lock().push(t.clone());
@@ -396,9 +400,27 @@ pub fn exit_current(code: i32) -> ! {
 /// Whether the calling process may signal (or kill) `pid`: root may signal
 /// anyone, others only processes of their own user. `ESRCH` if it does not
 /// exist, `EPERM` if it belongs to someone else.
+/// Time of every CPU so far, and what waits for it.
+pub fn cpu_times() -> Vec<abi::CpuStat> {
+    let one = |c: usize| {
+        let p = crate::percpu::get(c);
+        // Include the time since the last switch on that CPU (see sched::uncharged).
+        let (idle, _, extra) = if p.online.load(Ordering::Relaxed) { sched::uncharged(c) } else { (true, 0, 0) };
+        let (bx, ix) = if idle { (0, extra) } else { (extra, 0) };
+        let ms = |ns: u64| ns / 1_000_000;
+        abi::CpuStat {
+            busy_ms: ms(p.busy_ns.load(Ordering::Relaxed) + bx),
+            idle_ms: ms(p.idle_ns.load(Ordering::Relaxed) + ix),
+            runnable: sched::runnable_on(c) as u32,
+            _pad: 0,
+        }
+    };
+    (0..crate::percpu::count()).map(one).collect()
+}
+
 pub fn may_signal(pid: u32) -> Result<(), isize> {
     let me = current_process().map(|p| p.cred()).unwrap_or(crate::users::Cred::ROOT);
-    let target = get(pid).ok_or(-err::ESRCH)?;
+    let target = get(pid).filter(|p| crate::sandbox::sees(p)).ok_or(-err::ESRCH)?;
     if me.is_root() || me.uid == target.cred().uid { Ok(()) } else { Err(-err::EPERM) }
 }
 

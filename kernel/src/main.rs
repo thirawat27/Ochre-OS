@@ -35,6 +35,7 @@ mod proc;
 mod pty;
 mod random;
 mod recovery;
+mod sandbox;
 mod sched;
 mod shm;
 mod signal;
@@ -46,13 +47,22 @@ mod time;
 mod users;
 mod wm;
 
+use alloc::string::String;
 use alloc::sync::Arc;
+
+static CMDLINE: sync::SpinLock<String> = sync::SpinLock::new(String::new());
+
+/// What the boot loader said.
+fn cmdline() -> String {
+    CMDLINE.lock().clone()
+}
 
 #[unsafe(no_mangle)]
 extern "C" fn kmain() -> ! {
     arch::early_init();
     let boot = boot::init();
     arch::post_mm_init(&boot);
+    CMDLINE.lock().push_str(boot.cmdline);
     splash::configure(boot.cmdline);
     recovery::configure(boot.cmdline);
     drivers::usb::net::configure(boot.cmdline);
@@ -85,6 +95,8 @@ extern "C" fn kmain() -> ! {
         klog!("warning: no initrd module");
     }
     fs::mount("/tmp", Arc::new(fs::ramfs::RamFs::new()), "ramfs");
+    fs::mount("/proc", Arc::new(fs::procfs::ProcFs), "proc");
+    fs::mount("/dev", Arc::new(fs::devfs::DevFs), "devfs");
 
     drivers::init();
     fs::fat::ensure_home();

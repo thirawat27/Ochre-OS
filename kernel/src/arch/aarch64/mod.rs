@@ -16,6 +16,13 @@ pub struct Arch;
 pub const NAME: &str = "aarch64";
 pub const ABI_ARCH: u32 = 2;
 
+/// Who made the processor, and which one it is, as numbers: it has no name of its own.
+pub fn cpu_name() -> alloc::string::String {
+    let midr: u64;
+    unsafe { asm!("mrs {}, midr_el1", out(reg) midr, options(nomem, nostack, preserves_flags)) };
+    alloc::format!("ARMv8 implementer {:#04x} part {:#05x} revision {}", midr >> 24 & 0xff, midr >> 4 & 0xfff, midr & 0xf)
+}
+
 static PERCPU_READY: AtomicBool = AtomicBool::new(false);
 static TIMER_FREQ: AtomicU64 = AtomicU64::new(0);
 static TIMER_BASE: AtomicU64 = AtomicU64::new(0);

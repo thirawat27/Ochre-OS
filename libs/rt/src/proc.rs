@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::sys::{self, call1, call2, call4, call5, check};
+use crate::sys::{self, call1, call2, call3, call4, call5, check};
 
 pub fn exit(code: i32) -> ! {
     call1(sys::EXIT, code as usize);
@@ -25,6 +25,13 @@ pub fn spawn(path: &str, args: &[&str]) -> Result<u32, isize> {
         a.push('\0');
     }
     check(call4(sys::SPAWN, path.as_ptr() as usize, path.len(), a.as_ptr() as usize, a.len())).map(|p| p as u32)
+}
+
+/// From now on this program and what it starts reach only the files of `rules` (lines of
+/// `r PATH` to read and `w PATH` to change), and the network and windows if `allow` has them
+/// ([`abi::sandbox`]). There is no way back.
+pub fn sandbox(rules: &str, allow: usize) -> Result<(), isize> {
+    check(call3(sys::SANDBOX, rules.as_ptr() as usize, rules.len(), allow)).map(|_| ())
 }
 
 /// Start a program with descriptors `stdio` (-1 for none) as its 0, 1, 2

@@ -1,0 +1,6 @@
+about: Sound through a Sound Blaster 16: the boot self-test's 440 Hz tone reaches the recorded output (x86_64: an ISA card)
+arch: x86_64
+machine: wav, audio=sb16
+markers: sb16: | selftest: audio stream plays | selftest: PASS
+post:
+wav-sound

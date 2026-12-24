@@ -27,6 +27,7 @@ static SLEEP_WQ: sched::WaitQueue = sched::WaitQueue::new();
 
 pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
     let r = match num {
+        _ if let Err(e) = crate::sandbox::check_call(num) => Err(e),
         // ---- process
         sys::EXIT => proc::exit_current(a[0] as i32),
         sys::THREAD_EXIT => sched::exit_thread(),
@@ -61,6 +62,7 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::ELEVATE => crate::users::sys_elevate(a[0], a[1]),
         sys::PASSWD => crate::users::sys_passwd(a[0], a[1], a[2], a[3]),
         sys::USER_NAME => crate::users::sys_user_name(a[0], a[1], a[2]),
+        sys::SANDBOX => crate::sandbox::sys_sandbox(a[0], a[1], a[2]),
         sys::POWER_INFO => user::write_val(a[0], &crate::acpi_ns::power_info()).map(|_| 0).map_err(|f| f.into()),
         sys::LSTAT => path_arg(a[0], a[1]).and_then(|p| fs::lookup_nofollow_as(cred(), &p)).and_then(|i| {
             user::write_val(a[2], &i.stat())?;
@@ -329,7 +331,7 @@ fn sys_program_file(pid: usize, buf: usize, len: usize) -> SysResult {
 }
 
 fn sys_ps(buf: usize, max: usize) -> SysResult {
-    let infos = proc::infos();
+    let infos: Vec<_> = proc::infos().into_iter().filter(|i| proc::get(i.pid).is_some_and(|p| crate::sandbox::sees(&p))).collect();
     let n = infos.len().min(max);
     user::write_slice(buf, &infos[..n])?;
     Ok(infos.len() as isize)
@@ -615,22 +617,9 @@ fn sys_sysinfo(out: usize) -> SysResult {
 }
 
 fn sys_cpu_stats(buf: usize, max: usize) -> SysResult {
-    let n = crate::percpu::count();
-    let mut v = Vec::new();
-    for c in 0..n.min(max) {
-        let p = crate::percpu::get(c);
-        // Include the time since the last switch on that CPU (see sched::uncharged).
-        let (idle, _, extra) = if p.online.load(core::sync::atomic::Ordering::Relaxed) { sched::uncharged(c) } else { (true, 0, 0) };
-        let (bx, ix) = if idle { (0, extra) } else { (extra, 0) };
-        v.push(abi::CpuStat {
-            busy_ms: (p.busy_ns.load(core::sync::atomic::Ordering::Relaxed) + bx) / 1_000_000,
-            idle_ms: (p.idle_ns.load(core::sync::atomic::Ordering::Relaxed) + ix) / 1_000_000,
-            runnable: sched::runnable_on(c) as u32,
-            _pad: 0,
-        });
-    }
-    user::write_slice(buf, &v)?;
-    Ok(n as isize)
+    let v = proc::cpu_times();
+    user::write_slice(buf, &v[..v.len().min(max)])?;
+    Ok(v.len() as isize)
 }
 
 /// DISK_CHECK: check / repair the FAT or ext4 volume mounted at a path and copy the

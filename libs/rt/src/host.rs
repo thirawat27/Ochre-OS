@@ -1,7 +1,7 @@
 //! Stands in for the kernel when a program of `stdapps/` runs on the computer of its author
-//! (`cargo gom preview`, see `docs/APPS.md`). It answers the system calls a window needs, plays a
+//! (`ochre preview`, see `docs/APPS.md`). It answers the system calls a window needs, plays a
 //! script of input and writes pictures of the windows. Files are the ones under `/sys` and `/home`
-//! of the folder that gom has prepared. Time passes by itself only while the program waits, so a
+//! of the folder that ochre has prepared. Time passes by itself only while the program waits, so a
 //! preview takes as long as drawing does.
 
 extern crate std;

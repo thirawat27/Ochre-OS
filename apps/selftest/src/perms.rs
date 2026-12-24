@@ -138,6 +138,9 @@ pub fn user_child() -> i32 {
         // Changing a directory that is not ours.
         fs::write(&f("new"), b"n") == Err(-err::EACCES),
         fs::mkdir(&f("newdir")) == Err(-err::EACCES),
+        // What is there already is "exists", whoever may write next to it.
+        fs::mkdir("/home") == Err(-err::EEXIST) && fs::mkdir(&f("private")) == Err(-err::EEXIST),
+        fs::symlink("x", &f("public")) == Err(-err::EEXIST),
         fs::remove(&f("public")) == Err(-err::EACCES),
         fs::rename(&f("public"), "/tmp/.perm-stolen") == Err(-err::EACCES),
         fs::symlink("public", &f("ln")) == Err(-err::EACCES),

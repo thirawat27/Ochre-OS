@@ -1,11 +1,13 @@
 //! Virtual file system: mount table, path resolution and open files.
 //!
 //! Mounts: `/sys` (initrd tar, read only), `/tmp` (ramfs), `/home` (ext4 on
-//! the first disk), `/usb` (FAT32 or ext4 on a USB flash drive).
+//! the first disk), `/usb` (FAT32 or ext4 on a USB flash drive), `/proc` and `/dev`.
 
+pub mod devfs;
 pub mod ext4;
 pub mod fat;
 pub mod initrd;
+pub mod procfs;
 pub mod ramfs;
 
 use alloc::string::{String, ToString};
@@ -225,13 +227,13 @@ pub fn dirent(name: &str, size: u64, dir: bool, mtime: u64) -> DirEntry {
 /// flusher spun on it with interrupts off, and the disk interrupt the repair
 /// waited for never came.
 pub fn lookup(path: &str) -> FsResult<Arc<dyn Inode>> {
-    resolve(path, true, None)
+    resolve(path, true, None, false)
 }
 
 /// Like [`lookup`], but a symbolic link as the last component is returned
 /// itself (for `READLINK` and `lstat`-like uses).
 pub fn lookup_nofollow(path: &str) -> FsResult<Arc<dyn Inode>> {
-    resolve(path, false, None)
+    resolve(path, false, None, false)
 }
 
 /// Most symbolic links followed while resolving one path (then `ELOOP`).
@@ -245,7 +247,11 @@ const MAX_LINK_HOPS: usize = 40;
 ///
 /// With credentials, every directory walked through must be searchable
 /// (`X`) by them, else `EACCES`.
-fn resolve(path: &str, follow_last: bool, cred: Option<Cred>) -> FsResult<Arc<dyn Inode>> {
+///
+/// They also stand for a process, so its sandbox has a say: about reading
+/// where the path leads, and with `change` about changing that. Outside of it
+/// a missing file is refused like any other, so nobody can learn what is there.
+fn resolve(path: &str, follow_last: bool, cred: Option<Cred>, change: bool) -> FsResult<Arc<dyn Inode>> {
     let mut path = String::from(path);
     let mut hops = 0;
     'restart: loop {
@@ -258,7 +264,10 @@ fn resolve(path: &str, follow_last: bool, cred: Option<Cred>) -> FsResult<Arc<dy
             {
                 return Err(-err::EACCES);
             }
-            let next = cur.lookup(comp)?;
+            let next = match cur.lookup(comp) {
+                Err(e) if cred.is_some() => return crate::sandbox::check_path(&path, change).and(Err(e)),
+                found => found?,
+            };
             let last = i + 1 == comps.len();
             if (!last || follow_last) && next.stat().is_link != 0 {
                 hops += 1;
@@ -276,6 +285,9 @@ fn resolve(path: &str, follow_last: bool, cred: Option<Cred>) -> FsResult<Arc<dy
             }
             walked.push_str(comp);
             cur = next;
+        }
+        if cred.is_some() {
+            crate::sandbox::check_path(&path, change)?;
         }
         return Ok(cur);
     }
@@ -465,7 +477,7 @@ fn kernel_owner(path: &str, dir: bool) -> Option<Owner> {
 fn open_inner(path: &str, flags: usize, cred: Option<Cred>) -> FsResult<Arc<OpenFile>> {
     use abi::open::*;
     let owner = cred.map(|c| Owner::of(c, false));
-    let ino = match resolve(path, true, cred) {
+    let ino = match resolve(path, true, cred, flags & (WRITE | TRUNCATE) != 0) {
         Ok(i) => {
             if let Some(c) = cred {
                 // Without READ or WRITE a file is opened for reading.
@@ -488,7 +500,7 @@ fn open_inner(path: &str, flags: usize, cred: Option<Cred>) -> FsResult<Arc<Open
         Err(e) if e == -err::ENOENT && flags & CREATE != 0 => {
             let _g = FS_LOCK.lock();
             let (p, n) = split_parent(path)?;
-            let dir = resolve(p, true, cred)?;
+            let dir = resolve(p, true, cred, true)?;
             if let Some(c) = cred
                 && !users::may(c, &dir.stat(), W | X)
             {
@@ -532,7 +544,7 @@ pub fn stat(path: &str) -> FsResult<Stat> {
 
 /// Directory `p` for changing its entries: searchable and writable by `c`.
 fn writable_dir(c: Cred, p: &str) -> FsResult<Arc<dyn Inode>> {
-    let dir = resolve(p, true, Some(c))?;
+    let dir = resolve(p, true, Some(c), true)?;
     let st = dir.stat();
     if st.is_dir == 0 {
         return Err(-err::ENOTDIR);
@@ -541,6 +553,17 @@ fn writable_dir(c: Cred, p: &str) -> FsResult<Arc<dyn Inode>> {
         return Err(-err::EACCES);
     }
     Ok(dir)
+}
+
+/// Directory `p` for a new entry `n`. What is there already is `EEXIST`, also
+/// where `c` may not write: "make it if it is missing" (Rust's
+/// `create_dir_all`) relies on that for `/home`.
+fn dir_for_new(c: Cred, p: &str, n: &str) -> FsResult<Arc<dyn Inode>> {
+    let dir = resolve(p, true, Some(c), false)?;
+    if users::may(c, &dir.stat(), X) && dir.lookup(n).is_ok() {
+        return Err(-err::EEXIST);
+    }
+    writable_dir(c, p)
 }
 
 /// The sticky-directory rule for removing or replacing entry `n` of `dir`.
@@ -556,11 +579,11 @@ fn sticky_ok(c: Cred, dir: &Arc<dyn Inode>, n: &str) -> FsResult<()> {
 }
 
 pub fn lookup_as(c: Cred, path: &str) -> FsResult<Arc<dyn Inode>> {
-    resolve(path, true, Some(c))
+    resolve(path, true, Some(c), false)
 }
 
 pub fn lookup_nofollow_as(c: Cred, path: &str) -> FsResult<Arc<dyn Inode>> {
-    resolve(path, false, Some(c))
+    resolve(path, false, Some(c), false)
 }
 
 pub fn open_as(c: Cred, path: &str, flags: usize) -> FsResult<Arc<OpenFile>> {
@@ -570,10 +593,7 @@ pub fn open_as(c: Cred, path: &str, flags: usize) -> FsResult<Arc<OpenFile>> {
 pub fn mkdir_as(c: Cred, path: &str) -> FsResult<()> {
     let _g = FS_LOCK.lock();
     let (p, n) = split_parent(path)?;
-    let dir = writable_dir(c, p)?;
-    if dir.lookup(n).is_ok() {
-        return Err(-err::EEXIST);
-    }
+    let dir = dir_for_new(c, p, n)?;
     dir.create(n, true, Some(Owner::of(c, true)))?;
     Ok(())
 }
@@ -606,10 +626,7 @@ pub fn symlink_as(c: Cred, target: &str, link: &str) -> FsResult<()> {
     }
     let _g = FS_LOCK.lock();
     let (p, n) = split_parent(link)?;
-    let dir = writable_dir(c, p)?;
-    if dir.lookup(n).is_ok() {
-        return Err(-err::EEXIST);
-    }
+    let dir = dir_for_new(c, p, n)?;
     dir.symlink(n, target, Some((c.uid, c.gid))).map(|_| ())
 }
 
@@ -618,7 +635,7 @@ pub fn chmod_as(c: Cred, path: &str, mode: usize) -> FsResult<()> {
     if mode & !0o7777 != 0 {
         return Err(-err::EINVAL);
     }
-    let i = resolve(path, true, Some(c))?;
+    let i = resolve(path, true, Some(c), true)?;
     if !c.is_root() && i.stat().uid != c.uid {
         return Err(-err::EPERM);
     }
@@ -632,7 +649,7 @@ pub fn chown_as(c: Cred, path: &str, uid: u32, gid: u32) -> FsResult<()> {
     if !c.is_root() {
         return Err(-err::EPERM);
     }
-    let i = resolve(path, true, Some(c))?;
+    let i = resolve(path, true, Some(c), true)?;
     let st = i.stat();
     let uid = if uid == abi::user::KEEP { st.uid } else { uid };
     let gid = if gid == abi::user::KEEP { st.gid } else { gid };

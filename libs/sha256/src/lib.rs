@@ -1,6 +1,6 @@
 //! A small, dependency-free SHA-256 (FIPS 180-4) for `no_std` code and the
 //! host build tool. Used for the system file manifest (`/sys/manifest.txt`,
-//! written by gom and verified by the Repair & Recovery app).
+//! written by ochre and verified by the Repair & Recovery app).
 //!
 //! ```
 //! let d = sha256::digest(b"abc");

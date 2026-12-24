@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+mod boxes;
 mod disks;
 mod edge;
 mod env;
@@ -102,6 +103,8 @@ fn main() -> i32 {
         Some(n) if n.starts_with("local-") => return locals::child(n, &args[1..]),
         Some(n) if n.starts_with("pty-") => return ptys::child(n),
         Some("perm-user") => return perms::user_child(),
+        Some("box-outer") => return boxes::outer(),
+        Some("box-inner") => return boxes::inner(),
         Some("disk-user") => return disks::user_child(),
         Some("disk-badptr") => return disks::space_to_bad_pointer(),
         Some(n) if n.starts_with("env-") => return env::run_child(n),
@@ -556,6 +559,9 @@ fn orchestrate() -> i32 {
         check(name, ok);
     }
     for (name, ok) in perms::checks() {
+        check(name, ok);
+    }
+    for (name, ok) in boxes::checks() {
         check(name, ok);
     }
     for (name, ok) in disks::checks() {

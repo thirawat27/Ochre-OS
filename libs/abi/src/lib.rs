@@ -210,6 +210,10 @@ pub mod sys {
     /// `(old, old_len, new, new_len)`: change the caller's own password
     /// (`old` empty when none is set yet; `new` empty removes it).
     pub const PASSWD: usize = 125;
+    /// `(rules, len, allow)`: from now on this process and what it starts see only some
+    /// files and may do only some things, see [`sandbox`](crate::sandbox). A second call
+    /// can only take more away (`EPERM`).
+    pub const SANDBOX: usize = 159;
     /// `(uid, *mut u8, len)` -> length of the account name of `uid`
     /// (`ENOENT` for an unknown id).
     pub const USER_NAME: usize = 126;
@@ -406,6 +410,15 @@ pub mod local {
     pub const MAX_BACKLOG: usize = 128;
     /// Flag: reads, writes and accepts return `EAGAIN` instead of waiting.
     pub const NONBLOCK: usize = 1;
+}
+
+/// What a program in a sandbox (`SANDBOX`) may use besides its files, which are
+/// given as one rule per line: `r PATH` to read a file or everything in a
+/// folder, `w PATH` to change it too.
+pub mod sandbox {
+    pub const NETWORK: usize = 1;
+    /// Windows, the clipboard, notifications, sound, the graphics card.
+    pub const WINDOWS: usize = 2;
 }
 
 /// `FCNTL` commands (values as on Linux).

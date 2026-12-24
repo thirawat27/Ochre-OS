@@ -344,8 +344,12 @@ unsafe impl Sync for DmaBuf {}
 
 impl DmaBuf {
     pub fn new(len: usize) -> Option<DmaBuf> {
+        Self::aligned(len, PAGE_SIZE)
+    }
+    /// At a multiple of `align`, which is at least a page. The lowest memory that is free is taken.
+    pub fn aligned(len: usize, align: usize) -> Option<DmaBuf> {
         let pages = len.div_ceil(PAGE_SIZE).max(1);
-        let pa = frame::alloc_contig_zeroed(pages, PAGE_SIZE)?;
+        let pa = frame::alloc_contig_zeroed(pages, align)?;
         Some(DmaBuf { pa, va: p2v(pa), len, pages })
     }
     pub fn as_slice(&self) -> &[u8] {
