@@ -40,6 +40,11 @@ pub fn elevate(password: &str) -> Result<(), isize> {
     check(call2(sys::ELEVATE, password.as_ptr() as usize, password.len())).map(|_| ())
 }
 
+/// Go on as the account `name`, given its password (empty if it has none). For root's programs.
+pub fn login(name: &str, password: &str) -> Result<u32, isize> {
+    check(call4(sys::LOGIN, name.as_ptr() as usize, name.len(), password.as_ptr() as usize, password.len())).map(|n| n as u32)
+}
+
 /// Change the caller's password (`old` empty when none is set; `new`
 /// empty removes it).
 pub fn change_password(old: &str, new: &str) -> Result<(), isize> {

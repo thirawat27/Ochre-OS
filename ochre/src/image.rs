@@ -196,7 +196,7 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
 }
 
 // Quiet boot: no bootloader output; pressing a key within 2 s shows the
-// menu (verbose / safe mode / recovery) over the splash image. The recovery
+// menu (verbose / safe mode / recovery / text) over the splash image. The recovery
 // entry passes `recovery`: init then starts the Repair & Recovery app
 // instead of the desktop.
 const LIMINE_CONF: &str = "timeout: 2
@@ -236,6 +236,14 @@ interface_branding_colour: 3
     module_path: boot():/boot/initrd.tar
     module_cmdline: initrd
     resolution: 1600x900x32
+
+/Ochre OS (text mode: a terminal, no desktop)
+    protocol: limine
+    path: boot():/boot/kernel
+    cmdline: mode=text
+    module_path: boot():/boot/initrd.tar
+    module_cmdline: initrd
+    resolution: 1600x900x32
 ";
 
 /// Added to the menu of the boot medium (not of an installed disk): init
@@ -251,7 +259,7 @@ const INSTALL_ENTRY: &str = "
 ";
 
 /// Menu entries of the boot medium by name, in order (Limine numbers them from 1).
-const BOOT_ENTRIES: [&str; 5] = ["normal", "verbose", "safe", "recovery", "install"];
+const BOOT_ENTRIES: [&str; 6] = ["normal", "verbose", "safe", "recovery", "text", "install"];
 
 /// The default boot entry asked for with `OCHRE_BOOT_ENTRY=<name>` (one of
 /// [`BOOT_ENTRIES`]), e.g. to test the recovery boot headlessly.
@@ -620,7 +628,7 @@ fn gpt_image(path: &Path, size: u64, esp: bool) {
 }
 
 /// Disk with an MBR and one partition of type `kind` (0x0C FAT32, 0x83
-/// Linux) at 1 MiB.
+/// ext4) at 1 MiB.
 fn mbr_image(path: &Path, size: u64, kind: u8) {
     let sectors = size / 512;
     let mut f = fs::File::create(path).unwrap();
@@ -685,7 +693,7 @@ fn ext4_exists(disk: &Path, path: &str) -> bool {
     debugfs(disk, false, &format!("stat \"{path}\"")).is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("Inode:"))
 }
 
-/// Create the /home data disk: an MBR with one Linux partition at 1 MiB
+/// Create the /home data disk: an MBR with one ext4 partition at 1 MiB
 /// holding an ext4 file system made by the host's mkfs.ext4, populated from
 /// a staging directory (initial folders, welcome text, a song).
 pub fn make_data_disk(arch: Arch, force: bool) {

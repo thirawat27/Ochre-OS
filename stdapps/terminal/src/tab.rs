@@ -318,18 +318,7 @@ impl Tab {
 
     fn walk_history(&mut self, back: bool) {
         let all = lock(&self.session.history).clone();
-        let (from, begun) = self.earlier.clone().unwrap_or_else(|| (all.len(), self.line.text.clone()));
-        match complete::earlier(&all, from, &begun, back) {
-            Some(i) => {
-                self.line.set(&all[i]);
-                self.earlier = Some((i, begun));
-            }
-            None if !back && self.earlier.is_some() => {
-                self.line.set(&begun);
-                self.earlier = None;
-            }
-            None => {}
-        }
+        complete::walk(&mut self.line, &mut self.earlier, &all, back);
     }
 
     pub fn paste(&mut self, text: &str) {

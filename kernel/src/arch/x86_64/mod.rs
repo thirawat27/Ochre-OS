@@ -176,6 +176,9 @@ impl Platform for Arch {
     fn serial_write(b: &[u8]) {
         serial::write(b)
     }
+    fn serial_read() -> Option<u8> {
+        serial::read()
+    }
     fn shutdown() -> ! {
         shutdown()
     }

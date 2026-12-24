@@ -237,6 +237,7 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
             forbidden: case.forbidden.iter().map(|s| fx.expand(s)).chain(core::iter::once(String::from("BUG: sleeping lock"))).collect(),
             script: (!case.script.trim().is_empty()).then(|| fx.expand(&case.script)),
             recovery_boot: boot.as_deref() == Some("recovery"),
+            text_mode: boot.as_deref() == Some("text"),
             install_boot: boot.as_deref() == Some("install"),
             ..Check::default()
         };

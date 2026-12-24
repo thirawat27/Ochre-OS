@@ -1,5 +1,5 @@
-//! `/proc`: what the kernel knows, as text files in the form that Linux gives
-//! them, so that scripts and ported programs find it.
+//! `/proc`: what the kernel knows, as text files in the usual
+//! form, so that scripts and ported programs find it.
 //!
 //! A file's text is made anew at every read. `/proc/PID` has `cmdline`,
 //! `comm`, `status`, and for its owner and root also `environ`, `maps`,

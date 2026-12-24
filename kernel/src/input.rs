@@ -53,7 +53,11 @@ fn push(e: InputEvent) {
         }
         q.push_back(e);
     }
-    crate::wm::input_ready();
+    if crate::textmode::active() {
+        crate::textmode::input_ready();
+    } else {
+        crate::wm::input_ready();
+    }
 }
 
 pub fn pop() -> Option<InputEvent> {
@@ -114,7 +118,7 @@ pub fn key_event(code: u32, pressed: bool) {
 }
 
 /// `wheel`: steps, positive towards the user (scroll down), as `ev::WHEEL`
-/// reports them. Drivers convert: HID and Linux input events count the other way.
+/// reports them. Drivers convert: HID and evdev events count the other way.
 pub fn mouse_rel(dx: i32, dy: i32, wheel: i32) {
     HAVE_INPUT.store(true, Ordering::Relaxed);
     push(InputEvent::MouseRel { dx, dy, wheel });
@@ -302,8 +306,8 @@ pub static SET1: [u8; 0x59] = [
     0x5a, 0x5b, 0x62, 0x63, 0, 0, 0x64, 0x44, 0x45, // 0x50
 ];
 
-/// Linux input event key code -> HID usage (virtio-input).
-pub fn linux_key_to_hid(code: u16) -> u32 {
+/// evdev key code -> HID usage (virtio-input).
+pub fn evdev_key_to_hid(code: u16) -> u32 {
     if (code as usize) < SET1.len() {
         return SET1[code as usize] as u32;
     }

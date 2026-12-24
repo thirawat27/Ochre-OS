@@ -10,10 +10,12 @@ static MINI: AtomicBool = AtomicBool::new(false);
 const PL011_DR: usize = 0x00;
 const PL011_FR: usize = 0x18;
 const FR_TXFF: u32 = 1 << 5;
+const FR_RXFE: u32 = 1 << 4;
 // mini UART (offsets from AUX_MU_IO)
 const MU_IO: usize = 0x00;
 const MU_LSR: usize = 0x14;
 const LSR_TX_EMPTY: u32 = 1 << 5;
+const LSR_RX_READY: u32 = 1;
 
 /// Use a PL011 at virtual address `virt`.
 pub fn init(virt: usize) {
@@ -47,6 +49,20 @@ pub fn write(bytes: &[u8]) {
                 core::hint::spin_loop();
             }
             reg(b, if mini { MU_IO } else { PL011_DR }).write_volatile(c as u32);
+        }
+    }
+}
+
+pub fn read() -> Option<u8> {
+    let b = BASE.load(Ordering::Acquire);
+    if b == 0 {
+        return None;
+    }
+    unsafe {
+        if MINI.load(Ordering::Relaxed) {
+            (reg(b, MU_LSR).read_volatile() & LSR_RX_READY != 0).then(|| reg(b, MU_IO).read_volatile() as u8)
+        } else {
+            (reg(b, PL011_FR).read_volatile() & FR_RXFE == 0).then(|| reg(b, PL011_DR).read_volatile() as u8)
         }
     }
 }

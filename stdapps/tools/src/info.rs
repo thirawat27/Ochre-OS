@@ -86,8 +86,10 @@ fn facts() -> Vec<Fact> {
     let screen = rt::win::screen_info();
     if screen.width > 0 {
         all.push(("Screen", format!("{} × {}, {} Hz", screen.width, screen.height, screen.refresh)));
+        all.push(("Look", format!("Alovira, {}", if rt::config_get(config::THEME) & 1 != 0 { "dark" } else { "light" })));
+    } else {
+        all.push(("Mode", "text".into()));
     }
-    all.push(("Look", format!("Alovira, {}", if rt::config_get(config::THEME) & 1 != 0 { "dark" } else { "light" })));
     let cpu = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
     let model = cpu.lines().find_map(|l| l.strip_prefix("model name")).map_or("unknown", |l| l.trim_start_matches(['\t', ' ', ':']));
     all.push(("Processor", format!("{model} ({})", s.ncpu)));
@@ -130,7 +132,7 @@ fn bar(value: &str) -> Option<String> {
     let share: usize = value.split_once('%')?.0.parse().ok().filter(|s| *s <= 100)?;
     let full = (share * BAR + 50) / 100;
     let [r, g, b] = GOLD;
-    Some(format!("\x1b[38;2;{r};{g};{b}m{}\x1b[0;2m{}\x1b[0m ", "━".repeat(full), "━".repeat(BAR - full)))
+    Some(format!("\x1b[38;2;{r};{g};{b}m{}\x1b[0;2m{}\x1b[0m ", "█".repeat(full), "░".repeat(BAR - full)))
 }
 
 /// How many columns a text takes: all of ours are of single signs.
@@ -158,10 +160,6 @@ fn show(logo: &[String], facts: &[Fact], screen: Option<usize>, out: Out) -> std
             let [r, g, b] = GOLD;
             lines.push(format!("\x1b[1;38;2;{r};{g};{b}m{name:<NAMES$}\x1b[0m{}{value}", bar(value).unwrap_or_default()));
         }
-    }
-    lines.push(String::new());
-    for first in [40, 100] {
-        lines.push((0..8).map(|i| format!("\x1b[{}m   ", first + i)).collect::<String>() + "\x1b[0m");
     }
     let most = facts.iter().map(wide).max().unwrap_or(0);
     if logo.is_empty() || columns < LOGO + GAP + most {
@@ -203,7 +201,7 @@ mod tests {
     fn the_logo_is_beside_what_is_told_or_above_it() {
         let logo = vec![" ".repeat(LOGO); LOGO_HIGH / 2];
         assert_eq!(shown(&logo, Some(100)).len(), 16);
-        assert_eq!(shown(&logo, Some(40)).len(), 16 + 6);
+        assert_eq!(shown(&logo, Some(40)).len(), 16 + 3);
         assert_eq!(shown(&[], None), ["me@ochre", "Up for: 1 hour, 30 minutes"]);
     }
 
@@ -213,7 +211,7 @@ mod tests {
         assert_eq!(how_long((1440 + 61) * 60_000), "1 day, 1 hour, 1 minute");
         assert!(used(1 << 20, 4 << 20).starts_with("25% (1"));
         assert!(used(5, 0).starts_with("0% "));
-        assert!(bar("25% (1M of 4M)").unwrap().contains("m━━━\x1b[0;2m━━━━━━━━━\x1b"));
+        assert!(bar("25% (1M of 4M)").unwrap().contains("m███\x1b[0;2m░░░░░░░░░\x1b"));
         assert!(bar("Ochre 100%").is_none() && bar("101%").is_none());
     }
 }

@@ -45,15 +45,7 @@ impl Out {
 
     pub fn bytes(&mut self, b: &[u8]) {
         if self.is_screen() {
-            let mut s = lock(&self.session.screen);
-            for (i, part) in b.split(|b| *b == b'\n').enumerate() {
-                if i > 0 {
-                    s.feed(b"\r\n");
-                }
-                s.feed(part);
-            }
-            drop(s);
-            alovira::waker().wake();
+            self.session.write(b);
             return;
         }
         self.waiting.extend_from_slice(b);
@@ -65,7 +57,6 @@ impl Out {
     pub fn styled(&mut self, text: &str, style: Style) {
         if self.is_screen() {
             self.session.print(&format!("{text}\n"), style);
-            alovira::waker().wake();
         } else {
             self.line(text);
         }
@@ -175,7 +166,7 @@ pub fn run(args: &[String], c: &mut Context) -> i32 {
         ":" => 0,
         "help" => help(c),
         "clear" => {
-            lock(&c.session.screen).clear();
+            c.session.clear();
             0
         }
         "exit" | "logout" => {
@@ -649,7 +640,7 @@ fn list(path: &str, long: bool, hidden: bool, names_only: bool, c: &mut Context)
     // Other programs want names, people want to know more.
     let short = !long && (names_only || !c.out.is_screen());
     // A narrow window has less room for the names.
-    let wide = lock(&c.session.screen).size().0.saturating_sub(15).clamp(8, 36);
+    let wide = c.session.size().0.saturating_sub(15).clamp(8, 36);
     for e in all {
         if c.stopped() {
             break;

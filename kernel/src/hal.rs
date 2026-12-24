@@ -72,6 +72,8 @@ pub trait Context {
 /// Board / platform services.
 pub trait Platform {
     fn serial_write(bytes: &[u8]);
+    /// A byte that arrived, if there is one.
+    fn serial_read() -> Option<u8>;
     fn shutdown() -> !;
     fn reboot() -> !;
 }
@@ -138,6 +140,10 @@ pub fn now_ms() -> u64 {
 
 pub fn serial_write(b: &[u8]) {
     <Arch as Platform>::serial_write(b)
+}
+
+pub fn serial_read() -> Option<u8> {
+    <Arch as Platform>::serial_read()
 }
 
 pub fn send_ipi(cpu: usize, k: Ipi) {

@@ -214,6 +214,8 @@ pub mod sys {
     /// files and may do only some things, see [`sandbox`](crate::sandbox). A second call
     /// can only take more away (`EPERM`).
     pub const SANDBOX: usize = 159;
+    /// (name, len, password, len): root becomes this account. Returns its uid.
+    pub const LOGIN: usize = 165;
     /// `(uid, *mut u8, len)` -> length of the account name of `uid`
     /// (`ENOENT` for an unknown id).
     pub const USER_NAME: usize = 126;
@@ -421,7 +423,7 @@ pub mod sandbox {
     pub const WINDOWS: usize = 2;
 }
 
-/// `FCNTL` commands (values as on Linux).
+/// `FCNTL` commands (the usual values).
 pub mod fcntl {
     /// Duplicate onto the lowest free descriptor >= `arg`.
     pub const DUPFD: usize = 0;
@@ -429,7 +431,7 @@ pub mod fcntl {
     pub const GETFL: usize = 3;
 }
 
-/// POSIX signals (numbers as on Linux, so a C library maps them one to one).
+/// POSIX signals (the usual numbers, so a C library maps them one to one).
 ///
 /// Default actions: `CHLD`, `CONT`, `URG` and `WINCH` are ignored; every other
 /// signal ends the process (exit code `-signal`). `KILL` cannot be caught,
@@ -650,7 +652,7 @@ pub mod pipe {
     pub const NONBLOCK_WRITE: usize = 2;
 }
 
-/// `POLL` events (values as on Linux).
+/// `POLL` events (the usual values).
 pub mod poll {
     /// Data to read (or end of file: reading will not block).
     pub const IN: u16 = 0x001;
@@ -814,7 +816,7 @@ pub mod win {
         }
     }
     /// Corner radius of normal windows.
-    pub const RADIUS: i32 = 12;
+    pub const RADIUS: i32 = 14;
     /// The same for [`super::config::ROUNDNESS`].
     pub const fn radius(roundness: i64) -> i32 {
         RADIUS * roundness as i32 / 100
@@ -1669,7 +1671,7 @@ mod tests {
     #[test]
     fn signals() {
         use super::sig;
-        // Numbers match Linux (a C library relies on it).
+        // A C library relies on these numbers.
         assert_eq!((sig::INT, sig::KILL, sig::SEGV, sig::TERM, sig::CHLD), (2, 9, 11, 15, 17));
         assert_eq!(sig::bit(sig::MAX), 1 << 31);
         assert!(sig::default_ignored(sig::CHLD) && sig::default_ignored(sig::WINCH));

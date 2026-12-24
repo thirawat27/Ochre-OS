@@ -8,4 +8,6 @@ license.workspace = true
 abi = { workspace = true }
 alovira = { workspace = true }
 archive = { workspace = true }
+gfx = { path = "../../libs/gfx" }
 rt = { workspace = true }
+text = { path = "../../libs/text" }

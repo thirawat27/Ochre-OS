@@ -3836,7 +3836,17 @@ dependencies = [
  "abi",
  "alovira-ochre",
  "archive",
+ "gfx",
  "rt",
+ "text",
+]
+
+[[package]]
+name = "text"
+version = "0.1.0"
+dependencies = [
+ "gfx",
+ "ttf-parser",
 ]
 
 [[package]]

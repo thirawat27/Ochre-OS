@@ -100,6 +100,22 @@ fn files(word: &str, shell: &Shell) -> Vec<Candidate> {
     names.into_iter().map(|(n, d)| Candidate { text: format!("{}{}", quote(&format!("{folder}{n}")), end(d)), shown: format!("{n}{}", end(d)) }).collect()
 }
 
+/// Puts a line typed before, or after it, into the line. `at` has where that was, and what was typed.
+pub fn walk(line: &mut Line, at: &mut Option<(usize, String)>, all: &[String], back: bool) {
+    let (from, begun) = at.clone().unwrap_or_else(|| (all.len(), line.text.clone()));
+    match earlier(all, from, &begun, back) {
+        Some(i) => {
+            line.set(&all[i]);
+            *at = Some((i, begun));
+        }
+        None if !back && at.is_some() => {
+            line.set(&begun);
+            *at = None;
+        }
+        None => {}
+    }
+}
+
 /// The last line typed before that begins like this one, for the arrow keys.
 pub fn earlier(all: &[String], from: usize, begins: &str, back: bool) -> Option<usize> {
     let fits = |i: &usize| all[*i].starts_with(begins) && all.get(from).is_none_or(|now| now != &all[*i]);

@@ -25,16 +25,18 @@ struct Writer<'a> {
 impl Write for Writer<'_> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         let bytes = s.as_bytes();
-        // Serial needs CRLF.
-        let mut start = 0;
-        for (i, &b) in bytes.iter().enumerate() {
-            if b == b'\n' {
-                crate::hal::serial_write(&bytes[start..i]);
-                crate::hal::serial_write(b"\r\n");
-                start = i + 1;
+        if crate::textmode::serial_logs() {
+            // Serial needs CRLF.
+            let mut start = 0;
+            for (i, &b) in bytes.iter().enumerate() {
+                if b == b'\n' {
+                    crate::hal::serial_write(&bytes[start..i]);
+                    crate::hal::serial_write(b"\r\n");
+                    start = i + 1;
+                }
             }
+            crate::hal::serial_write(&bytes[start..]);
         }
-        crate::hal::serial_write(&bytes[start..]);
         for &b in bytes {
             let h = self.ring.head % RING_SIZE;
             self.ring.buf[h] = b;
@@ -53,7 +55,7 @@ pub fn write_fmt(args: fmt::Arguments) {
     let _ = w.write_fmt(args);
 }
 
-/// Prefix with uptime like Linux `[    1.234567]`.
+/// Prefix with uptime: `[    1.234567]`.
 pub fn log_fmt(args: fmt::Arguments) {
     let ns = if crate::time::ready() { crate::hal::now_ns() } else { 0 };
     let mut ring = RING.lock();

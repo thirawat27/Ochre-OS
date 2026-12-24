@@ -60,6 +60,7 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::CHMOD => path_arg(a[0], a[1]).and_then(|p| fs::chmod_as(cred(), &p, a[2])).map(|_| 0),
         sys::CHOWN => path_arg(a[0], a[1]).and_then(|p| fs::chown_as(cred(), &p, a[2] as u32, a[3] as u32)).map(|_| 0),
         sys::ELEVATE => crate::users::sys_elevate(a[0], a[1]),
+        sys::LOGIN => crate::users::sys_login(a[0], a[1], a[2], a[3]),
         sys::PASSWD => crate::users::sys_passwd(a[0], a[1], a[2], a[3]),
         sys::USER_NAME => crate::users::sys_user_name(a[0], a[1], a[2]),
         sys::SANDBOX => crate::sandbox::sys_sandbox(a[0], a[1], a[2]),

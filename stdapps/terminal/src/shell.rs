@@ -124,6 +124,8 @@ pub struct Session {
     closed: AtomicBool,
     /// `exit` was typed.
     pub exit: AtomicBool,
+    /// There is no window: what is shown goes to the terminal that this program was started in.
+    outside: bool,
 }
 
 /// How keys reach the program that runs.
@@ -139,8 +141,17 @@ pub enum Keys {
 
 impl Session {
     pub fn new(folder: &str, history: Arc<Mutex<Vec<String>>>) -> Arc<Self> {
+        Arc::new(Self::make(folder, history, false))
+    }
+
+    /// One in a terminal that is already there.
+    pub fn outside(folder: &str, history: Arc<Mutex<Vec<String>>>) -> Arc<Self> {
+        Arc::new(Self::make(folder, history, true))
+    }
+
+    fn make(folder: &str, history: Arc<Mutex<Vec<String>>>, outside: bool) -> Self {
         let user = rt::user::name_of(rt::user::uid()).unwrap_or_else(|_| "user".into());
-        Arc::new(Self {
+        Self {
             screen: Mutex::new(Screen::new(80, 24)),
             shell: Mutex::new(Shell::new(folder, &user)),
             history,
@@ -150,7 +161,8 @@ impl Session {
             stop: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             exit: AtomicBool::new(false),
-        })
+            outside,
+        }
     }
 
     pub fn is_running(&self) -> bool {
@@ -158,12 +170,55 @@ impl Session {
     }
 
     pub fn print(&self, text: &str, style: Style) {
-        lock(&self.screen).print(text, style);
+        if self.outside {
+            let colored = rt::pty::is_terminal(1);
+            self.write(if colored { crate::tty::styled(text, style) } else { text.into() }.as_bytes());
+        } else {
+            lock(&self.screen).print(text, style);
+            alovira::waker().wake();
+        }
+    }
+
+    /// Writes what a command shows, as it is.
+    pub fn write(&self, b: &[u8]) {
+        if self.outside {
+            let mut rest = b;
+            while !rest.is_empty() {
+                match rt::fs::write_fd(1, rest) {
+                    Ok(n) => rest = &rest[n..],
+                    Err(e) if e == -err::EINTR => {}
+                    Err(_) => return,
+                }
+            }
+            return;
+        }
+        let mut s = lock(&self.screen);
+        for (i, part) in b.split(|b| *b == b'\n').enumerate() {
+            if i > 0 {
+                s.feed(b"\r\n");
+            }
+            s.feed(part);
+        }
+        drop(s);
+        alovira::waker().wake();
+    }
+
+    pub fn clear(&self) {
+        if self.outside {
+            self.write(b"\x1b[H\x1b[2J");
+        } else {
+            lock(&self.screen).clear();
+        }
+    }
+
+    /// Columns and lines.
+    pub fn size(&self) -> (usize, usize) {
+        if self.outside { rt::pty::size(1).map_or((80, 24), |(lines, cols)| (cols.into(), lines.into())) } else { lock(&self.screen).size() }
     }
 
     /// Whether the work of a line should end early.
     pub fn stopped(&self) -> bool {
-        self.stop.load(Relaxed) || self.closed.load(Relaxed)
+        self.outside && crate::tty::interrupted() || self.stop.load(Relaxed) || self.closed.load(Relaxed)
     }
 
     /// Who gets the keys now.
@@ -246,7 +301,7 @@ impl Session {
             remember(&self.history, line);
         }
         let began = rt::time::uptime_ms();
-        let mut run = Runner { session: self, terminal: None, depth: 0 };
+        let mut run = Runner::new(self);
         run.line(&mut shell, line);
         drop(run);
         lock(&self.screen).settle();
@@ -257,7 +312,7 @@ impl Session {
     fn run_start_file(self: &Arc<Self>) {
         let mut shell = lock(&self.shell).clone();
         if rt::fs::exists(START_FILE) {
-            let mut run = Runner { session: self, terminal: None, depth: 0 };
+            let mut run = Runner::new(self);
             run.script(&mut shell, START_FILE);
             drop(run);
             lock(&self.screen).settle();
@@ -317,7 +372,7 @@ pub fn read_history() -> Vec<String> {
     all
 }
 
-fn remember(history: &Mutex<Vec<String>>, line: &str) {
+pub fn remember(history: &Mutex<Vec<String>>, line: &str) {
     let mut all = lock(history);
     if all.last().is_some_and(|l| l == line) {
         return;
@@ -395,6 +450,12 @@ pub struct Runner<'a> {
     depth: usize,
 }
 
+impl<'a> Runner<'a> {
+    pub fn new(session: &'a Arc<Session>) -> Self {
+        Self { session, terminal: None, depth: 0 }
+    }
+}
+
 impl Drop for Runner<'_> {
     fn drop(&mut self) {
         let mut job = lock(&self.session.job);
@@ -414,7 +475,6 @@ struct Ready {
 impl Runner<'_> {
     fn fail(&self, text: &str) {
         self.session.print(&format!("{text}\n"), ERROR);
-        alovira::waker().wake();
     }
 
     /// Runs a line and leaves its result in the shell.
@@ -545,7 +605,9 @@ impl Runner<'_> {
             }
         }
         for r in ready {
-            let stdio = r.streams.each_ref().map(|s| if let Stream::File(f) = s { f.0 as i32 } else { -1 });
+            // What is typed is not for them, and a window has no terminal for what they write.
+            let terminal = if self.session.outside { [-1, 1, 2] } else { [-1; 3] };
+            let stdio = [0, 1, 2].map(|i| if let Stream::File(f) = &r.streams[i] { f.0 as i32 } else { terminal[i] });
             match spawn(shell, &r.args, &r.vars, stdio) {
                 Ok(pid) => self.session.print(&format!("started {} (pid {pid})\n", r.args[0]), GOOD),
                 Err((text, status)) => {
@@ -558,9 +620,12 @@ impl Runner<'_> {
     }
 
     /// Opens the terminal for programs, unless there is one.
-    fn open_terminal(&mut self) -> Result<usize, String> {
+    fn open_terminal(&mut self) -> Result<[usize; 3], String> {
+        if self.session.outside {
+            return Ok([0, 1, 2]);
+        }
         if let Some(t) = &self.terminal {
-            return Ok(t.theirs.0);
+            return Ok([t.theirs.0; 3]);
         }
         let (m, s) = rt::pty::open(rt::pty::MASTER_NONBLOCK).map_err(|e| format!("cannot open a terminal: {}", why(e)))?;
         let (ours, theirs) = (Fd(m), Fd(s));
@@ -575,7 +640,7 @@ impl Runner<'_> {
         job.keys = Some(keys);
         let fd = theirs.0;
         self.terminal = Some(Terminal { ours, theirs });
-        Ok(fd)
+        Ok([fd; 3])
     }
 
     fn programs(&mut self, shell: &Shell, ready: Vec<Ready>) -> i32 {
@@ -593,13 +658,11 @@ impl Runner<'_> {
             } else if builtins::is_own(&args, &streams[0]) {
                 all.push(self.thread(shell, args, streams));
             } else {
-                let stdio = streams.each_ref().map(|s| if let Stream::File(f) = s { f.0 } else { terminal } as i32);
+                let stdio = [0, 1, 2].map(|i| if let Stream::File(f) = &streams[i] { f.0 } else { terminal[i] } as i32);
                 all.push(match spawn(shell, &args, &vars, stdio) {
                     Ok(pid) => {
                         // Ctrl+C, new sizes and closing the window reach the last program.
-                        if let Some(t) = &self.terminal {
-                            let _ = rt::pty::set_foreground(t.ours.0, pid);
-                        }
+                        let _ = rt::pty::set_foreground(self.terminal.as_ref().map_or(0, |t| t.ours.0), pid);
                         lock(&self.session.job).pids.push(pid);
                         Part::Program(args[0].rsplit('/').next().unwrap_or_default().into(), pid)
                     }
@@ -657,16 +720,19 @@ impl Runner<'_> {
                 if rt::fs::poll(&mut fds, Some(if quiet < 50 { 4 } else { 25 })).is_err() {
                     std::thread::sleep(Duration::from_millis(4));
                 }
+            } else {
+                std::thread::sleep(Duration::from_millis(if quiet < 50 { 4 } else { 25 }));
             }
         }
     }
 
     /// Says how programs ended that did not do so by themselves.
     fn tell(&self, all: &[Part]) {
-        let mut s = lock(&self.session.screen);
         for (name, text) in all.iter().filter_map(|p| if let Part::Ended(_, text) = p { text.as_ref() } else { None }) {
-            s.fresh();
-            s.print(&format!("{name}: {text}\n"), ERROR);
+            if !self.session.outside {
+                lock(&self.session.screen).fresh();
+            }
+            self.session.print(&format!("{name}: {text}\n"), ERROR);
         }
     }
 

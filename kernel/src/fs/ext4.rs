@@ -8,7 +8,7 @@
 //! Consistency checks ([`ext4::check_device`]):
 //!
 //! * At mount, before anything uses the volume, when the superblock records
-//!   errors (set by Linux, or by us when an operation ran into damaged
+//!   errors (set by another system, or by us when an operation ran into damaged
 //!   metadata), after a journal replay, when a checksum mismatch would make
 //!   the volume read-only, or when it cannot be mounted at all: a read-only
 //!   check, then a repair if that finds problems. The results go to the

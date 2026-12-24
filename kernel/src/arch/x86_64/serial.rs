@@ -34,3 +34,9 @@ pub fn write(bytes: &[u8]) {
         }
     }
 }
+
+pub fn read() -> Option<u8> {
+    // A port that is not there reads as all ones.
+    let status = unsafe { inb(COM1 + 5) };
+    (READY.load(Ordering::Relaxed) && status != 0xff && status & 1 != 0).then(|| unsafe { inb(COM1) })
+}

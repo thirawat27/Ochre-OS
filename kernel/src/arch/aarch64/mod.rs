@@ -430,6 +430,9 @@ impl Platform for Arch {
     fn serial_write(b: &[u8]) {
         uart::write(b)
     }
+    fn serial_read() -> Option<u8> {
+        uart::read()
+    }
     fn shutdown() -> ! {
         psci(0x8400_0008);
         hal::halt_forever()

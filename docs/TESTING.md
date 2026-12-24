@@ -40,7 +40,7 @@ Everything above works from PowerShell or any shell:
 - Cargo builds the kernel and the programs natively.
 - QEMU for Windows runs the guest (`C:\Program Files\qemu`, or `OCHRE_QEMU_DIR`); its
   bundled edk2 firmware is used. QMP runs over TCP on 127.0.0.1.
-- The Linux tools (mtools, xorriso, mkfs.ext4, debugfs, e2fsck, fsck.fat, a C compiler
+- The image tools (mtools, xorriso, mkfs.ext4, debugfs, e2fsck, fsck.fat, a C compiler
   for Limine's installer) run inside WSL through `tools/hostcmd`, which translates
   paths (`D:\OchreOS\build\x.img` → `/mnt/d/OchreOS/build/x.img`). The ext4 and FAT
   library tests use the same route, so they check against the real e2fsprogs and
@@ -48,7 +48,7 @@ Everything above works from PowerShell or any shell:
 - The fixture servers are Python scripts run natively (the TLS one needs
   `cryptography`).
 
-With `OCHRE_ACCEL=whpx` (Windows Hypervisor Platform) or `kvm` (Linux) x86_64 guests
+With `OCHRE_ACCEL=whpx` (Windows Hypervisor Platform) or `kvm` x86_64 guests
 can run faster; by default QEMU emulates the CPU in software, which is fast enough for
 the whole suite.
 
@@ -76,6 +76,7 @@ the whole suite.
 | `app-crash` | incident | an app writing through a null pointer is stopped with a crash report; the system goes on |
 | `app-file` | core | apps in one file: a damaged `.oapp` is refused, one from outside asks before its first start and then starts at once; among the apps, it opens its kind of file |
 | `recovery-boot` | core | the recovery boot entry starts Repair & Recovery |
+| `text-mode` | rest | the text mode: commands and a pipe, a second terminal, login with a password (a wrong one is refused), and the way to the desktop |
 | `safe-mode` | core | the safe-mode entry runs on one CPU |
 | `disk-nvme`, `disk-ahci` | compatibility | `/home` on NVMe and SATA; virtio-net; firmware framebuffer |
 | `arm-gicv2-dt` | compatibility | AArch64 with GICv2 and a device tree (like a Raspberry Pi 4) |
@@ -300,7 +301,7 @@ each card has its own user network, the devices are `nic0`, `nic1`, ... and `usb
 `gpu=std|virtio`, `smp=N`, `audio=hda|ac97|sb16|virtio|none`, `rng` (a virtio entropy device) or
 `rng=slow` (rate-limited to 8 bytes per 2 s), `sdcard` (an SD host controller, `sdhci-pci`, with
 the `sd-card` fixture's image in its slot as `sdcard0` when there is one),
-`boot=normal|verbose|safe|recovery|install`, `cmdline=<word>` (added to the kernel command
+`boot=normal|verbose|safe|recovery|text|install`, `cmdline=<word>` (added to the kernel command
 line of every boot entry; lower-case letters, digits and `=._-`), `disk2=<MiB>` (a blank
 extra virtio disk), `fwd=tcp:PORT` (a free host port reaches the guest's PORT on the first
 card; the script gets it as `${FWD_PORT}`, e.g. for a `host` step that connects to a server

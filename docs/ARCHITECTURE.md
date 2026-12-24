@@ -8,7 +8,7 @@ the desktop in [DESIGN.md](DESIGN.md), writing a program in [APPS.md](APPS.md).
 
 ```mermaid
 flowchart LR
-    subgraph Host["Build host (Linux, macOS or Windows)"]
+    subgraph Host["Build host"]
         ochre["ochre (ochre)"] -->|cargo| bins["kernel + apps (ELF)"]
         ochre -->|hostcmd| tools["mtools · xorriso · e2fsprogs · cc<br/>(through WSL on Windows)"]
         ochre --> qemu["QEMU + UEFI firmware"]
@@ -56,7 +56,7 @@ listed in `Cargo.lock`.
 | `apps/` | Programs on `rt` alone: `selftest`, and `usertools` (`sudo`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
 | `capps/` | Programs written in C, one folder each (`ctest`: the C library's test) |
 | `ochre/` | Build, run and test tool (`ochre`) |
-| `tools/hostcmd` | Runs the Linux image tools natively, or through WSL on Windows |
+| `tools/hostcmd` | Runs the image tools natively, or through WSL on Windows |
 | `tools/boot`, `tools/icons`, `tools/wallpapers`, `tools/sounds` | Generators for the boot artwork, the icon PNGs, the wallpapers and the sounds (Python) |
 | `tests/` | Boot test cases and their fixtures |
 | `assets/` | Fonts, dictionary, translations, icons, wallpapers, sounds (packed into the initrd) |
@@ -80,10 +80,20 @@ modules and the other CPUs (`kernel/src/boot/limine.rs`).
 allocator, heap, kernel page tables (W^X per section), architecture (GDT/IDT/APIC or
 VBAR/GIC), timers, ACPI or device tree, PCI and drivers, the VFS mounts, the scheduler,
 the other CPUs, the window server, and finally `init`: the self-test, then the desktop
-(or, with the `recovery` boot entry, the Repair & Recovery app; with `install`, the installer).
+(or, with the `recovery` boot entry, the Repair & Recovery app; with `install`, the installer;
+in text mode, the terminals below).
+
+**Text mode** (`kernel/src/textmode.rs`): with `mode=text` on the kernel command line, with `text`
+in `/home/.ochre/mode` (what `sudo mode text` writes) or where there is no screen, the window server
+does not start. The kernel gives the screen, the keys and the serial port as `/dev/screen`,
+`/dev/keys` and `/dev/serial`, only for root, and keeps the program `console` running
+(`stdapps/terminal/src/console.rs`): six terminals on Alt+F1 to Alt+F6 on the screen, and one of
+80 x 24 on the serial port with `serial` on the command line. Each runs `login`, which asks for a
+password if the user has one, and then the shell `sh`. A program that ends too often gives way to
+the desktop; `sudo mode desktop -n` goes there at once.
 
 The boot menu (press a key within 2 s) offers verbose, safe mode (one CPU),
-recovery and, on the boot medium only, install. `ochre` writes the Limine configuration
+recovery, text mode and, on the boot medium only, install. `ochre` writes the Limine configuration
 (`ochre/src/image.rs`).
 
 **Installing** (`stdapps/installer`): the kernel lists whole disks (`DISK_LIST`: size,
@@ -145,13 +155,13 @@ User layout (`libs/abi`, `layout`): programs from `0x40_0000`, `mmap` area from
   sleeping mutex, timed sleeps (deadlines saturate instead of overflowing).
 - `kernel/src/futex.rs`: futexes keyed by (pid, address), dropped when the process ends.
 - `kernel/src/pipe.rs`: 64 KiB pipes with end-of-file and broken-pipe semantics.
-- `kernel/src/poll.rs`: `POLL` over pipes, sockets, files and audio streams (Linux event
+- `kernel/src/poll.rs`: `POLL` over pipes, sockets, files and audio streams (POSIX event
   values). Pipes and the network thread call `poll::notify` on every change; pollers
   re-check under the wait-queue lock, so no change is missed. Up to 256 entries; a signal
   ends the wait with `EINTR`.
 - A crashing app (fault or Rust panic) is ended, with a notification and a report in
   `/home/logs`; the rest of the system continues (`kernel/src/recovery.rs`).
-- `kernel/src/signal.rs`: POSIX signals (Linux numbering). Handlers and pending
+- `kernel/src/signal.rs`: POSIX signals (the usual numbering). Handlers and pending
   signals per process, a blocked set per thread. Delivery happens on the way back
   to user mode: registers and FPU state go into a frame on the user stack and the
   handler returns through a restorer stub in `rt` that calls `SIG_RETURN`, which
@@ -258,7 +268,7 @@ never calls into a file system while holding its mount-table spin lock.
 | `/home` | ext4 volume labelled `OCHRE HOME` on a fixed disk (RAM-backed if there is none) |
 | `/usb` | FAT32 or ext4 on removable USB storage, mounted and unmounted on hot-plug |
 | `/tmp` | RAM file system |
-| `/proc` | what the kernel knows, as text in the form of Linux (`fs/procfs.rs`): `version`, `cmdline`, `uptime`, `meminfo`, `cpuinfo`, `loadavg` (what is ready to run now, not an average), `stat`, `mounts`, `filesystems`, and for each process `cmdline`, `comm`, `status`, `environ`, `maps`, `cwd`, `exe`, `fd` |
+| `/proc` | what the kernel knows, as text (`fs/procfs.rs`): `version`, `cmdline`, `uptime`, `meminfo`, `cpuinfo`, `loadavg` (what is ready to run now, not an average), `stat`, `mounts`, `filesystems`, and for each process `cmdline`, `comm`, `status`, `environ`, `maps`, `cwd`, `exe`, `fd` |
 | `/dev` | `null`, `zero`, `full`, `random`, `urandom`, and `speaker` on x86_64 (`fs/devfs.rs`) |
 
 Partitions (MBR or GPT) are probed by content: an ext4 superblock first, then a FAT boot
@@ -368,7 +378,7 @@ verified against Mozilla's roots plus `*.pem` / `*.crt` in `/sys/certs` and
 | `cc.rs` | C programs: clang and ld.lld against `libc.a` (`capps/`, `ochre cc`) |
 | `tar.rs` | ustar writer |
 
-Image tools go through `tools/hostcmd`: on Linux and macOS they run directly, on
+Image tools go through `tools/hostcmd`: they run directly where the host has them, on
 Windows inside WSL with paths translated (`D:\x` → `/mnt/d/x`). Cargo, QEMU and Python
 always run natively.
 

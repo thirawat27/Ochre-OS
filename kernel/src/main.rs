@@ -43,10 +43,12 @@ mod smp;
 mod splash;
 mod sync;
 mod syscall;
+mod textmode;
 mod time;
 mod users;
 mod wm;
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
 
@@ -105,22 +107,32 @@ extern "C" fn kmain() -> ! {
     sched::spawn_kernel("reaper", proc::reaper_main);
     sched::spawn_kernel("flusher", fs::flusher_main);
     net::start();
-    // A virtio-gpu found by drivers::init takes precedence over the firmware framebuffer.
-    if let Some(gpu) = drivers::virtio::gpu::take_display() {
-        wm::init(gpu);
-    } else if let Some(bga) = boot.fb.as_ref().and_then(drivers::bga::wrap) {
-        wm::init(alloc::boxed::Box::new(bga));
-    } else if let Some(fb) = &boot.fb {
-        wm::init(alloc::boxed::Box::new(wm::display::LinearFb {
-            base: fb.virt as *mut u32,
-            width: fb.width as u32,
-            height: fb.height as u32,
-            stride: fb.pitch / 4,
-            shifts: fb.shifts,
-        }));
+    textmode::configure(boot.cmdline);
+    match find_display(boot.fb.as_ref()) {
+        Some(d) if !textmode::active() => wm::init(d),
+        d => textmode::start(d),
     }
     sched::spawn_kernel("init", init_main);
     sched::run_cpu(0)
+}
+
+/// The screen, if there is one. A virtio-gpu found by `drivers::init` takes precedence over the
+/// framebuffer of the firmware.
+fn find_display(fb: Option<&boot::Framebuffer>) -> Option<Box<dyn wm::display::Display>> {
+    if let Some(gpu) = drivers::virtio::gpu::take_display() {
+        return Some(gpu);
+    }
+    let fb = fb?;
+    if let Some(bga) = drivers::bga::wrap(fb) {
+        return Some(Box::new(bga));
+    }
+    Some(Box::new(wm::display::LinearFb {
+        base: fb.virt as *mut u32,
+        width: fb.width as u32,
+        height: fb.height as u32,
+        stride: fb.pitch / 4,
+        shifts: fb.shifts,
+    }))
 }
 
 fn init_main() {
@@ -131,6 +143,12 @@ fn init_main() {
         && let Ok(pid) = proc::spawn_ex("/sys/apps/selftest", &[], 0, proc::SpawnOpts { cred: Some(users::Cred::ROOT), ..Default::default() })
     {
         let _ = proc::wait(pid, Some(60_000));
+    }
+    if textmode::active() {
+        textmode::run();
+        if textmode::active() {
+            return;
+        }
     }
     wm::wait_ready();
     // Recovery boot: the Repair & Recovery app instead of the desktop. It

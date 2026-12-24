@@ -3,9 +3,13 @@
 //! The parts: `lang` reads what is typed, `shell` runs it in a thread of its own, `builtins` has the
 //! commands that are a part of the terminal, `screen` keeps what programs write, `prompt` and `view`
 //! draw it, and `tab` puts all of that together for one terminal.
+//!
+//! Two more programs use them without a window: `tty` is `sh`, the shell for a terminal that is
+//! already there, and `console` is the terminal of the text mode, right on the screen.
 
 mod builtins;
 mod complete;
+pub mod console;
 mod edit;
 mod keys;
 mod lang;
@@ -13,6 +17,7 @@ mod prompt;
 mod screen;
 mod shell;
 mod tab;
+pub mod tty;
 mod view;
 
 use std::sync::atomic::Ordering::Relaxed;

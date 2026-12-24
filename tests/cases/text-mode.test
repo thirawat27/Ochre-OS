@@ -1,0 +1,74 @@
+about: The text mode: the boot entry shows a terminal and no desktop; commands with a pipe, a second terminal on Alt+F2, a new password that the next login asks for (a wrong one is refused), and `mode desktop -n`, which goes on to the desktop (the password is removed there, so the test disk ends as it started)
+machine: boot=text
+markers: selftest: PASS
+after: desktop: ready
+forbidden: panic | (console) killed | (sh) killed
+script:
+sleep 1500
+type echo one two | tr a-z A-Z > /home/said.txt; run selftest expect /home/said.txt ONE TWO
+key ret
+wait expect: ok /home/said.txt
+key alt+f2
+sleep 2000
+type mode > /home/mode.txt; run selftest expect /home/mode.txt text
+key ret
+wait expect: ok /home/mode.txt
+key alt+f1
+sleep 700
+type passwd
+key ret
+sleep 900
+key ret
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+sleep 1500
+type exit
+key ret
+sleep 2500
+type user
+key ret
+sleep 700
+type wrong
+key ret
+sleep 2500
+type user
+key ret
+sleep 700
+type abc123
+key ret
+sleep 1500
+type run selftest expect /home/said.txt ONE
+key ret
+sleep 1500
+type sudo mode desktop -n
+key ret
+sleep 1200
+type abc123
+key ret
+wait desktop: ready
+sleep 3000
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type passwd
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 700
+key ret
+sleep 700
+key ret
+sleep 2000
+type passwd; run selftest expect /home/said.txt ONE TWO
+key ret
+sleep 1000
+shot text-end

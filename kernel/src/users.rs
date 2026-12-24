@@ -227,6 +227,35 @@ pub fn sys_elevate(ptr: usize, len: usize) -> Result<isize, isize> {
     Ok(0)
 }
 
+/// `LOGIN(name, len, password, len)`: a program of root goes on as this account, if the password is
+/// right. An account without one needs none, but nobody comes in as root without a password.
+pub fn sys_login(name: usize, name_len: usize, ptr: usize, len: usize) -> Result<isize, isize> {
+    if name_len > user::MAX_PASSWORD {
+        return Err(-err::EINVAL);
+    }
+    let name = um::read_bytes(name, name_len)?;
+    let pw = read_password(ptr, len)?;
+    let p = crate::proc::current_process().ok_or(-err::ESRCH)?;
+    if !p.cred().is_root() {
+        return Err(-err::EPERM);
+    }
+    let _attempt = ATTEMPT.lock();
+    let found = {
+        let _g = LOCK.lock();
+        load().into_iter().find(|a| a.name.as_bytes() == name).filter(|a| match a.hash {
+            Some(_) => verify(a, &pw),
+            None => a.uid != user::ROOT && pw.is_empty(),
+        })
+    };
+    let Some(a) = found else {
+        klog!("users: login as '{}' refused", String::from_utf8_lossy(&name).escape_debug());
+        return Err(refuse());
+    };
+    p.set_cred(Cred { uid: a.uid, gid: a.gid });
+    klog!("users: {} logged in (pid {})", a.name, p.pid);
+    Ok(a.uid as isize)
+}
+
 /// `PASSWD(old, old_len, new, new_len)`.
 pub fn sys_passwd(old: usize, old_len: usize, new: usize, new_len: usize) -> Result<isize, isize> {
     let old = read_password(old, old_len)?;

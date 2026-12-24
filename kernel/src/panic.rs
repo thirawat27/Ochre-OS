@@ -18,6 +18,7 @@ fn begin() {
     }
     unsafe { crate::log::force_unlock() };
     crate::wm::panic_takeover();
+    crate::textmode::free_serial();
     crate::log::CONSOLE_ECHO.store(true, Ordering::Relaxed);
     crate::console::panic_screen();
     kprintln!("*** OCHRE KERNEL PANIC on CPU {} ***", hal::cpu_id());

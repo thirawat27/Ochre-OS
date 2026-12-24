@@ -24,7 +24,7 @@ impl Rows {
 }
 
 /// The sixteen named colors, on a dark and on a light ground.
-const DARK: [u32; 16] = [
+pub const DARK: [u32; 16] = [
     0x4a4f5a, 0xf0616d, 0x6fcf7c, 0xe5b454, 0x5ea8f2, 0xc98bf0, 0x4fc4cf, 0xc9ced8, 0x7d8493, 0xff7b85, 0x7ee8a5, 0xf7cd6e, 0x7cc0ff, 0xdca6ff, 0x6fe0ea,
     0xffffff,
 ];
@@ -34,7 +34,7 @@ const LIGHT: [u32; 16] = [
 ];
 
 /// One of the 256 colors of terminals.
-fn indexed(i: u8, dark: bool) -> u32 {
+pub fn indexed(i: u8, dark: bool) -> u32 {
     match i {
         0..16 => (if dark { DARK } else { LIGHT })[i as usize],
         16..232 => {
@@ -79,7 +79,7 @@ fn colors(s: Style, ui: &Ui) -> (Color, Option<Color>) {
 }
 
 /// The part of its cell that a block element fills: left, top, right and bottom, from 0 to 1.
-fn block(c: char) -> Option<[f32; 4]> {
+pub fn block(c: char) -> Option<[f32; 4]> {
     let c = c as u32;
     Some(match c {
         0x2580 => [0.0, 0.0, 1.0, 0.5],

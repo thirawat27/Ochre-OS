@@ -35,7 +35,7 @@ pub fn qemu_bin(name: &str) -> PathBuf {
     }
 }
 
-/// Where firmware images may be: the Linux distribution paths, and QEMU's
+/// Where firmware images may be: the paths of distributions, and QEMU's
 /// own `share` folder (the Windows and Homebrew builds ship edk2 there).
 fn firmware_candidates(names: &[&str]) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = names.iter().filter(|n| n.starts_with('/')).map(PathBuf::from).collect();
@@ -634,6 +634,8 @@ pub struct Check {
     pub script: Option<String>,
     /// Expect the Repair & Recovery app instead of the desktop.
     pub recovery_boot: bool,
+    /// Expect the consoles of the text mode instead of the desktop.
+    pub text_mode: bool,
     /// Expect the installer instead of the desktop.
     pub install_boot: bool,
     /// Screenshots during boot: milliseconds after start, `serial text@delay`,
@@ -654,6 +656,7 @@ impl Check {
             forbidden: Vec::new(),
             script: std::env::var("OCHRE_TEST_SCRIPT").ok().map(|p| fs::read_to_string(&p).unwrap_or_else(|_| p.replace(';', "\n"))),
             recovery_boot: std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "recovery"),
+            text_mode: std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "text"),
             install_boot: std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "install"),
             boot_shots: list("OCHRE_BOOT_SHOTS"),
             hang_dump: std::env::var("OCHRE_HANG_DUMP").is_ok(),
@@ -749,6 +752,8 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
     let mut markers = vec![BOOT_MARKER.to_string()];
     if check.recovery_boot {
         markers.push("recovery: ready".into());
+    } else if check.text_mode {
+        markers.push("console: ready".into());
     } else if check.install_boot {
         markers.push("installer: ready".into());
     } else if crate::stdport::linked_names().iter().any(|a| a == "desktop") {
