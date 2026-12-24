@@ -159,6 +159,10 @@ pub struct Machine {
     /// slot when that exists. (QEMU refuses read-only SD cards, so a
     /// write-protected card cannot be emulated.)
     pub sdcard: bool,
+    /// The outputs of a virtio-gpu with several of them: for each a VNC server on this port of
+    /// 127.0.0.1. Only that tells QEMU, without a window, that a monitor is plugged in
+    /// ([`qmp::plug_monitor`]). At the start only the first output has one.
+    pub monitors: Vec<u16>,
 }
 
 impl Machine {
@@ -191,6 +195,7 @@ impl Machine {
             cmdline: None,
             rng: var("OCHRE_RNG"),
             sdcard: var("OCHRE_SDCARD").is_some(),
+            monitors: Vec::new(),
         }
     }
 
@@ -410,7 +415,15 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
                 push("none");
             }
             push("-device");
-            push("virtio-gpu-pci,xres=1600,yres=900");
+            if m.monitors.is_empty() {
+                push("virtio-gpu-pci,xres=1600,yres=900");
+            } else {
+                push(&format!("virtio-gpu-pci,xres=1600,yres=900,id=gpu0,max_outputs={}", m.monitors.len()));
+            }
+            for (head, port) in m.monitors.iter().enumerate() {
+                push("-vnc");
+                push(&format!("127.0.0.1:{},id=monitor{head},display=gpu0,head={head}", port - qmp::VNC_PORT));
+            }
         }
         (_, Arch::X86_64) => {
             push("-vga");
@@ -775,7 +788,7 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
     if let Some(mut q) = qmp {
         if booted {
             if let Some(script) = &check.script {
-                let env = ScriptEnv { log: &log, home: &data_disk_path(arch), shots: &b };
+                let env = ScriptEnv { log: &log, home: &data_disk_path(arch), shots: &b, monitors: &m.monitors };
                 failures.extend(qmp::run_script(&mut q, script, &env).into_iter().map(|f| format!("script step failed: {f}")));
                 // Give jobs started by the script time to report.
                 let after_deadline = Instant::now() + timeout;

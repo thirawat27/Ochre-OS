@@ -4,7 +4,7 @@
 //! on every host.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -21,6 +21,55 @@ pub fn free_port() -> u16 {
 /// The `-qmp` argument for a server on `port`.
 pub fn qemu_arg(port: u16) -> String {
     format!("tcp:127.0.0.1:{port},server=on,wait=off")
+}
+
+/// QEMU counts the ports of its VNC servers from here.
+pub const VNC_PORT: u16 = 5900;
+
+/// A free TCP port on 127.0.0.1 for a VNC server of QEMU.
+pub fn free_vnc_port() -> u16 {
+    std::iter::repeat_with(free_port).find(|p| *p > VNC_PORT).expect("an endless iterator")
+}
+
+/// Plugs a monitor of this size into an output of the graphics card, or pulls it out (0 x 0), as
+/// a VNC viewer does that changes the size of its window (RFC 6143 and the SetDesktopSize
+/// message of the RFB community's description).
+pub fn plug_monitor(port: u16, w: u16, h: u16) -> io::Result<()> {
+    let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
+    s.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let mut version = [0u8; 12];
+    s.read_exact(&mut version)?;
+    s.write_all(b"RFB 003.008\n")?;
+    let mut n = [0u8; 1];
+    s.read_exact(&mut n)?;
+    let mut kinds = vec![0u8; n[0] as usize];
+    s.read_exact(&mut kinds)?;
+    if !kinds.contains(&1) {
+        return Err(io::Error::other("the VNC server asks for a password"));
+    }
+    s.write_all(&[1])?;
+    let mut result = [0u8; 4];
+    s.read_exact(&mut result)?;
+    // Others may look at the screen, too.
+    s.write_all(&[1])?;
+    let mut screen = [0u8; 24];
+    s.read_exact(&mut screen)?;
+    let mut name = vec![0u8; u32::from_be_bytes([screen[20], screen[21], screen[22], screen[23]]).min(1024) as usize];
+    s.read_exact(&mut name)?;
+    s.write_all(&desktop_size(w, h))?;
+    // The server hangs up when it has read everything and the client is gone; an answer to a
+    // request for a part of the picture says that it has.
+    s.write_all(&[3, 0, 0, 0, 0, 0, 0, 1, 0, 1])?;
+    s.read_exact(&mut n)
+}
+
+/// SetDesktopSize with one screen.
+fn desktop_size(w: u16, h: u16) -> Vec<u8> {
+    let (w, h) = (w.to_be_bytes(), h.to_be_bytes());
+    let mut m = vec![251, 0, w[0], w[1], h[0], h[1], 1, 0];
+    // Its number, place, size and flags.
+    m.extend([0, 0, 0, 0, 0, 0, 0, 0, w[0], w[1], h[0], h[1], 0, 0, 0, 0]);
+    m
 }
 
 /// `s` as a JSON string literal (paths on Windows contain backslashes).
@@ -163,6 +212,12 @@ impl Qmp {
         self.cmd(&format!(r#"{{"execute":"screendump","arguments":{{"filename":{}}}}}"#, json_str(&file.to_string_lossy())));
     }
 
+    /// The same for an output of a graphics card with several of them.
+    pub fn screendump_of(&mut self, file: &Path, head: usize) {
+        let file = json_str(&file.to_string_lossy());
+        self.cmd(&format!(r#"{{"execute":"screendump","arguments":{{"filename":{file},"device":"gpu0","head":{head}}}}}"#));
+    }
+
     /// Every CPU's registers (`info registers -a`), for hang reports.
     pub fn registers(&mut self) -> String {
         let r = self.cmd(r#"{"execute":"human-monitor-command","arguments":{"command-line":"info registers -a"}}"#);
@@ -233,6 +288,8 @@ pub struct ScriptEnv<'a> {
     pub home: &'a Path,
     /// Where `shot` steps write their screenshots.
     pub shots: &'a Path,
+    /// The ports of [`crate::qemu::Machine::monitors`].
+    pub monitors: &'a [u16],
 }
 
 /// Run a UI script. Steps, one per line (`#` starts a comment):
@@ -250,7 +307,8 @@ pub struct ScriptEnv<'a> {
 /// | `sleep ms` | pause |
 /// | `wait text` | wait up to 30 s for `text` on the serial log; failing the run if it never comes |
 /// | `waitn n text` | wait up to 3 min until `text` appears `n` times (e.g. the second boot after a reset) |
-/// | `shot name` | screenshot to `<shots>/<name>.ppm` |
+/// | `shot name`, `shot name head` | screenshot to `<shots>/<name>.ppm`, of an output of the graphics card (`screens=`) |
+/// | `monitor head w h`, `monitor head off` | plug a monitor into an output of the graphics card (`screens=`) or pull it out |
 /// | `changed a b x y w h` | fail unless the area differs between screenshots `a` and `b` (a window that stopped repainting) |
 /// | `qmp {json}` | raw QMP command (hot-plug etc.) |
 /// | `host command` | shell command on the host (in WSL on Windows) with `$OCHRE_HOME_IMG` = the data disk's ext4 partition; a non-zero exit fails the run |
@@ -284,6 +342,15 @@ fn pair(rest: &str) -> Option<(i32, i32)> {
     let w: Vec<&str> = rest.split_whitespace().collect();
     match w[..] {
         [a, b] => Some((a.parse().ok()?, b.parse().ok()?)),
+        _ => None,
+    }
+}
+
+/// The output and size of a `monitor` step; 0 x 0 for `off`.
+fn monitor_step(rest: &str) -> Option<(usize, u16, u16)> {
+    match rest.split_whitespace().collect::<Vec<_>>()[..] {
+        [head, "off"] => Some((head.parse().ok()?, 0, 0)),
+        [head, w, h] => Some((head.parse().ok()?, w.parse().ok().filter(|w| *w > 0)?, h.parse().ok().filter(|h| *h > 0)?)),
         _ => None,
     }
 }
@@ -362,8 +429,20 @@ pub fn run_script(q: &mut Qmp, text: &str, env: &ScriptEnv) -> Vec<String> {
                 Err(_) => failed.push(bad("expected `sleep MILLISECONDS`")),
             },
             "qmp" => println!("qmp: {}", q.cmd(rest).trim()),
+            "monitor" => match monitor_step(rest) {
+                Some((head, w, h)) if head < env.monitors.len() => {
+                    if let Err(e) = plug_monitor(env.monitors[head], w, h) {
+                        failed.push(bad(&e.to_string()));
+                    }
+                }
+                _ => failed.push(bad("expected `monitor HEAD WIDTH HEIGHT` or `monitor HEAD off`")),
+            },
             "shot" => {
-                q.screendump(&env.shots.join(format!("{rest}.ppm")));
+                match rest.split_once(' ').map(|(name, head)| (name, head.trim().parse())) {
+                    Some((name, Ok(head))) => q.screendump_of(&env.shots.join(format!("{name}.ppm")), head),
+                    Some(_) => failed.push(bad("expected `shot NAME` or `shot NAME HEAD`")),
+                    None => q.screendump(&env.shots.join(format!("{rest}.ppm"))),
+                }
                 std::thread::sleep(Duration::from_millis(300));
             }
             "changed" => {
@@ -522,6 +601,16 @@ mod tests {
         assert_eq!(pair("1 2 3"), None);
         assert_eq!(pair("x 2"), None);
         assert_eq!(pair("1.5 2"), None);
+    }
+
+    #[test]
+    fn monitor_steps() {
+        assert_eq!(monitor_step("1 1280 800"), Some((1, 1280, 800)));
+        assert_eq!(monitor_step("0 off"), Some((0, 0, 0)));
+        for bad in ["", "1", "1 on", "1 1280", "1 0 0", "1 1280 800 60", "x off"] {
+            assert_eq!(monitor_step(bad), None, "{bad}");
+        }
+        assert_eq!(desktop_size(1280, 800), [251, 0, 5, 0, 3, 32, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 3, 32, 0, 0, 0, 0]);
     }
 
     #[test]
