@@ -128,6 +128,13 @@ impl Host {
         self.events.push_back(Event { kind, mods: self.modifiers, window, x, y, code, ch });
     }
 
+    fn resize(&mut self, id: usize, (x, y): (i32, i32)) {
+        let Some(w) = self.window(id) else { return };
+        w.size = (x.min(w.stride as i32), y.min((w.pixels.len() / w.stride) as i32 - win::TITLE_H));
+        let (id, (x, y)) = (w.id, w.size);
+        self.send(ev::RESIZE, id, x, y, 0, 0);
+    }
+
     fn changed(&mut self, what: u32) {
         let all: Vec<u32> = self.windows.iter().map(|w| w.id).collect();
         all.into_iter().for_each(|id| self.send(ev::SETTINGS_CHANGED, id, 0, 0, what, 0));
@@ -200,10 +207,8 @@ impl Host {
             "key" => self.keys(rest),
             "type" => rest.chars().for_each(|c| self.letter(c)),
             "size" => {
-                if let (Some((x, y)), Some(w)) = (pair(rest), self.windows.first_mut()) {
-                    w.size = (x.min(w.stride as i32), y.min((w.pixels.len() / w.stride) as i32 - win::TITLE_H));
-                    let (id, (x, y)) = (w.id, w.size);
-                    self.send(ev::RESIZE, id, x, y, 0, 0);
+                if let (Some(to), Some(id)) = (pair(rest), self.windows.first().map(|w| w.id)) {
+                    self.resize(id as usize, to);
                 }
             }
             "set" => match rest.split_once(' ').and_then(|(k, v)| Some((crate::settings::key_of(k)?, v.trim().parse().ok()?))) {
@@ -373,7 +378,11 @@ impl Host {
                 w.at = (a[1] as i32, a[2] as i32);
                 0
             }),
-            sys::WIN_PRESENT | sys::WIN_SET_CURSOR | sys::WIN_GLASS | sys::WIN_ICON | sys::WIN_HEADER | sys::WM_CONFIG | sys::WIN_RESIZE => 0,
+            sys::WIN_PRESENT | sys::WIN_SET_CURSOR | sys::WIN_GLASS | sys::WIN_ICON | sys::WIN_HEADER | sys::WM_CONFIG => 0,
+            sys::WIN_RESIZE => {
+                self.resize(a[0], (a[1] as i32, a[2] as i32));
+                0
+            }
             sys::WIN_INFO => {
                 let title = |t: &str| {
                     let mut b = [0u8; 64];
