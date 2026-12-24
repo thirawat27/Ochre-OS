@@ -237,7 +237,7 @@ impl Shown {
         ctx.set_window(name);
         ctx.theme = fonts::theme(&mut ctx.text);
         SHOWN.with_borrow_mut(|s| s.push((name.into(), raw.id)));
-        let size = if o.flags & (win::DESKTOP | win::LOCK) != 0 {
+        let size = if o.flags & (win::DESKTOP | win::LOCK | win::ASK) != 0 {
             let s = rt::win::screen_info();
             (s.width as i32, s.height as i32)
         } else {

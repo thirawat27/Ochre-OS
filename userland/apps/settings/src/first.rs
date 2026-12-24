@@ -19,6 +19,10 @@ struct Setup {
     password: String,
     again: String,
     wrong: Option<String>,
+    /// The field for the password again.
+    second: Option<Id>,
+    /// Enter was pressed in a field: it goes on as it does elsewhere.
+    entered: bool,
     done: bool,
 }
 
@@ -47,12 +51,15 @@ impl Setup {
                 ui.heading(tr("Who uses this computer?"));
                 ui.section(tr("Your name"), |ui| {
                     wide_row(ui, tr("Name that is shown"), 300.0, |ui| {
-                        ui.add(TextField::new(tr("Your name"), &mut self.name).max_length(account::MOST_NAME).width(280.0));
+                        let r = ui.add(TextField::new(tr("Your name"), &mut self.name).max_length(account::MOST_NAME).width(280.0));
+                        self.entered |= r.submitted(ui);
                     });
                 });
                 ui.section(tr("Password"), |ui| {
-                    ui.add(TextField::new(tr("New password"), &mut self.password).password().max_length(abi::user::MAX_PASSWORD));
-                    ui.add(TextField::new(tr("New password again"), &mut self.again).password().max_length(abi::user::MAX_PASSWORD));
+                    let first = ui.add(TextField::new(tr("New password"), &mut self.password).password().max_length(abi::user::MAX_PASSWORD));
+                    let second = ui.add(TextField::new(tr("New password again"), &mut self.again).password().max_length(abi::user::MAX_PASSWORD));
+                    self.entered |= first.submitted(ui) || second.submitted(ui);
+                    self.second = Some(second.id);
                     ui.caption(tr("It unlocks the screen and is asked for before changes to the system. Leave it empty for no password."));
                 });
             }
@@ -94,6 +101,7 @@ impl Setup {
         }
         if let Some(why) = refused(&self.password, &self.again) {
             self.wrong = Some(tr(why).into());
+            self.again.clear();
             return false;
         }
         let name = account::clean(&self.name, account::MOST_NAME);
@@ -117,6 +125,7 @@ impl Setup {
 
     fn next(&mut self, ui: &mut Ui) {
         if !self.keep() {
+            ui.ctx.set_focus(self.second);
             return;
         }
         if self.page == LAST {
@@ -133,6 +142,7 @@ impl Setup {
     }
 
     fn foot(&mut self, ui: &mut Ui) {
+        let entered = std::mem::take(&mut self.entered);
         let back = self.page > 0 && ui.button(tr("Back")).clicked;
         let label = if self.page == LAST { tr("Start using Ochre-OS") } else { tr("Continue") };
         let next = ui.add(Button::new(label).prominent().min_width(110.0)).clicked;
@@ -140,7 +150,7 @@ impl Setup {
             self.wrong = None;
             self.page -= 1;
             ui.ctx.request_repaint();
-        } else if next || ui.ctx.input.take_key(Key::Enter) {
+        } else if next || entered || ui.ctx.input.take_key(Key::Enter) {
             self.next(ui);
         }
     }

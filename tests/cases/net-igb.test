@@ -2,7 +2,7 @@ about: Intel 82576 (igb): DHCP, IPv6 SLAAC and HTTP through it; a 404 and a refu
 arch: all
 fixture: http
 machine: net=igb
-markers: selftest: PASS | igb: 10c9 with 64 rx | net: igb mac | (DHCP) | net: IPv6 SLAAC address
+markers: selftest: PASS | igb: 10c9 with 256 rx | net: igb mac | (DHCP) | net: IPv6 SLAAC address
 after: ${HOST_IP}:${HTTP_PORT}/ -> 200 | /chunked -> 200 | /missing -> 404 | ${HOST_IP}:1/: | terminal: ping ${HOST_IP}: 3 sent
 forbidden: panic | (terminal) killed
 script:

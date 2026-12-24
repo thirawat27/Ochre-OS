@@ -3,7 +3,7 @@ arch: all
 fixture: fresh-home
 machine: usb-hid
 markers: selftest: PASS
-after: selftest: ask own: done | (pictures of the screen): the user said no | selftest: ask tool: EPERM | shot: saved | (settings): the user said yes | (pictures of the screen): yes from now on | selftest: ask screen: done | the user is asked, the program has changed | selftest: ask settings: EPERM | (power): the user said no | selftest: ask power: EPERM | selftest: ask programs: EPERM | selftest: ask notices: EPERM
+after: selftest: ask own: done | (pictures of the screen): the user said no | selftest: ask tool: operation not permitted | shot: saved | (settings): the user said yes | (pictures of the screen): yes from now on | selftest: ask screen: done | the user is asked, the program has changed | selftest: ask settings: operation not permitted | (power): the user said no | selftest: ask power: operation not permitted | selftest: ask programs: operation not permitted | selftest: ask notices: operation not permitted
 forbidden: panic | (desktop) killed | (terminal) killed | nobody answered | permission: /sys
 timeout: 600
 script:
@@ -31,15 +31,15 @@ shot question
 changed before-question question 600 300 400 250
 key ret
 wait (pictures of the screen): the user said no
-wait selftest: ask screen: EPERM
+wait selftest: ask screen: operation not permitted
 sleep 1500
 # No other question, also not for a program of the system that it starts.
 type /home/ask-me ask screen
 key ret
-waitn 2 selftest: ask screen: EPERM
+waitn 2 selftest: ask screen: operation not permitted
 type /home/ask-me ask tool
 key ret
-wait selftest: ask tool: EPERM
+wait selftest: ask tool: operation not permitted
 sleep 1000
 # The user may do the same without a question.
 type run shot
@@ -73,7 +73,7 @@ waitn 2 apps/terminal
 sleep 2500
 type /home/ask-me ask screen
 key ret
-waitn 3 selftest: ask screen: EPERM
+waitn 3 selftest: ask screen: operation not permitted
 type /home/ask-me ask settings
 key ret
 waitn 2 selftest: ask settings: done
@@ -103,14 +103,14 @@ wait (settings): the user is asked, the program has changed
 sleep 2500
 shot changed-program
 key esc
-wait selftest: ask settings: EPERM
+wait selftest: ask settings: operation not permitted
 sleep 1500
 type /home/ask-me ask power
 key ret
 wait (power): the user is asked
 sleep 2500
 key ret
-wait selftest: ask power: EPERM
+wait selftest: ask power: operation not permitted
 sleep 1500
 # Ending the desktop.
 type /home/ask-me ask programs
@@ -118,14 +118,14 @@ key ret
 wait (other programs): the user is asked
 sleep 2500
 key ret
-wait selftest: ask programs: EPERM
+wait selftest: ask programs: operation not permitted
 sleep 1500
 type /home/ask-me ask notices
 key ret
 wait (notifications): the user is asked
 sleep 2500
 key ret
-wait selftest: ask notices: EPERM
+wait selftest: ask notices: operation not permitted
 sleep 1000
 
 post:

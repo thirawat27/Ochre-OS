@@ -1,0 +1,5 @@
+Go to (U+XXXX): = ไปที่ (U+XXXX):
+In the system fonts = มีในฟอนต์ของระบบ
+No system font has it = ไม่มีในฟอนต์ของระบบ
+Not a character code (U+0000 to U+10FFFF, no surrogates) = ไม่ใช่รหัสอักขระ (U+0000 ถึง U+10FFFF ยกเว้นช่วง surrogate)
+Currency = สกุลเงิน

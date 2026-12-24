@@ -79,14 +79,18 @@ programs, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Settings, Task Manager | looks, desktop, display, sound, network, time, language, startup, default apps; CPU and memory of each process |
 | Screenshot | <kbd>PrintScreen</kbd> saves a 16-bit PNG to `/home/Pictures` |
 | Disks, Repair & Recovery | disks and volumes with a check; see above |
+| Photos, Paint, Music, PDF Viewer | PNG, JPEG, GIF and BMP viewer; paint with PNG save; WAV player; PDF pages at any size |
+| Calculator, Clock, Calendar, To-do, Focus Timer | world clocks, alarms, stopwatch, timers; month and week with events (Buddhist era in Thai) |
+| Sticky Notes, Contacts, Money Book, Password Vault, Password Maker | notes, people (vCard), income and spending, passwords behind a master password |
+| Archives, Disk Usage, Compare Files, Magnifier, Characters, Unit Converter | zip, tar, tar.gz: list, extract, pack a folder; what takes the space |
+| JSON Viewer, Hex Viewer, Pattern Tester, Text Converter, Markdown Reader, Colour Picker, QR Maker, Network Tools, System Log | for people who write programs |
+| Piano, 3D Studio | keys for the pointer and the keyboard with a recorder; 3D shapes drawn by the CPU |
 | BASIC | scripts with blocks, functions, files, programs, HTTP and windows: `backup.bas` in Terminal or a double click in Files runs one, `basic` alone runs lines as they are typed; see [docs/BASIC.md](docs/BASIC.md) |
 | Help | 23 pages with search (English and Thai): <kbd>F1</kbd> opens the one about the program in front, the search for apps finds them, `help NAME` prints them in Terminal |
 | App Store, `pkg` | install, update and remove apps from the [registry](https://github.com/thirawat27/ochre-registry) and from signed repositories (`http://` / `https://`) |
 
-The system comes with these only. Everything else is in the App Store: Photos, Paint, Music,
-Calculator, Clock, Calendar, Archives, Notes, Contacts, Password Vault, Chess, Sudoku, 2048 and
-more, 41 apps of our own and those that others publish. Their sources are in the
-[registry](https://github.com/thirawat27/ochre-registry/tree/main/apps).
+Everything above comes with the system. The App Store has the games (Chess, Sudoku, Mines, Snake,
+2048, ...) and what others write.
 
 Keys: <kbd>Win</kbd> the programs (type to search, arrow keys choose, <kbd>Enter</kbd> opens) ·
 <kbd>Win</kbd>+<kbd>A</kbd> notifications and switches · <kbd>Win</kbd>+<kbd>L</kbd> lock ·
