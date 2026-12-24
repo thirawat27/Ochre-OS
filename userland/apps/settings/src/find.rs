@@ -52,7 +52,7 @@ pub const ENTRIES: [Entry; 85] = {
         (Display, "Brightness", "dark light"),
         (Display, "Warm colors", "night light blue"),
         (Display, "Warm colors are on", "night light schedule"),
-        (Display, "Resolution", "pixels size monitor"),
+        (Display, "Resolution", "pixels size monitor second screen order main"),
         (Display, "Draw on the 3D graphics card", "gpu 3d acceleration hardware"),
         (Sound, "Volume", "loud quiet mute"),
         (Sound, "Music when Ochre starts", "startup"),

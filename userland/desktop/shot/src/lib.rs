@@ -15,7 +15,10 @@ use wish::{Part, Wish};
 
 const FOLDER: &str = "/home/Pictures";
 
+/// All screens as one picture.
 struct Screen {
+    /// Where it begins on the desktop.
+    from: (i32, i32),
     width: usize,
     height: usize,
     pixels: Vec<u64>,
@@ -23,17 +26,21 @@ struct Screen {
 
 impl Screen {
     fn take() -> Result<Self, isize> {
-        let s = rt::win::screen_info();
-        let (width, height) = (s.width as usize, s.height as usize);
+        let screens = rt::win::screens();
+        if screens.is_empty() {
+            return Err(-abi::err::ENODEV);
+        }
+        let all = screens.iter().fold(Area::default(), |all, s| all.union(&s.rect));
+        let (width, height) = (all.w as usize, all.h as usize);
         let mut pixels = vec![0u64; width * height];
-        rt::win::screen_capture(&mut pixels)?;
-        // Nothing lies behind the screen.
+        rt::win::screen_part(all, &mut pixels)?;
+        // Nothing lies behind the screen, and what is below a low one is black.
         pixels.iter_mut().for_each(|p| *p |= 0xffff << 48);
-        Ok(Self { width, height, pixels })
+        Ok(Self { from: (all.x, all.y), width, height, pixels })
     }
 
     fn cut(self, r: Area) -> Self {
-        Self { pixels: wish::cut(&self.pixels, self.width, r), width: r.w as usize, height: r.h as usize }
+        Self { from: (self.from.0 + r.x, self.from.1 + r.y), pixels: wish::cut(&self.pixels, self.width, r), width: r.w as usize, height: r.h as usize }
     }
 
     fn picture(&self) -> Picture {
@@ -67,7 +74,11 @@ fn numbered(name: &str, n: u32) -> String {
 fn windows(screen: &Screen) -> Vec<Area> {
     let size = (screen.width as i32, screen.height as i32);
     let shown = rt::win::windows().into_iter().rev().filter(|w| w.is_listed() && w.minimized == 0);
-    shown.map(|w| wish::between((w.rect.x, w.rect.y), (w.rect.right(), w.rect.bottom()), size)).filter(|r| r.w > 0 && r.h > 0).collect()
+    shown
+        .map(|w| w.rect.offset(-screen.from.0, -screen.from.1))
+        .map(|r| wish::between((r.x, r.y), (r.right(), r.bottom()), size))
+        .filter(|r| r.w > 0 && r.h > 0)
+        .collect()
 }
 
 /// Asks what to take. Nothing when the user closes the window.
@@ -176,7 +187,7 @@ pub fn main() {
     };
     if wish.part != Part::Screen {
         let windows = (wish.part == Part::Window).then(|| windows(&screen));
-        let Some(r) = pick::pick(&mut Some(screen.picture()), windows) else { return };
+        let Some(r) = pick::pick(&mut Some(screen.picture()), screen.from, windows) else { return };
         screen = screen.cut(r);
     }
     sound::play("camera");

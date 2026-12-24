@@ -42,6 +42,36 @@ const RESOLUTIONS: [(u32, u32); 10] =
     [(1024, 768), (1280, 720), (1280, 800), (1360, 768), (1440, 900), (1600, 900), (1680, 1050), (1920, 1080), (1920, 1200), (2560, 1440)];
 const RECOMMENDED: (u32, u32) = (1600, 900);
 
+/// What a screen is called, by its output.
+fn screen_name(output: u32) -> String {
+    format!("{} {}", tr("Screen"), output + 1)
+}
+
+/// The value of `config::SCREEN_ORDER` after the screen at a place went one to the left.
+fn moved_left(mut outputs: Vec<u32>, place: usize) -> i64 {
+    outputs.swap(place - 1, place);
+    outputs.iter().enumerate().fold(0, |all, (i, o)| all | i64::from(o + 1) << (4 * i))
+}
+
+/// Which screen is the main one, and how they stand. `screens` go from left to right.
+fn arrange(ui: &mut Ui, screens: &[abi::ScreenPlace]) {
+    ui.secondary(tr("From left to right. The bar is on the main screen."));
+    for (i, s) in screens.iter().enumerate() {
+        let title = format!("{}  ·  {} × {}", screen_name(s.output), s.rect.w, s.rect.h);
+        ui.keyed(("screen", s.output), |ui| {
+            wide_row(ui, &title, 260.0, |ui| {
+                if ui.enabled(i > 0, |ui| ui.add(Button::new(tr("Move left")).small()).clicked) {
+                    set("screen_order", moved_left(screens.iter().map(|s| s.output).collect(), i));
+                }
+                let name = if s.main == 1 { tr("Main screen") } else { tr("Make it the main screen") };
+                if ui.enabled(s.main == 0, |ui| ui.add(Button::new(name).small()).clicked) {
+                    set("screen_main", i64::from(s.output));
+                }
+            })
+        });
+    }
+}
+
 /// Minutes until the screen locks.
 const LOCK_AFTER: [i64; 7] = [0, 1, 5, 10, 15, 30, 60];
 
@@ -65,6 +95,8 @@ pub struct System {
     message: Option<String>,
     leaving: Option<bool>,
     ringing: Option<Ringing>,
+    /// The output whose resolution is shown.
+    output: u32,
     pub wrong: Option<String>,
 }
 
@@ -95,8 +127,15 @@ impl System {
     }
 
     fn display(&mut self, ui: &mut Ui) {
-        let s = rt::win::screen_info();
-        let now = (s.width, s.height);
+        // From left to right.
+        let mut screens = rt::win::screens();
+        screens.sort_by_key(|s| s.rect.x);
+        if screens.len() > 1 {
+            ui.section(tr("Screens"), |ui| arrange(ui, &screens));
+        }
+        let place = screens.iter().position(|s| s.output == self.output).or(screens.iter().position(|s| s.main == 1)).unwrap_or(0);
+        let Some(screen) = screens.get(place) else { return };
+        let (output, now) = (screen.output, (screen.rect.w as u32, screen.rect.h as u32));
         let mut sizes = RESOLUTIONS.to_vec();
         if !sizes.contains(&now) {
             sizes.insert(0, now);
@@ -110,6 +149,14 @@ impl System {
         group(ui, tr("Resolution"));
         ui.section(tr("Resolution"), |ui| {
             ui.secondary(tr("How many pixels the screen shows. More of them leave more room for windows."));
+            if screens.len() > 1 {
+                let names: Vec<String> = screens.iter().map(|s| screen_name(s.output)).collect();
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                let mut shown = place;
+                if ui.add(Segmented::new(&mut shown, &names).fit()).changed {
+                    self.output = screens[shown].output;
+                }
+            }
             let mut chosen = sizes.iter().position(|s| *s == now).unwrap_or(0);
             for (i, size) in sizes.iter().enumerate() {
                 let mut name = format!("{} × {}", size.0, size.1);
@@ -117,9 +164,10 @@ impl System {
                     name = format!("{name}  ·  {}", tr("Recommended"));
                 }
                 if ui.radio(name, &mut chosen, i).clicked && *size != now {
-                    let value = i64::from(size.0) << 16 | i64::from(size.1);
-                    match rt::config_set(config::RESOLUTION, value) {
-                        Ok(()) => rt::settings::store("resolution", value),
+                    let value = config::screen_size(output, size.0, size.1);
+                    let name = if output == 0 { "resolution".to_owned() } else { format!("screen_size_{output}") };
+                    match rt::config_set(config::SCREEN_SIZE, value) {
+                        Ok(()) => rt::settings::store(&name, value),
                         Err(_) => {
                             let what = tr("This display cannot use {size}.").replace("{size}", &format!("{} × {}", size.0, size.1));
                             self.wrong = Some(format!("{what} {}", tr("Choose another size. (A plain firmware framebuffer cannot change size at all.)")));
@@ -471,4 +519,15 @@ fn volumes() -> Vec<Volume> {
 /// Text that ends at the first zero.
 pub fn word(b: &[u8]) -> String {
     String::from_utf8_lossy(b.split(|b| *b == 0).next().unwrap_or(&[])).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_screen_moves_left_in_the_order() {
+        // The number of each output and one, the left one in the lowest bits.
+        assert_eq!(super::moved_left(vec![0, 1], 1), 0x12);
+        assert_eq!(super::moved_left(vec![0, 1, 2], 2), 0x231);
+        assert_eq!(super::moved_left(vec![2, 0, 1], 1), 0x231);
+    }
 }
