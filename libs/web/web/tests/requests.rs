@@ -359,3 +359,74 @@ fn scripts_say_whether_they_run_in_order() {
     let all = h.take_scripts();
     assert_eq!(all.iter().map(|w| (w.src.as_str(), w.in_order)).collect::<Vec<_>>(), [("1.js", true), ("2.js", false)]);
 }
+
+#[test]
+fn streams() {
+    let get = "const all = async (s) => { const o = []; for await (const x of s) o.push(x); return o.join() };";
+    for (src, want) in [
+        ("const s = new ReadableStream({ start(c) { c.enqueue('a'); c.enqueue('b'); c.close(); } }); return await all(s)", "a,b"),
+        // What Next.js does: the pieces come later, from scripts further down.
+        (
+            "let c; const r = new ReadableStream({ start(x) { c = x; } }).getReader(); const p = r.read(); c.enqueue(new TextEncoder().encode('x')); c.close(); return [(await p).value[0], (await r.read()).done, await r.closed]",
+            "120,true,",
+        ),
+        (
+            "let n = 0; const s = new ReadableStream({ pull(c) { c.enqueue(n++); if (n > 3) c.close(); } }, { highWaterMark: 0 }); return [n, await all(s)]",
+            "0,0,1,2,3",
+        ),
+        ("const s = new ReadableStream({ pull(c) { throw new RangeError('no'); } }); return await all(s)", "RangeError: no"),
+        ("let c; const s = new ReadableStream({ start(x) { c = x; } }); const p = all(s); c.error(new Error('bad')); return await p", "Error: bad"),
+        ("let why; const s = new ReadableStream({ cancel(w) { why = w; } }); await s.cancel('w'); return [why, await all(s)]", "w,"),
+        (
+            "const s = new ReadableStream(); s.getReader(); return [s.locked, await s.cancel().catch(e => e.name), (() => { try { s.getReader() } catch (e) { return e.name } })()]",
+            "true,TypeError,TypeError",
+        ),
+        (
+            "const s = new ReadableStream({ start(c) { c.enqueue(1); c.enqueue(2); c.close(); } }); const [a, b] = s.tee(); return [await all(a), await all(b)].join('|')",
+            "1,2|1,2",
+        ),
+        ("return await all(ReadableStream.from([1, Promise.resolve(2)]))", "1,2"),
+        (
+            "const got = []; await new ReadableStream({ start(c) { c.enqueue(1); c.enqueue(2); c.close(); } }).pipeTo(new WritableStream({ write(v) { got.push(v); }, close() { got.push('end'); } })); return got",
+            "1,2,end",
+        ),
+        (
+            "let why; const e = await new ReadableStream({ start(c) { c.enqueue(1); }, cancel(w) { why = w.message; } }).pipeTo(new WritableStream({ write() { throw new Error('full'); } })).catch(e => e.message); return [e, why]",
+            "full,full",
+        ),
+        (
+            "const t = new TransformStream({ transform(v, c) { c.enqueue(v * 2); }, flush(c) { c.enqueue('z'); } }); return await all(ReadableStream.from([1, 2, 3]).pipeThrough(t))",
+            "2,4,6,z",
+        ),
+        ("const t = new TransformStream(); const w = t.writable.getWriter(); w.write('a'); w.write('b'); w.close(); return await all(t.readable)", "a,b"),
+        ("return await all(ReadableStream.from([1]).pipeThrough(new TransformStream({ transform() { throw new Error('t'); } })))", "Error: t"),
+        // A character that is cut in two.
+        (
+            "const b = new TextEncoder().encode('\\ufeffกข'); const cut = [b.slice(0, 2), b.slice(2, 5), b.slice(5)]; return await all(ReadableStream.from(cut).pipeThrough(new TextDecoderStream()))",
+            "กข",
+        ),
+        (
+            "const d = new TextDecoder(); return [d.decode(new Uint8Array([0xe0, 0xb8]), { stream: true }), d.decode(new Uint8Array([0x81])), d.decode(new Uint8Array([97]))]",
+            ",ก,a",
+        ),
+        ("const b = await all(ReadableStream.from(['\\ud83d', '\\ude00']).pipeThrough(new TextEncoderStream())); return b", "240,159,152,128"),
+        // Bodies.
+        ("return await new Response(ReadableStream.from([new Uint8Array([104]), new Uint8Array([105])])).text()", "hi"),
+        (
+            "const r = new Response(ReadableStream.from([new Uint8Array([104])])); const c = r.clone(); return [await r.text(), await c.text(), r.bodyUsed]",
+            "h,h,true",
+        ),
+        ("return await new Response(ReadableStream.from(['text'])).text()", "TypeError: a body is made of pieces of type Uint8Array"),
+        (
+            "const r = await fetch('/hello'); const s = r.body; return [s === r.body, r.bodyUsed, await all(s.pipeThrough(new TextDecoderStream())), r.bodyUsed, await r.text().catch(e => e.name)]",
+            "true,false,hello,true,TypeError",
+        ),
+        ("return [await all(new Blob(['ab']).stream()), new Response(null).body, new Response('').body !== null]", "97,98,,true"),
+        (
+            "const w = new WritableStream({ write() {} }).getWriter(); const d = w.desiredSize; w.write(1); const e = w.desiredSize; await w.ready; await w.close(); return [d, e, await w.closed, await w.write(2).catch(e => e.name)]",
+            "1,0,,TypeError",
+        ),
+    ] {
+        assert_eq!(ask(&format!("{get} {src}")), want, "{src}");
+    }
+}

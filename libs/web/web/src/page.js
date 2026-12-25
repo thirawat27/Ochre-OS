@@ -1583,6 +1583,9 @@ hide(g, "TextEncoder", class TextEncoder {
 hide(g, "TextDecoder", class TextDecoder {
     #fatal;
     #bom;
+    // The first bytes of a character that goes on in the next piece, and whether one came before.
+    #left = [];
+    #on = false;
     constructor(label = "utf-8", o = {}) {
         if (!/^\s*(utf-?8|unicode-1-1-utf-8)\s*$/i.test(label)) throw new RangeError(`the encoding '${label}' is not supported`);
         this.#fatal = !!o.fatal;
@@ -1591,9 +1594,31 @@ hide(g, "TextDecoder", class TextDecoder {
     get encoding() { return "utf-8"; }
     get fatal() { return this.#fatal; }
     get ignoreBOM() { return this.#bom; }
-    decode(b) {
+    decode(b, o) {
+        const more = !!o?.stream, first = !this.#on;
+        if (more || this.#left.length) {
+            const v = b === undefined ? [] : b instanceof ArrayBuffer ? new Uint8Array(b) : new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+            const all = new Uint8Array(this.#left.length + v.length);
+            all.set(this.#left);
+            all.set(v, this.#left.length);
+            let end = all.length;
+            if (more) {
+                // A character has four bytes at most; its first one tells how many.
+                for (let i = 1; i <= 3 && i <= all.length; i++) {
+                    const c = all[all.length - i];
+                    if (c < 0x80) break;
+                    if (c >= 0xc0) {
+                        if ((c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : 2) > i) end -= i;
+                        break;
+                    }
+                }
+            }
+            this.#left = [...all.subarray(end)];
+            b = all.subarray(0, end);
+        }
         const s = b === undefined ? "" : h.fromUtf8(b, this.#fatal);
-        return this.#bom ? s : s.replace(/^\ufeff/, "");
+        this.#on = more && (!first || s !== "");
+        return this.#bom || !first ? s : s.replace(/^\ufeff/, "");
     }
 });
 const crypto = {

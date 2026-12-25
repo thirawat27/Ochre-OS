@@ -89,7 +89,7 @@ class Blob {
     async text() { return h.fromUtf8(this.#b, false).replace(/^\ufeff/, ""); }
     async arrayBuffer() { return this.#b.slice().buffer; }
     async bytes() { return this.#b.slice(); }
-    stream() { return new ReadableStream(new Body(this.#b), secret); }
+    stream() { return new Body(this.#b).stream; }
 }
 const bytesOf = Blob.bytes;
 delete Blob.bytes;
@@ -264,58 +264,64 @@ hide(g, "Headers", Headers);
 
 // ---- bodies ----
 
-// The bytes of a request or an answer, which can be read once.
+// What a request or an answer brings, which can be read once: bytes, or a stream of them.
 class Body {
-    constructor(bytes) {
-        this.bytes = bytes;
-        this.used = this.locked = false;
+    #taken = false;
+    constructor(from) {
+        const flows = from instanceof ReadableStream;
+        this.bytes = flows ? null : from;
+        this.flow = flows ? from : null;
+    }
+    get none() { return this.bytes === null && this.flow === null; }
+    get used() { return this.#taken || (this.flow !== null && h.streamUsed(this.flow)); }
+    get free() { return !this.used && !this.flow?.locked; }
+    get stream() {
+        // All of it comes in one piece.
+        this.flow ??= new ReadableStream({
+            pull: (c) => {
+                if (!this.#taken && this.bytes.length) c.enqueue(this.bytes);
+                c.close();
+            },
+        }, { highWaterMark: 0 });
+        return this.flow;
     }
     take() {
-        if (this.used || this.locked) throw new TypeError("the body was read already");
-        this.used = this.bytes !== null;
+        if (!this.free) throw new TypeError("the body was read already");
+        this.#taken = !this.none;
         return this.bytes ?? EMPTY;
     }
-}
-// All of it comes in one piece.
-class ReadableStream {
-    #b;
-    constructor(b, key) {
-        if (key !== secret) throw new TypeError("streams of scripts are not supported");
-        this.#b = b;
+    async all() {
+        const { bytes, flow } = this;
+        const b = this.take();
+        if (bytes !== null || flow === null) return b;
+        const parts = [];
+        for await (const p of flow) {
+            if (!(p instanceof Uint8Array)) throw new TypeError("a body is made of pieces of type Uint8Array");
+            parts.push(p);
+        }
+        return parts.length ? join(parts) : EMPTY;
     }
-    get locked() { return this.#b.locked; }
-    getReader() {
-        const b = this.#b;
-        if (b.locked) throw new TypeError("the stream is being read already");
-        b.locked = true;
-        const read = async () => {
-            if (b.used || !b.bytes?.length) return { done: true, value: undefined };
-            b.used = true;
-            return { done: false, value: b.bytes };
-        };
-        return { read, closed: Promise.resolve(), async cancel() { b.used = true; }, releaseLock() { b.locked = false; } };
-    }
-    async cancel() { this.#b.used = true; }
-    async *[Symbol.asyncIterator]() {
-        const r = this.getReader();
-        for (let x; !(x = await r.read()).done;) yield x.value;
+    // One more with the same in it.
+    twin() {
+        if (!this.free) throw new TypeError("the body was read already");
+        if (this.bytes !== null || this.flow === null) return new Body(this.bytes);
+        const [a, b] = this.flow.tee();
+        this.flow = a;
+        return new Body(b);
     }
 }
-tag(ReadableStream.prototype, "ReadableStream");
-hide(g, "ReadableStream", ReadableStream);
 const bodies = new WeakMap();
 const readers = {
     get bodyUsed() { return bodies.get(this).used; },
     get body() {
         const b = bodies.get(this);
-        if (b.bytes === null) return null;
-        return b.stream ??= new ReadableStream(b, secret);
+        return b.none ? null : b.stream;
     },
-    async arrayBuffer() { return bodies.get(this).take().slice().buffer; },
-    async bytes() { return bodies.get(this).take().slice(); },
-    async text() { return h.fromUtf8(bodies.get(this).take(), false).replace(/^\ufeff/, ""); },
+    async arrayBuffer() { return (await bodies.get(this).all()).slice().buffer; },
+    async bytes() { return (await bodies.get(this).all()).slice(); },
+    async text() { return h.fromUtf8(await bodies.get(this).all(), false).replace(/^\ufeff/, ""); },
     async json() { return JSON.parse(await this.text()); },
-    async blob() { return new Blob([bodies.get(this).take()], { type: this.headers.get("content-type") ?? "" }); },
+    async blob() { return new Blob([await bodies.get(this).all()], { type: this.headers.get("content-type") ?? "" }); },
     async formData() {
         const type = this.headers.get("content-type") ?? "", text = await this.text(), f = new FormData();
         if (/^application\/x-www-form-urlencoded/i.test(type)) {
@@ -375,10 +381,9 @@ class Request {
         bodies.set(this, new Body(bytes));
     }
     clone() {
-        const b = bodies.get(this);
-        if (b.used) throw new TypeError("the body was read already");
-        const c = new Request(this.url, this);
-        bodies.set(c, new Body(b.bytes));
+        const b = bodies.get(this).twin();
+        const c = new Request(this.url, { ...this });
+        bodies.set(c, b);
         return c;
     }
 }
@@ -390,23 +395,24 @@ class Response {
     constructor(body = null, init) {
         const o = init ?? {}, status = o.status ?? 200;
         if (!(status >= 200 && status <= 599)) throw new RangeError("the status must be from 200 to 599");
-        const [bytes, type] = pack(body);
+        const flows = body instanceof ReadableStream;
+        if (flows && (body.locked || h.streamUsed(body))) throw new TypeError("the stream was read already");
+        const [bytes, type] = flows ? [body, null] : pack(body);
         if (bytes && [204, 205, 304].includes(status)) throw new TypeError("an answer with this status cannot have a body");
         const headers = new Headers(o.headers);
         if (type && !headers.has("content-type")) headers.set("content-type", type);
-        Response.fill(this, { type: "default", url: "", redirected: false, status: Math.trunc(status), statusText: str(o.statusText ?? ""), headers }, bytes);
+        fill(this, { type: "default", url: "", redirected: false, status: Math.trunc(status), statusText: str(o.statusText ?? ""), headers }, bytes);
     }
     static fill(r, of, bytes) {
         for (const [k, v] of Object.entries(of)) Object.defineProperty(r, k, { value: v, enumerable: true });
-        bodies.set(r, new Body(bytes));
+        bodies.set(r, bytes instanceof Body ? bytes : new Body(bytes));
         return r;
     }
     get ok() { return this.status >= 200 && this.status < 300; }
     clone() {
-        const b = bodies.get(this);
-        if (b.used || b.locked) throw new TypeError("the body was read already");
+        const b = bodies.get(this).twin();
         const { type, url, redirected, status, statusText } = this;
-        return fill(Object.create(Response.prototype), { type, url, redirected, status, statusText, headers: new Headers(this.headers) }, b.bytes);
+        return fill(Object.create(Response.prototype), { type, url, redirected, status, statusText, headers: new Headers(this.headers) }, b);
     }
     static error() { return fill(Object.create(Response.prototype), { type: "error", url: "", redirected: false, status: 0, statusText: "", headers: fix(new Headers()) }, null); }
     static json(v, o = {}) {

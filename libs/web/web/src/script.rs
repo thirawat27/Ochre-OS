@@ -1354,6 +1354,7 @@ impl ScriptHost {
             ("page", include_str!("page.js")),
             ("time", include_str!("time.js")),
             ("tree", include_str!("tree.js")),
+            ("stream", include_str!("stream.js")),
             ("net", include_str!("net.js")),
             ("canvas", include_str!("canvas.js")),
         ] {
