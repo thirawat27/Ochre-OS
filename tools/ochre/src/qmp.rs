@@ -490,6 +490,7 @@ pub fn run_script(q: &mut Qmp, text: &str, env: &ScriptEnv) -> Vec<String> {
             "wait" => {
                 if !wait_for_text(env.log, rest, WAIT_TIMEOUT) {
                     println!("script line {}: `{rest}` did not appear on the serial log", n + 1);
+                    print_tail(env.log);
                     failed.push(format!("wait {rest}"));
                 }
             }
@@ -498,6 +499,7 @@ pub fn run_script(q: &mut Qmp, text: &str, env: &ScriptEnv) -> Vec<String> {
                 let count: usize = count.parse().unwrap_or(1);
                 if !wait_for_count(env.log, text, count, REBOOT_TIMEOUT) {
                     println!("script line {}: `{text}` did not appear {count} times on the serial log", n + 1);
+                    print_tail(env.log);
                     failed.push(format!("waitn {rest}"));
                 }
             }
@@ -575,6 +577,16 @@ pub const REBOOT_TIMEOUT: Duration = Duration::from_secs(180);
 /// Wait until `text` is on the serial log.
 pub fn wait_for_text(log: &Path, text: &str, timeout: Duration) -> bool {
     wait_for_count(log, text, 1, timeout)
+}
+
+/// The last lines of the serial log at a failed step: the end of the run may be long after it.
+fn print_tail(log: &Path) {
+    let text = fs::read(log).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    let lines: Vec<&str> = text.lines().collect();
+    for l in &lines[lines.len().saturating_sub(20)..] {
+        println!("    {l}");
+    }
 }
 
 /// Wait until `text` is on the serial log at least `count` times.
