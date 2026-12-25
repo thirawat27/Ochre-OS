@@ -1,0 +1,34 @@
+about: What is typed while a program runs: lines that end with Enter run after it one by one, also when they come faster than the programs start, and the beginning of another line waits at the prompt
+fixture: fresh-home
+markers: selftest: PASS
+after: (sleep) exited with 0
+forbidden: panic | (terminal) killed
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait wm: terminal is on the screen
+sleep 1000
+type sleep 6
+key ret
+sleep 800
+type mkdir /home/ahead
+key ret
+type echo first line > /home/ahead/1.txt
+key ret
+type sleep 2
+key ret
+type echo second line > /home/ahead/2.txt
+key ret
+type echo thir
+waitn 2 (sleep) exited with 0
+sleep 1500
+type d line > /home/ahead/3.txt
+key ret
+sleep 1500
+post:
+home-file /ahead/1.txt first line
+home-file /ahead/2.txt second line
+home-file /ahead/3.txt third line

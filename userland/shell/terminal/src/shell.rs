@@ -123,7 +123,7 @@ pub struct Job {
     pids: Vec<u32>,
     /// Lines typed while nobody could take them yet.
     ahead: VecDeque<String>,
-    /// What a program was given and did not read. It belongs to the prompt.
+    /// The beginning of a line that a program was given and did not read. It belongs to the prompt.
     left: String,
 }
 
@@ -478,7 +478,7 @@ pub struct Runner<'a> {
     /// The user has typed what runs.
     typed: bool,
     /// What was typed ahead for a program that went on without the terminal.
-    left: Option<String>,
+    left: Option<Unread>,
 }
 
 impl<'a> Runner<'a> {
@@ -494,28 +494,51 @@ impl<'a> Runner<'a> {
     }
 }
 
-/// The text at the beginning of what waits in a terminal: no control keys, and nothing after them.
-fn unread(terminal: &Fd) -> String {
-    let mut all = Vec::new();
-    let mut look = [abi::PollFd { fd: terminal.0 as i32, events: abi::poll::IN, revents: 0 }];
-    let mut buf = [0; 1024];
-    while rt::fs::poll(&mut look, Some(0)) == Ok(1) && look[0].revents & abi::poll::IN != 0 {
-        match rt::fs::read_fd(terminal.0, &mut buf) {
-            Ok(n) if n > 0 && all.len() < 4096 => all.extend_from_slice(&buf[..n]),
-            _ => break,
+/// What was typed for a program that did not read it.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Unread {
+    /// Lines that end with Enter. They run after the program, as if they had been typed then.
+    lines: Vec<String>,
+    /// The beginning of one more. It goes to the prompt.
+    rest: String,
+}
+
+impl Unread {
+    fn of(text: &str) -> Self {
+        // Other keys were for a program that takes each by itself: nothing of that is a command.
+        if text.contains(|c: char| c.is_control() && c != '\n') {
+            return Self { lines: Vec::new(), rest: text.chars().take_while(|c| !c.is_control()).collect() };
         }
+        let mut lines: Vec<String> = text.split('\n').map(String::from).collect();
+        let rest = lines.pop().unwrap_or_default();
+        Self { lines, rest }
     }
-    String::from_utf8_lossy(&all).chars().take_while(|c| !c.is_control()).collect()
+
+    /// Takes what waits in a terminal.
+    fn take(terminal: &Fd) -> Self {
+        let mut all = Vec::new();
+        let mut look = [abi::PollFd { fd: terminal.0 as i32, events: abi::poll::IN, revents: 0 }];
+        let mut buf = [0; 1024];
+        while rt::fs::poll(&mut look, Some(0)) == Ok(1) && look[0].revents & abi::poll::IN != 0 {
+            match rt::fs::read_fd(terminal.0, &mut buf) {
+                Ok(n) if n > 0 && all.len() < 4096 => all.extend_from_slice(&buf[..n]),
+                _ => break,
+            }
+        }
+        Self::of(&String::from_utf8_lossy(&all))
+    }
 }
 
 impl Drop for Runner<'_> {
     fn drop(&mut self) {
         let left = match &self.terminal {
-            Some(t) if self.typed && !self.session.stopped() => unread(&t.theirs),
+            Some(t) if self.typed && !self.session.stopped() => Unread::take(&t.theirs),
             _ => self.left.take().unwrap_or_default(),
         };
         let mut job = lock(&self.session.job);
-        job.left = left;
+        job.left = left.rest;
+        // Before what was typed since then.
+        left.lines.into_iter().rev().for_each(|line| job.ahead.push_front(line));
         job.keys = None;
         job.pids.clear();
     }
@@ -792,7 +815,7 @@ impl Runner<'_> {
     /// A program with a window of its own goes on, and the next line can be typed.
     fn let_go(&mut self, name: &str, pid: u32) {
         let Some(terminal) = self.terminal.take() else { return };
-        self.left = Some(unread(&terminal.theirs));
+        self.left = Some(Unread::take(&terminal.theirs));
         lock(&self.session.job).keys = None;
         // It does not end with this terminal. Nobody is in front any more: closing the pair ends
         // who is, and that must not be this program either.
@@ -1042,6 +1065,21 @@ mod tests {
         let lent = |line: &str| lenders(line, &s, &lang::parse(line, &s.aliases).unwrap()).len();
         assert_eq!([lent("ll"), lent("cd /; ll | wc"), lent("again")], [1, 1, 1]);
         assert_eq!([lent("ls"), lent("mine"), lent("echo ll"), lent("'ll'"), lent("")], [0; 5]);
+    }
+
+    #[test]
+    fn whole_lines_typed_ahead_are_commands() {
+        let of = |text| {
+            let u = Unread::of(text);
+            (u.lines.join("|"), u.lines.len(), u.rest)
+        };
+        assert_eq!(of(""), (String::new(), 0, String::new()));
+        assert_eq!(of("ls -"), (String::new(), 0, "ls -".into()));
+        assert_eq!(of("cd ก\nls\n"), ("cd ก|ls".into(), 2, String::new()));
+        assert_eq!(of("ls\n\nec"), ("ls|".into(), 2, "ec".into()));
+        // Keys for a program that takes each by itself.
+        assert_eq!(of("a\u{1b}[A\nrm x\n"), (String::new(), 0, "a".into()));
+        assert_eq!(of("rm x\n\u{3}"), (String::new(), 0, "rm x".into()));
     }
 
     #[test]
