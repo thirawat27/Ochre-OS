@@ -48,6 +48,7 @@ mod appfile;
 mod cc;
 mod fixtures;
 mod image;
+mod licences;
 mod newapp;
 mod preview;
 mod qemu;

@@ -499,6 +499,12 @@ impl System {
                 Row::new(tr("Everything as text")).help(tr("To send it to somebody who helps you.")).show(ui, |ui| {
                     copies = ui.add(Button::new(tr("Copy as text")).icon(icons::COPY).small()).clicked;
                 });
+                let from = ui.cursor().y;
+                let row = Row::new(tr("Licences")).help(tr("Of Ochre OS and of the parts that others made."));
+                if row.show(ui, |ui| ui.add(Button::new(tr("Show")).icon(icons::DOCUMENT).small()).clicked) {
+                    start("notepad", &["/sys/licences.txt"], &mut self.wrong);
+                }
+                crate::find::mark(ui, tr("Licences"), from, 44.0);
             });
         }
         rows::card(ui, |ui| {

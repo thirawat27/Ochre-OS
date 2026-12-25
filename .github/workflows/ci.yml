@@ -27,7 +27,7 @@ jobs:
         run: cargo test -p abi -p gfx -p windowing -p text -p image -p fat -p exfat -p filelock -p ext4 -p gpt -p sha256 -p aml -p cmath -p archive -p backup -p pkg -p js -p web -p tls -p peers -p usbnet -p ip6conf -p usbhid -p keymap -p permit -p sdcard -p browserdata -p rt -p virgl -p alovira-soft -p alovira-virgl -p alovira-ochre -p hostcmd -p ochre
       - name: Tests of the apps
         working-directory: userland
-        run: cargo test -p alovira-ochre -p archives -p qb -p calc -p calendar -p charmap -p clock -p colors -p compare -p contacts -p convert -p focus -p fonts -p hexview -p imageview -p installer -p json -p keys -p ledger -p logs -p magnifier -p mail -p manual -p mdview -p network -p notepad -p notes -p paint -p passgen -p pdfview -p piano -p qr -p recorder -p regex@0 -p studio3d -p todo -p units -p usage -p vault -p weather
+        run: cargo test -p alovira-ochre -p archives -p qb -p calc -p calendar -p charmap -p clock -p colors -p compare -p contacts -p convert -p focus -p fonts -p hexview -p imageview -p installer -p json -p keys -p ledger -p logs -p magnifier -p mail -p manual -p mdview -p network -p notepad -p notes -p paint -p passgen -p pdfview -p piano -p qr -p recorder -p regex@0 -p studio3d -p todo -p units -p usage -p vault -p weather -p browser -p desktop -p disks -p files -p httpd -p peer -p recovery -p services -p settings -p store -p taskmgr -p terminal -p tools
       # Without optimization the decoders take too long.
       - name: Tests of Video and Music
         working-directory: userland

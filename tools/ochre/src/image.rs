@@ -207,6 +207,7 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     tar.add_file(&format!("boot/{loader}"), &fs::read(limine_dir().join(loader)).unwrap());
     tar.add_file("boot/limine.conf", LIMINE_CONF.as_bytes());
     tar.add_file("version.txt", format!("{} ({})\n", abi::VERSION, arch.name()).as_bytes());
+    tar.add_file("licences.txt", crate::licences::text().as_bytes());
     let folders = DESKTOP_FOLDERS.map(|f| f.to_string());
     let list: Vec<String> =
         folders.into_iter().chain(tar.names().map(|n| n.trim_start_matches('/')).filter(|n| only_for_desktop(n)).map(String::from)).collect();
