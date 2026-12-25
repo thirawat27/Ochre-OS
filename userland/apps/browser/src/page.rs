@@ -237,6 +237,8 @@ pub struct Page {
     canvases: Shared,
     shell: Arc<Shell>,
     began: Instant,
+    /// When the last layout ended, and how long it took.
+    drawn: (Instant, Duration),
     view: View,
     /// Something changed since the last layout.
     stale: bool,
@@ -693,6 +695,7 @@ impl Page {
             canvases,
             shell,
             began: Instant::now(),
+            drawn: (Instant::now(), Duration::ZERO),
             view,
             stale: true,
             version: 0,
@@ -1015,10 +1018,13 @@ impl Page {
             }
             self.stale = true;
         }
-        self.stale |= self.shell.redraw.swap(false, Ordering::AcqRel) | self.dom.is_animating();
+        self.stale |= self.shell.redraw.swap(false, Ordering::AcqRel);
+        // What moves by itself takes a third of the time at most, so that a large page still answers.
+        self.stale |= self.dom.is_animating() && self.drawn.0.elapsed() >= self.drawn.1 * 2;
         if !self.stale {
             return true;
         }
+        let start = Instant::now();
         for (id, moved) in std::mem::take(&mut self.stuck) {
             self.shift(id, -moved);
         }
@@ -1038,6 +1044,7 @@ impl Page {
         self.version += 1;
         self.find_fixed();
         self.stick();
+        self.drawn = (Instant::now(), start.elapsed());
         if self.has_scripts {
             self.tell_places();
         }
@@ -1046,6 +1053,14 @@ impl Page {
 
     pub fn is_animating(&self) -> bool {
         self.dom.is_animating()
+    }
+
+    /// The elements with animations that go on (for the tool that visits pages).
+    #[cfg(test)]
+    pub fn moving(&self) -> Vec<String> {
+        let ids = self.dom.tree().iter().map(|(id, _)| id).filter(|id| self.dom.has_active_animations(*id));
+        ids.filter_map(|id| Some(format!("{:?} {:?}", self.dom.get_node(id)?.element_data()?.name.local, self.dom.get_node(id)?.attr(local_name!("class")))))
+            .collect()
     }
 
     fn find_fixed(&mut self) {
@@ -1162,9 +1177,23 @@ impl Page {
     pub fn size(&self) -> (f32, f32) {
         let (w, h) = self.view.css();
         let Some(root) = self.dom.try_root_element().filter(|r| r.try_layout_data().is_some()) else { return (w, h) };
-        let size = root.final_layout().size;
-        let over = root.scrollable_overflow();
-        ((size.width).max(over.x1 as f32).max(w), (size.height).max(over.y1 as f32).max(h))
+        let layout = root.final_layout();
+        let over = layout.scrollable_overflow_rect;
+        // What a box cuts off does not make the page larger, but how `body` cuts is meant for the
+        // window, which can be scrolled down.
+        let body = root.children.iter().filter_map(|c| self.dom.get_node(*c)).find(|c| c.element_data().is_some_and(|e| e.name.local == local_name!("body")));
+        let down = if body.is_some_and(|b| b.is_scroll_container()) { root.scrollable_overflow().y1 as f32 } else { over.bottom() };
+        let mut size = (layout.size.width.max(over.right()).max(w), layout.size.height.max(down).max(h));
+        // Boxes that are placed in the page as a whole.
+        for n in root.hoisted_children.borrow().iter().filter_map(|c| self.dom.get_node(*c)) {
+            if n.primary_styles().is_some_and(|s| s.get_box().position == style::values::computed::PositionProperty::Absolute) {
+                let (l, cut) = (n.final_layout(), n.is_scroll_container());
+                let over = if cut { (0.0, 0.0) } else { (l.scrollable_overflow_rect.right(), l.scrollable_overflow_rect.bottom()) };
+                size.0 = size.0.max(l.location.x + l.size.width.max(over.0));
+                size.1 = size.1.max(l.location.y + l.size.height.max(over.1));
+            }
+        }
+        size
     }
 
     pub fn scroll(&self) -> (f32, f32) {
@@ -1665,6 +1694,16 @@ mod tests {
         p.texts().iter().map(|t| t.1.replace(OBJECT, "")).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("|")
     }
 
+    #[test]
+    fn a_page_is_as_large_as_what_can_be_seen() {
+        // A long row in a box that cuts it off does not make the page wide.
+        let row = |css: &str| page(&format!("<body style='margin:0'><div style='{css}'><p style='margin:0;width:5000px;height:900px'>x</p></div>")).size();
+        assert_eq!(row("overflow:hidden;height:20px"), (600.0, 400.0));
+        assert_eq!(row("overflow:auto"), (600.0, 900.0));
+        assert_eq!(row(""), (5000.0, 900.0));
+        assert_eq!(row("position:absolute;left:100px;top:50px"), (5100.0, 950.0));
+        assert_eq!(page("<style>html,body{height:100%;margin:0;overflow-x:hidden}</style><p style='margin:0;height:900px'>x").size().1, 900.0);
+    }
     #[test]
     fn what_is_for_browsers_without_scripts_is_only_text() {
         assert_eq!(

@@ -151,9 +151,10 @@ impl Wishes for Asks {
 }
 
 fn frame(p: &mut Page, dir: &Path) {
+    let top = std::env::var("OCHRE_VISIT_TOP").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0);
     let shown = p.resolve(VIEW);
     let mut out = VelloCpuImageRenderer::new(8, 8);
-    let pixels = p.draw(&mut out, VIEW.width, VIEW.height, 0.0);
+    let pixels = p.draw(&mut out, VIEW.width, VIEW.height, top);
     let to = dir.join("page.png");
     pictures::RgbaImage::from_raw(VIEW.width, VIEW.height, pixels).unwrap().save(&to).unwrap();
     println!("{} ({}, {:?})", to.display(), if shown { "complete" } else { "waits for style sheets" }, p.size());
@@ -162,20 +163,31 @@ fn frame(p: &mut Page, dir: &Path) {
 #[test]
 #[ignore = "a tool that needs the network"]
 fn visit() {
-    let url = std::env::var("OCHRE_VISIT").expect("OCHRE_VISIT is the address");
+    let mut url = std::env::var("OCHRE_VISIT").expect("OCHRE_VISIT is the address");
     let dir = std::env::var_os("OCHRE_VISIT_DIR").map_or_else(|| std::env::temp_dir().join("ochre-visit"), PathBuf::from);
     std::fs::create_dir_all(&dir).unwrap();
     let stay = std::env::var("OCHRE_VISIT_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(10);
-    let html = String::from_utf8_lossy(&get(&dir, &url).expect("the page")).into_owned();
+    // Pages may send the visitor on, but not for ever.
+    for _ in 0..5 {
+        match stay_at(&url, &dir, stay) {
+            Some(next) => url = next,
+            None => break,
+        }
+    }
+}
+
+/// Shows a page for some seconds; the address where it goes then, if it does.
+fn stay_at(url: &str, dir: &Path, stay: u64) -> Option<String> {
+    let html = String::from_utf8_lossy(&get(dir, url).expect("the page")).into_owned();
     let (to, answers): (Sender<Answer>, Receiver<Answer>) = channel();
-    let net = Net { dir: dir.clone(), page: url.clone(), to };
-    let mut p = Page::new(&html, &url, VIEW, Arc::new(net.clone()), || {});
+    let net = Net { dir: dir.to_path_buf(), page: url.to_string(), to };
+    let mut p = Page::new(&html, url, VIEW, Arc::new(net.clone()), || {});
     p.show_stacks();
     let sources = p.script_sources();
     let loads: Vec<_> = sources
         .into_iter()
         .map(|u| {
-            let dir = dir.clone();
+            let dir = dir.to_path_buf();
             std::thread::spawn(move || get(&dir, &u).map(|t| (u, String::from_utf8_lossy(&t).into_owned())))
         })
         .collect();
@@ -186,6 +198,10 @@ fn visit() {
     println!("scripts of the page: {:?}", began.elapsed());
     let (mut scripts, mut layout, mut frames) = (Duration::ZERO, Duration::ZERO, 0);
     while began.elapsed() < Duration::from_secs(stay) {
+        if let Some(go) = p.take_go() {
+            println!("goes to {}", go.url);
+            return Some(go.url);
+        }
         let now = Instant::now();
         answers.try_iter().for_each(|a| p.answer(a));
         p.tick();
@@ -197,11 +213,10 @@ fn visit() {
         std::thread::sleep(Duration::from_millis(5));
     }
     println!("scripts later: {scripts:?}, layout: {layout:?} for {frames} frames, still moves: {}, title {:?}", p.is_animating(), p.title());
+    p.moving().iter().take(10).for_each(|m| println!("moves: {m}"));
     if let Ok(code) = std::env::var("OCHRE_VISIT_RUN") {
         p.run(&format!("console.log(eval({code:?}))"));
     }
-    if let Some(go) = p.take_go() {
-        println!("goes to {}", go.url);
-    }
-    frame(&mut p, &dir);
+    frame(&mut p, dir);
+    None
 }
