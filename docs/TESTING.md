@@ -63,6 +63,7 @@ the whole suite.
 | `stress` | core | 25 s of 8 threads (heap, mmap, futexes, FP, files) plus children spawned and killed |
 | `persist-reboot` | core | a file written in `/home` survives a clean reboot; `e2fsck` is clean |
 | `power-cut` | incident | hard reset right after a write: synced data survives, ext4 stays consistent |
+| `power-cut-account` | incident | the power goes off right after a password was removed: it stays removed |
 | `home-repair` | incident | `/home` with errors and a wrong block bitmap is repaired before mounting |
 | `usb-stick` | core | a FAT32 stick on xHCI mounts on `/usb` and reads back |
 | `usb-repair` | incident | a stick left dirty with a lost cluster is repaired at mount |

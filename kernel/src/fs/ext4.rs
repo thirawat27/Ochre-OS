@@ -227,8 +227,10 @@ impl Ext4Volume {
     }
 
     fn sync(&self) -> FsResult<()> {
+        // Locked first: a flush of another thread that has begun must be over when this returns.
+        let mut fs = self.fs.lock();
         if self.dirty.swap(false, Ordering::AcqRel) {
-            self.fs.lock().flush().map_err(map_err)?;
+            fs.flush().map_err(map_err)?;
         }
         Ok(())
     }

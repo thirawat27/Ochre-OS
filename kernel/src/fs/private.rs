@@ -87,7 +87,7 @@ pub fn read(name: &str) -> FsResult<Vec<u8>> {
 }
 
 /// Writes the file `name`, for root only. A `/home` that cannot keep it private (FAT, no disk) is
-/// refused. A power cut leaves the old file or the new one.
+/// refused. A power cut leaves the old file or the new one, and the new one once this has returned.
 pub fn write(name: &str, data: &[u8]) -> FsResult<()> {
     ensure()?;
     let path = format!("{DIR}/{name}");
@@ -98,5 +98,6 @@ pub fn write(name: &str, data: &[u8]) -> FsResult<()> {
         let _ = unlink(&new);
         return Err(-err::EPERM);
     }
-    rename(&new, &path)
+    rename(&new, &path)?;
+    lookup_nofollow(&path)?.sync()
 }
