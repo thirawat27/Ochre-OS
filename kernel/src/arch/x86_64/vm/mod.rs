@@ -7,11 +7,20 @@
 
 mod check;
 mod iommu;
+mod linux;
 mod nested;
 mod svm;
 mod table;
 
 pub use svm::{Exit, Machine};
+
+/// Starts the machine with the drivers of Linux if the command line has `vm=linux`. The files of
+/// the system are there.
+pub fn start(cmdline: &str) {
+    if cmdline.split_whitespace().any(|w| w == "vm=linux") {
+        linux::start();
+    }
+}
 
 /// Runs the check if the command line asks for it.
 pub fn configure(cmdline: &str) {

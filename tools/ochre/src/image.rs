@@ -187,6 +187,7 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     // Static assets (fonts, icons, sounds, dictionaries, translations).
     add_tree(&mut tar, &root().join("assets"), "");
     tar.add_file(BASIC_COMPILER, &basic_compiler());
+    add_driver_machine(&mut tar, arch);
     for (from, to) in basic_folders() {
         tar.add_dir(to);
         add_tree(&mut tar, &from, to);
@@ -232,6 +233,18 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     };
     write_desktop(&desktop_dir(arch), &desktop, &seed);
     out
+}
+
+/// What the machine with the drivers of Linux starts from, if `guest/build.sh` has built it.
+fn add_driver_machine(tar: &mut Tar, arch: Arch) {
+    let from = build_dir().join("guest");
+    if arch != Arch::X86_64 || !from.join("linux.files").is_file() {
+        return;
+    }
+    tar.add_dir("drivers");
+    for name in ["linux", "linux.files", "linux.licence"] {
+        tar.add_file(&format!("drivers/{name}"), &fs::read(from.join(name)).unwrap());
+    }
 }
 
 /// Folders of the image that only the desktop needs. The font is for Chinese, Japanese and Korean,

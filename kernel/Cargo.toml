@@ -23,6 +23,7 @@ image = { path = "../libs/graphics/image" }
 windowing = { path = "../libs/graphics/wm" }
 exfat = { path = "../libs/storage/exfat" }
 fat = { path = "../libs/storage/fat" }
+guest = { path = "../libs/system/guest" }
 ext4 = { path = "../libs/storage/ext4" }
 filelock = { path = "../libs/system/filelock" }
 gpt = { path = "../libs/storage/gpt" }

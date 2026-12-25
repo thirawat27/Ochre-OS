@@ -158,6 +158,7 @@ fn init_main() {
     panic::test();
     #[cfg(target_arch = "x86_64")]
     arch::vm::configure(&cmdline());
+    arch::vm::start(&cmdline());
     if fs::stat("/sys/apps/selftest").is_ok()
         // The boot self-test runs as root, so it can also check what a normal user is refused.
         && let Ok(pid) = proc::spawn_ex("/sys/apps/selftest", &[], 0, proc::SpawnOpts { cred: Some(users::Cred::ROOT), ..Default::default() })

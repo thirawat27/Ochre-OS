@@ -1,7 +1,7 @@
 //! The memory of a machine: a table from its addresses to pages that were given to it, and to
 //! nothing else. The processor walks it below the page tables of the machine itself.
 
-use alloc::vec::Vec;
+use alloc::collections::BTreeMap;
 
 use super::table::Table;
 use crate::mm::{PAGE_SIZE, frame, p2v};
@@ -9,22 +9,22 @@ use crate::mm::{PAGE_SIZE, frame, p2v};
 pub struct Memory {
     table: Table,
     /// Address in the machine, and the page that is there.
-    pages: Vec<(usize, usize)>,
+    pages: BTreeMap<usize, usize>,
 }
 
 impl Memory {
     pub fn new() -> Option<Memory> {
         // Present, writable, and for "users": the processor looks at every access of a machine as
         // one.
-        Some(Memory { table: Table::new(|_| 0b111)?, pages: Vec::new() })
+        Some(Memory { table: Table::new(|_| 0b111)?, pages: BTreeMap::new() })
     }
 
     pub fn root(&self) -> usize {
         self.table.root()
     }
 
-    pub fn pages(&self) -> &[(usize, usize)] {
-        &self.pages
+    pub fn pages(&self) -> impl Iterator<Item = (usize, usize)> {
+        self.pages.iter().map(|p| (*p.0, *p.1))
     }
 
     /// Gives the machine an empty page at `address`. `None`: no memory left.
@@ -34,12 +34,12 @@ impl Memory {
             return Some(());
         }
         let page = frame::alloc_zeroed()?;
-        self.pages.push((address, page));
+        self.pages.insert(address, page);
         self.table.set(address, page)
     }
 
     fn page(&self, address: usize) -> Option<usize> {
-        self.pages.iter().find(|p| p.0 == address).map(|p| p.1)
+        self.pages.get(&address).copied()
     }
 
     /// Where the kernel finds `address`, and how much follows it in the page.
@@ -75,6 +75,6 @@ impl Memory {
 
 impl Drop for Memory {
     fn drop(&mut self) {
-        self.pages.iter().for_each(|p| frame::free(p.1));
+        self.pages.values().for_each(|&p| frame::free(p));
     }
 }

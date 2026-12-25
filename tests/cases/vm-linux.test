@@ -1,0 +1,5 @@
+about: A machine of Ochre runs Linux, as it is: it starts, its clock and timer are right, and a card of virtio joins it with Ochre
+arch: x86_64
+machine: cmdline=vm=linux
+markers: init: Linux | init: 20 times 10 ms are
+forbidden: panic | linux: the machine ended | linux: the machine is off

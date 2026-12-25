@@ -1,0 +1,8 @@
+[package]
+name = "guest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What a virtual machine sees that has no hardware of its own: its processor, interrupts, ports and how a kernel starts in it"
+
+[dependencies]

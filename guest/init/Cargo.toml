@@ -1,0 +1,14 @@
+[package]
+name = "driver-init"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "The only program of the machine that has the drivers of Linux"
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
+
+[workspace]

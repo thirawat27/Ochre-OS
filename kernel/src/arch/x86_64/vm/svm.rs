@@ -17,7 +17,6 @@ const VM_CR_OFF: u64 = 1 << 4;
 const HOST_SAVE: u32 = 0xc001_0117;
 
 // Places in the control block: what ends a run, and how it is to run.
-const ON_DEBUG_REGISTERS: usize = 0x004;
 const ON_MISC: usize = 0x00c;
 const ON_SVM: usize = 0x010;
 const PORT_MAP: usize = 0x040;
@@ -25,13 +24,18 @@ const MSR_MAP: usize = 0x048;
 const TAG: usize = 0x058;
 const FLUSH: usize = 0x05c;
 const VIRTUAL_INTERRUPTS: usize = 0x060;
+const SHADOW: usize = 0x068;
 const EXIT_CODE: usize = 0x070;
 const EXIT_INFO: usize = 0x078;
 const EXIT_INFO_2: usize = 0x080;
+const INTERRUPTED: usize = 0x088;
 const NESTED: usize = 0x090;
+const EVENT: usize = 0x0a8;
 const NESTED_ROOT: usize = 0x0b0;
 // And the state of the machine.
 const SEGMENTS: usize = 0x400;
+const S_GDT: usize = 0x460;
+const S_TR: usize = 0x490;
 const S_EFER: usize = 0x4d0;
 const S_CR4: usize = 0x548;
 const S_CR3: usize = 0x550;
@@ -50,6 +54,17 @@ const MISC: u32 = 0b1111 | 1 << 18 | 1 << 24 | 1 << 26 | 1 << 27 | 1 << 28 | 1 <
 /// Everything of SVM itself (without the first the processor refuses to run), MONITOR, MWAIT and
 /// XSETBV.
 const SVM: u32 = 0x7f | 1 << 10 | 1 << 11 | 1 << 13;
+
+/// The end of a time in which the machine takes no interrupts.
+const WINDOW: u32 = 1 << 4;
+/// An interrupt waits, whatever the priority of the machine is.
+const WAITS: u64 = 1 << 8 | 1 << 20;
+/// The kernel's flag for interrupts counts, not that of the machine.
+const OWN_FLAG: u64 = 1 << 24;
+
+/// The registers of `syscall` and `sysenter`, and the bases of FS and GS, which are in the control
+/// block: they are of the machine alone.
+const FREE_MSRS: [(u32, u32); 3] = [(0x174, 0x176), (0xc000_0081, 0xc000_0084), (0xc000_0100, 0xc000_0102)];
 
 const PORT_PAGES: usize = 3;
 const MSR_PAGES: usize = 2;
@@ -214,7 +229,7 @@ pub struct Machine {
     pub memory: Memory,
     pub registers: Registers,
     block: usize,
-    /// Which ports and MSRs end a run: all.
+    /// Which ports and MSRs end a run: all ports, and the MSRs but for `FREE_MSRS`.
     maps: usize,
     tag: u32,
     fpu: Fpu,
@@ -245,15 +260,20 @@ impl Machine {
         m.maps = frame::alloc_contig_zeroed(PORT_PAGES + MSR_PAGES, 1).ok_or(NO_MEMORY)?;
         // SAFETY: just allocated.
         unsafe { core::ptr::write_bytes(p2v(m.maps) as *mut u8, 0xff, (PORT_PAGES + MSR_PAGES) * 4096) };
-        // All of them, for reads and writes.
-        m.set32(ON_DEBUG_REGISTERS, u32::MAX);
+        // Not the debug registers: Ochre uses none, and the end of a run turns them off.
         m.set32(ON_MISC, MISC);
         m.set32(ON_SVM, SVM);
         m.set(PORT_MAP, m.maps as u64);
         m.set(MSR_MAP, (m.maps + PORT_PAGES * 4096) as u64);
         m.set32(TAG, tag);
-        // The machine cannot hold back the interrupts of the kernel.
-        m.set(VIRTUAL_INTERRUPTS, 1 << 24);
+        for msr in FREE_MSRS.iter().flat_map(|&(first, last)| first..=last) {
+            // Two bits for each, from 0 and from 0xc0000000.
+            let bit = (msr as usize & 0x1fff) * 2 + if msr >> 30 == 3 { 0x800 * 8 } else { 0 };
+            let byte = (p2v(m.maps + PORT_PAGES * 4096) + bit / 8) as *mut u8;
+            // SAFETY: in the map, which nobody else has yet.
+            unsafe { *byte &= !(0b11 << (bit % 8)) };
+        }
+        m.set(VIRTUAL_INTERRUPTS, OWN_FLAG);
         m.set(NESTED, 1);
         m.set(NESTED_ROOT, m.memory.root() as u64);
         const CODE: u64 = 0xa9b;
@@ -262,6 +282,8 @@ impl Machine {
         for (i, (selector, attributes)) in [(16, DATA), (8, CODE), (16, DATA), (16, DATA), (16, DATA), (16, DATA)].into_iter().enumerate() {
             m.set(SEGMENTS + i * 16, selector | attributes << 16 | 0xffff_ffff << 32);
         }
+        // A task that runs, as the processor wants it.
+        m.set(S_TR, 0x8b << 16 | 0xffff << 32);
         // 64-bit mode, on and in use. The processor wants its own bit there too.
         m.set(S_EFER, EFER_SVME | 1 << 8 | 1 << 10);
         // Paging, write protection, protected mode, and the bit that is always set.
@@ -300,6 +322,71 @@ impl Machine {
         self.set(S_RSP, address);
     }
 
+    /// A table of descriptors, and which of them are for code and for data.
+    pub fn set_segments(&mut self, table: u64, entries: usize, code: u16, data: u16) {
+        self.set(S_GDT, (entries as u64 * 8 - 1) << 32);
+        self.set(S_GDT + 8, table);
+        for i in 0..6 {
+            let at = SEGMENTS + i * 16;
+            let selector = if i == 1 { code } else { data };
+            self.set(at, self.get(at) & !0xffff | selector as u64);
+        }
+    }
+
+    pub fn efer(&self) -> u64 {
+        self.get(S_EFER) & !EFER_SVME
+    }
+    /// `false`: there is no such bit.
+    pub fn set_efer(&mut self, v: u64) -> bool {
+        const KNOWN: u64 = 1 | 1 << 8 | 1 << 10 | 1 << 11;
+        if v & !KNOWN != 0 {
+            return false;
+        }
+        // Whether the mode is in use is for the processor to say.
+        self.set(S_EFER, v & !(1 << 10) | self.get(S_EFER) & (1 << 10) | EFER_SVME);
+        true
+    }
+
+    pub fn pat(&self) -> u64 {
+        self.get(S_PAT)
+    }
+    pub fn set_pat(&mut self, v: u64) -> bool {
+        let known = v.to_le_bytes().iter().all(|b| matches!(b, 0 | 1 | 4..=7));
+        if known {
+            self.set(S_PAT, v);
+        }
+        known
+    }
+
+    /// Whether an interrupt can be given to the machine now. If not, a run ends when it can.
+    pub fn takes_interrupts(&mut self) -> bool {
+        let free = self.get(S_FLAGS) & (1 << 9) != 0 && self.get(SHADOW) & 1 == 0 && self.get(EVENT) == 0;
+        self.set(VIRTUAL_INTERRUPTS, if free { OWN_FLAG } else { OWN_FLAG | WAITS });
+        self.set32(ON_MISC, if free { MISC } else { MISC | WINDOW });
+        free
+    }
+
+    /// Whether anything can end a `hlt`: with interrupts off it is the end.
+    pub fn can_be_woken(&self) -> bool {
+        self.get(S_FLAGS) & (1 << 9) != 0
+    }
+
+    /// The machine takes the interrupt when it goes on. Only after `takes_interrupts`.
+    pub fn interrupt(&mut self, vector: u8) {
+        self.set(EVENT, vector as u64 | 1 << 31);
+    }
+
+    /// The access to an MSR that ended the run was not allowed: a failure of the machine, there.
+    pub fn refuse(&mut self) {
+        self.set(S_RIP, self.get(S_RIP) - 2);
+        self.set(EVENT, 13 | 3 << 8 | 1 << 11 | 1 << 31);
+    }
+
+    /// Where it is, for a report.
+    pub fn place(&self) -> u64 {
+        self.get(S_RIP)
+    }
+
     /// Runs the machine until something is to be done for it.
     pub fn run(&mut self) -> Result<Exit, &'static str> {
         let irq = hal::irq_save();
@@ -323,6 +410,9 @@ impl Machine {
             crate::arch::context::fpu_restore(fpu.0.as_ptr());
         }
         self.registers.rax = self.get(S_RAX);
+        // What it was about to take when the run ended comes again; else nothing.
+        let taken = self.get(INTERRUPTED);
+        self.set(EVENT, if taken & (1 << 31) != 0 { taken } else { 0 });
         // What ended the run is handled here, if it was an interrupt.
         hal::irq_restore(irq);
         let info = self.get(EXIT_INFO);
@@ -346,6 +436,7 @@ impl Machine {
     /// The machine goes on behind the instruction of `bytes` bytes.
     fn after(&mut self, bytes: u64, exit: Exit) -> Exit {
         self.set(S_RIP, self.get(S_RIP) + bytes);
+        self.set(SHADOW, self.get(SHADOW) & !1);
         exit
     }
 

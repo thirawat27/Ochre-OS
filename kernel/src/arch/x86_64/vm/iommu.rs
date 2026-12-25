@@ -210,7 +210,7 @@ pub struct Given {
 pub fn give(d: &PciDevice, memory: &Memory, tag: u32) -> Result<Given, &'static str> {
     let units = UNITS.get().ok_or("the IOMMU is off")?;
     let mut table = Table::new(MARKS).ok_or("no memory left")?;
-    for &(address, page) in memory.pages() {
+    for (address, page) in memory.pages() {
         table.set(address, page).ok_or("no memory left")?;
     }
     let given = Given { device: number(d), table };
