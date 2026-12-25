@@ -7,6 +7,7 @@ pub mod idt;
 pub mod paging;
 pub mod port;
 pub mod serial;
+pub mod vm;
 
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
