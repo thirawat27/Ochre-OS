@@ -40,7 +40,7 @@ fn begin() {
     if crate::percpu::online_count() > 1 {
         <Arch as IrqController>::send_ipi_all_others(Ipi::Halt);
     }
-    unsafe { crate::log::force_unlock() };
+    unsafe { crate::log::take_over() };
     crate::wm::panic_takeover();
     crate::textmode::free_serial();
     crate::log::CONSOLE_ECHO.store(true, Ordering::Relaxed);

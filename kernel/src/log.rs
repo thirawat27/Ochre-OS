@@ -1,7 +1,7 @@
 //! Kernel log: serial port + ring buffer (read by `dmesg`) + early screen console.
 
 use core::fmt::{self, Write};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::sync::SpinLock;
 
@@ -12,6 +12,9 @@ struct Ring {
     /// Total bytes ever written (write position = head % RING_SIZE).
     head: usize,
 }
+
+/// How long a panic waits for the line of another CPU.
+const LAST_LINE_NS: u64 = 200_000_000;
 
 static RING: SpinLock<Ring> = SpinLock::named("log", Ring { buf: [0; RING_SIZE], head: 0 });
 
@@ -51,6 +54,9 @@ impl Write for Writer<'_> {
 
 pub fn write_fmt(args: fmt::Arguments) {
     let mut ring = RING.lock();
+    if silent() {
+        return;
+    }
     let mut w = Writer { ring: &mut ring };
     let _ = w.write_fmt(args);
 }
@@ -59,6 +65,9 @@ pub fn write_fmt(args: fmt::Arguments) {
 pub fn log_fmt(args: fmt::Arguments) {
     let ns = if crate::time::ready() { crate::hal::now_ns() } else { 0 };
     let mut ring = RING.lock();
+    if silent() {
+        return;
+    }
     let mut w = Writer { ring: &mut ring };
     let _ = write!(w, "[{:5}.{:06}] ", ns / 1_000_000_000, (ns / 1000) % 1_000_000);
     let _ = w.write_fmt(args);
@@ -80,6 +89,38 @@ pub fn read(out: &mut [u8]) -> usize {
 
 pub unsafe fn force_unlock() {
     unsafe { RING.force_unlock() };
+}
+
+/// CPU id + 1 of the one that writes alone (0 = all do).
+static ALONE: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether this CPU has to be silent, because another one reports a panic.
+fn silent() -> bool {
+    let one = ALONE.load(Ordering::SeqCst);
+    one != 0 && one != crate::hal::cpu_id() + 1
+}
+
+/// For the panic handler: from now on only this CPU writes. One that is in the middle of a line
+/// gets the time to end it, since two that write at once mix up their words, and the report of the
+/// panic with them. It may also have been stopped there, or this CPU itself: then the lock is
+/// taken away.
+///
+/// # Safety
+/// The other CPUs must have been told to stop.
+pub unsafe fn take_over() {
+    ALONE.store(crate::hal::cpu_id() + 1, Ordering::SeqCst);
+    let clock = crate::time::ready();
+    let start = crate::hal::now_ns();
+    let mut spins = 0u32;
+    while RING.try_lock().is_none() {
+        core::hint::spin_loop();
+        spins += 1;
+        let late = if clock { crate::hal::now_ns() - start > LAST_LINE_NS } else { spins > 10_000_000 };
+        if late {
+            unsafe { force_unlock() };
+            break;
+        }
+    }
 }
 
 #[macro_export]
