@@ -128,6 +128,8 @@ pub struct Machine {
     pub usb_hid: bool,
     /// USB keyboard, tablet and stick behind two nested hubs (the only input devices).
     pub usb_hub: bool,
+    /// x86_64: an IOMMU of AMD, and QEMU's device for lessons, which copies memory.
+    pub iommu: bool,
     /// `-netdev` options replacing user networking (a raw-frame test peer).
     pub netdev: Option<String>,
     /// Host ports forwarded into the guest by user networking, as QEMU's
@@ -183,6 +185,7 @@ impl Machine {
         Machine {
             usb_hid: var("OCHRE_USB_HID").is_some(),
             usb_hub: var("OCHRE_USB_HUB").is_some_and(|v| v != "0"),
+            iommu: false,
             netdev: var("OCHRE_NETDEV"),
             // e.g. `tcp:127.0.0.1:8080-:80`; several separated by `;`.
             hostfwd: var("OCHRE_HOSTFWD").map(|v| v.split(';').map(str::trim).filter(|f| !f.is_empty()).map(String::from).collect()).unwrap_or_default(),
@@ -452,6 +455,12 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
         push("virtio-keyboard-pci");
         push("-device");
         push("virtio-tablet-pci");
+    }
+    if m.iommu && arch == Arch::X86_64 {
+        for d in ["amd-iommu", "edu,dma_mask=0xffffffffffffffff"] {
+            push("-device");
+            push(d);
+        }
     }
     push("-device");
     push("qemu-xhci,id=xhci");

@@ -3,27 +3,28 @@
 
 use alloc::vec::Vec;
 
+use super::table::Table;
 use crate::mm::{PAGE_SIZE, frame, p2v};
 
-/// Present, writable, and for "users": the processor looks at every access of a machine as one.
-const ENTRY: u64 = 0b111;
-const ADDRESS: u64 = 0x000f_ffff_ffff_f000;
-
 pub struct Memory {
-    root: usize,
-    tables: Vec<usize>,
-    /// Pages with their address in the machine.
+    table: Table,
+    /// Address in the machine, and the page that is there.
     pages: Vec<(usize, usize)>,
 }
 
 impl Memory {
     pub fn new() -> Option<Memory> {
-        let root = frame::alloc_zeroed()?;
-        Some(Memory { root, tables: Vec::from([root]), pages: Vec::new() })
+        // Present, writable, and for "users": the processor looks at every access of a machine as
+        // one.
+        Some(Memory { table: Table::new(|_| 0b111)?, pages: Vec::new() })
     }
 
     pub fn root(&self) -> usize {
-        self.root
+        self.table.root()
+    }
+
+    pub fn pages(&self) -> &[(usize, usize)] {
+        &self.pages
     }
 
     /// Gives the machine an empty page at `address`. `None`: no memory left.
@@ -32,24 +33,9 @@ impl Memory {
         if self.page(address).is_some() {
             return Some(());
         }
-        let mut table = self.root;
-        for level in [3, 2, 1] {
-            let entry = entry(table, address, level);
-            // SAFETY: a table of this machine, which does not run now.
-            let old = unsafe { entry.read_volatile() };
-            table = if old == 0 {
-                let new = frame::alloc_zeroed()?;
-                self.tables.push(new);
-                unsafe { entry.write_volatile(new as u64 | ENTRY) };
-                new
-            } else {
-                (old & ADDRESS) as usize
-            };
-        }
         let page = frame::alloc_zeroed()?;
         self.pages.push((address, page));
-        unsafe { entry(table, address, 0).write_volatile(page as u64 | ENTRY) };
-        Some(())
+        self.table.set(address, page)
     }
 
     fn page(&self, address: usize) -> Option<usize> {
@@ -87,14 +73,8 @@ impl Memory {
     }
 }
 
-fn entry(table: usize, address: usize, level: usize) -> *mut u64 {
-    let index = (address >> (12 + 9 * level)) & 511;
-    (p2v(table) as *mut u64).wrapping_add(index)
-}
-
 impl Drop for Memory {
     fn drop(&mut self) {
-        let pages = self.pages.iter().map(|p| p.1);
-        pages.chain(self.tables.iter().copied()).for_each(frame::free);
+        self.pages.iter().for_each(|p| frame::free(p.1));
     }
 }

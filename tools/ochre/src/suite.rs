@@ -208,6 +208,7 @@ fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Opt
             None if item == "sdcard" => m.sdcard = true,
             None if item == "usb-hid" => m.usb_hid = true,
             None if item == "usb-hub" => m.usb_hub = true,
+            None if item == "iommu" => m.iommu = true,
             None if item == "gic2" => m.gic = Some("2".into()),
             None if item == "acpi-off" => m.acpi = Some("off".into()),
             None if item == "wav" => {

@@ -291,6 +291,11 @@ impl Machine {
         unsafe { self.field(at).cast::<u32>().write_volatile(v) };
     }
 
+    /// Tells this machine from the others that there are now.
+    pub fn tag(&self) -> u32 {
+        self.tag
+    }
+
     pub fn set_stack(&mut self, address: u64) {
         self.set(S_RSP, address);
     }

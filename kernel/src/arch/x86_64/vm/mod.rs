@@ -6,8 +6,10 @@
 //! kernel command line runs the check of [`check`], for the test suite.
 
 mod check;
+mod iommu;
 mod nested;
 mod svm;
+mod table;
 
 pub use svm::{Exit, Machine};
 

@@ -369,6 +369,7 @@ failed post check fails the case.
 | `app-files` | a fresh `/home` with `/hello.oapp`, made from `userland/system/hello`, and `/broken.oapp`, half of it; neither has the permission to run | |
 
 **Machine options**: `usb-hid`, `usb-hub`, `wav` (record sound), `gic2`, `acpi-off`,
+`iommu` (x86_64: an IOMMU of AMD, and the device `edu`, which copies memory),
 `disk=virtio|ahci|nvme|ide|scsi`, `net=none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`, `igb`,
 `usb` for QEMU's `usb-net`, `user` for the architecture's default PCI card; e.g. `net=user+usb`;
 each card has its own user network, the devices are `nic0`, `nic1`, ... and `usbnet<N>`),

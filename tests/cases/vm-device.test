@@ -1,0 +1,4 @@
+about: A device given to a virtual machine: through AMD's IOMMU (emulated by QEMU) it copies inside of the memory of the machine, can neither read nor write memory of the system, and reaches nothing once the machine is gone; all other devices of the system go on
+arch: x86_64
+machine: iommu, cmdline=vm=check
+markers: vm: 1 IOMMU on | vm: a device copied inside of the machine | vm: it could not read or write memory of Ochre | vm: without the machine it reaches nothing | vm: check PASS | selftest: PASS

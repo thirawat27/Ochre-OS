@@ -3,7 +3,10 @@
 use alloc::string::String;
 use core::arch::global_asm;
 
+use super::iommu;
 use super::{Exit, Machine};
+use crate::drivers::{pci, spin_until};
+use crate::mm::{frame, p2v};
 
 const PROGRAM: usize = 0x1000;
 const STACK: usize = 0x3000;
@@ -72,7 +75,113 @@ pub fn run() -> Result<(), String> {
         in_machine(n == 0)?;
     }
     klog!("vm: {} machines, one after the other", MACHINES);
+    match iommu::start() {
+        Ok(units) => klog!("vm: {} IOMMU on", units),
+        Err(why) => {
+            klog!("vm: {}, so no machine gets a device", why);
+            return Ok(());
+        }
+    }
+    device()
+}
+
+/// The device that QEMU has for lessons: it copies between its own memory and that of the computer.
+struct Edu {
+    pci: pci::PciDevice,
+    registers: usize,
+}
+
+impl Edu {
+    const MEMORY: u64 = 0x4_0000;
+
+    fn find() -> Option<Edu> {
+        let pci = pci::find(|d| (d.vendor, d.device) == (0x1234, 0x11e8)).pop()?;
+        pci.enable(true);
+        Some(Edu { pci, registers: pci.map_bar(0)? })
+    }
+
+    /// Copies 16 bytes, if it is let.
+    fn copy(&self, from: u64, to: u64) -> Result<(), String> {
+        let to_computer = (from == Self::MEMORY) as u64;
+        for (at, v) in [(0x80, from), (0x88, to), (0x90, 16), (0x98, 1 | to_computer << 1)] {
+            // SAFETY: registers of the device, which nobody else uses.
+            unsafe { ((self.registers + at) as *mut u64).write_volatile(v) };
+        }
+        let busy = || unsafe { ((self.registers + 0x98) as *const u64).read_volatile() } & 1 != 0;
+        spin_until(2000, || !busy()).then_some(()).ok_or("the device does not end".into())
+    }
+}
+
+/// A device in a machine reaches the memory of the machine, and nothing else.
+fn device() -> Result<(), String> {
+    const FROM: usize = 0x1000;
+    const TO: usize = 0x2000;
+    let edu = Edu::find().ok_or("no device to try it with")?;
+    let mut m = Machine::new(0, 0)?;
+    for at in [FROM, TO] {
+        m.memory.add(at).ok_or("no memory left")?;
+    }
+    m.memory.write(FROM, b"through a device");
+    let given = iommu::give(&edu.pci, &m.memory, m.tag())?;
+    edu.copy(FROM as u64, Edu::MEMORY)?;
+    edu.copy(Edu::MEMORY, TO as u64)?;
+    let mut there = [0; 16];
+    m.memory.read(TO, &mut there);
+    if &there != b"through a device" {
+        return Err(alloc::format!("the device copied {there:?}"));
+    }
+    if let Some(r) = iommu::refused() {
+        return Err(alloc::format!("{r:?}, though it is memory of the machine"));
+    }
+    klog!("vm: a device copied inside of the machine");
+    let secret = frame::alloc_zeroed().ok_or("no memory left")?;
+    let result = no_way_to(&edu, &m, secret, TO);
+    frame::free(secret);
+    result?;
+    klog!("vm: it could not read or write memory of Ochre");
+    drop(given);
+    const KEPT: &[u8; 16] = b"it stays like it";
+    m.memory.write(TO, KEPT);
+    edu.copy(Edu::MEMORY, TO as u64)?;
+    m.memory.read(TO, &mut there);
+    if there != *KEPT {
+        return Err("the device writes to a machine that it does not belong to".into());
+    }
+    told(&edu)?;
+    klog!("vm: without the machine it reaches nothing");
     Ok(())
+}
+
+/// What the unit says that it refused was this device. (QEMU does not say it each time, so what
+/// counts is what came of a copy.)
+fn told(edu: &Edu) -> Result<(), String> {
+    while let Some(r) = iommu::refused() {
+        if r.device != iommu::number(&edu.pci) {
+            return Err(alloc::format!("{r:x?} is another device"));
+        }
+        klog!("vm: refused at {:#x}", r.address);
+    }
+    Ok(())
+}
+
+/// The device tries to write to a page of Ochre and to bring what is there into the machine.
+fn no_way_to(edu: &Edu, m: &Machine, page: usize, to: usize) -> Result<(), String> {
+    const SECRET: &[u8; 16] = b"nobody sees this";
+    let words = p2v(page) as *mut [u8; 16];
+    // SAFETY: the page is of the caller, and it is written only here.
+    unsafe { words.write_volatile(*SECRET) };
+    edu.copy(Edu::MEMORY, page as u64)?;
+    if unsafe { words.read_volatile() } != *SECRET {
+        return Err("the device wrote to memory of Ochre".into());
+    }
+    edu.copy(page as u64, Edu::MEMORY)?;
+    edu.copy(Edu::MEMORY, to as u64)?;
+    let mut there = [0; 16];
+    m.memory.read(to, &mut there);
+    if there == *SECRET {
+        return Err("the device read memory of Ochre".into());
+    }
+    told(edu)
 }
 
 fn in_machine(tell: bool) -> Result<(), String> {
