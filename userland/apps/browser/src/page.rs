@@ -239,6 +239,8 @@ pub struct Page {
     began: Instant,
     /// When the last layout ended, and how long it took.
     drawn: (Instant, Duration),
+    /// See [`paint_drawings`].
+    painted: HashMap<NodeId, style::servo_arc::Arc<ComputedValues>>,
     view: View,
     /// Something changed since the last layout.
     stale: bool,
@@ -484,6 +486,65 @@ fn hush(html: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// Properties that style sheets may give the parts of a drawing.
+const PAINT: [&str; 8] = ["fill", "stroke", "stroke-width", "fill-opacity", "stroke-opacity", "fill-rule", "stroke-linecap", "stroke-linejoin"];
+
+/// Blitz draws a `svg` from its attributes alone. What style sheets say of its colors and lines is
+/// put into attributes in the name space of SVG, which scripts do not see. Returns whether
+/// something changed. `seen` has the styles that were looked at, of those that say something.
+fn paint_drawings(dom: &mut BaseDocument, seen: &mut HashMap<NodeId, style::servo_arc::Arc<ComputedValues>>) -> bool {
+    type Change = (NodeId, Vec<(&'static str, String)>);
+    let svg = |name: &str| QualName::new(Some("svg".into()), ns!(svg), LocalName::from(name));
+    let mut changes: Vec<Change> = Vec::new();
+    let mut now = HashMap::new();
+    for (id, node) in dom.tree().iter() {
+        let Some(e) = node.element_data().filter(|e| e.name.ns == ns!(svg)) else { continue };
+        let Some(style) = node.primary_styles() else { continue };
+        let Some(above) = node.parent.and_then(|p| dom.get_node(p)).and_then(|p| p.primary_styles()) else { continue };
+        let paint = |s: &ComputedValues| std::ptr::from_ref(s.get_inherited_svg());
+        // Most say nothing of their own.
+        let says = paint(&style) != paint(&above);
+        let old = seen.get(&id).map(|s| paint(s));
+        if says {
+            now.insert(id, style.clone());
+        }
+        if old == says.then(|| paint(&style)) {
+            continue;
+        }
+        let mut want = Vec::new();
+        if says {
+            for name in PAINT {
+                let value = style_value(&style, name);
+                if value != style_value(&above, name)
+                    && let Some(value) = value
+                {
+                    want.push((name, value.replace("currentcolor", "currentColor")));
+                }
+            }
+        }
+        let have = e.attrs().iter().filter(|a| a.name.ns == ns!(svg));
+        if !have.map(|a| (&*a.name.local, &*a.value)).eq(want.iter().map(|w| (w.0, w.1.as_str()))) {
+            changes.push((id, want));
+        }
+    }
+    *seen = now;
+    let changed = !changes.is_empty();
+    for (id, want) in changes {
+        let Some(e) = dom.get_node(id).and_then(|n| n.element_data()) else { continue };
+        let old: Vec<QualName> = e.attrs().iter().filter(|a| a.name.ns == ns!(svg)).map(|a| a.name.clone()).collect();
+        // The first of two with the same name counts, so that of the page goes behind ours.
+        let own: Vec<_> = e.attrs().iter().filter(|a| a.name.ns == ns!() && want.iter().any(|w| *w.0 == *a.name.local)).cloned().collect();
+        let mut m = dom.mutate();
+        old.into_iter().for_each(|name| m.clear_attribute(id, name));
+        want.iter().for_each(|(name, value)| m.set_attribute(id, svg(name), value));
+        for a in own {
+            m.clear_attribute(id, a.name.clone());
+            m.set_attribute(id, a.name, &a.value);
+        }
+    }
+    changed
+}
+
 /// A copy of the tree for the scripts.
 fn copy(dom: &BaseDocument) -> (web::Document, Vec<Option<NodeId>>, HashMap<NodeId, usize>) {
     let mut doc = web::Document::new(web::Limits::default());
@@ -594,7 +655,7 @@ impl Scripts {
                     .collect();
                 let gone: Vec<_> = have
                     .iter()
-                    .filter(|h| !h.name.local.starts_with(OWN) && !attrs.iter().any(|a| a.name == attr_name(&h.name)))
+                    .filter(|h| h.name.ns != ns!(svg) && !h.name.local.starts_with(OWN) && !attrs.iter().any(|a| a.name == attr_name(&h.name)))
                     .map(|h| h.name.clone())
                     .collect();
                 if set.is_empty() && gone.is_empty() {
@@ -696,6 +757,7 @@ impl Page {
             shell,
             began: Instant::now(),
             drawn: (Instant::now(), Duration::ZERO),
+            painted: HashMap::new(),
             view,
             stale: true,
             version: 0,
@@ -1031,6 +1093,9 @@ impl Page {
         for _ in 0..ROUNDS {
             let now = self.now();
             self.dom.resolve_frame(now);
+            if paint_drawings(&mut self.dom, &mut self.painted) {
+                self.dom.resolve_frame(now);
+            }
             if self.dom.has_pending_critical_resources() {
                 return false;
             }
@@ -1703,6 +1768,32 @@ mod tests {
         assert_eq!(row(""), (5000.0, 900.0));
         assert_eq!(row("position:absolute;left:100px;top:50px"), (5100.0, 950.0));
         assert_eq!(page("<style>html,body{height:100%;margin:0;overflow-x:hidden}</style><p style='margin:0;height:900px'>x").size().1, 900.0);
+    }
+    /// The color of a dot of the page.
+    fn dot(p: &mut Page, x: usize, y: usize) -> [u8; 3] {
+        assert!(p.resolve(VIEW));
+        let pixels = p.draw(&mut VelloCpuImageRenderer::new(8, 8), VIEW.width, VIEW.height, 0.0);
+        let at = (y * VIEW.width as usize + x) * 4;
+        [pixels[at], pixels[at + 1], pixels[at + 2]]
+    }
+    #[test]
+    fn style_sheets_paint_drawings() {
+        let mut p = page(
+            "<style>body{margin:0;color:#0000ff}svg{display:block}.a{fill:#ff0000}.b path{fill:#00ff00}.c{fill:currentColor}.d{fill:red}</style>\
+             <svg class=a width=20 height=20><path d='M0 0h20v20h-20z'/></svg>\
+             <svg class=b width=20 height=20><path fill='#123456' d='M0 0h20v20h-20z'/></svg>\
+             <svg class=c width=20 height=20><path d='M0 0h20v20h-20z'/></svg>\
+             <svg class=d width=20 height=20><path fill='#123456' d='M0 0h20v20h-20z'/></svg>\
+             <svg id=e fill=none width=20 height=20><path d='M0 0h20v20h-20z'/></svg>",
+        );
+        let got = [10, 30, 50, 70, 90].map(|y| dot(&mut p, 10, y));
+        assert_eq!(got, [[255, 0, 0], [0, 255, 0], [0, 0, 255], [0x12, 0x34, 0x56], [255, 255, 255]]);
+        // They follow a class that a script sets and takes away, and scripts see only their own.
+        p.run("e.setAttribute('class','a')");
+        assert_eq!(dot(&mut p, 10, 90), [255, 0, 0]);
+        p.run("e.setAttribute('class','');document.title=e.attributes.length+e.outerHTML.slice(0,60)");
+        assert_eq!(dot(&mut p, 10, 90), [255, 255, 255]);
+        assert_eq!(p.scripts.host.doc().title().as_deref(), Some("5<svg id=\"e\" fill=\"none\" width=\"20\" height=\"20\" class=\"\"><pat"));
     }
     #[test]
     fn what_is_for_browsers_without_scripts_is_only_text() {
