@@ -311,6 +311,10 @@ impl phy::Device for Phy<'_> {
         Self: 'b;
 
     fn receive(&mut self, _t: Instant) -> Option<(RxTok, TxTok<'_>)> {
+        // What comes in may need an answer: it waits in the card until there is room for one.
+        if !self.dev.can_transmit() {
+            return None;
+        }
         while let Some(frame) = self.around.pop_front() {
             if !self.has_no_room(&frame) {
                 return Some((RxTok(frame), TxTok(self.reborrow())));
@@ -746,12 +750,13 @@ fn net_main() {
             if manage_card(&mut g, &mut down_since, &mut seen) {
                 let s = g.as_mut().unwrap();
                 let (changed, delay) = s.poll();
-                Some((changed, delay, now_ns() - s.last_traffic < 1_000_000_000, s.cfg.is_some(), s.dev.has_irq()))
+                let full = s.dev.link_up() && !s.dev.can_transmit();
+                Some((changed, delay, now_ns() - s.last_traffic < 1_000_000_000, s.cfg.is_some(), s.dev.has_irq(), full))
             } else {
                 None
             }
         };
-        let Some((changed, delay, busy, configured, has_irq)) = state else {
+        let Some((changed, delay, busy, configured, has_irq, full)) = state else {
             // No card: socket waiters see ENETDOWN; wait for one to be registered.
             SOCK_WQ.wake_all();
             crate::poll::notify();
@@ -771,6 +776,10 @@ fn net_main() {
         let mut wait_ms = delay.unwrap_or(1000).min(1000);
         if !has_irq {
             wait_ms = wait_ms.min(if busy { POLL_BUSY_MS } else { POLL_IDLE_MS });
+        }
+        // Not every card tells when it has sent a frame.
+        if full {
+            wait_ms = wait_ms.min(1);
         }
         if wait_ms > 0 {
             NET_WQ.wait_until_timeout(Some(now_ns() + wait_ms * 1_000_000), device::kicked);

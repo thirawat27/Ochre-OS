@@ -10,7 +10,7 @@ members = [
 ]
 # std-ochre holds platform files for the standard library, not a crate;
 # userland is a workspace of its own (built for <arch>-unknown-ochre) but for two programs above.
-exclude = ["libs/system/std-ochre", "userland"]
+exclude = ["libs/system/std-ochre", "libs/vendor", "userland"]
 # Members that build and test on the host (the rest are cross-compiled by `ochre`).
 default-members = ["libs/system/abi", "tools/hostcmd", "tools/ochre"]
 
@@ -22,6 +22,10 @@ license = "GPL-3.0-only"
 [workspace.dependencies]
 abi = { path = "libs/system/abi" }
 hostcmd = { path = "tools/hostcmd" }
+
+# Looks for one neighbour while another does not answer, see libs/vendor/smoltcp/OCHRE.md.
+[patch.crates-io]
+smoltcp = { path = "libs/vendor/smoltcp" }
 
 [profile.dev]
 panic = "abort"

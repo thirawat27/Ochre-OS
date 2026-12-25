@@ -1,4 +1,5 @@
 # Sources of others, which GitHub leaves out when it counts the languages.
 userland/ports/sqlite/sqlite/** linguist-vendored
+libs/vendor/** linguist-vendored
 userland/vendor/** linguist-vendored
 tools/limine/** linguist-vendored
