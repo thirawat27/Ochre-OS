@@ -2007,6 +2007,24 @@ mod tests {
         [pixels[at], pixels[at + 1], pixels[at + 2]]
     }
     #[test]
+    fn an_aspect_ratio_makes_the_height_of_every_box() {
+        // The two last ones have more in them than fits, and a height of their own.
+        let mut p = page(
+            "<style>body{margin:0;width:400px}.r{aspect-ratio:4;background:#00ff00}.f{display:flex}.g{display:grid}i{display:block;height:130px;width:9px}</style>\
+             <div class=r>x</div><div class='r f'>x</div><div class='r g'>x</div><div class=f style='flex-direction:column'><a><div class='r f'>x</div></a></div>\
+             <div class='r f'><i></i></div><div class='r f' style='height:50px'><i></i></div><p id=end>",
+        );
+        p.run("document.title=''");
+        let mut tops = Vec::new();
+        for (id, n) in p.dom.tree().iter() {
+            if n.attr(local_name!("class")).is_some_and(|c| c.split(' ').any(|c| c == "r")) {
+                tops.push(p.dom.get_client_bounding_rect(id).unwrap().height);
+            }
+        }
+        tops.sort_by(f64::total_cmp);
+        assert_eq!(tops, [50.0, 100.0, 100.0, 100.0, 100.0, 130.0]);
+    }
+    #[test]
     fn an_element_can_be_chosen_by_what_is_in_it() {
         let mut p = page(
             "<style>body{margin:0}div{height:20px;background:#ff0000}#a:not(:has(>b)){background:#00ff00}#c:has(i.on) ~ #d{background:#0000ff}\

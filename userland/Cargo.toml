@@ -22,6 +22,8 @@ alovira = { package = "alovira-ochre", path = "../libs/graphics/alovira-ochre" }
 # Knows that Ochre has threads but no static memory for each, see vendor/stylo/OCHRE.md.
 [patch.crates-io]
 stylo = { path = "vendor/stylo" }
+# Knows `aspect-ratio` on flex and grid containers, see vendor/taffy/OCHRE.md.
+taffy = { path = "vendor/taffy" }
 
 [profile.dev]
 panic = "abort"
