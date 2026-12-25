@@ -494,6 +494,9 @@ pub enum Kind {
     Free,
     Ordinary,
     Array(Vec<Value>),
+    /// A list of the embedding program that has to be made anew: the first look at it makes it an
+    /// array again (see `Interp::renew`).
+    Stale(u64),
     Func(Box<Closure>),
     Native(NativeFn, Value),
     Bound(Box<(Value, Value, Vec<Value>)>),

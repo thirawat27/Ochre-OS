@@ -129,6 +129,15 @@ impl Interp {
 
     // ---- own properties -----------------------------------------------------------
 
+    /// Make a list whose elements are out of date an array again.
+    pub fn renew(&mut self, id: ObjId) {
+        let Kind::Stale(n) = self.heap.get(id).kind else { return };
+        // Without memory for it the list is empty, and the script stops soon.
+        let v = self.renew.and_then(|f| f(self, n).ok()).unwrap_or_default();
+        self.steps += v.len() as u64 / 8;
+        self.heap.get_mut(id).kind = Kind::Array(v);
+    }
+
     /// [[GetOwnProperty]] of anything but a proxy.
     #[inline]
     pub fn own(&mut self, id: ObjId, k: PropKey) -> Option<Prop> {
@@ -146,6 +155,10 @@ impl Interp {
                 } else if k == PropKey::atom(names::LENGTH) {
                     return Some(Prop { key: k, flags: if o.locked == 2 { 0 } else { WRITE }, v: Value::Num(v.len() as f64) });
                 }
+            }
+            Kind::Stale(_) => {
+                self.renew(id);
+                return self.own(id, k);
             }
             Kind::Func(_) if o.lazy && (k.atom_id() == names::NAME || k.atom_id() == names::LENGTH || k.atom_id() == names::PROTOTYPE) => {
                 self.unlazy(id);
@@ -729,6 +742,7 @@ impl Interp {
             return Ok(out);
         }
         self.unlazy(id);
+        self.renew(id);
         let o = self.heap.get(id);
         let mut out: Vec<PropKey> = Vec::new();
         let mut length = false;
@@ -1005,6 +1019,7 @@ impl Interp {
     pub fn to_object(&mut self, v: &Value) -> R<ObjId> {
         let Some(p) = self.proto_of_value(v) else { return Err(self.type_error("cannot convert undefined or null to object")) };
         if let Value::Obj(o) = v {
+            self.renew(*o);
             return Ok(*o);
         }
         self.alloc(Kind::Prim(v.clone()), Some(p))
@@ -1045,7 +1060,7 @@ impl Interp {
         let Value::Obj(mut o) = *v else { return Ok(false) };
         loop {
             match self.heap.get(o).kind {
-                Kind::Array(_) => return Ok(true),
+                Kind::Array(_) | Kind::Stale(_) => return Ok(true),
                 Kind::Proxy(_, NONE) => return Err(self.type_error("cannot use a proxy that has been revoked")),
                 Kind::Proxy(t, _) => o = t,
                 _ => return Ok(false),

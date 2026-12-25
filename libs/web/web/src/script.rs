@@ -206,6 +206,7 @@ pub struct Dom {
     /// Someone wants to know of changes: these happened since `react`.
     watching: bool,
     changes: Vec<Change>,
+    lists: Lists,
     /// Observers want to know where elements are after each layout.
     looking: bool,
     /// The shadow tree of an element, and the element of a shadow tree.
@@ -263,6 +264,7 @@ impl js::Host for Dom {
         let p = self.protos;
         [p.node, p.element, p.text, p.comment, p.document, p.fragment, p.node_list, p.doctype, p.html, p.svg, p.unknown].into_iter().for_each(|o| m.obj(o));
         self.kinds.values().for_each(|&o| m.obj(o));
+        self.lists.all.iter().for_each(|l| m.obj(l.2));
         [p.event, p.mouse_event, p.key_event, p.input_event, p.focus_event, p.animation_event, p.transition_event, p.dom_exception]
             .into_iter()
             .for_each(|o| m.obj(o));
@@ -386,6 +388,93 @@ fn wrap_list(it: &mut Interp, ns: Vec<NodeId>) -> Res {
     }
     let p = dom(it).protos.node_list;
     Ok(Value::Obj(it.alloc(Kind::Array(v), Some(p))?))
+}
+
+/// What is in a list that follows the document.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Find {
+    Nodes,
+    Children,
+    Tag(String),
+    Class(String),
+}
+
+/// The lists that follow the document. One that a script looks at has its elements until the next
+/// change of the document, then they are looked for again when they are needed.
+#[derive(Default)]
+struct Lists {
+    all: Vec<(NodeId, Find, ObjId)>,
+    by_name: BTreeMap<(NodeId, Find), usize>,
+    /// Those that have their elements.
+    ready: Vec<usize>,
+    /// The document changed since.
+    old: bool,
+}
+
+/// More lists than this are not kept: they stay as they were when they were made.
+const MAX_LISTS: usize = 100_000;
+
+fn live_list(it: &mut Interp, n: NodeId, what: Find) -> Res {
+    outdate(it);
+    let key = (n, what);
+    let d = dom(it);
+    if let Some(&i) = d.lists.by_name.get(&key) {
+        return Ok(Value::Obj(d.lists.all[i].2));
+    }
+    if d.lists.all.len() >= MAX_LISTS {
+        let found = find_all(it, n, &key.1);
+        return wrap_list(it, found);
+    }
+    let (i, p) = (d.lists.all.len(), d.protos.node_list);
+    let o = it.alloc(Kind::Stale(i as u64), Some(p))?;
+    let d = dom(it);
+    d.lists.all.push((n, key.1.clone(), o));
+    d.lists.by_name.insert(key, i);
+    Ok(Value::Obj(o))
+}
+
+fn find_all(it: &mut Interp, n: NodeId, what: &Find) -> Vec<NodeId> {
+    let d = dom(it);
+    let below = || d.doc.descendants(n).skip(1);
+    let (found, looked): (Vec<NodeId>, usize) = match what {
+        Find::Nodes => (d.doc.children(n).collect(), 0),
+        Find::Children => (d.doc.children(n).filter(|&c| is_el(d, c)).collect(), 0),
+        Find::Tag(t) => {
+            let mut looked = 0;
+            let is = |x: &NodeId| d.doc.tag(*x).is_some_and(|name| t == "*" || name.eq_ignore_ascii_case(t));
+            (below().inspect(|_| looked += 1).filter(is).collect(), looked)
+        }
+        Find::Class(c) => {
+            let mut looked = 0;
+            let want: Vec<&str> = c.split_whitespace().collect();
+            let has = |class: &str| !want.is_empty() && want.iter().all(|w| class.split_whitespace().any(|z| z == *w));
+            (below().inspect(|_| looked += 1).filter(|&x| d.doc.attr(x, "class").is_some_and(has)).collect(), looked)
+        }
+    };
+    it.steps += looked as u64 / 8;
+    found
+}
+
+/// The elements of list `i`, for the engine.
+fn renew(it: &mut Interp, i: u64) -> Result<Vec<Value>, Ctl> {
+    let i = i as usize;
+    let Some((n, what, _)) = dom(it).lists.all.get(i).cloned() else { return Ok(Vec::new()) };
+    let found = find_all(it, n, &what);
+    let v = found.into_iter().map(|n| wrap(it, n)).collect::<Result<Vec<_>, _>>()?;
+    dom(it).lists.ready.push(i);
+    Ok(v)
+}
+
+/// Let go of the elements of the lists if the document changed.
+fn outdate(it: &mut Interp) {
+    let l = &mut dom(it).lists;
+    if !core::mem::take(&mut l.old) {
+        return;
+    }
+    let ready: Vec<(usize, ObjId)> = core::mem::take(&mut l.ready).into_iter().map(|i| (i, l.all[i].2)).collect();
+    for (i, o) in ready {
+        it.obj_mut(o).kind = Kind::Stale(i as u64);
+    }
 }
 
 fn is_el(d: &Dom, n: NodeId) -> bool {
@@ -1170,6 +1259,7 @@ impl ScriptHost {
         let fragment = mk(&mut it, node);
         let ap = it.protos.array;
         let node_list = mk(&mut it, ap);
+        it.renew = Some(renew);
         it.host = Some(Box::new(Dom {
             doc,
             url: String::from(url),
@@ -1213,6 +1303,7 @@ impl ScriptHost {
             next_request: 0,
             watching: false,
             changes: Vec::new(),
+            lists: Lists::default(),
             looking: false,
             shadows: BTreeMap::new(),
             hosts: BTreeMap::new(),
@@ -1656,8 +1747,7 @@ fn install_node(it: &mut Interp, p: ObjId) {
         "childNodes",
         |it, this, _, _| {
             let n = node_of(it, &this)?;
-            let kids: Vec<NodeId> = dom(it).doc.children(n).collect();
-            wrap_list(it, kids)
+            live_list(it, n, Find::Nodes)
         },
         None,
     );
@@ -1820,9 +1910,7 @@ fn install_parent(it: &mut Interp, p: ObjId) {
         "children",
         |it, this, _, _| {
             let n = node_of(it, &this)?;
-            let d = dom(it);
-            let kids: Vec<NodeId> = d.doc.children(n).filter(|&c| is_el(d, c)).collect();
-            wrap_list(it, kids)
+            live_list(it, n, Find::Children)
         },
         None,
     );
@@ -1905,22 +1993,12 @@ fn install_parent(it: &mut Interp, p: ObjId) {
     def(it, p, "getElementsByTagName", 1, |it, this, a, _| {
         let n = node_of(it, &this)?;
         let t = it.to_display_string(&arg(&a, 0));
-        let d = dom(it);
-        let r: Vec<NodeId> = d.doc.descendants(n).skip(1).filter(|&x| d.doc.tag(x).is_some_and(|name| t == "*" || name.eq_ignore_ascii_case(&t))).collect();
-        wrap_list(it, r)
+        live_list(it, n, Find::Tag(t))
     });
     def(it, p, "getElementsByClassName", 1, |it, this, a, _| {
         let n = node_of(it, &this)?;
         let c = it.to_display_string(&arg(&a, 0));
-        let want: Vec<&str> = c.split_whitespace().collect();
-        let d = dom(it);
-        let r: Vec<NodeId> = d
-            .doc
-            .descendants(n)
-            .skip(1)
-            .filter(|&x| d.doc.attr(x, "class").is_some_and(|cl| want.iter().all(|w| cl.split_whitespace().any(|z| z == *w))))
-            .collect();
-        wrap_list(it, r)
+        live_list(it, n, Find::Class(c))
     });
 }
 

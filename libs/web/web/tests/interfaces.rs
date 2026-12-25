@@ -232,3 +232,30 @@ fn media_say_that_they_cannot_play() {
         "NotSupportedError,error 4true0true"
     );
 }
+
+#[test]
+fn lists_follow_the_document() {
+    let mut p = page("<ul id=u><li class=a>1</li> <li>2</li><li class='a b'>3</li></ul>");
+    // A list that a script holds changes with the document.
+    assert_eq!(
+        eval(
+            &mut p,
+            "const u=document.getElementById('u'),c=u.children,n=u.childNodes,t=document.getElementsByTagName('li'),a=u.getElementsByClassName('a');\
+             const len=()=>[c.length,n.length,t.length,a.length].join();const r=[len()];u.append(document.createElement('li'),'x');r.push(len());\
+             c[1].className='a';r.push(len());u.firstChild.remove();r.push(len(),c[0].textContent,n===u.childNodes);r.join(' ')"
+        ),
+        "3,4,3,2 4,6,4,2 4,6,4,3 3,5,3,2 2 true"
+    );
+    // The usual way to move everything ends.
+    assert_eq!(eval(&mut p, "const f=document.createDocumentFragment();while(n.length)f.append(n[0]);[u.childNodes.length,f.childNodes.length,t.length].join()"), "0,5,0");
+    // A loop over one that changes sees every second, as in other browsers; a copy sees all.
+    assert_eq!(eval(&mut p, "u.append(f);let k=0;for(const x of n){x.remove();k++}k+','+n.length+','+[...n].length+','+Array.prototype.slice.call(n).length"), "3,2,2,2");
+    // What a query found stays.
+    assert_eq!(eval(&mut p, "const q=u.querySelectorAll('*');const m=q.length;u.innerHTML='';m===q.length&&n.length===0&&Object.keys(n).length===0"), "true");
+}
+
+#[test]
+fn lists_of_a_large_page_are_not_made_again_for_nothing() {
+    let mut p = page(&format!("<div id=d>{}</div>", "<p class=x></p>".repeat(20_000)));
+    assert_eq!(eval(&mut p, "const d=document.getElementById('d');let s=0;for(let i=0;i<d.childNodes.length;i++)s+=d.children[i]===d.childNodes[i];s"), "20000");
+}

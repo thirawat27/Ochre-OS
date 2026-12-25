@@ -602,6 +602,9 @@ impl Interp {
     /// One step of `(iterator, state)` from [`Interp::get_iter`].
     fn iter_step(&mut self, it: &Value, st: &mut Value) -> R<Option<Value>> {
         let Value::Obj(o) = *it else { return Ok(None) };
+        if matches!(st, Value::Num(_)) {
+            self.renew(o);
+        }
         let r = match &mut *st {
             Value::Undefined => return Ok(None),
             Value::Num(i) => match &self.heap.get(o).kind {

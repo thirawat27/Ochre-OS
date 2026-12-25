@@ -188,6 +188,8 @@ pub struct Interp {
     pub step_limit: u64,
     /// Data of the embedding program (the DOM).
     pub host: Option<Box<dyn Host>>,
+    /// Gives the elements of a list that is [`Kind::Stale`].
+    pub renew: Option<fn(&mut Interp, u64) -> Result<Vec<Value>, Ctl>>,
     /// Objects the embedding program keeps.
     pub roots: Vec<Value>,
     /// Lines written by `console.*`.
@@ -261,6 +263,7 @@ impl Interp {
             steps: 0,
             step_limit: 50_000_000,
             host: None,
+            renew: None,
             roots: Vec::new(),
             console: Vec::new(),
             show_stacks: false,
@@ -871,7 +874,7 @@ impl Interp {
     pub(crate) fn display_short(&mut self, v: &Value) -> String {
         match v {
             Value::Obj(_) if self.is_callable(v) => String::from("function"),
-            Value::Obj(o) if matches!(self.heap.get(*o).kind, Kind::Array(_)) => String::from("array"),
+            Value::Obj(o) if matches!(self.heap.get(*o).kind, Kind::Array(_) | Kind::Stale(_)) => String::from("array"),
             Value::Obj(_) => String::from("object"),
             Value::Str(s) if s.units() > 40 => format!("{}...", s.slice(0, 40)),
             v => self.display(v),

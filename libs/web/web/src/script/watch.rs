@@ -20,6 +20,7 @@ pub(super) enum Change {
 
 /// Remember a change, if anyone wants to know.
 pub(super) fn note(d: &mut Dom, change: impl FnOnce() -> Change) {
+    d.lists.old = true;
     if d.watching {
         d.changes.push(change());
     }
@@ -27,6 +28,7 @@ pub(super) fn note(d: &mut Dom, change: impl FnOnce() -> Change) {
 
 /// Tell of the changes. Every function that changes the tree for a script ends with this.
 pub(super) fn react(it: &mut Interp) -> Result<(), Ctl> {
+    outdate(it);
     if dom(it).changes.is_empty() {
         return Ok(());
     }

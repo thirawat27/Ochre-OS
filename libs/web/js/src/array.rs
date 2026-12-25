@@ -14,6 +14,7 @@ type R<T> = Result<T, Ctl>;
 
 /// The elements of an array that may be worked on directly.
 fn dense<'a>(it: &'a mut Interp, v: &Value) -> Option<&'a mut Vec<Value>> {
+    it.renew(v.as_obj()?);
     let o = it.obj_mut(v.as_obj()?);
     match &mut o.kind {
         Kind::Array(a) if o.locked == 0 && o.extensible => Some(a),
