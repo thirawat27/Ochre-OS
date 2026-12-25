@@ -3,6 +3,7 @@
 //! The HTML is parsed once, by Blitz. The scripts work on a copy of that tree ([`web::Document`]);
 //! after they ran, [`Page::sync`] brings what they changed back into the tree that is shown.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
@@ -429,6 +430,58 @@ fn flatten(dom: &mut BaseDocument) {
     }
 }
 
+/// Puts what is in `noscript` elements into an attribute of theirs: scripts run here, so it is
+/// text for them and nothing that is shown or loaded.
+fn hush(html: &str) -> Cow<'_, str> {
+    let b = html.as_bytes();
+    let find = |from: usize, what: &str| (from..(b.len() + 1).saturating_sub(what.len())).find(|&i| b[i..i + what.len()].eq_ignore_ascii_case(what.as_bytes()));
+    let (mut out, mut done, mut i) = (String::new(), 0, 0);
+    while i < b.len() {
+        if b[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if b[i..].starts_with(b"<!--") {
+            let Some(end) = find(i + 4, "-->") else { break };
+            i = end + 3;
+            continue;
+        }
+        i += 1;
+        let name = &html[i..i + b[i..].iter().take_while(|c| c.is_ascii_alphanumeric()).count()];
+        if name.is_empty() {
+            continue;
+        }
+        // The end of the tag is not in a quoted value.
+        let mut quote = None;
+        while i < b.len() && (b[i] != b'>' || quote.is_some()) {
+            match quote {
+                Some(q) if b[i] == q => quote = None,
+                None if matches!(b[i], b'"' | b'\'') && b[..i].trim_ascii_end().ends_with(b"=") => quote = Some(b[i]),
+                _ => {}
+            }
+            i += 1;
+        }
+        let quiet = name.eq_ignore_ascii_case("noscript");
+        if !quiet && !["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes"].iter().any(|t| name.eq_ignore_ascii_case(t)) {
+            continue;
+        }
+        let end = find(i, &format!("</{name}")).unwrap_or(b.len());
+        if quiet && i < end {
+            out.push_str(&html[done..i]);
+            out.push_str(" data-ochre-noscript=\"");
+            out.push_str(&html[i + 1..end].replace('&', "&amp;").replace('"', "&quot;"));
+            out.push_str("\">");
+            done = end;
+        }
+        i = end;
+    }
+    if done == 0 {
+        return Cow::Borrowed(html);
+    }
+    out.push_str(&html[done..]);
+    Cow::Owned(out)
+}
+
 /// A copy of the tree for the scripts.
 fn copy(dom: &BaseDocument) -> (web::Document, Vec<Option<NodeId>>, HashMap<NodeId, usize>) {
     let mut doc = web::Document::new(web::Limits::default());
@@ -441,7 +494,12 @@ fn copy(dom: &BaseDocument) -> (web::Document, Vec<Option<NodeId>>, HashMap<Node
         let data = match &node.data {
             NodeData::Element(e) => web::dom::NodeData::Element {
                 name: e.name.local.to_string(),
-                attrs: e.attrs().iter().map(|a| web::dom::Attr { name: attr_name(&a.name), value: a.value.to_string() }).collect(),
+                attrs: e
+                    .attrs()
+                    .iter()
+                    .filter(|a| &*a.name.local != "data-ochre-noscript")
+                    .map(|a| web::dom::Attr { name: attr_name(&a.name), value: a.value.to_string() })
+                    .collect(),
             },
             NodeData::Text(t) => web::dom::NodeData::Text(t.content.clone()),
             NodeData::Comment { .. } => web::dom::NodeData::Comment(String::new()),
@@ -451,6 +509,11 @@ fn copy(dom: &BaseDocument) -> (web::Document, Vec<Option<NodeId>>, HashMap<Node
         doc.append(parent, n);
         shown.push(Some(id));
         known.insert(id, n);
+        if let Some(text) = node.element_data().and_then(|e| e.attrs().iter().find(|a| &*a.name.local == "data-ochre-noscript")) {
+            let t = doc.create(web::dom::NodeData::Text(text.value.to_string()));
+            doc.append(n, t);
+            shown.push(None);
+        }
         left.extend(node.children.iter().rev().map(|c| (*c, n)));
     }
     (doc, shown, known)
@@ -601,7 +664,7 @@ impl Page {
             font_ctx: Some(fonts()),
             ..Default::default()
         };
-        let mut dom = HtmlDocument::from_html(html, config);
+        let mut dom = HtmlDocument::from_html(&hush(html), config);
         flatten(&mut dom);
         let (doc, shown, known) = copy(&dom);
         let base = doc.base_href().map_or_else(|| url.to_string(), |b| net::resolve(url, b));
@@ -1602,6 +1665,24 @@ mod tests {
         p.texts().iter().map(|t| t.1.replace(OBJECT, "")).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("|")
     }
 
+    #[test]
+    fn what_is_for_browsers_without_scripts_is_only_text() {
+        assert_eq!(
+            hush("<p title='<noscript>'>a<!-- <noscript> --><script>'<noscript>'</script></p>"),
+            "<p title='<noscript>'>a<!-- <noscript> --><script>'<noscript>'</script></p>"
+        );
+        assert_eq!(
+            hush("<NoScript id=a><b c=\"&\"></NOSCRIPT>x<noscript"),
+            "<NoScript id=a data-ochre-noscript=\"<b c=&quot;&amp;&quot;>\"></NOSCRIPT>x<noscript"
+        );
+        // The style there does not count, and the picture does not end the head.
+        let p = page(
+            "<head><noscript><img src=a.png><style>#a{display:none}</style></noscript><title>t</title></head><body><noscript>no <i>scripts</i></noscript><p id=a>seen</p>\
+             <script>const [x,y]=document.getElementsByTagName('noscript');\
+             a.textContent=[x.parentNode.tagName,x.children.length,y.textContent,y.attributes.length].join()</script>",
+        );
+        assert_eq!(text(&p), "HEAD,0,no <i>scripts</i>,0");
+    }
     #[test]
     fn a_page_is_laid_out_and_found_in() {
         let mut p = page("<title>T</title><p>one TWO</p><div>beside<p>two <a href=/x>link</a></p></div>");
