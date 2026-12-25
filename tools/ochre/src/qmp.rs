@@ -98,6 +98,8 @@ pub struct Qmp {
     device: Option<String>,
     /// So many commands in a row got no answer in time.
     unanswered: u32,
+    /// The number of the last command; its answer carries it.
+    id: u32,
 }
 
 /// After so many commands without an answer, 10 s each, QEMU itself has stopped: nothing that
@@ -112,7 +114,7 @@ impl Qmp {
         for _ in 0..100 {
             if let Ok(s) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
                 s.set_read_timeout(Some(Duration::from_secs(10))).ok();
-                let mut q = Qmp { s: BufReader::new(s), device: None, unanswered: 0 };
+                let mut q = Qmp { s: BufReader::new(s), device: None, unanswered: 0, id: 0 };
                 q.line(); // greeting
                 q.cmd(r#"{"execute":"qmp_capabilities"}"#);
                 return Some(q);
@@ -128,12 +130,17 @@ impl Qmp {
         l
     }
 
-    /// Send one command and return its reply line (events are skipped).
+    /// Send one command and return its reply line. Events are skipped, and so is a late answer
+    /// to an earlier command: it does not tell that QEMU answers now.
     pub fn cmd(&mut self, c: &str) -> String {
-        let _ = self.s.get_mut().write_all(c.as_bytes());
-        let _ = self.s.get_mut().write_all(b"\n");
+        self.id += 1;
+        let ids = [format!("\"id\": {}}}", self.id), format!("\"id\": {},", self.id)];
+        let _ = self.s.get_mut().write_all(format!("{{\"id\":{},{}\n", self.id, &c[1..]).as_bytes());
         loop {
             let l = self.line();
+            if !l.is_empty() && !ids.iter().any(|id| l.contains(id)) {
+                continue;
+            }
             if l.is_empty() || l.contains("\"return\"") || l.contains("\"error\"") {
                 self.unanswered = if l.is_empty() { self.unanswered + 1 } else { 0 };
                 return l;
@@ -623,6 +630,36 @@ mod tests {
     }
 
     use super::*;
+
+    /// An answer that comes too late is not taken for the one to the next command.
+    #[test]
+    fn late_answers_are_left_out() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let qemu = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut r = BufReader::new(s);
+            let id = |l: &str| l.split("\"id\":").nth(1).map(|t| t.chars().take_while(|c| c.is_ascii_digit()).collect::<String>()).unwrap_or_default();
+            r.get_mut().write_all(b"{\"QMP\": {}}\n").unwrap();
+            let mut ids = Vec::new();
+            for n in 0..3 {
+                let mut c = String::new();
+                r.read_line(&mut c).unwrap();
+                ids.push(id(&c));
+                // The second command gets its answer only after the third was sent.
+                let to: &[usize] = [&[0][..], &[], &[1, 2]][n];
+                for &i in to {
+                    let a = format!("{{\"return\": {{\"n\": {i}}}, \"id\": {}}}\n", ids[i]);
+                    r.get_mut().write_all(a.as_bytes()).unwrap();
+                }
+            }
+        });
+        let mut q = Qmp::connect(port).unwrap();
+        q.s.get_ref().set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        assert_eq!(q.cmd(r#"{"execute":"slow"}"#), "");
+        assert!(q.cmd(r#"{"execute":"next"}"#).contains("\"n\": 2"));
+        qemu.join().unwrap();
+    }
 
     #[test]
     fn step_arguments() {
