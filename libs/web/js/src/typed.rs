@@ -284,12 +284,29 @@ pub fn install(it: &mut Interp) {
     }
     // These work on anything with a length.
     let ap = Value::Obj(it.protos.array);
-    for n in ["join", "indexOf", "lastIndexOf", "includes", "at", "keys", "entries", "values", "reverse", "copyWithin", "toString"] {
+    for n in ["join", "lastIndexOf", "at", "keys", "entries", "values", "reverse", "copyWithin", "toString"] {
         let f = it.get(&ap, n).unwrap_or_default();
         it.define(tp, n, f);
     }
     let v = it.get(&ap, "values").unwrap_or_default();
     it.define_key(tp, PropKey::sym(sym::ITERATOR), v);
+    // Readers of streams look for the end of a line again and again.
+    fn find(it: &mut Interp, this: &Value, mut a: Vec<Value>, same: fn(&Value, &Value) -> bool) -> R<Option<usize>> {
+        let t = typed(it, this)?;
+        let s = rel(it, &arg(&mut a, 1), t.len, 0)?;
+        let x = arg(&mut a, 0);
+        let at = match (t.elem, &x) {
+            (Elem::U8, Value::Num(n)) => {
+                let b = it.bytes_of(t.buf).get(t.off + s..t.off + t.len).unwrap_or(&[]);
+                if (0.0..256.0).contains(n) && *n == f64::from(*n as u8) { b.iter().position(|c| *c == *n as u8) } else { None }
+            }
+            _ => (s..t.len).position(|i| it.typed_get(&t, i).is_some_and(|y| same(&y, &x))),
+        };
+        it.steps += at.unwrap_or(t.len - s) as u64 / 8;
+        Ok(at.map(|i| i + s))
+    }
+    it.method(tp, "indexOf", 1, |it, this, a, _| Ok(Value::Num(find(it, &this, a, Value::strict_eq)?.map_or(-1.0, |i| i as f64))));
+    it.method(tp, "includes", 1, |it, this, a, _| Ok(Value::Bool(find(it, &this, a, Value::same_value_zero)?.is_some())));
     it.method(tp, "fill", 1, |it, this, mut a, _| {
         let t = typed(it, &this)?;
         let v = it.element(t.elem, &arg(&mut a, 0))?;

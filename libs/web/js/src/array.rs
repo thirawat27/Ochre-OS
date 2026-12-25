@@ -243,6 +243,18 @@ pub fn install(it: &mut Interp) {
         Ok(this)
     });
     it.method(ap, "indexOf", 1, |it, this, mut a, _| {
+        // Whoever goes on from the last place does not pay for all that is before and after.
+        if let Value::Obj(o) = this
+            && let Kind::Array(v) = &it.obj(o).kind
+        {
+            let n = v.len();
+            let s = rel(it, &arg(&mut a, 1), n, 0)?;
+            let x = arg(&mut a, 0);
+            let Kind::Array(v) = &it.obj(o).kind else { return Ok(Value::Num(-1.0)) };
+            let at = v.iter().take(n).skip(s).position(|y| y.strict_eq(&x));
+            it.steps += at.unwrap_or(n - s) as u64 / 8;
+            return Ok(Value::Num(at.map_or(-1.0, |i| (i + s) as f64)));
+        }
         let v = elements(it, &this)?;
         let s = rel(it, &arg(&mut a, 1), v.len(), 0)?;
         let x = arg(&mut a, 0);

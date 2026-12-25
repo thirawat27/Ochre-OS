@@ -338,6 +338,34 @@ fn automatic_semicolons() {
 }
 
 #[test]
+fn a_search_goes_on_from_its_place() {
+    check(&[
+        (
+            "const a = new Uint8Array([1, 2, 1, 255]); [a.indexOf(1), a.indexOf(1, 1), a.indexOf(1, -3), a.indexOf(1, 3), a.indexOf(-1), a.indexOf(1.5), a.indexOf('1'), a.indexOf(255), a.includes(2), a.includes(2, 2)].join()",
+            "0,2,2,-1,-1,-1,-1,3,true,false",
+        ),
+        ("const a = new Uint8Array([9, 9, 1, 9]).subarray(1, 3); [a.indexOf(9), a.indexOf(9, 1), a.indexOf(1), a.includes(9, 9)].join()", "0,-1,1,false"),
+        (
+            "const a = new Float32Array([NaN, 0.5, 0]); [a.indexOf(NaN), a.includes(NaN), a.indexOf(0.5), a.indexOf(-0), new BigInt64Array([1n, 2n]).indexOf(2n)].join()",
+            "-1,true,1,2,1",
+        ),
+        (
+            "const a = [1, , 2, 1]; [a.indexOf(1, 1), a.indexOf(undefined), a.indexOf(2, -2), a.indexOf(1, 9), a.indexOf(1, { valueOf() { a.length = 0; return 0 } })].join()",
+            "3,-1,2,-1,-1",
+        ),
+    ]);
+    // Many short lines in a large piece, as a stream brings them.
+    for make in ["new Uint8Array(400000)", "Array(400000).fill(0)"] {
+        let mut it = Interp::new();
+        it.step_limit = 5_000_000;
+        let r = it.run(&alloc::format!(
+            "const a = {make}; for (let i = 19; i < a.length; i += 20) a[i] = 10; let n = 0; for (let i = -1; (i = a.indexOf(10, i + 1)) >= 0;) n++; n"
+        ));
+        assert_eq!(r.ok().map(|v| it.to_display_string(&v)).as_deref(), Some("20000"), "{make}");
+    }
+}
+
+#[test]
 fn hostile_scripts_are_stopped() {
     // Infinite loop: stopped by the step budget, not catchable.
     let mut it = Interp::new();
