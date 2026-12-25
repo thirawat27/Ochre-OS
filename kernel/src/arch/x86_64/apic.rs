@@ -139,6 +139,9 @@ pub fn calibrate(hpet_base: u64) {
 
 pub fn start_timer(hz: u32) {
     let per_ms = LAPIC_PER_MS.load(Ordering::Relaxed);
+    // Stopped first: the count of the last `timer_once` may be tiny, and must not repeat until the
+    // new one is there. QEMU has no end of such interrupts and never lets this CPU go on.
+    wr(TIMER_INIT, 0);
     wr(TIMER_DIV, 0x3);
     wr(LVT_TIMER, TIMER_VECTOR as u32 | (1 << 17)); // periodic
     wr(TIMER_INIT, (per_ms * 1000 / hz).max(1));
