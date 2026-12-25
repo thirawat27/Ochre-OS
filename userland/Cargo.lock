@@ -506,7 +506,9 @@ dependencies = [
  "parley",
  "peniko",
  "rt",
+ "selectors",
  "stylo",
+ "stylo_static_prefs",
  "url",
  "web",
 ]

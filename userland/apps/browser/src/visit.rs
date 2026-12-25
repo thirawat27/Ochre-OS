@@ -38,7 +38,7 @@ fn curl(dir: &Path, m: &fetch::Message, follow: bool) -> Result<fetch::Answer, S
         Ok(b) => b,
         Err(_) => {
             let mut c = Command::new("curl");
-            c.args(["-s", "-i", "--compressed", "--max-time", "120", "-A", AGENT, "-X", &m.method]);
+            c.args(["-s", "-i", "--suppress-connect-headers", "--compressed", "--max-time", "120", "-A", AGENT, "-X", &m.method]);
             if m.method == "HEAD" {
                 c.arg("-I");
             }

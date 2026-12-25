@@ -15,8 +15,8 @@ use anyrender::{AntiAliasing, ImageRenderer, PaintScene};
 use anyrender_vello_cpu::VelloCpuImageRenderer;
 use blitz_dom::node::{ImageData, SpecialElementData};
 use blitz_dom::{
-    Attribute, BaseDocument, Document, DocumentConfig, EventDriver, EventHandler, LocalName, NodeData, NodeId, QualName, ScrollBehavior, UserAgentStylesheet,
-    local_name, ns,
+    Attribute, BaseDocument, Document, DocumentConfig, EventDriver, EventHandler, LocalName, NodeData, NodeId, QualName, RestyleHint, ScrollBehavior,
+    UserAgentStylesheet, local_name, ns,
 };
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::events::{DomEvent, DomEventData, EventState, MouseEventButton, UiEvent, UiEventData};
@@ -248,6 +248,9 @@ pub struct Page {
     view: View,
     /// Something changed since the last layout.
     stale: bool,
+    /// Whether something in the page is another since styles were last found, and what is pointed at.
+    changed: bool,
+    pointed: Option<NodeId>,
     /// Counts what changes the picture.
     pub version: u64,
     /// Parts stay in place while the page scrolls, so tiles cannot be kept.
@@ -891,6 +894,8 @@ impl Page {
     /// it came.
     pub fn new(html: &str, url: &str, view: View, net: Arc<dyn NetProvider>, wake: impl Fn() + Send + Sync + 'static) -> Page {
         let address = if url.contains("://") { url.to_string() } else { format!("file://{}", if url.starts_with('/') { url } else { "/" }) };
+        // Blitz leaves it out; `ask_again` does what it lacks.
+        style_config::set_pref!("layout.css.has-selector.enabled", true);
         let shell = Arc::new(Shell { asked: Mutex::default(), redraw: AtomicBool::new(false), base: address.clone(), wake: Box::new(wake) });
         let config = DocumentConfig {
             viewport: Some(view.viewport()),
@@ -949,6 +954,8 @@ impl Page {
             painted: HashMap::new(),
             view,
             stale: true,
+            changed: false,
+            pointed: None,
             version: 0,
             fixed: false,
             stuck: Vec::new(),
@@ -1145,6 +1152,7 @@ impl Page {
             }
         }
         self.mark_lists();
+        self.changed = true;
         self.stale = true;
     }
 
@@ -1277,6 +1285,7 @@ impl Page {
             return true;
         }
         let start = Instant::now();
+        self.ask_again();
         for (id, moved) in std::mem::take(&mut self.stuck) {
             self.shift(id, -moved);
         }
@@ -1308,6 +1317,36 @@ impl Page {
 
     pub fn is_animating(&self) -> bool {
         self.dom.is_animating()
+    }
+
+    /// Elements that a style sheet chooses by what is in them or after them (`:has`) are asked
+    /// again when something changed. Where the pointer is counts only for the element itself:
+    /// the rest of the page would be asked at each move.
+    fn ask_again(&mut self) {
+        use selectors::matching::ElementSelectorFlags as F;
+        let pointed = self.dom.get_hover_node_id();
+        let moved = std::mem::replace(&mut self.pointed, pointed) != pointed;
+        let changed = std::mem::take(&mut self.changed);
+        if !changed && !moved {
+            return;
+        }
+        let mut again = Vec::new();
+        for (id, n) in self.dom.tree().iter().filter(|(_, n)| n.is_element()) {
+            let flags = n.selector_flags().get();
+            if changed && flags.contains(F::ANCHORS_RELATIVE_SELECTOR_NON_SUBJECT) {
+                // It may be before what is chosen, or around it.
+                again.push((id, RestyleHint::restyle_subtree()));
+                let after = n.parent.and_then(|p| self.dom.get_node(p)).into_iter().flat_map(|p| p.children.iter().skip_while(|c| **c != id).skip(1));
+                again.extend(after.map(|c| (*c, RestyleHint::restyle_subtree())));
+            } else if flags.contains(F::ANCHORS_RELATIVE_SELECTOR) {
+                again.push((id, RestyleHint::RESTYLE_SELF));
+            }
+        }
+        for (id, hint) in again {
+            if let Some(n) = self.dom.get_node_mut(id).filter(|n| n.is_element()) {
+                n.set_restyle_hint(hint);
+            }
+        }
     }
 
     /// The elements with animations that go on (for the tool that visits pages).
@@ -1528,6 +1567,7 @@ impl Page {
             _ => None,
         };
         EventDriver::new(&mut self.dom, &mut Hook(&mut self.scripts)).handle_ui_event(UiEvent::new(data, when));
+        self.changed |= !moves;
         if clicked {
             self.list = self.dom.get_hover_node_id().and_then(|n| self.up(n, "select")).filter(|_| !self.dom.has_text_selection());
         }
@@ -1965,6 +2005,26 @@ mod tests {
         let pixels = p.draw(&mut VelloCpuImageRenderer::new(8, 8), VIEW.width, VIEW.height, 0.0);
         let at = (y * VIEW.width as usize + x) * 4;
         [pixels[at], pixels[at + 1], pixels[at + 2]]
+    }
+    #[test]
+    fn an_element_can_be_chosen_by_what_is_in_it() {
+        let mut p = page(
+            "<style>body{margin:0}div{height:20px;background:#ff0000}#a:not(:has(>b)){background:#00ff00}#c:has(i.on) ~ #d{background:#0000ff}\
+             body:has(input:checked) #e{background:#00ff00}#f:has(u:hover){background:#00ff00}#f u{display:block;height:20px}</style>\
+             <div id=a><!----></div><div id=c><i id=i></i></div><div id=d></div><div id=e></div><div id=f><u></u></div><input type=checkbox id=k>",
+        );
+        let red = [255, 0, 0];
+        let rows = |p: &mut Page| [10, 50, 70].map(|y| dot(p, 10, y));
+        assert_eq!(rows(&mut p), [[0, 255, 0], red, red]);
+        // It follows what scripts put in and take out, however deep the change is.
+        p.run("a.append(document.createElement('b'));i.className='on';k.checked=true");
+        assert_eq!(rows(&mut p), [red, [0, 0, 255], [0, 255, 0]]);
+        p.run("a.replaceChildren();i.className='';k.checked=false");
+        assert_eq!(rows(&mut p), [[0, 255, 0], red, red]);
+        // And the pointer, for the element itself.
+        assert_eq!(dot(&mut p, 10, 90), red);
+        drag(&mut p, (10.0, 90.0), (10.0, 90.0));
+        assert_eq!(dot(&mut p, 10, 90), [0, 255, 0]);
     }
     #[test]
     fn style_sheets_paint_drawings() {
