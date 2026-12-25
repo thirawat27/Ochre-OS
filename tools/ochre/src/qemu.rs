@@ -905,7 +905,11 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
             frozen = q.is_frozen();
             if frozen {
                 println!("[{name}] QEMU itself does not answer any more");
-                dump.push_str(&stacks_of(child.id()).unwrap_or_default());
+                let stacks = stacks_of(child.id()).unwrap_or_default();
+                for l in stacks.lines().filter(|l| l.starts_with('#') || l.starts_with("Thread")) {
+                    println!("    {}", l.chars().take(160).collect::<String>());
+                }
+                dump.push_str(&stacks);
             }
             let p = b.join(format!("hang-{name}.txt"));
             let _ = fs::write(&p, dump);
