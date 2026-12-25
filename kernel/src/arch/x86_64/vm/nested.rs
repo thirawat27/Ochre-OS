@@ -38,6 +38,13 @@ impl Memory {
         self.table.set(address, page)
     }
 
+    /// Lets the machine use registers of a device, in the page `registers` of the computer. They are
+    /// not its memory: nothing here reads or writes them, and no other device reaches them.
+    pub fn lend(&mut self, address: usize, registers: usize) -> Option<()> {
+        // Not cached.
+        self.table.set_marked(address, registers, 0b11000)
+    }
+
     fn page(&self, address: usize) -> Option<usize> {
         self.pages.get(&address).copied()
     }

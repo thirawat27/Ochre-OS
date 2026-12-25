@@ -563,7 +563,7 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
 }
 
 /// The QEMU network devices for `--net` / the suite's `net=`: `none`, or
-/// one or more of `e1000`, `virtio`, `rtl8139`, `igb` and `usb` (QEMU's `usb-net`:
+/// one or more of `e1000`, `virtio`, `rtl8139`, `igb`, `e1000e` and `usb` (QEMU's `usb-net`:
 /// RNDIS and CDC-ECM) joined by `+`, the first one on `net0`. `user` (the
 /// default) and `e1000` are the architecture's usual PCI card: an e1000 on
 /// x86_64, virtio-net on AArch64.
@@ -578,8 +578,9 @@ pub fn nic_devices(net: &str, arch: Arch) -> Result<Vec<&'static str>, String> {
             "user" | "e1000" | "virtio" => "virtio-net-pci",
             "rtl8139" => "rtl8139",
             "igb" => "igb",
+            "e1000e" => "e1000e",
             "usb" => "usb-net",
-            _ => return Err(format!("bad network card '{part}' in '{net}' (none, or e1000, virtio, rtl8139, igb, usb joined by +)")),
+            _ => return Err(format!("bad network card '{part}' in '{net}' (none, or e1000, virtio, rtl8139, igb, e1000e, usb joined by +)")),
         });
     }
     if v.len() > 4 {

@@ -6,16 +6,17 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use guest::boot::{self, Kernel, Platform};
 use guest::lapic::{self, Lapic, Write};
 use guest::pci::{Bus, Device};
 use guest::virtio::{Memory, Net};
 
-use super::{Exit, Machine, nested};
+use super::{Exit, Machine, device as given, iommu, nested};
 use crate::arch::apic::TSC_HZ;
 use crate::arch::port::{cpuid, rdtsc};
+use crate::drivers::pci;
 use crate::net::device::{self, NetDevice};
 use crate::sched::{self, WaitQueue};
 use crate::sync::SpinLock;
@@ -44,12 +45,16 @@ const CARD_PORTS: u16 = 0xc000;
 const CARD_TABLE: usize = 0xe000_0000;
 /// Frames that may wait on their way. What comes after them is lost, as on a real cable.
 const MOST: usize = 256;
+/// The program in the machine says here whether the cable goes on to a network.
+const LINK_PORT: u16 = CARD_PORTS + guest::virtio::PORTS;
 
 /// What the machine waits for in `hlt`, beside its timer.
 static CHANGED: WaitQueue = WaitQueue::new();
 static CABLE: SpinLock<Cable> = SpinLock::named("linux-net", Cable { to: VecDeque::new(), from: VecDeque::new(), up: false });
 /// The CPU that runs the machine now, or none.
 static RUNS_ON: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// Something happened since the machine looked last.
+static NEWS: AtomicBool = AtomicBool::new(false);
 
 struct Cable {
     to: VecDeque<Vec<u8>>,
@@ -84,16 +89,22 @@ impl NetDevice for Card {
             }
             c.to.push_back(frame.into());
         }
-        CHANGED.wake_all();
-        let cpu = RUNS_ON.load(Ordering::Acquire);
-        if cpu != usize::MAX && cpu != hal::cpu_id() {
-            // It ends the run.
-            hal::send_ipi(cpu, hal::Ipi::Reschedule);
-        }
+        kick();
         true
     }
     fn receive(&mut self) -> Option<Vec<u8>> {
         CABLE.lock().from.pop_front()
+    }
+}
+
+/// Something happened that the machine is to know. Also from an interrupt.
+pub fn kick() {
+    NEWS.store(true, Ordering::SeqCst);
+    CHANGED.wake_all();
+    let cpu = RUNS_ON.load(Ordering::SeqCst);
+    if cpu != usize::MAX && cpu != hal::cpu_id() {
+        // It ends the run.
+        hal::send_ipi(cpu, hal::Ipi::Reschedule);
     }
 }
 
@@ -118,6 +129,7 @@ struct Linux {
     apic: Lapic,
     bus: Bus,
     card: Arc<SpinLock<Net>>,
+    given: Vec<given::Shared>,
     /// The line that it writes.
     says: String,
     /// The baud rate is at the first two serial registers now.
@@ -145,7 +157,11 @@ fn run() -> Result<(), String> {
     let card = Arc::new(SpinLock::named("linux-card", Net::new(MAC_INSIDE, CARD_PORTS, CARD_TABLE)));
     let mut bus = Bus::default();
     bus.devices.push(Box::new(OnBus(card.clone())));
-    let mut l = Linux { machine, apic: Lapic::new(0), bus, card, says: String::new(), rate: false };
+    let given = devices(&mut machine);
+    for d in &given {
+        bus.devices.push(Box::new(OnBus(d.clone())));
+    }
+    let mut l = Linux { machine, apic: Lapic::new(0), bus, card, given, says: String::new(), rate: false };
     device::register(Box::new(Card));
     let end = l.serve();
     *CABLE.lock() = Cable { to: VecDeque::new(), from: VecDeque::new(), up: false };
@@ -153,9 +169,33 @@ fn run() -> Result<(), String> {
     end
 }
 
-struct OnBus(Arc<SpinLock<Net>>);
+/// Gives the machine the network cards that Ochre has no driver for, and what the command line says.
+fn devices(machine: &mut Machine) -> Vec<given::Shared> {
+    let all = pci::unused(|d| d.class == 0x02);
+    if all.is_empty() {
+        return Vec::new();
+    }
+    if let Err(why) = iommu::start() {
+        klog!("linux: {}, so it gets no device", why);
+        return Vec::new();
+    }
+    let mut window = given::Window::new();
+    let give = |d| match given::give(d, machine, &mut window) {
+        Ok(shared) => {
+            klog!("linux: it gets {:02x}:{:02x}.{} {:04x}:{:04x}", d.bus, d.dev, d.func, d.vendor, d.device);
+            Some(shared)
+        }
+        Err(why) => {
+            klog!("linux: it does not get {:04x}:{:04x}: {}", d.vendor, d.device, why);
+            None
+        }
+    };
+    all.iter().filter_map(give).collect()
+}
 
-impl Device for OnBus {
+struct OnBus<T>(Arc<SpinLock<T>>);
+
+impl<T: Device> Device for OnBus<T> {
     fn read(&mut self, at: u8, bytes: u8) -> u32 {
         self.0.lock().read(at, bytes)
     }
@@ -167,6 +207,7 @@ impl Device for OnBus {
 impl Linux {
     fn serve(&mut self) -> Result<(), String> {
         loop {
+            NEWS.store(false, Ordering::SeqCst);
             self.carry();
             self.apic.expire_timer(rdtsc());
             if self.apic.pending().is_some()
@@ -175,9 +216,11 @@ impl Linux {
             {
                 self.machine.interrupt(vector);
             }
-            RUNS_ON.store(hal::cpu_id(), Ordering::Release);
-            let exit = self.machine.run()?;
-            RUNS_ON.store(usize::MAX, Ordering::Release);
+            let exit = self.machine.run_unless(|cpu| {
+                RUNS_ON.store(cpu, Ordering::SeqCst);
+                NEWS.load(Ordering::SeqCst)
+            })?;
+            RUNS_ON.store(usize::MAX, Ordering::SeqCst);
             match exit {
                 Exit::Interrupt => {}
                 Exit::Port { port, bytes, write } => self.port(port, bytes, write),
@@ -207,13 +250,8 @@ impl Linux {
     fn carry(&mut self) {
         let mut card = self.card.lock();
         let memory = &self.machine.memory;
-        let up = card.is_ready();
-        let was = {
-            let mut c = CABLE.lock();
-            core::mem::replace(&mut c.up, up)
-        };
         let sent = card.sent(memory);
-        let news = !sent.is_empty() || up != was;
+        let news = !sent.is_empty();
         {
             let mut c = CABLE.lock();
             for frame in sent {
@@ -231,6 +269,14 @@ impl Linux {
             self.apic.request(vector);
         }
         drop(card);
+        for d in &self.given {
+            let mut d = d.lock();
+            let came = given::take_came(&d.function);
+            d.interrupt(came);
+            while let Some(vector) = d.next_interrupt(memory) {
+                self.apic.request(vector);
+            }
+        }
         if news {
             device::notify();
         }
@@ -243,8 +289,7 @@ impl Linux {
             let ticks = at.saturating_sub(rdtsc());
             hal::now_ns().saturating_add((ticks as u128 * 1_000_000_000 / hz as u128) as u64)
         });
-        let card = self.card.clone();
-        CHANGED.wait_until_timeout(until, || self.apic.pending().is_some() || (!CABLE.lock().to.is_empty() && card.lock().has_room(&self.machine.memory)));
+        CHANGED.wait_until_timeout(until, || NEWS.load(Ordering::SeqCst));
     }
 
     fn port(&mut self, port: u16, bytes: u8, write: bool) {
@@ -255,6 +300,10 @@ impl Linux {
                 _ if Bus::is_mine(port) => self.bus.write(port, bytes, v as u32),
                 _ if self.card.lock().is_mine(port) => {
                     self.card.lock().write_port(port, v as u32);
+                }
+                LINK_PORT => {
+                    CABLE.lock().up = v & 1 != 0;
+                    device::notify();
                 }
                 SERIAL if !self.rate => self.say(v as u8),
                 0x3fb => self.rate = v & 0x80 != 0,

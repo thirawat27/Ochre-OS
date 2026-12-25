@@ -389,7 +389,17 @@ impl Machine {
 
     /// Runs the machine until something is to be done for it.
     pub fn run(&mut self) -> Result<Exit, &'static str> {
+        self.run_unless(|_| false)
+    }
+
+    /// The same, but not if `news` says so. It is asked, with the number of this CPU, when no
+    /// interrupt can come any more before the machine runs: one that comes then ends the run.
+    pub fn run_unless(&mut self, news: impl FnOnce(usize) -> bool) -> Result<Exit, &'static str> {
         let irq = hal::irq_save();
+        if news(hal::cpu_id()) {
+            hal::irq_restore(irq);
+            return Ok(Exit::Interrupt);
+        }
         let Some(host) = prepare_cpu() else {
             hal::irq_restore(irq);
             return Err("no memory left");

@@ -15,6 +15,10 @@ pub struct Ecam {
 
 static ECAMS: SpinLock<Vec<Ecam>> = SpinLock::named("ecam", Vec::new());
 static DEVICES: SpinLock<Vec<PciDevice>> = SpinLock::named("pcidevs", Vec::new());
+/// The devices that a driver has turned on, by their place.
+static USED: SpinLock<Vec<(u8, u8, u8)>> = SpinLock::named("pciused", Vec::new());
+/// Vendor and device of those that no driver here may have.
+static RESERVED: SpinLock<Vec<(u16, u16)>> = SpinLock::named("pcireserved", Vec::new());
 
 #[derive(Clone, Copy, Debug)]
 pub struct PciDevice {
@@ -42,6 +46,10 @@ impl PciDevice {
     pub fn read8(&self, off: usize) -> u8 {
         unsafe { ((self.cfg + off) as *const u8).read_volatile() }
     }
+    #[cfg(target_arch = "x86_64")]
+    pub fn write8(&self, off: usize, v: u8) {
+        unsafe { ((self.cfg + off) as *mut u8).write_volatile(v) }
+    }
     pub fn write32(&self, off: usize, v: u32) {
         unsafe { ((self.cfg + off) as *mut u32).write_volatile(v) }
     }
@@ -49,8 +57,18 @@ impl PciDevice {
         unsafe { ((self.cfg + off) as *mut u16).write_volatile(v) }
     }
 
+    fn place(&self) -> (u8, u8, u8) {
+        (self.bus, self.dev, self.func)
+    }
+
     /// Enable memory space, I/O space and bus mastering; disable INTx if `no_intx`.
     pub fn enable(&self, no_intx: bool) {
+        {
+            let mut used = USED.lock();
+            if !used.contains(&self.place()) {
+                used.push(self.place());
+            }
+        }
         let mut cmd = self.read16(4);
         cmd |= 0x7;
         if no_intx {
@@ -347,5 +365,20 @@ pub fn describe(d: &PciDevice) -> &'static str {
 
 /// Find devices matching a predicate.
 pub fn find(f: impl Fn(&PciDevice) -> bool) -> Vec<PciDevice> {
-    DEVICES.lock().iter().filter(|d| f(d)).copied().collect()
+    let reserved = RESERVED.lock().clone();
+    DEVICES.lock().iter().filter(|d| f(d) && !reserved.contains(&(d.vendor, d.device))).copied().collect()
+}
+
+/// Keeps the devices of these kinds from the drivers. Before those start.
+#[cfg(target_arch = "x86_64")]
+pub fn reserve(kinds: Vec<(u16, u16)>) {
+    *RESERVED.lock() = kinds;
+}
+
+/// The devices that were reserved, and those that no driver has turned on and that match.
+#[cfg(target_arch = "x86_64")]
+pub fn unused(f: impl Fn(&PciDevice) -> bool) -> Vec<PciDevice> {
+    let (used, reserved) = (USED.lock().clone(), RESERVED.lock().clone());
+    let free = |d: &&PciDevice| reserved.contains(&(d.vendor, d.device)) || (f(d) && !used.contains(&d.place()));
+    DEVICES.lock().iter().filter(free).copied().collect()
 }

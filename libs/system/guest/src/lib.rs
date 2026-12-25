@@ -11,7 +11,9 @@
 extern crate alloc;
 
 pub mod boot;
+pub mod config;
 pub mod cpuid;
+pub mod given;
 pub mod lapic;
 pub mod pci;
 pub mod virtio;

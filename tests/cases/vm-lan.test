@@ -1,0 +1,5 @@
+about: A network card that is not for Ochre but for the machine with the drivers of Linux: the card, its memory and its interrupts go through the IOMMU, and Ochre has its address and its name server through the bridge there
+arch: x86_64
+machine: iommu, net=e1000e, cmdline=vm=linux, cmdline=linux.pci=8086:10d3
+markers: linux: it gets 00:06.0 8086:10d3 | init: there is a network | net: linux mac 02:0c:4e:00:00:01 ip 10.0.2.15/24 gw 10.0.2.2 dns 10.0.2.3 (DHCP) | selftest: PASS
+forbidden: linux: Kernel panic | linux: the machine ended | linux: the machine is off | it does not get

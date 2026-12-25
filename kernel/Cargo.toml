@@ -23,7 +23,6 @@ image = { path = "../libs/graphics/image" }
 windowing = { path = "../libs/graphics/wm" }
 exfat = { path = "../libs/storage/exfat" }
 fat = { path = "../libs/storage/fat" }
-guest = { path = "../libs/system/guest" }
 ext4 = { path = "../libs/storage/ext4" }
 filelock = { path = "../libs/system/filelock" }
 gpt = { path = "../libs/storage/gpt" }
@@ -57,3 +56,6 @@ smoltcp = { version = "0.14", default-features = false, features = [
     "socket-dns",
     "auto-icmp-echo-reply",
 ] }
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+guest = { path = "../libs/system/guest" }

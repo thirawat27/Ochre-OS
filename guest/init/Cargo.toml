@@ -5,6 +5,9 @@ edition = "2024"
 license = "GPL-3.0-only"
 description = "The only program of the machine that has the drivers of Linux"
 
+[dependencies]
+libc = "0.2"
+
 [profile.release]
 opt-level = "s"
 lto = true

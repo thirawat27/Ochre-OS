@@ -2,11 +2,14 @@
 
 use alloc::string::String;
 use core::arch::global_asm;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 use super::iommu;
 use super::{Exit, Machine};
 use crate::drivers::{pci, spin_until};
+use crate::irq;
 use crate::mm::{frame, p2v};
+use crate::percpu;
 
 const PROGRAM: usize = 0x1000;
 const STACK: usize = 0x3000;
@@ -112,11 +115,41 @@ impl Edu {
     }
 }
 
+/// Interrupts that the device made up.
+static MADE_UP: AtomicUsize = AtomicUsize::new(0);
+
+impl Edu {
+    /// The device writes `data` to `address` for an interrupt, whatever it was told to write there.
+    /// Returns whether anything came. (As a plain copy to that address it is no test: QEMU 8.2 does
+    /// not say then which device it is.)
+    fn makes_up(&self, address: u64, data: u32) -> Result<bool, String> {
+        const RAISE: usize = 0x60;
+        const DONE: usize = 0x64;
+        let cap = self.pci.find_cap(5).ok_or("the device has no interrupts")?;
+        self.pci.write32(cap + 4, address as u32);
+        self.pci.write32(cap + 8, (address >> 32) as u32);
+        self.pci.write16(cap + 12, data as u16);
+        self.pci.write16(cap + 2, self.pci.read16(cap + 2) | 1);
+        let before = MADE_UP.load(Ordering::SeqCst);
+        // SAFETY: registers of the device, as in `copy`.
+        let tell = |at: usize| unsafe { ((self.registers + at) as *mut u32).write_volatile(1) };
+        tell(RAISE);
+        let came = spin_until(50, || MADE_UP.load(Ordering::SeqCst) != before);
+        tell(DONE);
+        Ok(came)
+    }
+}
+
 /// A device in a machine reaches the memory of the machine, and nothing else.
 fn device() -> Result<(), String> {
     const FROM: usize = 0x1000;
     const TO: usize = 0x2000;
     let edu = Edu::find().ok_or("no device to try it with")?;
+    let count = |_| _ = MADE_UP.fetch_add(1, Ordering::SeqCst);
+    let (_, address, data) = irq::alloc_msi(count, 0).ok_or("no interrupts left")?;
+    if !edu.makes_up(address, data)? {
+        return Err("a device of nobody cannot write an interrupt, so that proves nothing later".into());
+    }
     let mut m = Machine::new(0, 0)?;
     for at in [FROM, TO] {
         m.memory.add(at).ok_or("no memory left")?;
@@ -134,6 +167,14 @@ fn device() -> Result<(), String> {
         return Err(alloc::format!("{r:?}, though it is memory of the machine"));
     }
     klog!("vm: a device copied inside of the machine");
+    if edu.makes_up(address, data)? {
+        return Err("the device made up an interrupt of Ochre".into());
+    }
+    klog!("vm: it could not make up an interrupt");
+    given.set_interrupt(3, data as u8, percpu::get(0).hw_id.load(Ordering::Relaxed) as u8)?;
+    if !edu.makes_up(address, 3)? {
+        return Err("the interrupt that the device may have does not come".into());
+    }
     let secret = frame::alloc_zeroed().ok_or("no memory left")?;
     let result = no_way_to(&edu, &m, secret, TO);
     frame::free(secret);

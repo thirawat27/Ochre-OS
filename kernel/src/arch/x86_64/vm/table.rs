@@ -29,6 +29,11 @@ impl Table {
 
     /// `address` leads to `page` from now on. `None`: no memory left.
     pub fn set(&mut self, address: usize, page: usize) -> Option<()> {
+        self.set_marked(address, page, 0)
+    }
+
+    /// The same, with more marks on the entry.
+    pub fn set_marked(&mut self, address: usize, page: usize, more: u64) -> Option<()> {
         let mut table = self.root;
         for level in (1..LEVELS).rev() {
             let entry = entry(table, address, level);
@@ -43,7 +48,7 @@ impl Table {
                 (old & ADDRESS) as usize
             };
         }
-        unsafe { entry(table, address, 0).write_volatile(page as u64 | (self.marks)(0)) };
+        unsafe { entry(table, address, 0).write_volatile(page as u64 | (self.marks)(0) | more) };
         Some(())
     }
 }

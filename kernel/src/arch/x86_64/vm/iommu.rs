@@ -2,8 +2,11 @@
 //! does. A device that was given to a machine reaches the memory of that machine and no other
 //! ("AMD I/O Virtualization Technology (IOMMU) Specification", chapters 2, 3 and 5).
 //!
-//! All other devices go on without a table, as if there were no IOMMU. Not held back yet: the
-//! interrupts of a device, which are writes to an address of the interrupt controller.
+//! All other devices go on without a table, as if there were no IOMMU.
+//!
+//! An interrupt of a device is a write too, to the interrupt controller, and what is written says
+//! which. So a device of a machine says only a number, and a second table says what that is. All
+//! else that it writes there is lost.
 
 use alloc::vec::Vec;
 
@@ -41,6 +44,10 @@ const WRITE: u64 = 1 << 62;
 const PAGE_FAULT: u64 = 2;
 /// The machine of a device that has none (machines have 1 to 63).
 const NOBODY: u64 = 0xffff;
+
+/// The table of interrupts: 2^8 entries of 4 bytes, and the third word of a device that has one.
+const INTERRUPTS: usize = 256;
+const INTERRUPTS_ON: u64 = 1 | 8 << 1 | 0b10 << 60;
 
 const MARKS: Marks = |level| 1 | level << 9 | READ | WRITE;
 
@@ -176,7 +183,7 @@ fn leads_to(table: &Table) -> u64 {
 
 impl Units {
     /// From now on `device` has the memory in `table`, and what was known of it is forgotten.
-    fn set(&self, device: u16, table: &Table, allowed: u64, machine: u64) -> Result<(), &'static str> {
+    fn set(&self, device: u16, table: &Table, allowed: u64, machine: u64, interrupts: u64) -> Result<(), &'static str> {
         let entry = (p2v(self.devices) + device as usize * 32) as *mut u64;
         // SAFETY: inside of the table.
         let before = unsafe {
@@ -184,11 +191,14 @@ impl Units {
             // Nothing at all while it changes: an empty entry would let everything through.
             entry.write_volatile(leads_to(&self.nothing));
             entry.add(1).write_volatile(machine);
+            // Without a table: none at all.
+            entry.add(2).write_volatile(if interrupts == 0 { 1 } else { interrupts | INTERRUPTS_ON });
             entry.write_volatile(leads_to(table) | allowed);
             before
         };
         for unit in &self.units {
             unit.command([device as u64 | 2 << 60, 0]);
+            unit.command([device as u64 | 5 << 60, 0]);
             // The unit remembers pages by machine: also those of the one that had the device.
             for m in [before, machine] {
                 unit.command([m << 32 | 3 << 60, 0x7fff_ffff_ffff_f000 | 0b11]);
@@ -204,6 +214,23 @@ impl Units {
 pub struct Given {
     device: u16,
     table: Table,
+    interrupts: usize,
+}
+
+impl Given {
+    /// The device says `number` from now on when it wants the interrupt `vector` of the CPU whose
+    /// controller is `cpu`.
+    pub fn set_interrupt(&self, number: usize, vector: u8, cpu: u8) -> Result<(), &'static str> {
+        assert!(number < INTERRUPTS);
+        let entry = (p2v(self.interrupts) + number * 4) as *mut u32;
+        // SAFETY: inside of the table, which only the unit reads.
+        unsafe { entry.write_volatile(1 | (cpu as u32) << 8 | (vector as u32) << 16) };
+        let units = UNITS.get().ok_or("the IOMMU is off")?.lock();
+        units.units.iter().try_for_each(|unit| {
+            unit.command([self.device as u64 | 5 << 60, 0]);
+            unit.finish()
+        })
+    }
 }
 
 /// Gives the device to the machine with this memory (as it is now) and this tag.
@@ -213,8 +240,9 @@ pub fn give(d: &PciDevice, memory: &Memory, tag: u32) -> Result<Given, &'static 
     for (address, page) in memory.pages() {
         table.set(address, page).ok_or("no memory left")?;
     }
-    let given = Given { device: number(d), table };
-    units.lock().set(given.device, &given.table, READ | WRITE, tag as u64)?;
+    let interrupts = frame::alloc_zeroed().ok_or("no memory left")?;
+    let given = Given { device: number(d), table, interrupts };
+    units.lock().set(given.device, &given.table, READ | WRITE, tag as u64, interrupts as u64)?;
     Ok(given)
 }
 
@@ -222,10 +250,11 @@ impl Drop for Given {
     fn drop(&mut self) {
         if let Some(units) = UNITS.get() {
             let units = units.lock();
-            if let Err(why) = units.set(self.device, &units.nothing, 0, NOBODY) {
+            if let Err(why) = units.set(self.device, &units.nothing, 0, NOBODY, 0) {
                 // The device may still know the pages, so they must not get another use.
                 panic!("a device cannot be taken from a machine: {why}");
             }
+            frame::free(self.interrupts);
         }
     }
 }

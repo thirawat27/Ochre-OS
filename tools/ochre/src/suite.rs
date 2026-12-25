@@ -165,7 +165,7 @@ fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Opt
             }
             Some(("cmdline", v)) => {
                 // Words for the kernel command line (e.g. `usbnet=rndis`).
-                let ok = !v.is_empty() && v.len() <= 64 && v.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"=._-".contains(&c));
+                let ok = !v.is_empty() && v.len() <= 64 && v.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"=._:-".contains(&c));
                 if !ok {
                     return Err(format!("bad kernel command line word '{v}'"));
                 }
