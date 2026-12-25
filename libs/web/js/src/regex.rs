@@ -40,21 +40,12 @@ enum Prop {
     Any,
     Ascii,
     Alphabetic,
-    Letter,
-    Upper,
-    Lower,
-    OtherLetter,
-    Mark,
-    Number,
-    Digit,
-    Punct,
-    Symbol,
-    Separator,
-    Control,
+    Uppercase,
+    Lowercase,
     White,
-    Emoji,
-    Pictographic,
-    Script(&'static [(u32, u32)]),
+    Category(u32),
+    Script(usize),
+    Table(&'static [(u32, u32)]),
 }
 
 #[derive(Debug)]
@@ -143,80 +134,72 @@ fn is_space(c: u32) -> bool {
     char::from_u32(c).is_some_and(|c| c.is_whitespace() && c != '\u{85}') || c == 0xfeff
 }
 
-/// Emoji shown as pictures (close to Extended_Pictographic).
-const PICTURES: &[(u32, u32)] = &[
-    (0xa9, 0xa9),
-    (0xae, 0xae),
-    (0x203c, 0x203c),
-    (0x2049, 0x2049),
-    (0x2122, 0x2122),
-    (0x2139, 0x2139),
-    (0x2194, 0x21aa),
-    (0x231a, 0x231b),
-    (0x2328, 0x2328),
-    (0x23cf, 0x23cf),
-    (0x23e9, 0x23fa),
-    (0x24c2, 0x24c2),
-    (0x25aa, 0x25ab),
-    (0x25b6, 0x25b6),
-    (0x25c0, 0x25c0),
-    (0x25fb, 0x25fe),
-    (0x2600, 0x27bf),
-    (0x2934, 0x2935),
-    (0x2b05, 0x2b07),
-    (0x2b1b, 0x2b1c),
-    (0x2b50, 0x2b50),
-    (0x2b55, 0x2b55),
-    (0x3030, 0x3030),
-    (0x303d, 0x303d),
-    (0x3297, 0x3297),
-    (0x3299, 0x3299),
-    (0x1f000, 0x1f1e5),
-    (0x1f200, 0x1f3fa),
-    (0x1f400, 0x1fbef),
-];
+/// The number that `runs` has for a character: see [`unidata::CATEGORY_RUNS`].
+fn in_runs(runs: &[u32], c: u32) -> usize {
+    let i = runs.partition_point(|r| r >> 8 <= c);
+    runs[i.max(1) - 1] as usize & 255
+}
 
-fn script(name: &str) -> Option<&'static [(u32, u32)]> {
-    Some(match name {
-        "Thai" => &[(0xe01, 0xe3a), (0xe40, 0xe5b)],
-        "Lao" | "Laoo" => &[(0xe81, 0xedf)],
-        "Latin" | "Latn" => &[
-            (0x41, 0x5a),
-            (0x61, 0x7a),
-            (0xaa, 0xaa),
-            (0xba, 0xba),
-            (0xc0, 0xd6),
-            (0xd8, 0xf6),
-            (0xf8, 0x2b8),
-            (0x1e00, 0x1eff),
-            (0x2c60, 0x2c7f),
-            (0xa722, 0xa787),
-            (0xff21, 0xff3a),
-            (0xff41, 0xff5a),
-        ],
-        "Greek" | "Grek" => &[(0x370, 0x373), (0x375, 0x37d), (0x37f, 0x3e1), (0x3f0, 0x3ff), (0x1f00, 0x1ffe)],
-        "Cyrillic" | "Cyrl" => &[(0x400, 0x52f), (0x1c80, 0x1c88), (0x2de0, 0x2dff), (0xa640, 0xa69f)],
-        "Hebrew" | "Hebr" => &[(0x591, 0x5f4), (0xfb1d, 0xfb4f)],
-        "Arabic" | "Arab" => {
-            &[(0x600, 0x604), (0x606, 0x60b), (0x60d, 0x61a), (0x61c, 0x61e), (0x620, 0x6ff), (0x750, 0x77f), (0xfb50, 0xfdff), (0xfe70, 0xfefc)]
-        }
-        "Devanagari" | "Deva" => &[(0x900, 0x950), (0x955, 0x963), (0x966, 0x97f)],
-        "Han" | "Hani" => &[(0x2e80, 0x2fd5), (0x3005, 0x3007), (0x3021, 0x3029), (0x3038, 0x303b), (0x3400, 0x9fff), (0xf900, 0xfad9), (0x20000, 0x323af)],
-        "Hiragana" | "Hira" => &[(0x3041, 0x3096), (0x309d, 0x309f)],
-        "Katakana" | "Kana" => &[(0x30a1, 0x30fa), (0x30fd, 0x30ff), (0x31f0, 0x31ff), (0xff66, 0xff9d)],
-        "Hangul" | "Hang" => &[(0x1100, 0x11ff), (0x3131, 0x318e), (0xac00, 0xd7a3)],
-        "Khmer" | "Khmr" => &[(0x1780, 0x17f9), (0x19e0, 0x19ff)],
-        "Myanmar" | "Mymr" => &[(0x1000, 0x109f)],
+/// The general categories with this name, a bit for each in [`unidata::CATEGORIES`].
+fn category(name: &str) -> Option<u32> {
+    let short = match name {
+        "Letter" => "L",
+        "Cased_Letter" => "LC",
+        "Uppercase_Letter" => "Lu",
+        "Lowercase_Letter" => "Ll",
+        "Titlecase_Letter" => "Lt",
+        "Modifier_Letter" => "Lm",
+        "Other_Letter" => "Lo",
+        "Mark" | "Combining_Mark" => "M",
+        "Nonspacing_Mark" => "Mn",
+        "Spacing_Mark" => "Mc",
+        "Enclosing_Mark" => "Me",
+        "Number" => "N",
+        "Decimal_Number" | "digit" => "Nd",
+        "Letter_Number" => "Nl",
+        "Other_Number" => "No",
+        "Punctuation" | "punct" => "P",
+        "Connector_Punctuation" => "Pc",
+        "Dash_Punctuation" => "Pd",
+        "Open_Punctuation" => "Ps",
+        "Close_Punctuation" => "Pe",
+        "Initial_Punctuation" => "Pi",
+        "Final_Punctuation" => "Pf",
+        "Other_Punctuation" => "Po",
+        "Symbol" => "S",
+        "Math_Symbol" => "Sm",
+        "Currency_Symbol" => "Sc",
+        "Modifier_Symbol" => "Sk",
+        "Other_Symbol" => "So",
+        "Separator" => "Z",
+        "Space_Separator" => "Zs",
+        "Line_Separator" => "Zl",
+        "Paragraph_Separator" => "Zp",
+        "Other" => "C",
+        "Control" | "cntrl" => "Cc",
+        "Format" => "Cf",
+        "Surrogate" => "Cs",
+        "Private_Use" => "Co",
+        "Unassigned" => "Cn",
+        n if n.len() <= 2 => n,
         _ => return None,
-    })
+    };
+    let is_in = |c: &str| if short == "LC" { matches!(c, "Lu" | "Ll" | "Lt") } else { c == short || short.len() == 1 && c.starts_with(short) };
+    let all = unidata::CATEGORIES.iter().enumerate().filter(|c| is_in(c.1)).fold(0, |all, c| all | 1 << c.0);
+    (all != 0).then_some(all)
+}
+
+fn script(name: &str) -> Option<Prop> {
+    unidata::SCRIPTS.iter().position(|s| s.0 == name || s.1 == name).map(Prop::Script)
 }
 
 impl Prop {
     fn named(s: &str) -> Option<Prop> {
         if let Some((k, v)) = s.split_once('=') {
             return match k {
-                "Script" | "sc" | "Script_Extensions" | "scx" => script(v).map(Prop::Script),
-                "General_Category" | "gc" => Prop::named(v),
+                // The scripts that share a character are not known.
+                "Script" | "sc" | "Script_Extensions" | "scx" => script(v),
+                "General_Category" | "gc" => category(v).map(Prop::Category),
                 _ => None,
             };
         }
@@ -224,59 +207,27 @@ impl Prop {
             "Any" => Prop::Any,
             "ASCII" => Prop::Ascii,
             "Alphabetic" | "Alpha" => Prop::Alphabetic,
-            "L" | "Letter" => Prop::Letter,
-            "Lu" | "Uppercase_Letter" | "Uppercase" | "Upper" => Prop::Upper,
-            "Ll" | "Lowercase_Letter" | "Lowercase" | "Lower" => Prop::Lower,
-            "Lo" | "Other_Letter" => Prop::OtherLetter,
-            "M" | "Mark" | "Combining_Mark" | "Mn" | "Nonspacing_Mark" => Prop::Mark,
-            "N" | "Number" => Prop::Number,
-            "Nd" | "Decimal_Number" | "digit" => Prop::Digit,
-            "P" | "Punctuation" | "punct" => Prop::Punct,
-            "S" | "Symbol" => Prop::Symbol,
-            "Z" | "Separator" | "Zs" | "Space_Separator" => Prop::Separator,
-            "Cc" | "Control" | "cntrl" => Prop::Control,
+            "Uppercase" | "Upper" => Prop::Uppercase,
+            "Lowercase" | "Lower" => Prop::Lowercase,
             "White_Space" | "space" => Prop::White,
-            "Emoji" => Prop::Emoji,
-            "Emoji_Presentation" | "EPres" | "Extended_Pictographic" | "ExtPict" => Prop::Pictographic,
-            "Regional_Indicator" | "RI" => Prop::Script(&[(0x1f1e6, 0x1f1ff)]),
-            "Emoji_Modifier" | "EMod" => Prop::Script(&[(0x1f3fb, 0x1f3ff)]),
-            "Emoji_Component" | "EComp" => Prop::Script(&[
-                (0x23, 0x23),
-                (0x2a, 0x2a),
-                (0x30, 0x39),
-                (0x200d, 0x200d),
-                (0x20e3, 0x20e3),
-                (0xfe0f, 0xfe0f),
-                (0x1f1e6, 0x1f1ff),
-                (0x1f3fb, 0x1f3ff),
-                (0x1f9b0, 0x1f9b3),
-                (0xe0020, 0xe007f),
-            ]),
-            _ => return None,
+            _ => match category(s) {
+                Some(c) => Prop::Category(c),
+                None => Prop::Table(unidata::PROPERTIES.iter().find(|p| p.0 == s || p.1 == s)?.2),
+            },
         })
     }
     fn has(self, c: u32) -> bool {
-        let ch = char::from_u32(c);
-        let is = |f: fn(char) -> bool| ch.is_some_and(f);
+        let is = |f: fn(char) -> bool| char::from_u32(c).is_some_and(f);
         match self {
             Prop::Any => true,
             Prop::Ascii => c < 128,
             Prop::Alphabetic => is(char::is_alphabetic),
-            Prop::Letter => is(|c| c.is_alphabetic() && !c.is_numeric()) && !within(unidata::MARK, c) && !within(unidata::SYMBOL, c),
-            Prop::Upper => is(char::is_uppercase),
-            Prop::Lower => is(char::is_lowercase),
-            Prop::OtherLetter => Prop::Letter.has(c) && !is(|c| c.is_uppercase() || c.is_lowercase()),
-            Prop::Mark => within(unidata::MARK, c),
-            Prop::Number => is(char::is_numeric),
-            Prop::Digit => within(unidata::DIGIT, c),
-            Prop::Punct => within(unidata::PUNCT, c),
-            Prop::Symbol => within(unidata::SYMBOL, c),
-            Prop::Separator => is(char::is_whitespace) && !matches!(c, 9..=13 | 0x85),
-            Prop::Control => is(char::is_control),
+            Prop::Uppercase => is(char::is_uppercase),
+            Prop::Lowercase => is(char::is_lowercase),
             Prop::White => is(char::is_whitespace),
-            Prop::Emoji => within(PICTURES, c) || matches!(c, 0x23 | 0x2a | 0x30..=0x39 | 0x1f1e6..=0x1f1ff | 0x1f3fb..=0x1f3ff),
-            Prop::Pictographic => within(PICTURES, c),
-            Prop::Script(t) => within(t, c),
+            Prop::Category(all) => all >> in_runs(unidata::CATEGORY_RUNS, c) & 1 != 0,
+            Prop::Script(s) => in_runs(unidata::SCRIPT_RUNS, c) == s,
+            Prop::Table(t) => within(t, c),
         }
     }
 }

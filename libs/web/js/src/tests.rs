@@ -1162,3 +1162,19 @@ fn patterns_ask_for_the_methods_that_scripts_put_there() {
         ),
     ]);
 }
+
+/// The results are those of another engine.
+#[test]
+fn patterns_know_the_properties_of_characters() {
+    check(&[
+        (
+            r#"['Mn','Mc','Me','Cf','Cn','Sc','Pd','LC','Lt','Nl','Z','C','ID_Start','IDC','Emoji_Modifier_Base','Dash','Hex','sc=Thai','Script=Tamil','scx=Zyyy','sc=Grek','gc=Lo','Lowercase_Letter','Emoji','ExtPict','Other_Number','Cased'].map(n=>{const r=RegExp('^\\p{'+n+'}$','u');return [...'aZ1-ก\u0e34\u0903\u0488\u200d\u0378$\u01c5\u2160\xa0_\u261d\u{1f600}\u0b95α²#\u{1f3fb}'].map(c=>+r.test(c)).join('')}).join()"#,
+            r#"0000010000000000000000,0000001000000000000000,0000000100000000000000,0000000010000000000000,0000000001000000000000,0000000000100000000000,0001000000000000000000,1100000000010000001000,0000000000010000000000,0000000000001000000000,0000000000000100000000,0000000011000000000000,1100100000011000011000,1110111010011010011000,0000000000000001000000,0001000000000000000000,1010000000000000000000,0000110000000000000000,0000000000000000010000,0011000000100111100111,0000000000000000001000,0000100000000000010000,1000000000000000001000,0010000000000001100011,0000000000000001100000,0000000000000000000100,1100000000011000001000"#,
+        ),
+        (
+            r#"['Foo','sc=Foo','gc=X','Script','l'].map(n=>{try{RegExp('\\p{'+n+'}','u');return 1}catch(e){return e.name}}).join()"#,
+            r#"SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError"#,
+        ),
+        (r#"'x\u0e34y\u0903'.replace(/[\p{Mn}\p{Mc}\p{Me}]/gu,'')+'aB1'.replace(/\P{Lu}/gu,'')"#, r#"xyB"#),
+    ]);
+}
