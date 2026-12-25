@@ -217,6 +217,12 @@ returns to it. [docs/RELEASING.md](docs/RELEASING.md) is about making one.
 Try it in QEMU: `ochre suite --only install` installs on a blank disk and then
 starts that disk on its own.
 
+### VMware and other virtual machines
+
+`ochre build --arch x86_64`, then a new virtual machine of the type *Other, 64-bit* with **UEFI**
+firmware, 2 GB of memory, an empty disk of 4 GB or more and `build/ochre-x86_64.iso` in its CD drive.
+Where no disk has the system yet, it starts with the installer; *Try without installing* is there, too.
+
 ### Real hardware
 
 `ochre build --arch x86_64` produces `build/ochre-x86_64.iso`, a hybrid BIOS/UEFI
@@ -320,7 +326,8 @@ How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Copyright (c) 2026 Thirawat Sinlapasomsak. Ochre is free software under the GNU General Public
 License, version 3 (GPL-3.0-only, see [LICENSE](LICENSE)); it comes without any warranty.
-Third-party parts keep their own licences: Limine
+Third-party parts keep their own licences; `ochre build` puts all of them into `/sys/licences.txt`,
+which Settings › About shows. Among them: Limine
 (BSD-2-Clause), Noto fonts (SIL OFL), the Thai word list from hunspell-th (LGPL,
 `assets/dict/COPYING`), the English dictionary made from SCOWL (its own free licence,
 `assets/dict/README_en_US.txt`), the BASIC compiler and runner QBNex (GPL-3.0-or-later,
