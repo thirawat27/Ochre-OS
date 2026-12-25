@@ -378,11 +378,18 @@ impl Tab {
         net::save();
         // Asked first: what comes meanwhile is heard of the next time.
         let due = pool.is_due(self.part);
+        let answers = pool.take_answers(self.part);
+        let more = !answers.is_empty();
         if let Some(page) = &mut self.page {
-            pool.take_answers(self.part).into_iter().for_each(|a| page.answer(a));
+            answers.into_iter().for_each(|a| page.answer(a));
         }
-        // An answer may have led to more.
-        if !due && self.load.as_ref().is_some_and(|l| l.generation == self.part) && !pool.is_due(self.part) {
+        if due || self.load.as_ref().is_none_or(|l| l.generation != self.part) {
+            return;
+        }
+        if more {
+            // An answer may have led to more, and that may even be here already.
+            pool.wake();
+        } else {
             self.load = None;
             rt::println!("browser: page complete");
         }

@@ -191,6 +191,11 @@ impl Pool {
         lock(&self.shared.queue).counts.iter().any(|c| c.generation == generation && c.due > 0)
     }
 
+    /// Has the page looked at again, as if something was done.
+    pub fn wake(&self) {
+        (self.shared.wake)();
+    }
+
     /// Results finished since the last call.
     pub fn take_done(&self) -> Vec<(u64, Done)> {
         std::mem::take(&mut *lock(&self.shared.done))
