@@ -1,11 +1,13 @@
 //! The only program of the machine that has the drivers of Linux. It joins the network cards of the
-//! computer with the cable to Ochre, and tells Ochre whether that leads anywhere. What it says goes
-//! through the log of the kernel to that of Ochre.
+//! computer with the cable to Ochre, tells Ochre whether that leads anywhere, and plays its sound.
+//! What it says goes through the log of the kernel to that of Ochre.
 
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::time::Duration;
+
+mod sound;
 
 /// Where Ochre listens for whether there is a network (`LINK_PORT` of `vm/linux.rs`).
 const LINK_PORT: u16 = 0xc080;
@@ -25,6 +27,14 @@ fn main() {
     let Ok(mut log) = OpenOptions::new().write(true).open("/dev/kmsg") else { return };
     let version = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
     say(&mut log, &format!("Linux {} is up", version.trim()));
+    if let Ok(mut log) = log.try_clone() {
+        let of_sound = move || {
+            if let Err(e) = log.try_clone().and_then(sound::play) {
+                say(&mut log, &format!("no sound: {e}"));
+            }
+        };
+        std::thread::spawn(of_sound);
+    }
     if let Err(e) = network(&mut log) {
         say(&mut log, &format!("no network: {e}"));
     }
@@ -48,6 +58,9 @@ fn network(log: &mut File) -> io::Result<()> {
     let mut cards = Vec::new();
     for entry in fs::read_dir(CARDS)? {
         let card = entry?.file_name().to_string_lossy().into_owned();
+        if fs::read_to_string(format!("{CARDS}/{card}/address")).is_ok_and(|a| a.trim() == sound::LINE) {
+            continue;
+        }
         let Ok(driver) = fs::read_link(format!("{CARDS}/{card}/device/driver")) else { continue };
         let driver = driver.file_name().unwrap_or_default().to_string_lossy().into_owned();
         net.add(&card)?;
@@ -58,6 +71,7 @@ fn network(log: &mut File) -> io::Result<()> {
         }
     }
     net.up(BRIDGE)?;
+    let to_fail = fs::read_to_string("/proc/cmdline")?.contains("ochre.fail");
     let mut was = false;
     loop {
         let has_link = |card: &String| fs::read_to_string(format!("{CARDS}/{card}/carrier")).is_ok_and(|v| v.trim() == "1");
@@ -66,6 +80,9 @@ fn network(log: &mut File) -> io::Result<()> {
             was = is;
             say(log, if is { "there is a network" } else { "there is no network" });
             tell(is);
+        } else if is && to_fail {
+            // The kernel fails without its first program.
+            std::process::exit(1);
         }
         std::thread::sleep(Duration::from_secs(1));
     }
@@ -102,12 +119,16 @@ impl Net {
 
     /// The card is one more end of the bridge.
     fn add(&self, card: &str) -> io::Result<()> {
+        let mut r = Self::request(BRIDGE);
+        r.ifr_ifru.ifru_ifindex = self.index(card)?;
+        self.ask(ADD_TO_BRIDGE as _, &mut r)
+    }
+
+    fn index(&self, card: &str) -> io::Result<i32> {
         let mut r = Self::request(card);
         self.ask(libc::SIOCGIFINDEX as _, &mut r)?;
-        let index = unsafe { r.ifr_ifru.ifru_ifindex };
-        let mut r = Self::request(BRIDGE);
-        r.ifr_ifru.ifru_ifindex = index;
-        self.ask(ADD_TO_BRIDGE as _, &mut r)
+        // SAFETY: that is what was asked for.
+        Ok(unsafe { r.ifr_ifru.ifru_ifindex })
     }
 
     fn up(&self, card: &str) -> io::Result<()> {

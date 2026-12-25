@@ -1,0 +1,22 @@
+about: A sound card that is not for Ochre but for the machine with the drivers of Linux: what a program of Ochre plays goes there, and the card hears it
+arch: x86_64
+machine: iommu, wav, net=virtio, cmdline=vm=linux, cmdline=linux.pci=8086:2668
+fixture: media-files
+markers: linux: it gets | init: sound goes to pcmC0D0p | audio: linux 48000 Hz 2 ch
+after: wavplay: playing /home/Music/tone.flac
+forbidden: linux: Kernel panic | linux: the machine ended | it does not get | init: no sound | device stopped consuming | wavplay: not opened
+script:
+wait audio: linux 48000 Hz
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait wm: terminal is on the screen
+sleep 1000
+type run wavplay /home/Music/tone.flac
+key ret
+wait wavplay: playing /home/Music/tone.flac
+sleep 6000
+post:
+wav-sound

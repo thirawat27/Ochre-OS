@@ -13,14 +13,14 @@ use guest::lapic::{self, Lapic, Write};
 use guest::pci::{Bus, Device};
 use guest::virtio::{Memory, Net};
 
-use super::{Exit, Machine, device as given, iommu, nested};
+use super::{Exit, Machine, device as given, iommu, nested, sound};
 use crate::arch::apic::TSC_HZ;
 use crate::arch::port::{cpuid, rdtsc};
 use crate::drivers::pci;
 use crate::net::device::{self, NetDevice};
 use crate::sched::{self, WaitQueue};
 use crate::sync::SpinLock;
-use crate::{fs, hal};
+use crate::{audio, fs, hal};
 
 const KERNEL: &str = "/sys/drivers/linux";
 const FILES: &str = "/sys/drivers/linux.files";
@@ -47,6 +47,10 @@ const CARD_TABLE: usize = 0xe000_0000;
 const MOST: usize = 256;
 /// The program in the machine says here whether the cable goes on to a network.
 const LINK_PORT: u16 = CARD_PORTS + guest::virtio::PORTS;
+/// The line for sound: only the end in the machine is a card.
+const SOUND_MAC: [u8; 6] = [2, 0x0c, 0x4e, 0, 0, 4];
+const SOUND_PORTS: u16 = 0xc100;
+const SOUND_TABLE: usize = CARD_TABLE + 4096;
 
 /// What the machine waits for in `hlt`, beside its timer.
 static CHANGED: WaitQueue = WaitQueue::new();
@@ -117,18 +121,42 @@ impl Memory for nested::Memory {
     }
 }
 
-pub fn start() {
-    sched::spawn_kernel("linux", || match run() {
-        Ok(()) => klog!("linux: the machine is off"),
-        Err(why) => klog!("linux: the machine ended: {}", why),
-    });
+/// A machine that ends is started again, but not for ever.
+const TRIES: u32 = 5;
+/// One that ran so long was not started in vain.
+const LONG_MS: u64 = 60_000;
+
+/// `fail`: the first machine is to fail once it has a network, for the test suite.
+pub fn start(fail: bool) {
+    let keep_on = move || {
+        device::register(Box::new(Card));
+        let mut tries = 0;
+        loop {
+            let from = hal::now_ms();
+            // There is no way to end it, so every end is a failure of it.
+            let why = run(fail && tries == 0).err().unwrap_or_else(|| "it stopped".into());
+            klog!("linux: the machine ended: {}", why);
+            RUNS_ON.store(usize::MAX, Ordering::SeqCst);
+            *CABLE.lock() = Cable { to: VecDeque::new(), from: VecDeque::new(), up: false };
+            sound::gone();
+            device::notify();
+            tries = if hal::now_ms() - from > LONG_MS { 1 } else { tries + 1 };
+            if tries == TRIES {
+                klog!("linux: it failed {} times, so it stays off", TRIES);
+                return;
+            }
+            sched::sleep_ms(1000 * tries as u64);
+        }
+    };
+    sched::spawn_kernel("linux", keep_on);
 }
 
 struct Linux {
     machine: Machine,
     apic: Lapic,
     bus: Bus,
-    card: Arc<SpinLock<Net>>,
+    /// The cable, and the line for sound.
+    cards: [Arc<SpinLock<Net>>; 2],
     given: Vec<given::Shared>,
     /// The line that it writes.
     says: String,
@@ -136,7 +164,7 @@ struct Linux {
     rate: bool,
 }
 
-fn run() -> Result<(), String> {
+fn run(fail: bool) -> Result<(), String> {
     let read = |path| fs::read_file(path).map_err(|e| alloc::format!("{path}: error {e}"));
     let (image, files) = (read(KERNEL)?, read(FILES)?);
     let kernel = Kernel::read(&image)?;
@@ -145,7 +173,8 @@ fn run() -> Result<(), String> {
     for page in (0..MEMORY).step_by(4096) {
         machine.memory.add(page).ok_or("no memory left")?;
     }
-    for (at, data) in boot::layout(&kernel, &files, LINE, &platform)? {
+    let line = [LINE, if fail { " ochre.fail" } else { "" }].concat();
+    for (at, data) in boot::layout(&kernel, &files, &line, &platform)? {
         if !machine.memory.write(at, &data) {
             return Err("the kernel does not fit".into());
         }
@@ -153,25 +182,26 @@ fn run() -> Result<(), String> {
     machine.set_segments(boot::GDT_AT as u64, boot::GDT.len(), boot::CODE, boot::DATA);
     machine.registers.rsi = boot::PARAMETERS_AT as u64;
     klog!("linux: a machine with {} MiB starts", MEMORY >> 20);
-    machine.memory.add(CARD_TABLE).ok_or("no memory left")?;
-    let card = Arc::new(SpinLock::named("linux-card", Net::new(MAC_INSIDE, CARD_PORTS, CARD_TABLE)));
     let mut bus = Bus::default();
-    bus.devices.push(Box::new(OnBus(card.clone())));
+    let mut card = |mac, ports, table| {
+        machine.memory.add(table).ok_or("no memory left")?;
+        let card = Arc::new(SpinLock::named("linux-card", Net::new(mac, ports, table)));
+        bus.devices.push(Box::new(OnBus(card.clone())));
+        Ok::<_, String>(card)
+    };
+    let cards = [card(MAC_INSIDE, CARD_PORTS, CARD_TABLE)?, card(SOUND_MAC, SOUND_PORTS, SOUND_TABLE)?];
     let given = devices(&mut machine);
     for d in &given {
         bus.devices.push(Box::new(OnBus(d.clone())));
     }
-    let mut l = Linux { machine, apic: Lapic::new(0), bus, card, given, says: String::new(), rate: false };
-    device::register(Box::new(Card));
-    let end = l.serve();
-    *CABLE.lock() = Cable { to: VecDeque::new(), from: VecDeque::new(), up: false };
-    device::notify();
-    end
+    let mut l = Linux { machine, apic: Lapic::new(0), bus, cards, given, says: String::new(), rate: false };
+    l.serve()
 }
 
-/// Gives the machine the network cards that Ochre has no driver for, and what the command line says.
+/// Gives the machine the network cards that Ochre has no driver for, a sound card if Ochre has
+/// none, and what the command line says.
 fn devices(machine: &mut Machine) -> Vec<given::Shared> {
-    let all = pci::unused(|d| d.class == 0x02);
+    let all = pci::unused(|d| d.class == 0x02 || (d.class, d.subclass) == (0x04, 0x03) && !has_sound());
     if all.is_empty() {
         return Vec::new();
     }
@@ -191,6 +221,11 @@ fn devices(machine: &mut Machine) -> Vec<given::Shared> {
         }
     };
     all.iter().filter_map(give).collect()
+}
+
+/// A sound card of Ochre, not that of a machine before.
+fn has_sound() -> bool {
+    audio::present() && !sound::is_used()
 }
 
 struct OnBus<T>(Arc<SpinLock<T>>);
@@ -248,27 +283,30 @@ impl Linux {
 
     /// Frames from one end of the cable to the other, and the interrupts of that.
     fn carry(&mut self) {
-        let mut card = self.card.lock();
         let memory = &self.machine.memory;
-        let sent = card.sent(memory);
+        let [cable, line] = &self.cards;
+        let sent = cable.lock().sent(memory);
         let news = !sent.is_empty();
         {
             let mut c = CABLE.lock();
-            for frame in sent {
-                if c.from.len() < MOST {
-                    c.from.push_back(frame);
-                }
+            let room = MOST.saturating_sub(c.from.len());
+            c.from.extend(sent.into_iter().take(room));
+        }
+        for frame in line.lock().sent(memory) {
+            sound::came(&frame);
+        }
+        let next: [fn() -> Option<Vec<u8>>; 2] = [|| CABLE.lock().to.pop_front(), sound::next];
+        for (card, next) in self.cards.iter().zip(next) {
+            let mut card = card.lock();
+            while card.has_room(memory)
+                && let Some(frame) = next()
+            {
+                card.deliver(&frame, memory);
+            }
+            for vector in card.interrupts(memory) {
+                self.apic.request(vector);
             }
         }
-        while card.has_room(memory)
-            && let Some(frame) = { CABLE.lock().to.pop_front() }
-        {
-            card.deliver(&frame, memory);
-        }
-        for vector in card.interrupts(memory) {
-            self.apic.request(vector);
-        }
-        drop(card);
         for d in &self.given {
             let mut d = d.lock();
             let came = given::take_came(&d.function);
@@ -295,12 +333,11 @@ impl Linux {
     fn port(&mut self, port: u16, bytes: u8, write: bool) {
         let all = if bytes >= 4 { u32::MAX as u64 } else { (1 << (bytes * 8)) - 1 };
         let v = self.machine.registers.rax & all;
+        let card = self.cards.iter().find(|c| c.lock().is_mine(port));
         if write {
             match port {
                 _ if Bus::is_mine(port) => self.bus.write(port, bytes, v as u32),
-                _ if self.card.lock().is_mine(port) => {
-                    self.card.lock().write_port(port, v as u32);
-                }
+                _ if let Some(card) = card => _ = card.lock().write_port(port, v as u32),
                 LINK_PORT => {
                     CABLE.lock().up = v & 1 != 0;
                     device::notify();
@@ -313,7 +350,7 @@ impl Linux {
         }
         let answer = match port {
             _ if Bus::is_mine(port) => self.bus.read(port, bytes) as u64,
-            _ if self.card.lock().is_mine(port) => self.card.lock().read_port(port, bytes) as u64,
+            _ if let Some(card) = card => card.lock().read_port(port, bytes) as u64,
             // Nothing came, and the next byte can go.
             0x3fd => 0x60,
             0x3f9..=0x3ff => 0,

@@ -1,0 +1,8 @@
+about: The machine with the drivers of Linux fails while it has the network card. It is started again with the same card, and Ochre has a network again
+arch: x86_64
+machine: iommu, net=e1000e, cmdline=vm=linux, cmdline=linux.pci=8086:10d3, cmdline=linux.check=fail
+markers: linux: the machine ended: it stopped | selftest: PASS
+forbidden: it stays off | it does not get
+script:
+waitn 2 init: there is a network
+wait 10.0.2.15/24 gw 10.0.2.2 dns 10.0.2.3 (DHCP)

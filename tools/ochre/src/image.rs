@@ -206,7 +206,7 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
         Arch::Aarch64 => "BOOTAA64.EFI",
     };
     tar.add_file(&format!("boot/{loader}"), &fs::read(limine_dir().join(loader)).unwrap());
-    tar.add_file("boot/limine.conf", LIMINE_CONF.as_bytes());
+    tar.add_file("boot/limine.conf", installed_menu(arch).as_bytes());
     tar.add_file("version.txt", format!("{} ({})\n", abi::VERSION, arch.name()).as_bytes());
     tar.add_file("licences.txt", crate::licences::text().as_bytes());
     let folders = DESKTOP_FOLDERS.map(|f| f.to_string());
@@ -235,10 +235,10 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     out
 }
 
-/// What the machine with the drivers of Linux starts from, if `guest/build.sh` has built it.
+/// What the machine with the drivers of Linux starts from.
 fn add_driver_machine(tar: &mut Tar, arch: Arch) {
     let from = build_dir().join("guest");
-    if arch != Arch::X86_64 || !from.join("linux.files").is_file() {
+    if !has_driver_machine(arch) {
         return;
     }
     tar.add_dir("drivers");
@@ -356,11 +356,33 @@ const INSTALL_ENTRY: &str = "
     resolution: 1600x900x32
 ";
 
+/// Added to both menus if the system has the machine that this is about ([`has_driver_machine`]).
+/// Only who chooses it gets that machine: `vm=linux` starts it.
+const DRIVERS_ENTRY: &str = "
+/Ochre OS (more network and sound cards: drivers of Linux in a virtual machine, AMD only)
+    protocol: limine
+    path: boot():/boot/kernel
+    cmdline: vm=linux
+    module_path: boot():/boot/initrd.tar
+    module_cmdline: initrd
+    resolution: 1600x900x32
+";
+
+/// The menu of an installed disk.
+fn installed_menu(arch: Arch) -> String {
+    LIMINE_CONF.to_string() + if has_driver_machine(arch) { DRIVERS_ENTRY } else { "" }
+}
+
+/// Whether `guest/build.sh` has built what the machine with the drivers of Linux starts from.
+fn has_driver_machine(arch: Arch) -> bool {
+    arch == Arch::X86_64 && build_dir().join("guest/linux.files").is_file()
+}
+
 /// The kernel of the first entry of the medium.
 const MEDIUM: &str = "    path: boot():/boot/kernel\n    cmdline: medium\n";
 
 /// Menu entries of the boot medium by name, in order (Limine numbers them from 1).
-const BOOT_ENTRIES: [&str; 7] = ["normal", "verbose", "safe", "recovery", "text", "install", "try"];
+const BOOT_ENTRIES: [&str; 8] = ["normal", "verbose", "safe", "recovery", "text", "install", "try", "drivers"];
 
 /// The default boot entry asked for with `OCHRE_BOOT_ENTRY=<name>` (one of
 /// [`BOOT_ENTRIES`]), e.g. to test the recovery boot headlessly.
@@ -370,9 +392,10 @@ pub fn boot_entry_from_env() -> Option<String> {
 
 /// The Limine configuration for the boot image, with `entry` (one of
 /// [`BOOT_ENTRIES`]) as the default entry. The text-only medium has no installer with windows.
-fn limine_conf(entry: Option<&str>, args: Option<&str>, text_only: bool) -> String {
+fn limine_conf(entry: Option<&str>, args: Option<&str>, text_only: bool, drivers: bool) -> String {
     let medium = LIMINE_CONF.replacen("    path: boot():/boot/kernel\n", MEDIUM, 1) + INSTALL_ENTRY;
-    let mut conf = with_cmdline(if text_only { LIMINE_CONF } else { &medium }, args);
+    let menu = if text_only { LIMINE_CONF } else { &medium }.to_string() + if drivers { DRIVERS_ENTRY } else { "" };
+    let mut conf = with_cmdline(&menu, args);
     let Some(want) = entry.filter(|e| *e != "normal") else { return conf };
     match BOOT_ENTRIES.iter().position(|e| *e == want) {
         Some(i) => {
@@ -451,7 +474,7 @@ pub fn make_boot_image_with(arch: Arch, entry: Option<String>, args: Option<&str
             for f in signed {
                 fs::copy(desktop_dir(arch).join(f), iso_root.join("boot").join(f)).unwrap();
             }
-            fs::write(iso_root.join("boot/limine/limine.conf"), limine_conf(entry, args, text_only)).unwrap();
+            fs::write(iso_root.join("boot/limine/limine.conf"), limine_conf(entry, args, text_only, has_driver_machine(arch))).unwrap();
             fs::copy(root().join("assets/boot/menu.png"), iso_root.join("boot/limine/menu.png")).unwrap();
             for f in ["limine-bios.sys", "limine-bios-cd.bin", "limine-uefi-cd.bin"] {
                 fs::copy(limine_dir().join(f), iso_root.join("boot/limine").join(f)).unwrap();
@@ -490,7 +513,7 @@ pub fn make_boot_image_with(arch: Arch, entry: Option<String>, args: Option<&str
                 mcopy(&spec, &desktop_dir(arch).join(f), &format!("::/boot/{f}"));
             }
             let conf = b.join("limine.conf");
-            fs::write(&conf, limine_conf(entry, args, text_only)).unwrap();
+            fs::write(&conf, limine_conf(entry, args, text_only, has_driver_machine(arch))).unwrap();
             mcopy(&spec, &conf, "::/boot/limine/limine.conf");
             mcopy(&spec, &root().join("assets/boot/menu.png"), "::/boot/limine/menu.png");
             img
@@ -977,10 +1000,10 @@ mod tests {
 
     #[test]
     fn extra_kernel_arguments_reach_every_entry() {
-        let plain = limine_conf(None, None, false);
+        let plain = limine_conf(None, None, false, false);
         assert_eq!(plain.replacen("    cmdline: medium\n", "", 1), String::from(LIMINE_CONF) + INSTALL_ENTRY);
         assert_eq!(plain.matches("medium").count(), 1);
-        let c = limine_conf(None, Some("usbnet=rndis"), false);
+        let c = limine_conf(None, Some("usbnet=rndis"), false, false);
         let entries = plain.matches("    path: boot():/boot/kernel").count();
         assert_eq!(c.matches("usbnet=rndis").count(), entries);
         // The normal entry gets a command line, the others keep theirs.
@@ -989,7 +1012,7 @@ mod tests {
         assert!(c.contains("    cmdline: usbnet=rndis recovery\n"));
         assert!(c.contains("    cmdline: usbnet=rndis install\n"));
         assert_eq!(c.matches("    cmdline: ").count(), entries);
-        assert_eq!(limine_conf(None, None, true), LIMINE_CONF);
+        assert_eq!(limine_conf(None, None, true, false), LIMINE_CONF);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use guest::config::{Bar, ConfigSpace};
 use guest::given::{self, Function, Kind, MOST_INTERRUPTS};
@@ -12,12 +12,56 @@ use super::{Machine, iommu, linux};
 use crate::drivers::pci::PciDevice;
 use crate::mm::kvm;
 use crate::sync::SpinLock;
-use crate::{irq, percpu};
+use crate::{irq, percpu, sched};
 
 /// How many devices can be given away, and what came from each: a bit for every interrupt.
 const MOST_DEVICES: usize = 8;
 static CAME: [AtomicU32; MOST_DEVICES] = [const { AtomicU32::new(0) }; MOST_DEVICES];
-static GIVEN: AtomicUsize = AtomicUsize::new(0);
+/// The devices that were ever given, by their place, with the interrupts of Ochre that each keeps:
+/// a machine that starts again gets the same.
+static KNOWN: SpinLock<Vec<Known>> = SpinLock::named("linux-given", Vec::new());
+
+struct Known {
+    place: (u8, u8, u8),
+    vectors: Vec<u8>,
+}
+
+/// The number of the device in [`CAME`], and its first `n` interrupts.
+fn known(d: &PciDevice, n: usize) -> Result<(usize, Vec<u8>), &'static str> {
+    let mut all = KNOWN.lock();
+    let place = (d.bus, d.dev, d.func);
+    let slot = all.iter().position(|k| k.place == place).unwrap_or(all.len());
+    if slot == all.len() {
+        if slot == MOST_DEVICES {
+            return Err("too many devices");
+        }
+        all.push(Known { place, vectors: Vec::new() });
+    }
+    let vectors = &mut all[slot].vectors;
+    while vectors.len() < n {
+        let (vector, ..) = irq::alloc_msi(came, slot * MOST_INTERRUPTS + vectors.len()).ok_or("no interrupts left")?;
+        vectors.push(vector as u8);
+    }
+    CAME[slot].store(0, Ordering::Release);
+    Ok((slot, vectors[..n].to_vec()))
+}
+
+/// Puts the device back to how it was when the computer started, if it can do that by itself: the
+/// machine before may have left it in any state. (Else its driver has to.)
+fn reset(d: &PciDevice) {
+    const CAN_RESET: u32 = 1 << 28;
+    const RESET: u16 = 1 << 15;
+    let Some(cap) = d.find_cap(0x10).filter(|cap| d.read32(cap + 4) & CAN_RESET != 0) else { return };
+    let header: [u32; 16] = core::array::from_fn(|i| d.read32(i * 4));
+    let control = d.read16(cap + 8);
+    d.write16(cap + 8, control | RESET);
+    // "PCI Express Base Specification", 6.6.2.
+    sched::sleep_ms(100);
+    for (i, v) in header.into_iter().enumerate().skip(3) {
+        d.write32(i * 4, v);
+    }
+    d.write16(cap + 8, control);
+}
 
 pub type Shared = Arc<SpinLock<given::Given<Real>>>;
 
@@ -79,13 +123,14 @@ pub fn give(d: &PciDevice, machine: &mut Machine, window: &mut Window) -> Result
     const NO_MEMORY: &str = "no memory left";
     // It does nothing while it changes hands.
     d.write16(4, 0);
+    reset(d);
     let look = Look(*d);
     let table = given::table(&look);
     if table.is_none() && d.find_cap(5).is_none() {
         return Err("it has only interrupts by wire");
     }
-    let slot = GIVEN.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < MOST_DEVICES).then_some(n + 1));
-    let slot = slot.map_err(|_| "too many devices")?;
+    let interrupts = table.map_or(1, |t| t.entries.min(MOST_INTERRUPTS));
+    let (slot, vectors) = known(d, interrupts)?;
     let given = iommu::give(d, &machine.memory, machine.tag())?;
     let mut bars = Vec::new();
     let mut places = Vec::new();
@@ -119,10 +164,8 @@ pub fn give(d: &PciDevice, machine: &mut Machine, window: &mut Window) -> Result
         }
         real = Some((kvm::map_mmio(from + t.offset, t.entries * 16), t.entries));
     }
-    let interrupts = table.map_or(1, |t| t.entries.min(MOST_INTERRUPTS));
-    for i in 0..interrupts {
-        let (vector, ..) = irq::alloc_msi(came, slot * MOST_INTERRUPTS + i).ok_or("no interrupts left")?;
-        given.set_interrupt(i, vector as u8, percpu::get(0).hw_id.load(Ordering::Relaxed) as u8)?;
+    for (i, vector) in vectors.into_iter().enumerate() {
+        given.set_interrupt(i, vector, percpu::get(0).hw_id.load(Ordering::Relaxed) as u8)?;
     }
     let config = ConfigSpace::new(bars, false, given::express(&look), None);
     let real = Real { pci: *d, table: real, interrupts, slot, _given: given };

@@ -65,6 +65,13 @@ jobs:
           sudo apt-get install -y xorriso mtools dosfstools e2fsprogs clang lld
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup show
+      - name: Guest kernel
+        if: matrix.arch == 'x86_64'
+        timeout-minutes: 40
+        run: |
+          sudo apt-get install -y flex bison bc libelf-dev
+          rustup target add x86_64-unknown-linux-musl
+          guest/build.sh "$RUNNER_TEMP/guest"
       - name: Build
         timeout-minutes: 90
         env:

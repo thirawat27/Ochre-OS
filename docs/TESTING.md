@@ -104,6 +104,9 @@ the whole suite.
 | `screens` | core | a second monitor (1280×720) is plugged into a virtio-gpu while the system runs; the Terminal is dragged over to it and maximised there, and comes back when it is pulled out; `selftest screens` logs the screens and windows, and pictures of parts that no screen has are refused |
 | `screens-layout` | core | the main screen, the order and the size of the second screen are chosen in Settings and are the same after a restart |
 | `net-rtl8139` | compatibility | DHCP, IPv6, HTTP and ping through a Realtek RTL8139; a 404 and a closed port give errors |
+| `vm`, `vm-device` | security | a small program in a virtual machine (AMD's SVM, emulated), and a device given to one, try to get out: ports, memory, interrupts ([DRIVERS.md](DRIVERS.md)) |
+| `vm-linux`, `vm-lan`, `vm-sound`, `vm-restart` | core | Linux in such a machine starts, drives a network card and a sound card for Ochre, and does so again after a failure |
+| `terminal-ahead` | core | lines typed while a program runs are run after it |
 | `net-igb` | compatibility | the same through an Intel 82576 server card |
 | `net-burst`, `net-burst-igb` | core | 200 frames at once (`burst.py`): the network card loses none of them; one case with the usual card, one with an Intel 82576 |
 | `net-usb` | compatibility | QEMU's USB network adapter (CDC-ECM) as the only card: DHCP, IPv6 SLAAC, HTTP (a 404 too) and ping; the USB keyboard and tablet beside it are not taken for network cards, no frame is dropped |
@@ -370,7 +373,7 @@ failed post check fails the case.
 
 **Machine options**: `usb-hid`, `usb-hub`, `wav` (record sound), `gic2`, `acpi-off`,
 `iommu` (x86_64: an IOMMU of AMD, and the device `edu`, which copies memory),
-`disk=virtio|ahci|nvme|ide|scsi`, `net=none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`, `igb`,
+`disk=virtio|ahci|nvme|ide|scsi`, `net=none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`, `igb`, `e1000e`,
 `usb` for QEMU's `usb-net`, `user` for the architecture's default PCI card; e.g. `net=user+usb`;
 each card has its own user network, the devices are `nic0`, `nic1`, ... and `usbnet<N>`),
 `gpu=std|virtio`, `smp=N`, `audio=hda|ac97|sb16|virtio|none`, `rng` (a virtio entropy device) or

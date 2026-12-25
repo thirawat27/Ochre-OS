@@ -107,7 +107,8 @@ the power goes off. See [SERVICES.md](SERVICES.md). One of them, `peer`, connect
 others; it is off at first. See [PEERS.md](PEERS.md).
 
 The boot menu (press a key within 2 s) offers verbose, safe mode (one CPU),
-recovery, text mode and, on the boot medium only, install. `ochre` writes the Limine configuration
+recovery, text mode, the drivers of Linux ([DRIVERS.md](DRIVERS.md)) and, on the boot medium only,
+install. `ochre` writes the Limine configuration
 (`tools/ochre/src/image.rs`).
 
 **Installing** (`userland/desktop/installer`): the kernel lists whole disks (`DISK_LIST`: size,

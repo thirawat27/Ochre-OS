@@ -10,6 +10,7 @@ mod device;
 mod iommu;
 mod linux;
 mod nested;
+mod sound;
 mod svm;
 mod table;
 
@@ -35,7 +36,7 @@ fn wants_linux(cmdline: &str) -> bool {
 /// the system are there.
 pub fn start(cmdline: &str) {
     if wants_linux(cmdline) {
-        linux::start();
+        linux::start(cmdline.split_whitespace().any(|w| w == "linux.check=fail"));
     }
 }
 
