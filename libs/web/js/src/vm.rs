@@ -2126,6 +2126,7 @@ impl Interp {
             Value::Str(_) => 3,
             Value::Sym(_) => 4,
             Value::BigInt(_) => 5,
+            Value::Obj(NOT_THERE) => 7,
             Value::Obj(_) if self.is_callable(v) => 6,
             Value::Obj(_) => 0,
             _ => 7,
@@ -2135,7 +2136,10 @@ impl Interp {
 
     pub fn loose_eq(&mut self, a: &Value, b: &Value) -> R<bool> {
         Ok(match (a, b) {
-            _ if a.is_nullish() || b.is_nullish() => a.is_nullish() && b.is_nullish(),
+            _ if a.is_nullish() || b.is_nullish() => {
+                let none = |v: &Value| v.is_nullish() || matches!(v, Value::Obj(NOT_THERE));
+                none(a) && none(b)
+            }
             (Value::Num(_), Value::Num(_)) | (Value::Str(_), Value::Str(_)) | (Value::Obj(_), Value::Obj(_)) => a.strict_eq(b),
             (Value::Bool(_), Value::Bool(_)) | (Value::Sym(_), Value::Sym(_)) | (Value::BigInt(_), Value::BigInt(_)) => a.strict_eq(b),
             (Value::Bool(x), _) => self.loose_eq(&Value::Num(*x as u8 as f64), b)?,

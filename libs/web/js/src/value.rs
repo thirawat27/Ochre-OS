@@ -10,6 +10,10 @@ pub use crate::jsstr::{Flat, JsStr, StrBuf};
 pub type ObjId = u32;
 /// No object (in accessor halves).
 pub const NONE: ObjId = u32::MAX;
+/// The one object that says it is not there: `typeof` gives "undefined", a condition takes it as
+/// false and it is `== null`. A document has it as `document.all`: old pages ask for it to know
+/// an old browser, and libraries compare values with it.
+pub const NOT_THERE: ObjId = 0;
 
 #[derive(Clone, Debug, Default)]
 pub enum Value {
@@ -61,7 +65,7 @@ impl Value {
             Value::Num(n) => *n != 0.0 && !n.is_nan(),
             Value::Str(s) => !s.is_empty(),
             Value::BigInt(b) => !b.is_zero(),
-            Value::Undefined | Value::Null | Value::Empty => false,
+            Value::Undefined | Value::Null | Value::Empty | Value::Obj(NOT_THERE) => false,
             _ => true,
         }
     }

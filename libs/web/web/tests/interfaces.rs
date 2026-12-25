@@ -256,6 +256,14 @@ fn lists_follow_the_document() {
         eval(&mut p, "u.append(f);let k=0;for(const x of n){x.remove();k++}k+','+n.length+','+[...n].length+','+Array.prototype.slice.call(n).length"),
         "3,2,2,2"
     );
+    // The list of all elements says that it is not there, as pages and libraries expect.
+    assert_eq!(
+        eval(
+            &mut p,
+            "const l=document.all;[typeof l,!l,l==null,l===undefined,(l??1)===l,l.length===document.getElementsByTagName('*').length,l[0].tagName,l===document.all].join()"
+        ),
+        "undefined,true,true,false,true,true,HTML,true"
+    );
     // What a query found stays.
     assert_eq!(eval(&mut p, "const q=u.querySelectorAll('*');const m=q.length;u.innerHTML='';m===q.length&&n.length===0&&Object.keys(n).length===0"), "true");
 }

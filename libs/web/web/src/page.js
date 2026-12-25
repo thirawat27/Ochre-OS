@@ -1086,6 +1086,7 @@ add(h.Document, {
     queryCommandSupported() { return false; },
     elementFromPoint(x, y) { return this.elementsFromPoint(x, y)[0] ?? null; },
     elementsFromPoint(x, y) { return h.at(Number(x) || 0, Number(y) || 0); },
+    get all() { return h.all(); },
     get visibilityState() { return "visible"; },
     get hidden() { return false; },
     get scrollingElement() { return this.documentElement; },

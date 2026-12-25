@@ -46,7 +46,7 @@ mod vm;
 
 pub use heap::{Kind, Marker, PropKey};
 pub use interp::{Ctl, Host, Interp, NativeCall, NativeFn, Res, ResolveUrl, arg};
-pub use value::{JsStr, ObjId, Value};
+pub use value::{JsStr, NOT_THERE, ObjId, Value};
 
 #[cfg(test)]
 mod tests;

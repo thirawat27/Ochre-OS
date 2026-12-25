@@ -299,6 +299,9 @@ impl Interp {
             strings_made: crate::jsstr::made(),
             native_base: stack_mark(),
         };
+        let first = it.heap.alloc(Kind::Ordinary, None);
+        debug_assert_eq!(first, NOT_THERE);
+        it.roots.push(Value::Obj(NOT_THERE));
         crate::builtins::install(&mut it);
         it.steps = 0;
         it

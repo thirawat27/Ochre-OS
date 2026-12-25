@@ -19,7 +19,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use js::{Ctl, Interp, Kind, Marker, NativeFn, ObjId, Res, Value};
+use js::{Ctl, Interp, Kind, Marker, NOT_THERE, NativeFn, ObjId, Res, Value};
 
 use crate::Limits;
 use crate::css::selector::{self, MatchCtx, Selector};
@@ -2589,6 +2589,18 @@ fn install_helpers(it: &mut Interp, h: ObjId) {
             u.origin(),
         ];
         it.new_array(parts.iter().map(|p| Value::str(p)).collect())
+    });
+    // All elements of the page, in the object that says it is not there.
+    def(it, h, "all", 0, |it, _, _, _| {
+        outdate(it);
+        if it.obj(NOT_THERE).proto.is_none() {
+            let d = dom(it);
+            let (i, p) = (d.lists.all.len(), d.protos.node_list);
+            d.lists.all.push((d.doc.root(), Find::Tag("*".into()), NOT_THERE));
+            let o = it.obj_mut(NOT_THERE);
+            (o.kind, o.proto) = (Kind::Stale(i as u64), Some(p));
+        }
+        Ok(Value::Obj(NOT_THERE))
     });
     def(it, h, "address", 0, |it, _, _, _| Ok(Value::str(&dom(it).url.clone())));
     def(it, h, "setAddress", 1, |it, _, a, _| {
