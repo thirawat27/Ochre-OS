@@ -260,7 +260,9 @@ impl js::Host for Dom {
         let p = self.protos;
         [p.node, p.element, p.text, p.comment, p.document, p.fragment, p.node_list, p.doctype, p.html, p.svg, p.unknown].into_iter().for_each(|o| m.obj(o));
         self.kinds.values().for_each(|&o| m.obj(o));
-        [p.event, p.mouse_event, p.key_event, p.input_event, p.focus_event, p.animation_event, p.transition_event, p.dom_exception].into_iter().for_each(|o| m.obj(o));
+        [p.event, p.mouse_event, p.key_event, p.input_event, p.focus_event, p.animation_event, p.transition_event, p.dom_exception]
+            .into_iter()
+            .for_each(|o| m.obj(o));
     }
     fn dropped(&mut self, _: u64, _: ObjId) {}
 }
@@ -1283,7 +1285,21 @@ impl ScriptHost {
                     }
                     let d = dom(&mut it);
                     d.kinds = all;
-                    d.protos = Protos { doctype, html, svg, unknown, event, mouse_event, key_event, input_event, focus_event, animation_event, transition_event, dom_exception, ..d.protos };
+                    d.protos = Protos {
+                        doctype,
+                        html,
+                        svg,
+                        unknown,
+                        event,
+                        mouse_event,
+                        key_event,
+                        input_event,
+                        focus_event,
+                        animation_event,
+                        transition_event,
+                        dom_exception,
+                        ..d.protos
+                    };
                     (d.hooks.go, d.hooks.go_hash, d.hooks.import_map) = (go, go_hash, import_map);
                 }
                 "tree" => {

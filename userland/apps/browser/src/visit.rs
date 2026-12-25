@@ -184,16 +184,19 @@ fn visit() {
     let began = Instant::now();
     p.run_scripts(&texts);
     println!("scripts of the page: {:?}", began.elapsed());
-    let mut busy = Duration::ZERO;
+    let (mut scripts, mut layout, mut frames) = (Duration::ZERO, Duration::ZERO, 0);
     while began.elapsed() < Duration::from_secs(stay) {
         let now = Instant::now();
         answers.try_iter().for_each(|a| p.answer(a));
         p.tick();
+        scripts += now.elapsed();
+        let (now, before) = (Instant::now(), p.version);
         p.resolve(VIEW);
-        busy += now.elapsed();
+        layout += now.elapsed();
+        frames += u32::from(p.version != before);
         std::thread::sleep(Duration::from_millis(5));
     }
-    println!("busy {busy:?}, title {:?}", p.title());
+    println!("scripts later: {scripts:?}, layout: {layout:?} for {frames} frames, still moves: {}, title {:?}", p.is_animating(), p.title());
     if let Ok(code) = std::env::var("OCHRE_VISIT_RUN") {
         p.run(&format!("console.log(eval({code:?}))"));
     }

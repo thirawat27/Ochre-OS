@@ -1406,14 +1406,22 @@ hide(g, "getComputedStyle", function getComputedStyle(e, pseudo) {
 });
 
 // Media queries about the size of the window and a few preferences.
+const length = (v) => parseFloat(v) * (/r?em$/.test(v) ? 16 : 1);
+const RANGE = /^\(\s*(?:([\d.]+(?:px|r?em)?)\s*([<>]=?|=)\s*)?(width|height)\s*(?:([<>]=?|=)\s*([\d.]+(?:px|r?em)?)\s*)?\)$/;
+const compare = (a, how, b) => how[0] === "<" && a < b || how[0] === ">" && a > b || how.endsWith("=") && a === b;
 function media(query) {
     return query.toLowerCase().split(",").some((q) => {
         q = q.trim();
         const not = /^not\s/.test(q);
         const ok = q.replace(/^(not|only)\s+/, "").split(/\s+and\s+/).every((p) => {
             if (/^(all|screen)?$/.test(p)) return true;
+            const r = RANGE.exec(p);
+            if (r && (r[1] || r[5])) {
+                const now = r[3] === "width" ? g.innerWidth : g.innerHeight;
+                return (!r[1] || compare(length(r[1]), r[2], now)) && (!r[5] || compare(now, r[4], length(r[5])));
+            }
             const [, k, v] = /^\(\s*([a-z-]+)\s*(?::\s*([^)]*?)\s*)?\)$/.exec(p) ?? [];
-            const px = parseFloat(v) * (/r?em$/.test(v) ? 16 : 1), w = g.innerWidth, t = g.innerHeight;
+            const px = length(v), w = g.innerWidth, t = g.innerHeight;
             switch (k) {
                 case "min-width": return w >= px;
                 case "max-width": return w <= px;
@@ -1457,6 +1465,48 @@ g.addEventListener("resize", () => {
         w[0].dispatchEvent(e);
     }
 });
+
+// The style sheets bring the fonts, and the layout does not wait for them, so scripts need not either.
+class FontFace {
+    #why = null;
+    constructor(family, source, more = {}) {
+        for (const k of ["style", "weight", "stretch", "display"]) this[k] = str(more[k] ?? (k === "display" ? "auto" : "normal"));
+        Object.assign(this, { family: str(family), unicodeRange: str(more.unicodeRange ?? "U+0-10FFFF"), featureSettings: str(more.featureSettings ?? "normal"), status: "unloaded" });
+    }
+    // A font that a script brings is not used.
+    load() {
+        this.status = "error";
+        this.#why ??= Promise.reject(new DOMException("fonts of scripts are not supported", "NetworkError"));
+        return this.#why;
+    }
+    get loaded() { return this.#why ?? new Promise(() => {}); }
+}
+class FontFaceSet extends EventTarget {
+    #all = new Set();
+    #ready = Promise.resolve(this);
+    onloading = null;
+    onloadingdone = null;
+    onloadingerror = null;
+    get ready() { return this.#ready; }
+    get status() { return "loaded"; }
+    get size() { return this.#all.size; }
+    add(f) { this.#all.add(f); return this; }
+    delete(f) { return this.#all.delete(f); }
+    clear() { this.#all.clear(); }
+    has(f) { return this.#all.has(f); }
+    forEach(f, t) { this.#all.forEach((x) => f.call(t, x, x, this)); }
+    keys() { return this.#all.keys(); }
+    values() { return this.#all.values(); }
+    entries() { return this.#all.entries(); }
+    [Symbol.iterator]() { return this.#all.values(); }
+    check() { return true; }
+    load() { return Promise.resolve([]); }
+}
+for (const C of [FontFace, FontFaceSet]) {
+    tag(C.prototype, C.name);
+    hide(g, C.name, C);
+}
+hide(g.document, "fonts", new FontFaceSet());
 
 function storage(i) {
     const s = Object.create(Storage.prototype);

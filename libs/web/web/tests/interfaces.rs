@@ -198,6 +198,31 @@ fn boxes_scroll_as_far_as_they_can() {
 }
 
 #[test]
+fn queries_have_ranges() {
+    check(
+        "",
+        &[(
+            "['(width >= 800px)', '(width > 800px)', '(500px < width <= 50em)', '(height = 600px)', '(width < 800px)', 'not (width < 800px)', '(900px >= width)', '(width >=)'].map(q => +matchMedia(q).matches).join('')",
+            "10110110",
+        )],
+    );
+}
+
+#[test]
+fn fonts_are_there_already() {
+    let mut h = page("");
+    assert_eq!(
+        eval(
+            &mut h,
+            "document.fonts.ready.then(f => out = [f === document.fonts, f.status, f.check('12px a'), f.size, [...f].length, document.fonts instanceof EventTarget].join()); new FontFace('a', 'url(x)').load().catch(e => why = e.name); 0"
+        ),
+        "0"
+    );
+    settle(&mut h);
+    assert_eq!(eval(&mut h, "out + why"), "true,loaded,true,0,0,trueNetworkError");
+}
+
+#[test]
 fn media_say_that_they_cannot_play() {
     let mut h = page("<video id=v src=x.mp4></video>");
     eval(&mut h, "var log = []; v.onerror = () => log.push('error ' + v.error.code); v.load(); v.play().catch(e => log.push(e.name))");
