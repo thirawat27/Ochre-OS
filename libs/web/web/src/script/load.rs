@@ -175,6 +175,8 @@ impl ScriptHost {
         let d = self.dom();
         *d.modules.base.borrow_mut() = base(d);
         self.read_import_maps();
+        let plant = self.dom().hooks.plant.clone();
+        self.call(&plant, Vec::new());
         let d = self.dom();
         let scripts: Vec<NodeId> = d.doc.descendants(0).filter(|&n| d.doc.is_element(n, "script") && is_script(&d.doc, n)).collect();
         d.started.extend(&scripts);

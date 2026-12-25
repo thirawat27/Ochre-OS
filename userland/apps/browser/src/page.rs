@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -224,6 +224,10 @@ struct Scripts {
     /// Scripts that must run in this order, each with its address, and with its text once it came.
     in_order: VecDeque<(usize, Option<(String, Option<String>)>)>,
     styles: Styles,
+    /// See [`ScriptHost::scopes`].
+    scopes: BTreeMap<usize, String>,
+    /// The texts of style sheets of shadow trees, and as they are shown.
+    sheets: HashMap<usize, (String, Rc<str>)>,
     /// The places of the elements are not told since the page was scrolled.
     moved: Cell<bool>,
 }
@@ -435,18 +439,24 @@ fn flatten(dom: &mut BaseDocument) {
 }
 
 /// Puts what is in `noscript` elements into an attribute of theirs: scripts run here, so it is
-/// text for them and nothing that is shown or loaded.
-fn hush(html: &str) -> Cow<'_, str> {
+/// text for them and nothing that is shown or loaded. Also returns the comments, which Blitz does
+/// not keep.
+fn hush(html: &str) -> (Cow<'_, str>, Vec<&str>) {
     let b = html.as_bytes();
     let find = |from: usize, what: &str| (from..(b.len() + 1).saturating_sub(what.len())).find(|&i| b[i..i + what.len()].eq_ignore_ascii_case(what.as_bytes()));
-    let (mut out, mut done, mut i) = (String::new(), 0, 0);
+    let (mut out, mut done, mut i, mut comments) = (String::new(), 0, 0, Vec::new());
     while i < b.len() {
         if b[i] != b'<' {
             i += 1;
             continue;
         }
         if b[i..].starts_with(b"<!--") {
-            let Some(end) = find(i + 4, "-->") else { break };
+            // `<!-->` and `<!--->` are whole ones.
+            let Some(end) = [2, 3].into_iter().map(|n| i + n).find(|&at| b[at..].starts_with(b"-->")).or_else(|| find(i + 4, "-->")) else {
+                comments.push(&html[i + 4..]);
+                break;
+            };
+            comments.push(html.get(i + 4..end).unwrap_or(""));
             i = end + 3;
             continue;
         }
@@ -480,10 +490,10 @@ fn hush(html: &str) -> Cow<'_, str> {
         i = end;
     }
     if done == 0 {
-        return Cow::Borrowed(html);
+        return (Cow::Borrowed(html), comments);
     }
     out.push_str(&html[done..]);
-    Cow::Owned(out)
+    (Cow::Owned(out), comments)
 }
 
 /// Properties that style sheets may give the parts of a drawing.
@@ -645,11 +655,13 @@ fn lend_parts(dom: &mut BaseDocument) {
     }
 }
 
-/// A copy of the tree for the scripts.
-fn copy(dom: &BaseDocument) -> (web::Document, Vec<Option<NodeId>>, HashMap<NodeId, usize>) {
+/// A copy of the tree for the scripts. What is in templates is for them alone and leaves the tree
+/// that is shown.
+fn copy(dom: &mut BaseDocument, comments: &[&str]) -> (web::Document, Vec<Option<NodeId>>, HashMap<NodeId, usize>) {
     let mut doc = web::Document::new(web::Limits::default());
     let root = dom.root_node().id;
     let (mut shown, mut known) = (vec![Some(root)], HashMap::from([(root, 0)]));
+    let (mut templates, mut noted) = (Vec::new(), Vec::new());
     // Parents come before their children, and children in their order.
     let mut left: Vec<(NodeId, usize)> = dom.root_node().children.iter().rev().map(|c| (*c, 0)).collect();
     while let Some((id, parent)) = left.pop() {
@@ -665,7 +677,10 @@ fn copy(dom: &BaseDocument) -> (web::Document, Vec<Option<NodeId>>, HashMap<Node
                     .collect(),
             },
             NodeData::Text(t) => web::dom::NodeData::Text(t.content.clone()),
-            NodeData::Comment { .. } => web::dom::NodeData::Comment(String::new()),
+            NodeData::Comment { .. } => {
+                noted.push(shown.len());
+                web::dom::NodeData::Comment(String::new())
+            }
             _ => continue,
         };
         let n = doc.create(data);
@@ -678,6 +693,26 @@ fn copy(dom: &BaseDocument) -> (web::Document, Vec<Option<NodeId>>, HashMap<Node
             shown.push(None);
         }
         left.extend(node.children.iter().rev().map(|c| (*c, n)));
+        if let Some(inside) = node.element_data().and_then(|e| e.template_contents) {
+            templates.push(inside);
+            left.extend(dom.get_node(inside).into_iter().flat_map(|t| t.children.iter().rev()).map(|c| (*c, n)));
+        }
+    }
+    // They are in the order of the text, unless the page is written in a strange way.
+    if noted.len() == comments.len() {
+        for (n, text) in noted.into_iter().zip(comments) {
+            doc.nodes[n].data = web::dom::NodeData::Comment(text.to_string());
+        }
+    }
+    for t in templates.into_iter().rev() {
+        let mut left = dom.get_node(t).map(|t| t.children.to_vec()).unwrap_or_default();
+        while let Some(id) = left.pop() {
+            left.extend(dom.get_node(id).into_iter().flat_map(|n| n.children.iter()));
+            if let Some(n) = known.remove(&id) {
+                shown[n] = None;
+            }
+        }
+        dom.mutate().remove_and_drop_all_children(t);
     }
     (doc, shown, known)
 }
@@ -691,6 +726,23 @@ impl Scripts {
         self.known.insert(id, n);
     }
 
+    /// The attributes that tell which style sheets of shadow trees are for an element.
+    fn marks(&self, n: usize) -> impl Iterator<Item = (&str, &str)> {
+        let marks = if self.scopes.is_empty() { [None; 2] } else { self.host.marks(&self.scopes, n) };
+        [web::css::scope::TREE, web::css::scope::HOST].into_iter().zip(marks).filter_map(|(k, v)| Some((k, v?)))
+    }
+
+    /// The text of a style sheet that is for one part of the page only, as it is shown.
+    fn scoped(&mut self, n: usize) -> Option<Rc<str>> {
+        let doc = self.host.doc();
+        let web::dom::NodeData::Text(t) = &doc.node(n).data else { return None };
+        let style = doc.node(n).parent.filter(|p| doc.is_element(*p, "style") && self.host.is_scoped(*p))?;
+        if self.sheets.get(&n).is_none_or(|s| s.0 != *t) {
+            self.sheets.insert(n, (t.clone(), web::css::scope::scope(t, &style.to_string()).into()));
+        }
+        Some(self.sheets[&n].1.clone())
+    }
+
     fn shown(&self, n: usize) -> Option<NodeId> {
         self.shown.get(n).copied().flatten()
     }
@@ -701,15 +753,17 @@ impl Scripts {
         let mut left = vec![(n, None, svg, self.host.doc().depth(n))];
         while let Some((n, parent, svg, depth)) = left.pop() {
             let mut svg = svg;
+            let scoped = self.scoped(n);
             let id = match &self.host.doc().node(n).data {
                 web::dom::NodeData::Element { name, attrs } => {
                     svg |= name == "svg";
                     let space = if svg { ns!(svg) } else { ns!(html) };
-                    let attrs = attrs.iter().map(|a| Attribute { name: html_name(&a.name), value: a.value.as_str().into() }).collect();
+                    let attrs = attrs.iter().map(|a| (a.name.as_str(), a.value.as_str())).chain(self.marks(n));
+                    let attrs = attrs.map(|(k, v)| Attribute { name: html_name(k), value: v.into() }).collect();
                     let name = QualName::new(None, space, LocalName::from(name.as_str()));
                     dom.mutate().create_element(name, attrs)
                 }
-                web::dom::NodeData::Text(t) => dom.create_text_node(t),
+                web::dom::NodeData::Text(t) => dom.create_text_node(scoped.as_deref().unwrap_or(t)),
                 _ => dom.mutate().create_comment_node(""),
             };
             self.show(n, id);
@@ -727,6 +781,7 @@ impl Scripts {
 
     /// Brings what the scripts changed into the tree that is shown.
     fn sync(&mut self, dom: &mut BaseDocument) {
+        self.scopes = self.host.scopes();
         let mut left = vec![(0, 0)];
         while let Some((n, depth)) = left.pop() {
             let Some(id) = self.shown(n).filter(|_| depth <= DEPTH) else { continue };
@@ -741,21 +796,29 @@ impl Scripts {
         }
     }
 
-    fn sync_node(&self, dom: &mut BaseDocument, n: usize, id: NodeId) {
+    fn sync_node(&mut self, dom: &mut BaseDocument, n: usize, id: NodeId) {
+        let scoped = self.scoped(n);
         match &self.host.doc().node(n).data {
             web::dom::NodeData::Element { attrs, .. } => {
+                let marks: Vec<(&str, &str)> = self.marks(n).collect();
                 let Some(e) = dom.get_node(id).and_then(|x| x.element_data()) else { return };
                 let have = e.attrs();
                 let set: Vec<_> = attrs
                     .iter()
-                    .filter_map(|a| {
-                        let old = have.iter().find(|h| attr_name(&h.name) == a.name);
-                        old.is_none_or(|h| *h.value != *a.value).then(|| (old.map_or_else(|| html_name(&a.name), |h| h.name.clone()), a.value.clone()))
+                    .map(|a| (a.name.as_str(), a.value.as_str()))
+                    .chain(marks.iter().copied())
+                    .filter_map(|(name, value)| {
+                        let old = have.iter().find(|h| attr_name(&h.name) == name);
+                        old.is_none_or(|h| *h.value != *value).then(|| (old.map_or_else(|| html_name(name), |h| h.name.clone()), value.to_string()))
                     })
                     .collect();
                 let gone: Vec<_> = have
                     .iter()
-                    .filter(|h| h.name.ns != ns!(svg) && !h.name.local.starts_with(OWN) && !attrs.iter().any(|a| a.name == attr_name(&h.name)))
+                    .filter(|h| h.name.ns != ns!(svg) && !attrs.iter().any(|a| a.name == attr_name(&h.name)))
+                    .filter(|h| match &*h.name.local {
+                        own @ (web::css::scope::TREE | web::css::scope::HOST) => !marks.iter().any(|m| m.0 == own),
+                        name => !name.starts_with(OWN),
+                    })
                     .map(|h| h.name.clone())
                     .collect();
                 if set.is_empty() && gone.is_empty() {
@@ -770,7 +833,8 @@ impl Scripts {
                 }
             }
             web::dom::NodeData::Text(t) => {
-                if dom.get_node(id).and_then(|x| x.text_data()).is_some_and(|x| x.content != *t) {
+                let t = scoped.as_deref().unwrap_or(t);
+                if dom.get_node(id).and_then(|x| x.text_data()).is_some_and(|x| *x.content != *t) {
                     dom.mutate().set_node_text(id, t);
                 }
             }
@@ -827,9 +891,10 @@ impl Page {
             font_ctx: Some(fonts()),
             ..Default::default()
         };
-        let mut dom = HtmlDocument::from_html(&hush(html), config);
+        let (text, comments) = hush(html);
+        let mut dom = HtmlDocument::from_html(&text, config);
         flatten(&mut dom);
-        let (doc, shown, known) = copy(&dom);
+        let (doc, shown, known) = copy(&mut dom, &comments);
         lend_parts(&mut dom);
         let base = doc.base_href().map_or_else(|| url.to_string(), |b| net::resolve(url, b));
         let has_scripts = doc.find("script").is_some()
@@ -847,8 +912,19 @@ impl Page {
         let canvases = Shared::default();
         d.canvas = Some(Box::new(canvases.clone()));
         d.computed = Some(Box::new(move |n, name| style_value(seen.borrow().get(&n)?, name)));
-        let scripts =
-            Scripts { host, shown, known, heard: HashMap::new(), prevented: false, jump: None, in_order: VecDeque::new(), styles, moved: Cell::new(false) };
+        let scripts = Scripts {
+            host,
+            shown,
+            known,
+            heard: HashMap::new(),
+            prevented: false,
+            jump: None,
+            in_order: VecDeque::new(),
+            styles,
+            scopes: BTreeMap::new(),
+            sheets: HashMap::new(),
+            moved: Cell::new(false),
+        };
         let mut page = Page {
             url: url.to_string(),
             base,
@@ -1925,11 +2001,11 @@ mod tests {
     #[test]
     fn what_is_for_browsers_without_scripts_is_only_text() {
         assert_eq!(
-            hush("<p title='<noscript>'>a<!-- <noscript> --><script>'<noscript>'</script></p>"),
+            hush("<p title='<noscript>'>a<!-- <noscript> --><script>'<noscript>'</script></p>").0,
             "<p title='<noscript>'>a<!-- <noscript> --><script>'<noscript>'</script></p>"
         );
         assert_eq!(
-            hush("<NoScript id=a><b c=\"&\"></NOSCRIPT>x<noscript"),
+            hush("<NoScript id=a><b c=\"&\"></NOSCRIPT>x<noscript").0,
             "<NoScript id=a data-ochre-noscript=\"<b c=&quot;&amp;&quot;>\"></NOSCRIPT>x<noscript"
         );
         // The style there does not count, and the picture does not end the head.
@@ -2245,6 +2321,57 @@ mod tests {
             "<x-a><b>light</b></x-a><script>customElements.define('x-a', class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: 'open' }).innerHTML = '<p>before</p><slot></slot><p>after</p>' } })</script>",
         );
         assert_eq!(text(&p), "before|light|after");
+    }
+
+    #[test]
+    fn scripts_find_what_is_in_templates_and_comments() {
+        let mut p = page(
+            "<!--a--><title>t</title><style>i{display:none}</style><p>x<!--b --> <!----><!--->y</p><template id=t><style>p{display:none}</style><b>in</b><!--c--><template><u>deep</u></template></template>\
+             <table><!--d--><tr><td>z</table><script>'<!--no-->'</script>",
+        );
+        assert_eq!(text(&p), "x y|z");
+        assert_eq!(
+            value(&mut p, "[t.content.childNodes.length,t.content.querySelector('b').textContent,t.childNodes.length,document.querySelector('b')].join()"),
+            "4,in,0,"
+        );
+        assert_eq!(value(&mut p, "t.content.lastChild.content.firstChild.outerHTML"), "<u>deep</u>");
+        let all =
+            "const w=document.createTreeWalker(document,128),r=[t.content.childNodes[2].data];while(w.nextNode())r.push(w.currentNode.data);return r.join('|')";
+        assert_eq!(value(&mut p, &format!("(()=>{{{all}}})()")), "c|a|b |||d");
+        js(&mut p, "document.body.append(t.content.cloneNode(true).querySelector('b'))");
+        assert!(p.resolve(VIEW));
+        assert_eq!(text(&p), "x y|z|in");
+    }
+
+    #[test]
+    fn the_styles_of_a_shadow_tree_stay_in_it() {
+        // The colors of all links and paragraphs, in the order of the page.
+        let colors = |html: &str| {
+            let mut p = page(&format!("<style>*{{color:#000}}x-a{{display:block}}</style>{html}"));
+            js(&mut p, "0");
+            assert!(p.resolve(VIEW));
+            let ids = p.dom.query_selector_all("a,p").unwrap();
+            ids.into_iter()
+                .map(|id| style_value(p.dom.get_node(id).unwrap().primary_styles().as_ref().unwrap(), "color").unwrap())
+                .map(|c| c.replace("rgb", ""))
+                .collect::<Vec<_>>()
+                .join("")
+        };
+        let (black, red, blue) = ("(0, 0, 0)", "(255, 0, 0)", "(0, 0, 255)");
+        let css = "a{color:red} ::slotted(p){color:blue} @media all{p{color:red}}";
+        // A tree that a script makes, one that takes a sheet over, and one that is written in the page.
+        let made = format!(
+            "<a>1</a><x-a id=e><p>2</p></x-a><script>e.attachShadow({{mode:'open'}}).innerHTML='<style>{css}</style><a>3</a><slot></slot><p>4</p>'</script>"
+        );
+        assert_eq!(colors(&made), [black, red, blue, red].concat());
+        let taken = format!(
+            "<a>1</a><x-a id=e></x-a><x-a id=f></x-a><script>const s=new CSSStyleSheet;s.replaceSync('{css}');\
+             for(const x of [e,f])x.attachShadow({{mode:'open'}}).innerHTML='<a>2</a>';e.shadowRoot.adoptedStyleSheets.push(s)</script>"
+        );
+        assert_eq!(colors(&taken), [black, red, black].concat());
+        assert_eq!(colors(&taken.replace("e.shadowRoot.ad", "document.ad")), [red, red, red].concat());
+        let written = format!("<a>1</a><x-a><template shadowrootmode=open><style>{css}</style><a>2</a><slot></slot></template><p>3</p></x-a>");
+        assert_eq!(colors(&written), [black, red, blue].concat());
     }
 
     #[test]

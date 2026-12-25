@@ -899,11 +899,12 @@ class CSSStyleSheet {
         this.replaceSync(text);
         return this;
     }
-    // A sheet that a page takes over is shown as an element of its own.
+    // A sheet that a page or a shadow tree takes over is an element of its own.
     static use(s) {
         const e = s.#own();
         if (s.#text === undefined) throw new DOMException("only sheets that scripts made can be taken over", "NotAllowedError");
         if (!e.isConnected) (g.document.head ?? g.document.documentElement).append(e);
+        return e;
     }
 }
 const { use } = CSSStyleSheet;
@@ -914,12 +915,21 @@ for (const C of [CSSRule, CSSStyleRule, CSSGroupingRule, CSSMediaRule, CSSRuleLi
 }
 hide(g, "StyleSheet", CSSStyleSheet);
 const adopted = new WeakMap();
+// Scripts may change the list itself.
+const taken = (tree, all) => new Proxy(all, {
+    set(o, k, v, p) {
+        if (k !== "length") use(v);
+        const ok = Reflect.set(o, k, v, p);
+        h.takeOver(tree, o.filter(Boolean).map(use));
+        return ok;
+    },
+});
 made.adopt = {
-    get adoptedStyleSheets() { return cached(adopted, this, () => []); },
+    get adoptedStyleSheets() { return cached(adopted, this, () => taken(this, [])); },
     set adoptedStyleSheets(all) {
         all = Array.from(all);
-        all.forEach(use);
-        adopted.set(this, all);
+        h.takeOver(this, all.map(use));
+        adopted.set(this, taken(this, all));
     },
 };
 add(h.Document, made.adopt);

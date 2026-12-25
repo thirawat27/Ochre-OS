@@ -203,7 +203,6 @@ add(Document.prototype, {
 });
 
 // A shadow tree is shown in the place of the children, which go into its slots.
-// Its styles are not kept apart from those of the page.
 class ElementInternals {
     constructor(key) { if (key !== h) throw new TypeError("Illegal constructor"); }
     get shadowRoot() { return shadows.get(hosts.get(this)) ?? null; }
@@ -220,6 +219,19 @@ tag(ElementInternals.prototype, "ElementInternals");
 hide(g, "ElementInternals", ElementInternals);
 class ShadowRoot extends DocumentFragment {}
 const shadows = new WeakMap();
+// The shadow trees that are written in the page.
+const planted = new WeakSet();
+function plant(root) {
+    for (const t of root.querySelectorAll("template[shadowrootmode]")) {
+        const e = t.parentNode, mode = t.getAttribute("shadowrootmode").toLowerCase();
+        t.remove();
+        if (e?.nodeType !== 1 || shadows.has(e) || !/^(open|closed)$/.test(mode)) continue;
+        const s = e.attachShadow({ mode });
+        s.append(t.content);
+        planted.add(e);
+        plant(s);
+    }
+}
 const html = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
 Object.defineProperty(ShadowRoot.prototype, "innerHTML", html);
 add(ShadowRoot.prototype, {
@@ -238,6 +250,13 @@ hide(g, "ShadowRoot", ShadowRoot);
 add(Element.prototype, {
     attachShadow(o) {
         if (o?.mode !== "open" && o?.mode !== "closed") throw new TypeError("the mode must be open or closed");
+        if (planted.delete(this)) {
+            // The page had this tree already: a script that makes one begins anew.
+            const s = shadows.get(this);
+            s.replaceChildren();
+            shadows.get(s).mode = o.mode;
+            return s;
+        }
         if (shadows.has(this)) throw new DOMException("the element has a shadow tree already", "NotSupportedError");
         const s = Object.setPrototypeOf(h.shadow(this), ShadowRoot.prototype);
         shadows.set(this, s);
@@ -778,5 +797,5 @@ hide(document, "implementation", {
     hasFeature: () => true,
 });
 
-return { changed, looked };
+return { changed, looked, plant: () => plant(document) };
 })

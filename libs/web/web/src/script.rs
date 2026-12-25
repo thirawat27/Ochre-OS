@@ -138,6 +138,8 @@ struct Hooks {
     answer: Value,
     changed: Value,
     looked: Value,
+    /// Makes the shadow trees that are written in the page.
+    plant: Value,
     go: Value,
     go_hash: Value,
     import_map: Value,
@@ -212,6 +214,11 @@ pub struct Dom {
     /// The shadow tree of an element, and the element of a shadow tree.
     shadows: BTreeMap<NodeId, NodeId>,
     hosts: BTreeMap<NodeId, NodeId>,
+    /// The style sheets that scripts made, as elements, for each tree that took them over
+    /// (0 is the page).
+    adopted: BTreeMap<NodeId, Vec<NodeId>>,
+    /// All that were ever taken over.
+    sheets: BTreeSet<NodeId>,
     pub computed: Option<Computed>,
     /// What draws on `<canvas>`.
     pub canvas: Option<Box<dyn canvas::Canvas>>,
@@ -260,7 +267,7 @@ impl js::Host for Dom {
         self.handlers.values().for_each(|(_, f)| m.value(f));
         self.flows.iter().for_each(|f| m.obj(f.event));
         let k = &self.hooks;
-        [&k.answer, &k.changed, &k.looked, &k.go, &k.go_hash, &k.import_map].into_iter().for_each(|f| m.value(f));
+        [&k.answer, &k.changed, &k.looked, &k.plant, &k.go, &k.go_hash, &k.import_map].into_iter().for_each(|f| m.value(f));
         let p = self.protos;
         [p.node, p.element, p.text, p.comment, p.document, p.fragment, p.node_list, p.doctype, p.html, p.svg, p.unknown].into_iter().for_each(|o| m.obj(o));
         self.kinds.values().for_each(|&o| m.obj(o));
@@ -1307,6 +1314,8 @@ impl ScriptHost {
             looking: false,
             shadows: BTreeMap::new(),
             hosts: BTreeMap::new(),
+            adopted: BTreeMap::new(),
+            sheets: BTreeSet::new(),
             computed: None,
             canvas: None,
             entries: (vec![String::from(url)], 0),
@@ -1397,9 +1406,9 @@ impl ScriptHost {
                     (d.hooks.go, d.hooks.go_hash, d.hooks.import_map) = (go, go_hash, import_map);
                 }
                 "tree" => {
-                    let (changed, looked) = (part("changed"), part("looked"));
+                    let (changed, looked, plant) = (part("changed"), part("looked"), part("plant"));
                     let d = dom(&mut it);
-                    (d.hooks.changed, d.hooks.looked) = (changed, looked);
+                    (d.hooks.changed, d.hooks.looked, d.hooks.plant) = (changed, looked, plant);
                 }
                 "net" => {
                     let answer = part("answer");

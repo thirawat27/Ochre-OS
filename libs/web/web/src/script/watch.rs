@@ -101,6 +101,17 @@ pub(super) fn install(it: &mut Interp, h: ObjId) {
         d.dirty = true;
         wrap(it, s)
     });
+    // The style sheets that a tree takes over, as elements.
+    def(it, h, "takeOver", 2, |it, _, a, _| {
+        let tree = node_of(it, &arg(&a, 0))?;
+        let all = it.array_like(&arg(&a, 1))?;
+        let all: Vec<NodeId> = all.iter().filter_map(|v| opt_node(it, v)).collect();
+        let d = dom(it);
+        d.sheets.extend(&all);
+        d.adopted.insert(tree, all);
+        d.dirty = true;
+        Ok(Value::Undefined)
+    });
     // A document that is not shown, as a fragment.
     def(it, h, "parse", 1, |it, _, a, _| {
         let html = it.to_string(&arg(&a, 0))?;
@@ -123,6 +134,9 @@ impl Dom {
     /// The children of a node as they are shown: a shadow tree takes the place of those of its
     /// element, which go into the slots.
     pub fn shown_children(&self, n: NodeId) -> Vec<NodeId> {
+        if self.doc.is_element(n, "template") {
+            return Vec::new();
+        }
         if let Some(&s) = self.shadows.get(&n) {
             return self.doc.children(s).collect();
         }
@@ -147,6 +161,42 @@ impl Dom {
             }
         }
         self.doc.children(n).collect()
+    }
+
+    /// The root of the tree that a node is in.
+    fn root(&self, mut n: NodeId) -> NodeId {
+        while let Some(p) = self.doc.nodes[n].parent {
+            n = p;
+        }
+        n
+    }
+}
+
+/// Style sheets that are not for the whole page.
+impl ScriptHost {
+    /// The sheets of each shadow tree, by the root of the tree, as the marks that
+    /// [`crate::css::scope`] uses.
+    pub fn scopes(&self) -> BTreeMap<NodeId, String> {
+        let d = self.seen();
+        let sheets = |root: NodeId| {
+            let own = d.doc.descendants(root).filter(|&n| d.doc.is_element(n, "style"));
+            let all: Vec<String> = own.chain(d.adopted.get(&root).into_iter().flatten().copied()).map(|n| n.to_string()).collect();
+            all.join(" ")
+        };
+        d.hosts.keys().map(|&root| (root, sheets(root))).filter(|s| !s.1.is_empty()).collect()
+    }
+
+    /// The marks of an element: the sheets for it, and those of the shadow tree that it has.
+    pub fn marks<'a>(&self, scopes: &'a BTreeMap<NodeId, String>, n: NodeId) -> [Option<&'a str>; 2] {
+        let d = self.seen();
+        let of = |root: Option<&NodeId>| root.and_then(|r| scopes.get(r)).map(String::as_str);
+        [of(Some(&d.root(n))), of(d.shadows.get(&n))]
+    }
+
+    /// Whether the sheet of a `style` element is not for the whole page.
+    pub fn is_scoped(&self, style: NodeId) -> bool {
+        let d = self.seen();
+        if d.sheets.contains(&style) { !d.adopted.get(&0).is_some_and(|a| a.contains(&style)) } else { d.hosts.contains_key(&d.root(style)) }
     }
 }
 
