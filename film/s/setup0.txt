@@ -1,0 +1,20 @@
+wait setup: ready
+sleep 3000
+shot 1
+key ret
+sleep 1500
+shot 2
+key tab
+type Maya
+sleep 300
+shot 2b
+key ret
+sleep 1500
+shot 3
+key ret
+sleep 1500
+shot 4
+key ret
+wait desktop: ready
+sleep 3000
+shot 5

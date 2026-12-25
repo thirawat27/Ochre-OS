@@ -1,0 +1,22 @@
+wait installer: ready
+sleep 5000
+move 600 28
+down
+sleep 200
+glide 698 80 500
+sleep 300
+up
+sleep 1500
+move 760 560
+sleep 1000
+sleep 2500
+rec inst
+sleep 900
+glide 1044 658 600
+click
+sleep 1100
+glide 1013 658 300
+click
+sleep 6500
+stop
+shot a

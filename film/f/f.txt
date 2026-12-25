@@ -1,0 +1,13 @@
+prep
+open disks
+sleep 2000
+move 700 560
+sleep 1000
+sleep 2500
+rec disks
+sleep 700
+glide 820 214 600
+click
+sleep 2200
+stop
+shot f

@@ -1,0 +1,31 @@
+prep
+open files
+key ctrl+2
+sleep 1000
+click 194 271
+sleep 4000
+click 194 235
+sleep 4000
+move 700 420
+sleep 1000
+sleep 2500
+rec music
+sleep 300
+glide 505 97 600
+dclick
+sleep 4000
+stop
+key alt+f4
+sleep 2000
+click 194 271
+sleep 3000
+move 700 420
+sleep 1000
+sleep 2500
+rec video
+sleep 200
+glide 387 97 600
+dclick
+sleep 4200
+stop
+shot d

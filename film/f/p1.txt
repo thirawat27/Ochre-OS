@@ -1,0 +1,23 @@
+prep
+move 700 380
+sleep 2500
+shot desktop
+key meta_l
+sleep 2000
+move 1050 420
+sleep 1500
+shot launcher
+key esc
+sleep 1200
+open files
+key ctrl+2
+sleep 800
+click 194 200
+sleep 4000
+open terminal
+sleep 500
+run info
+sleep 2500
+move 1130 640
+sleep 1500
+shot windows

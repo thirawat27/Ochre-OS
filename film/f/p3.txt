@@ -1,0 +1,49 @@
+prep
+open terminal
+run clock --timer 2 &
+sleep 6000
+key ret
+sleep 1000
+key alt+f4
+sleep 1200
+shot q0
+run notepad /home/Documents/Welcome.txt &
+sleep 3000
+open calendar
+sleep 2500
+key meta_l+a
+sleep 1000
+move 1100 640
+sleep 3000
+shot quick
+key esc
+sleep 1000
+key alt+f4
+sleep 1000
+key alt+f4
+sleep 1000
+key alt+f4
+sleep 1000
+open weather
+sleep 1000
+open files
+key ctrl+2
+sleep 800
+click 222 200
+sleep 3000
+open terminal
+run info
+sleep 1000
+open calendar
+sleep 1500
+open settings
+sleep 2500
+move 1240 640
+sleep 1500
+press alt
+sleep 100
+key tab
+sleep 3000
+shot switcher
+release alt
+sleep 500

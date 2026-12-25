@@ -1,0 +1,42 @@
+rec boot
+wait setup: ready
+sleep 1500
+stop
+sleep 4000
+move 600 28
+down
+sleep 200
+glide 698 80 500
+sleep 300
+up
+sleep 1500
+move 760 520
+sleep 1000
+sleep 2500
+rec setup
+sleep 900
+glide 1044 658 600
+click
+sleep 700
+glide 735 283 500
+click
+sleep 200
+slow Maya
+sleep 400
+glide 1044 658 500
+click
+sleep 800
+glide 953 277 500
+click
+sleep 900
+glide 652 277 400
+click
+sleep 700
+glide 1044 658 500
+click
+sleep 900
+glide 1013 658 200
+click
+sleep 2600
+stop
+shot b

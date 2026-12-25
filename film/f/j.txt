@@ -1,0 +1,13 @@
+prep
+move 1100 640
+open terminal
+sleep 1000
+sleep 2500
+rec info
+sleep 200
+slow info
+sleep 200
+key ret
+sleep 2000
+stop
+shot j

@@ -1,0 +1,24 @@
+prep
+open terminal
+run clock --timer 4 &
+wait clock is on the screen
+sleep 2000
+move 700 640
+rec now
+sleep 4600
+glide 1312 740 600
+click
+sleep 1900
+stop
+shot i0
+key esc
+sleep 1500
+move 800 640
+sleep 1500
+sleep 2500
+rec lock
+sleep 300
+key meta_l+l
+sleep 1700
+stop
+shot i1

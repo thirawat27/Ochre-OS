@@ -1,0 +1,8 @@
+wait console: ready
+sleep 5000
+shot a
+run echo motion_speed=50 >> /home/settings.ini; cat /home/settings.ini
+sleep 1500
+shot b
+run sync
+sleep 1000

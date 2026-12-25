@@ -1,0 +1,39 @@
+prep
+open weather
+sleep 1000
+open files
+key ctrl+2
+sleep 800
+click 222 200
+sleep 3000
+open calendar
+sleep 1000
+open browser
+key ctrl+l
+sleep 400
+run /home/Documents/Layers.html
+sleep 4000
+open settings
+sleep 2500
+move 1240 600
+sleep 1500
+shot l2
+sleep 2500
+rec sw
+sleep 300
+press alt
+sleep 100
+key tab
+sleep 900
+key tab
+sleep 450
+key tab
+sleep 450
+key tab
+sleep 700
+stop
+rec sw2
+release alt
+sleep 1100
+stop
+shot l3

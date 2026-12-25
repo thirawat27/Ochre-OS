@@ -1,0 +1,53 @@
+prep
+move 1100 640
+open terminal
+run browser /home/Documents/Layers.html
+sleep 5000
+shot 05browser
+key alt+f4
+sleep 1000
+run mail
+sleep 3000
+shot 06mail
+key alt+f4
+sleep 1000
+run clock
+sleep 3000
+shot 07clock
+key alt+f4
+sleep 1000
+run paint
+sleep 3000
+shot 08paint
+key alt+f4
+sleep 1000
+run piano
+sleep 3000
+shot 09piano
+key alt+f4
+sleep 1000
+run store
+sleep 3000
+shot 10store
+key alt+f4
+sleep 1000
+run imageview /home/Pictures/Dunes.jpg
+sleep 3000
+shot 11image
+key alt+f4
+sleep 1000
+run usage
+sleep 3000
+shot 12usage
+key alt+f4
+sleep 1000
+run files /home/Pictures
+sleep 3000
+key ctrl+2
+sleep 3000
+shot 13pics
+key alt+f4
+sleep 1000
+run settings look
+sleep 3000
+shot 14look

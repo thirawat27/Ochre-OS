@@ -1,0 +1,6 @@
+wait installer: ready
+sleep 2500
+shot 1
+key ret
+sleep 2000
+shot 2

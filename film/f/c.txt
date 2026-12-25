@@ -1,0 +1,47 @@
+prep
+move 700 500
+sleep 1500
+sleep 2500
+rec start
+sleep 300
+glide 30 740 600
+click
+sleep 1700
+slow calc
+sleep 500
+key ret
+sleep 300
+glide 700 560 500
+sleep 500
+stop
+sleep 1500
+sleep 2500
+rec calc
+sleep 200
+slow 128*36
+sleep 200
+key ret
+sleep 900
+stop
+key alt+f4
+sleep 1500
+open files
+key ctrl+2
+sleep 1000
+click 194 200
+sleep 9000
+click 194 128
+sleep 2000
+move 560 420
+sleep 1000
+sleep 2500
+rec files
+sleep 300
+glide 194 200 600
+click
+sleep 1000
+glide 738 97 600
+dclick
+sleep 1700
+stop
+shot c

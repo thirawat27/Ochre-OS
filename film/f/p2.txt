@@ -1,0 +1,33 @@
+prep
+open browser
+key ctrl+l
+sleep 400
+run /home/Documents/Layers.html
+sleep 5000
+move 1240 560
+sleep 1000
+shot browser
+key alt+f4
+sleep 1500
+open settings
+click 212 119
+sleep 2000
+click 852 260
+sleep 2000
+move 1240 600
+sleep 7000
+shot settings
+click 528 260
+sleep 1500
+key alt+f4
+sleep 1500
+open files
+key ctrl+2
+sleep 800
+click 194 235
+sleep 2500
+dclick 505 97
+sleep 12000
+move 1240 600
+sleep 1500
+shot music

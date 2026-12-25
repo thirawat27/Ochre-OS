@@ -1,0 +1,16 @@
+wait console: ready
+sleep 6000
+run cd Documents
+run clear
+sleep 1000
+sleep 2500
+rec text
+sleep 400
+slow info
+key ret
+sleep 1300
+slow cat Shopping.txt | sort
+key ret
+sleep 1300
+stop
+shot k

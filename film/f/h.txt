@@ -1,0 +1,37 @@
+prep
+open weather
+sleep 1500
+open files
+key ctrl+2
+sleep 800
+click 222 200
+sleep 6000
+shot h0
+move 640 30
+sleep 800
+sleep 2500
+rec snap
+sleep 300
+down
+sleep 100
+glide 560 190 450
+glide 1 330 650
+sleep 600
+up
+sleep 900
+stop
+press alt
+sleep 100
+key tab
+sleep 1500
+release alt
+sleep 3000
+move 1000 640
+sleep 500
+sleep 2500
+rec snap2
+sleep 200
+key meta_l+right
+sleep 1100
+stop
+shot h1

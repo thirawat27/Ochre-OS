@@ -1,0 +1,16 @@
+prep
+open terminal
+run video /home/Videos/Dunes.mp4 &
+sleep 2500
+key l
+sleep 300
+open taskmgr
+sleep 1000
+click 250 117
+sleep 500
+move 900 730
+sleep 26000
+shot t0
+rec task
+sleep 4500
+stop

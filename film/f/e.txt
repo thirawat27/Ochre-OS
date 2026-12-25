@@ -1,0 +1,44 @@
+prep
+open notepad
+key ctrl+equal
+key ctrl+equal
+key ctrl+equal
+key ctrl+equal
+key ctrl+equal
+key ctrl+equal
+move 700 420
+sleep 1500
+sleep 2500
+rec note
+sleep 200
+slow The camara is in the blue bag.
+sleep 900
+shot e00
+glide 268 68 600
+rclick
+sleep 800
+glide 301 41 300
+click
+sleep 1200
+stop
+sleep 1000
+shot e0
+key alt+f4
+sleep 1500
+click 582 340
+sleep 2000
+open weather
+sleep 2000
+move 620 560
+sleep 1000
+sleep 2500
+rec weather
+sleep 1200
+glide 240 136 600
+click
+sleep 1200
+glide 240 227 300
+click
+sleep 1300
+stop
+shot e

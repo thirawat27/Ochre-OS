@@ -1,0 +1,12 @@
+prep
+open terminal
+run sh /usb/fix.sh
+sleep 2000
+run ls /home/.weather
+sleep 800
+shot a
+run weather
+sleep 3000
+shot b
+run sync
+sleep 1000

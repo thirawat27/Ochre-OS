@@ -1,0 +1,26 @@
+prep
+move 1100 640
+open notepad
+type The camara is in the blue bag. 
+sleep 2500
+rclick 268 68
+sleep 3000
+shot 01n
+key esc
+key alt+f4
+sleep 1000
+click 582 340
+sleep 1500
+open calc
+type 128*36
+key ret
+sleep 1000
+shot 02calc
+key print
+sleep 4000
+shot 03
+sleep 3000
+shot 04
+key meta_l+a
+sleep 2000
+shot 05

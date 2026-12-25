@@ -1,0 +1,26 @@
+prep
+open settings
+click 212 119
+sleep 3000
+move 700 640
+sleep 1500
+sleep 2500
+rec set
+sleep 400
+glide 852 260 600
+click
+sleep 1300
+glide 786 458 500
+click
+sleep 800
+glide 854 458 200
+click
+sleep 800
+glide 753 458 300
+click
+sleep 500
+glide 528 260 500
+click
+sleep 1300
+stop
+shot g

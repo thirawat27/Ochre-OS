@@ -1,0 +1,12 @@
+wait installer: ready
+sleep 2500
+key ret
+sleep 1500
+key ret
+sleep 1200
+shot 3a
+sleep 4000
+shot 3b
+wait installer: installed on
+sleep 2500
+shot 4
