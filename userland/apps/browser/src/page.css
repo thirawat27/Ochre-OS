@@ -1,6 +1,7 @@
 /* The look of the parts of a page as in Chrome, where Blitz draws them in another way. */
 input, textarea, select, button { font-family: sans-serif; font-size: 13.3333px; line-height: normal; }
 textarea { font-family: monospace; }
+button, input[type=submit], input[type=reset], input[type=button], input[type=checkbox], input[type=radio] { box-sizing: border-box; }
 input:not([type]), input[type=text], input[type=search], input[type=email], input[type=password], input[type=url], input[type=tel], input[type=number] {
     padding: 1px 2px; border: 2px solid #767676; border-width: 1px; border-radius: 2px; width: 153px; background: #fff; color: #000;
     vertical-align: -5px;

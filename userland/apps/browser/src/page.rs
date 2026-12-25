@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -518,7 +518,12 @@ fn paint_drawings(dom: &mut BaseDocument, seen: &mut HashMap<NodeId, style::serv
                 if value != style_value(&above, name)
                     && let Some(value) = value
                 {
-                    want.push((name, value.replace("currentcolor", "currentColor")));
+                    // The address of a part of the page is a whole one here.
+                    let value = match value.split_once('#').filter(|v| v.0.starts_with("url(")) {
+                        Some((_, id)) => format!("url(#{}", id.replace('"', "")),
+                        None => value.replace("currentcolor", "currentColor"),
+                    };
+                    want.push((name, value));
                 }
             }
         }
@@ -543,6 +548,101 @@ fn paint_drawings(dom: &mut BaseDocument, seen: &mut HashMap<NodeId, style::serv
         }
     }
     changed
+}
+
+/// The attribute of what [`lend_parts`] adds.
+const LENT: &str = "data-ochre-lent";
+/// At most so many nodes are lent to all drawings of a page.
+const MAX_LENT: usize = 20_000;
+
+/// The ids that the attributes of an element of a drawing refer to.
+fn refers_to(e: &blitz_dom::ElementData) -> Vec<String> {
+    let link = |a: &Attribute| (*a.name.local == *"href").then(|| a.value.trim().strip_prefix('#').map(String::from)).flatten();
+    let url = |a: &Attribute| {
+        let (_, rest) = a.value.split_once("url(")?;
+        Some(rest.split_once(')')?.0.trim_matches(['"', '\'', ' ']).strip_prefix('#')?.to_string())
+    };
+    e.attrs().iter().filter_map(|a| link(a).or_else(|| url(a))).filter(|id| !id.is_empty()).collect()
+}
+
+/// Blitz draws each `svg` alone. One that uses parts of another (such as a sheet of icons at the
+/// top of the page) gets copies of them, which the scripts do not see.
+fn lend_parts(dom: &mut BaseDocument) {
+    let is_svg = |e: &blitz_dom::ElementData| e.name.ns == ns!(svg);
+    let inside = |dom: &BaseDocument, top: NodeId| {
+        let (mut left, mut all) = (vec![top], Vec::new());
+        while let Some(id) = left.pop() {
+            let Some(n) = dom.get_node(id) else { continue };
+            if n.attr(LocalName::from(LENT)).is_none() {
+                all.push(id);
+                left.extend(n.children.iter().rev());
+            }
+        }
+        all
+    };
+    // The drawings, and the parts with a name: the first with a name counts.
+    let (mut drawings, mut parts) = (Vec::new(), HashMap::new());
+    let mut left = vec![(dom.root_node().id, false)];
+    while let Some((id, within)) = left.pop() {
+        let Some(n) = dom.get_node(id) else { continue };
+        let e = n.element_data().filter(|e| is_svg(e));
+        if n.attr(LocalName::from(LENT)).is_some() {
+            continue;
+        }
+        if let Some(name) = e.and_then(|_| n.attr(local_name!("id"))) {
+            parts.entry(name.to_string()).or_insert(id);
+        }
+        let drawing = e.is_some_and(|e| *e.name.local == *"svg");
+        if drawing && !within {
+            drawings.push(id);
+        }
+        left.extend(n.children.iter().rev().map(|c| (*c, within || drawing)));
+    }
+    let mut lent = 0;
+    for top in drawings {
+        let own = inside(dom, top);
+        let names = |dom: &BaseDocument, ids: &[NodeId]| -> HashSet<String> {
+            ids.iter().filter_map(|id| dom.get_node(*id)?.attr(local_name!("id")).map(String::from)).collect()
+        };
+        let needs =
+            |dom: &BaseDocument, ids: &[NodeId]| -> Vec<String> { ids.iter().filter_map(|id| dom.get_node(*id)?.element_data()).flat_map(refers_to).collect() };
+        let mut left = needs(dom, &own);
+        let mut there = if left.is_empty() { HashSet::new() } else { names(dom, &own) };
+        let mut take = Vec::new();
+        while let Some(name) = left.pop() {
+            if there.contains(&name) {
+                continue;
+            }
+            let Some(&part) = parts.get(&name) else { continue };
+            // A part that this drawing is in cannot be in the drawing.
+            let all = inside(dom, part);
+            if all.contains(&top) || lent + all.len() > MAX_LENT {
+                continue;
+            }
+            lent += all.len();
+            there.insert(name);
+            there.extend(names(dom, &all));
+            left.extend(needs(dom, &all));
+            take.push(part);
+        }
+        let mark = take.iter().map(|id| format!("{id:?}")).collect::<Vec<_>>().join(" ");
+        let old =
+            dom.get_node(top).and_then(|n| n.children.iter().copied().find(|c| dom.get_node(*c).is_some_and(|c| c.attr(LocalName::from(LENT)).is_some())));
+        if old.and_then(|o| dom.get_node(o)?.attr(LocalName::from(LENT))).unwrap_or("") == mark {
+            continue;
+        }
+        let mut m = dom.mutate();
+        if let Some(old) = old {
+            m.remove_and_drop_node(old);
+        }
+        if !take.is_empty() {
+            let copies: Vec<NodeId> = take.into_iter().map(|part| m.deep_clone_node(part)).collect();
+            let name = QualName::new(None, ns!(svg), LocalName::from("defs"));
+            let defs = m.create_element(name, vec![Attribute { name: html_name(LENT), value: mark.as_str().into() }]);
+            m.append_children(defs, &copies);
+            m.append_children(top, &[defs]);
+        }
+    }
 }
 
 /// A copy of the tree for the scripts.
@@ -730,6 +830,7 @@ impl Page {
         let mut dom = HtmlDocument::from_html(&hush(html), config);
         flatten(&mut dom);
         let (doc, shown, known) = copy(&dom);
+        lend_parts(&mut dom);
         let base = doc.base_href().map_or_else(|| url.to_string(), |b| net::resolve(url, b));
         let has_scripts = doc.find("script").is_some()
             || doc.nodes.iter().any(|n| matches!(&n.data, web::dom::NodeData::Element { attrs, .. } if attrs.iter().any(|a| a.name.starts_with("on"))));
@@ -934,6 +1035,7 @@ impl Page {
     fn follow_tree(&mut self) {
         self.scripts.heard.clear();
         self.scripts.sync(&mut self.dom);
+        lend_parts(&mut self.dom);
         let blank = |n| self.scripts.shown(n).and_then(|id| self.dom.get_node(id)?.element_data()).is_some_and(|e| e.raster_image_data().is_none());
         self.canvases.0.borrow_mut().show_again(blank);
         for (&id, &n) in &self.scripts.known {
@@ -1794,6 +1896,31 @@ mod tests {
         p.run("e.setAttribute('class','');document.title=e.attributes.length+e.outerHTML.slice(0,60)");
         assert_eq!(dot(&mut p, 10, 90), [255, 255, 255]);
         assert_eq!(p.scripts.host.doc().title().as_deref(), Some("5<svg id=\"e\" fill=\"none\" width=\"20\" height=\"20\" class=\"\"><pat"));
+    }
+    #[test]
+    fn drawings_use_parts_of_others() {
+        let mut p = page(
+            "<style>body{margin:0}svg{display:block}.g{fill:url(#g)}</style>\
+             <svg style='display:none'><symbol id=i viewBox='0 0 10 10'><use href='#j'/></symbol><path id=j fill='red' d='M0 0h10v10h-10z'/>\
+             <linearGradient id=g><stop stop-color='lime'/></linearGradient></svg>\
+             <svg id=a width=20 height=20><use href='#i'/></svg><svg width=20 height=20><path fill='url(#g)' d='M0 0h20v20h-20z'/></svg>\
+             <svg width=20 height=20><path class=g d='M0 0h20v20h-20z'/><linearGradient id=g><stop stop-color='blue'/></linearGradient></svg>\
+             <svg width=20 height=20><use href='#late'/></svg><svg id=me width=20 height=20><use href='#me'/><use href='#none'/></svg>",
+        );
+        assert_eq!([10, 30, 50, 70].map(|y| dot(&mut p, 10, y)), [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]]);
+        // One that a script brings later is found, and scripts do not see the copies.
+        p.run("document.body.insertAdjacentHTML('beforeend','<svg hidden><path id=late fill=#00f d=\"M0 0h20v20h-20z\"/></svg>');document.title=a.innerHTML+document.querySelectorAll('#j').length");
+        assert_eq!(dot(&mut p, 10, 70), [0, 0, 255]);
+        assert_eq!(p.scripts.host.doc().title().as_deref(), Some("<use href=\"#i\"></use>1"));
+        // Parts that use each other come to an end.
+        let many: String = (0..300).map(|i| format!("<svg><g id=a{i}><use href='#a{}'/><use href='#a{}'/></g></svg>", (i + 1) % 300, (i + 7) % 300)).collect();
+        page(&many);
+    }
+    #[test]
+    fn a_button_is_as_wide_as_it_says() {
+        let p = page("<button style='width:50px'>x</button>");
+        let id = p.dom.query_selector("button").unwrap().unwrap();
+        assert_eq!(p.dom.get_node(id).unwrap().final_layout().size.width, 50.0);
     }
     #[test]
     fn what_is_for_browsers_without_scripts_is_only_text() {
