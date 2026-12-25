@@ -120,6 +120,7 @@ pub const NOTES: &[Note] = {
         n(About, "Versions", "", "", "เวอร์ชัน รุ่นของระบบ"),
         n(About, "Uptime", "", "", "เปิดเครื่องมานาน"),
         n(About, "Processes", "", "", "โปรแกรมที่ทำงานอยู่ โปรเซส"),
+        n(About, "Licences", "", "Of Ochre OS and of the parts that others made.", "สัญญาอนุญาต ใบอนุญาต ลิขสิทธิ์ โอเพนซอร์ส"),
         n(About, "Restart", "", "", "เริ่มเครื่องใหม่ รีบูต"),
         n(About, "Shut down", "", "", "ปิดเครื่อง ดับเครื่อง"),
         n(About, "Repair & recovery", "", "Checks the system and brings back what is damaged.", "ซ่อมระบบ กู้คืน เครื่องมีปัญหา"),
