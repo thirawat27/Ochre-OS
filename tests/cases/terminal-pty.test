@@ -1,4 +1,4 @@
-about: Programs run by the Terminal sit on a pseudo-terminal: they see a terminal of the window's size, are its foreground process, and can read raw keys (arrows as escape sequences, Ctrl+C as a byte) and then go back to line mode
+about: Programs run by the Terminal sit on a pseudo-terminal: they see a terminal of the window's size, are its foreground process, and can read raw keys (arrows as escape sequences, Ctrl+C as a byte) and then go back to line mode; what is typed while a program of another shell still runs is at the prompt after it
 markers: selftest: PASS
 after: selftest: tty: terminal | foreground | selftest: rawkeys: 61 1b 5b 41 03 | selftest: rawkeys: line "back"
 forbidden: panic | (terminal) killed | rawkeys: line ""
@@ -23,3 +23,18 @@ sleep 1500
 type back
 key ret
 sleep 2000
+type sh
+key ret
+sleep 1500
+type sleep 3
+key ret
+sleep 1000
+type selftest pty-
+wait (sleep) exited
+sleep 1000
+type info
+key ret
+waitn 2 selftest: tty: terminal
+type exit
+key ret
+sleep 500

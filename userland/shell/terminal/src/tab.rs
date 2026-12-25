@@ -205,6 +205,7 @@ impl Tab {
             return None;
         }
         let keys = self.session.keys();
+        self.hand_over(keys);
         if keys == Keys::Raw {
             let arrows = lock(&self.session.screen).arrows;
             let b = crate::keys::bytes(e, arrows);
@@ -219,6 +220,15 @@ impl Tab {
             self.take_left();
         }
         self.typed_key(ctx, e, keys)
+    }
+
+    /// What was typed here while the program took lines goes first when it begins to take every key,
+    /// as a shell does at its prompt after the program before it.
+    fn hand_over(&mut self, keys: Keys) {
+        if keys == Keys::Raw && !self.line.text.is_empty() {
+            self.choices = None;
+            self.session.send(self.line.take().as_bytes());
+        }
     }
 
     /// What the last program did not read stands before what was typed since then.
@@ -341,7 +351,9 @@ impl Tab {
 
     pub fn paste(&mut self, text: &str) {
         self.back = 0.0;
-        if self.session.keys() == Keys::Raw {
+        let keys = self.session.keys();
+        self.hand_over(keys);
+        if keys == Keys::Raw {
             let b: String = text.replace("\r\n", "\r").replace('\n', "\r").chars().filter(|c| !c.is_control() || matches!(c, '\r' | '\t')).collect();
             self.session.send(b.as_bytes());
         } else {
@@ -415,6 +427,7 @@ impl Tab {
         self.session.set_size(cols, lines);
         let size = Size { text, cell };
         let keys = self.session.keys();
+        self.hand_over(keys);
         if keys == Keys::Prompt {
             self.take_left();
         }
