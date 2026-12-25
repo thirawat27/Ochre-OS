@@ -723,6 +723,17 @@ pub struct Outcome {
     pub failures: Vec<String>,
     /// The serial log.
     pub log: String,
+    /// QEMU itself stopped answering, which says nothing about the system in it.
+    pub frozen: bool,
+}
+
+/// What a QEMU that no longer answers is doing, for the hang report: the output of the command in
+/// OCHRE_STACKS with the process id after it (CI: a debugger that prints every thread's calls).
+fn stacks_of(pid: u32) -> Option<String> {
+    let command = std::env::var("OCHRE_STACKS").ok()?;
+    let mut words = command.split_whitespace();
+    let out = Command::new(words.next()?).args(words).arg(pid.to_string()).stdin(Stdio::null()).output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
 }
 
 /// Text on the serial log when the kernel panics.
@@ -807,6 +818,7 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
                 pass: false,
                 failures: vec![format!("cannot start {}: {e} (install QEMU or set OCHRE_QEMU_DIR)", bin.display())],
                 log: String::new(),
+                frozen: false,
             };
         }
     };
@@ -845,6 +857,7 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
         let _ = h.join();
     }
     let mut failures = Vec::new();
+    let mut frozen = false;
     let qmp = Qmp::connect(port);
     if let Some(mut q) = qmp {
         if booted {
@@ -863,7 +876,7 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
                 failures.extend(failed.into_iter().map(|f| format!("script step failed: {f}")));
                 // Give jobs started by the script time to report.
                 let after_deadline = Instant::now() + timeout;
-                while Instant::now() < after_deadline {
+                while Instant::now() < after_deadline && !q.is_frozen() {
                     let t = read_logs(&log, &twin);
                     if check.markers_after.iter().all(|m| t.contains(m.as_str())) || t.matches(PANIC_TEXT).count() > check.panics {
                         break;
@@ -884,6 +897,15 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
             for round in 0..2 {
                 dump.push_str(&format!("---- round {round}\n{}\n", q.registers()));
                 std::thread::sleep(Duration::from_secs(1));
+            }
+            // It may have stopped before the first command.
+            while dump.trim().lines().all(|l| l.is_empty() || l.starts_with("----")) && !q.is_frozen() {
+                dump.push_str(&q.registers());
+            }
+            frozen = q.is_frozen();
+            if frozen {
+                println!("[{name}] QEMU itself does not answer any more");
+                dump.push_str(&stacks_of(child.id()).unwrap_or_default());
             }
             let p = b.join(format!("hang-{name}.txt"));
             let _ = fs::write(&p, dump);
@@ -961,7 +983,7 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
             println!("{l}");
         }
     }
-    Outcome { pass, failures, log: text }
+    Outcome { pass, failures, log: text, frozen }
 }
 
 /// Screenshots (and key presses) during boot, see [`Check::boot_shots`].

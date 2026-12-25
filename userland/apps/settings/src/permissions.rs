@@ -6,10 +6,17 @@ use alovira::{apps, icons};
 use rt::permission::{self, State};
 
 use crate::find::row;
+use crate::rows::{self, Row};
 
 /// What the kinds of [`abi::permission`] are called.
-const KINDS: [&str; COUNT] =
-    ["Take pictures of the screen", "Change settings of the computer", "Turn off or restart", "Close other programs", "Read all notifications"];
+const KINDS: [&str; COUNT] = [
+    "Take pictures of the screen",
+    "Change settings of the computer",
+    "Turn off or restart",
+    "Close other programs",
+    "Read all notifications",
+    "Type into other programs",
+];
 
 #[derive(Default)]
 pub struct Page {
@@ -30,9 +37,9 @@ impl Page {
         let (mut asks, programs) = self.list.get_or_insert_with(|| permission::list().unwrap_or((true, Vec::new()))).clone();
         let mut done = None;
         ui.secondary(tr("Before a program first does something that concerns the whole computer, you are asked. Here you can change your answers."));
-        ui.card(|ui| {
+        rows::card(ui, |ui| {
             row(ui, tr("Programs have to ask"), |ui| {
-                if ui.add(Toggle::new(tr("Programs have to ask"), &mut asks).hide_label()).changed {
+                if rows::toggle(ui, tr("Programs have to ask"), &mut asks).changed {
                     done = Some(permission::set_asking(asks));
                 }
             });
@@ -43,24 +50,26 @@ impl Page {
             }));
         });
         if programs.is_empty() {
-            ui.card(|ui| _ = ui.secondary(tr("No program has asked yet")));
+            rows::card(ui, |ui| _ = ui.secondary(tr("No program has asked yet")));
         }
         for (path, states) in &programs {
             ui.keyed(path, |ui| {
-                ui.card(|ui| {
-                    ui.strong(&apps::name_at(path));
-                    ui.caption(&apps::in_one_line(path, 120));
+                rows::card(ui, |ui| {
+                    let mut again = false;
+                    Row::new(&apps::name_at(path)).help(&apps::in_one_line(path, 120)).show(ui, |ui| {
+                        again = ui.add(Button::new(tr("Ask me again")).icon(icons::REFRESH).plain().small()).clicked;
+                    });
                     for (kind, state) in states.iter().enumerate().filter(|s| *s.1 != State::Ask) {
                         let mut now = state.number() - 1;
                         ui.keyed(kind, |ui| {
-                            ui.setting(tr(KINDS[kind]), |ui| {
+                            Row::new(tr(KINDS[kind])).show(ui, |ui| {
                                 if ui.enabled(asks, |ui| ui.add(Segmented::new(&mut now, &[tr("Allow"), tr("Don't allow")]).fit()).changed) {
                                     done = Some(permission::set(path, kind, [State::Allow, State::Refuse][now]));
                                 }
                             });
                         });
                     }
-                    if ui.add(Button::new(tr("Ask me again")).icon(icons::REFRESH).small()).clicked {
+                    if again {
                         done = Some(permission::forget(path));
                     }
                 });

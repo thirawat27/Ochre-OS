@@ -1,0 +1,17 @@
+Saved to = บันทึกไปที่
+Save… = บันทึก…
+lines = บรรทัด
+Save as… (Ctrl+S) = บันทึกเป็น… (Ctrl+S)
+Read again (F5) = อ่านใหม่ (F5)
+Follow new lines = ตามบรรทัดใหม่
+System log = บันทึกระบบ
+Find in the log = ค้นหาในบันทึก
+Save the log = บันทึกเป็นไฟล์
+The log is empty = บันทึกว่างเปล่า
+No line fits = ไม่มีบรรทัดที่ตรง
+Search for something else, or show all levels. = ลองค้นหาคำอื่น หรือแสดงทุกระดับ
+Show everything = แสดงทั้งหมด
+Select nothing = ยกเลิกการเลือก
+Everything = ทุกแหล่ง
+Only lines of = เฉพาะบรรทัดของ
+Warnings = คำเตือน

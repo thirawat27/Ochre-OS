@@ -482,8 +482,8 @@ fn tell_type(name: &str, c: &mut Context) -> i32 {
         format!("{name} is a part of the terminal")
     } else if let Some(p) = program_path(name) {
         format!("{name} is {p}")
-    } else if let Some(p) = basic::script(name, &c.shell.folder) {
-        format!("{name} is {p}, a script that basic runs")
+    } else if let Some(p) = qb::script(name, &c.shell.folder) {
+        format!("{name} is {p}, a script that qb runs")
     } else {
         return c.fail(&format!("type: {name}: not found"));
     };
@@ -934,6 +934,10 @@ fn tell_network(c: &mut Context) -> i32 {
     0
 }
 
+/// How long an answer may take. The network asks for the address of one neighbour a second, so the
+/// first ping can wait that long before it goes out.
+const PING_WAIT_MS: u64 = 4000;
+
 fn ping(name: &str, rest: &[String], c: &mut Context) -> i32 {
     let Some(host) = rest.first().cloned() else {
         return c.usage(&format!("{name} <host> [count]"));
@@ -962,8 +966,8 @@ fn ping(name: &str, rest: &[String], c: &mut Context) -> i32 {
     for seq in 0..count {
         let began = std::time::Instant::now();
         let answer = patiently(c, move || match to {
-            rt::net::Addr::V4(ip) => rt::net::ping(ip, seq, 900),
-            rt::net::Addr::V6(ip) => rt::net::ping6(ip, seq, 1000),
+            rt::net::Addr::V4(ip) => rt::net::ping(ip, seq, PING_WAIT_MS),
+            rt::net::Addr::V6(ip) => rt::net::ping6(ip, seq, PING_WAIT_MS),
         });
         let Some(answer) = answer else { break };
         sent += 1;

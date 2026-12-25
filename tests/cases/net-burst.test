@@ -1,0 +1,17 @@
+about: 200 frames at once: the network card loses none of them
+arch: all
+fixture: burst
+markers: selftest: PASS | (static fallback, no DHCP answer)
+after: expect: ok /tmp/p
+forbidden: panic | expect: FAIL | (terminal) killed
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait wm: terminal is on the screen
+sleep 1000
+type ping 10.0.2.2 3 > /tmp/p; run selftest expect /tmp/p 3 received
+key ret
+sleep 6000

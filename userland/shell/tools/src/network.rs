@@ -1,7 +1,7 @@
 //! `nslookup` and `nc`. `ping` belongs to the terminal itself.
 
 use crate::tool::{Ended, Options, Out, Stop, misuse, run, say, tell};
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, IsTerminal, Read};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
@@ -59,7 +59,11 @@ Sends standard input to a port and writes what comes back (TCP).
 Example: nc -z -v example.com 443";
 
 pub fn nc() {
-    run("nc", NC, "zvlnw:", |o, out| nc_with(&o, Box::new(std::io::stdin()), out));
+    run("nc", NC, "zvlnw:", |o, out| {
+        // Nobody wants to type an end when the other side has gone.
+        let typed = std::io::stdin().is_terminal();
+        nc_with(&o, Box::new(std::io::stdin()), typed, out)
+    });
 }
 
 /// The ports of `80` or `20-25`.
@@ -69,7 +73,7 @@ fn ports(s: &str) -> Option<(u16, u16)> {
     (a > 0 && a <= b).then_some((a, b))
 }
 
-fn nc_with(o: &Options, from: Box<dyn Read + Send>, out: Out) -> Ended {
+fn nc_with(o: &Options, from: Box<dyn Read + Send>, typed: bool, out: Out) -> Ended {
     let wait = Duration::try_from_secs_f64(o.number('w', 5.0f64)?).ok().filter(|w| !w.is_zero());
     let Some(wait) = wait else { return misuse("-w: this is no time to wait") };
     let note = |t: String| {
@@ -84,7 +88,7 @@ fn nc_with(o: &Options, from: Box<dyn Read + Send>, out: Out) -> Ended {
         note(format!("waiting at port {port}"));
         let (s, who) = l.accept()?;
         note(format!("connection from {who}"));
-        return talk(s, from, out);
+        return talk(s, from, typed, out);
     }
     let [host, range] = &o.rest[..] else { return misuse("a host and a port are needed. Try nc --help") };
     let Some((first, last)) = ports(range) else { return misuse(format!("'{range}' is no port from 1 to 65535")) };
@@ -95,7 +99,7 @@ fn nc_with(o: &Options, from: Box<dyn Read + Send>, out: Out) -> Ended {
     if !o.has('z') {
         let s = connect(&to, wait).or_else(|e| say(format!("{host} port {first}: {e}")))?;
         note(format!("connected to {host} port {first}"));
-        return talk(s, from, out);
+        return talk(s, from, typed, out);
     }
     let mut any = false;
     for port in first..=last {
@@ -130,9 +134,10 @@ fn connect(to: &[SocketAddr], wait: Duration) -> std::io::Result<TcpStream> {
     Err(last)
 }
 
-fn talk(mut s: TcpStream, mut from: Box<dyn Read + Send>, out: Out) -> Ended {
+/// Ends when the other side sends nothing more and, unless it is `typed`, all of `from` is sent.
+fn talk(mut s: TcpStream, mut from: Box<dyn Read + Send>, typed: bool, out: Out) -> Ended {
     let mut to = s.try_clone()?;
-    std::thread::Builder::new().spawn(move || {
+    let sent = std::thread::Builder::new().spawn(move || {
         // `copy` goes on after an interruption. If the other side is gone, reading below tells it.
         let _ = std::io::copy(&mut from, &mut to);
         // The other side sees that nothing more comes, and can still answer.
@@ -141,7 +146,12 @@ fn talk(mut s: TcpStream, mut from: Box<dyn Read + Send>, out: Out) -> Ended {
     let mut buf = vec![0; 16 * 1024];
     loop {
         match s.read(&mut buf) {
-            Ok(0) => return Ok(0),
+            Ok(0) => {
+                if !typed {
+                    let _ = sent.join();
+                }
+                return Ok(0);
+            }
             Ok(n) => {
                 out.write_all(&buf[..n])?;
                 out.flush()?;
@@ -157,10 +167,12 @@ mod tests {
     use super::*;
     use crate::tool::test::tried;
     use std::io::Write;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     fn nc(a: &[&str], text: impl Into<Vec<u8>>) -> (String, i32) {
         let text = std::io::Cursor::new(text.into());
-        tried(a, "zvlnw:", |o, out| nc_with(&o, Box::new(text), out))
+        tried(a, "zvlnw:", |o, out| nc_with(&o, Box::new(text), false, out))
     }
 
     #[test]
@@ -204,6 +216,33 @@ mod tests {
     }
 
     #[test]
+    fn nc_sends_all_to_one_who_says_nothing() {
+        struct Late(Option<&'static [u8]>, Arc<AtomicBool>);
+        impl Read for Late {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(Duration::from_millis(300));
+                self.1.store(self.0.is_none(), Ordering::SeqCst);
+                self.0.take().map_or(Ok(0), |mut t| t.read(buf))
+            }
+        }
+        let read_all = Arc::new(AtomicBool::new(false));
+        let late = Box::new(Late(Some(b"late"), read_all.clone()));
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port().to_string();
+        let other = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            s.shutdown(Shutdown::Write).unwrap();
+            let mut got = String::new();
+            s.read_to_string(&mut got).unwrap();
+            got
+        });
+        assert_eq!(tried(&["127.0.0.1", &port], "zvlnw:", |o, out| nc_with(&o, late, false, out)).1, 0);
+        // The program ends here, and with it what it did not wait for.
+        assert!(read_all.load(Ordering::SeqCst));
+        assert_eq!(other.join().unwrap(), "late");
+    }
+
+    #[test]
     fn nc_waits_for_a_connection() {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let other = std::thread::spawn(move || {
@@ -214,8 +253,7 @@ mod tests {
             s.read_to_string(&mut got).unwrap();
             got
         });
-        // It ends when the other side does, maybe before all was sent.
         assert_eq!(nc(&["-l", &port.to_string()], "there"), ("hi".into(), 0));
-        assert!("there".starts_with(&other.join().unwrap()));
+        assert_eq!(other.join().unwrap(), "there");
     }
 }

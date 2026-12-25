@@ -10,7 +10,12 @@ pub struct Clockwork {
     dark: Option<bool>,
     /// The minute since the start when the picture was last changed.
     changed: Option<u64>,
+    /// The same for whether a day has passed since the last look for a new version.
+    looked: Option<u64>,
 }
+
+/// Minutes after the start of the computer.
+const FIRST_LOOK: u64 = 10;
 
 impl Clockwork {
     /// Once a minute, and when the settings change.
@@ -28,6 +33,15 @@ impl Clockwork {
             }
         }
         self.dark = dark;
+
+        // Not while everything else starts.
+        let up = rt::time::uptime_ms() / 60_000;
+        if up >= FIRST_LOOK && self.looked.is_none_or(|l| up >= l + 60) {
+            self.looked = Some(up);
+            if installer::update::is_due() {
+                crate::apps::launch("/sys/apps/update", &["daily".into()]);
+            }
+        }
 
         let every = rt::config_get(config::SLIDES) as u64;
         let now = rt::time::uptime_ms() / 60_000;

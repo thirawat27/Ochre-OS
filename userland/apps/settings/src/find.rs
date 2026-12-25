@@ -3,14 +3,16 @@
 use alovira::Id;
 use alovira::prelude::*;
 
-use crate::Section;
+use crate::home::Goal;
+use crate::place::Spot;
+use crate::{Section, notes, rows};
 
 /// A setting: its page, its title there, and more words to find it by.
 type Entry = (Section, &'static str, &'static str);
 
 /// All that has a title on a page. The test below looks for each title in the source.
 #[rustfmt::skip]
-pub const ENTRIES: [Entry; 92] = {
+pub const ENTRIES: [Entry; 101] = {
     use Section::*;
     [
         (Look, "Looks", "theme style preset"),
@@ -29,6 +31,7 @@ pub const ENTRIES: [Entry; 92] = {
         (Look, "Bounce", "animation spring"),
         (Desktop, "Picture", "wallpaper background"),
         (Desktop, "Only a color", "wallpaper background plain"),
+        (Desktop, "Size of your picture", "wallpaper fit fill"),
         (Desktop, "Darker", "wallpaper dim"),
         (Desktop, "Another picture after", "slideshow wallpaper"),
         (Desktop, "Time", "clock"),
@@ -75,7 +78,8 @@ pub const ENTRIES: [Entry; 92] = {
         (Input, "Main button", "mouse left handed right"),
         (Input, "Wheel speed", "mouse scroll"),
         (Input, "The page follows the wheel", "natural scroll mouse"),
-        (Input, "Layout", "keyboard thai kedmanee"),
+        (Input, "Layout", "keyboard thai kedmanee pattachote dvorak german french spanish japanese language"),
+        (Input, "Layouts to change between", "keyboard language switch"),
         (Input, "A held key repeats after", "keyboard delay"),
         (Input, "How often in a second", "keyboard repeat rate"),
         (Input, "Shortcuts", "keyboard keys"),
@@ -85,6 +89,7 @@ pub const ENTRIES: [Entry; 92] = {
         (Account, "Lock after", "idle minutes screen security"),
         (Account, "Picture", "lock screen blur"),
         (Account, "A message for everybody who sees it", "lock screen text note"),
+        (Account, "List of what was copied", "clipboard history paste win+v"),
         (Permissions, "Programs have to ask", "security privacy allow question"),
         (Programs, "Open files with", "default program"),
         (Machines, "Connect with other machines", "peer network visible service"),
@@ -92,8 +97,14 @@ pub const ENTRIES: [Entry; 92] = {
         (Machines, "Shared folder", "share network files"),
         (Machines, "Paired machines", "trust remove unpair"),
         (Machines, "Others on this network", "pair find nearby"),
+        (Backup, "Back up your files", "save copy usb stick documents apps"),
+        (Backup, "Bring files back", "restore backup recover"),
         (Backup, "Save all settings", "export backup file"),
         (Backup, "Take settings from a file", "import restore"),
+        (Storage, "Space on the disks", "full free drive files kinds"),
+        (Updates, "Check now", "look search new version update"),
+        (Updates, "Look for updates every day", "automatic daily"),
+        (Updates, "Go back to the previous version", "undo old downgrade"),
         (About, "Processor", "cpu cores"),
         (About, "Memory", "ram"),
         (About, "Graphics", "screen gpu display"),
@@ -104,7 +115,7 @@ pub const ENTRIES: [Entry; 92] = {
         (About, "Restart", "reboot"),
         (About, "Shut down", "power off"),
         (About, "Repair & recovery", "fix"),
-        (About, "Reset Ochre-OS", "factory erase delete everything reinstall new"),
+        (About, "Reset Ochre OS", "factory erase delete everything reinstall new"),
     ]
 };
 
@@ -129,15 +140,32 @@ pub fn search(text: &str) -> Vec<(usize, Option<&'static str>)> {
             () => 2,
         })
     };
-    let pages = Section::ALL.iter().enumerate().filter_map(|(i, s)| Some((rank(s.2, s.4)?, i, None)));
+    // A setting says more than a page that only has a word in common with the search.
+    let pages = Section::ALL.iter().enumerate().filter_map(|(i, s)| Some((rank(s.2, s.4)? * 2, i, None)));
     let single = ENTRIES.iter().filter_map(|e| {
         let i = place(e.0);
         let page = Section::ALL[i].2;
-        Some((rank(e.1, &format!("{} {page} {}", e.2, tr(page)))?, i, Some(e.1)))
+        let thai = notes::note(e.0, e.1).map_or("", |n| n.thai);
+        let holder = notes::holder(e.0, e.1).map_or("", |h| h.0);
+        Some((rank(e.1, &format!("{} {page} {} {thai} {holder} {}", e.2, tr(page), tr(holder)))?, i, Some(e.1)))
     });
     let mut all: Vec<_> = pages.chain(single).collect();
     all.sort_by_key(|a| a.0);
     all.into_iter().map(|a| (a.1, a.2)).collect()
+}
+
+/// The page where a setting is, which may be a deeper one, and its title there.
+pub fn way_to(section: Section, title: Option<&'static str>) -> Goal {
+    let deep = title.and_then(|t| notes::holder(section, t)).filter(|h| h.1).map(|h| h.0);
+    // A whole page is not marked.
+    (Spot { section, deep }, title.filter(|t| deep != Some(t)))
+}
+
+/// Opens the part of a page that a setting is in, if that is closed.
+pub fn open_for(ui: &mut Ui, section: Section, title: &str) {
+    if let Some((holder, false)) = notes::holder(section, title) {
+        rows::unfold(ui.ctx, holder, true);
+    }
 }
 
 /// The setting that the user looked for, until it has been shown.
@@ -164,7 +192,7 @@ pub fn want(ui: &mut Ui, title: &str) {
     ui.ctx.request_repaint();
 }
 
-/// Call it before [`alovira::kit::page`] with the same key.
+/// Call it before the page is drawn, with the key of its [`Scroll`].
 pub fn before_page(ui: &mut Ui, key: &str) {
     let Some(mut w) = ui.ctx.try_get::<Wanted>(id()) else { return };
     w.frames += 1;
@@ -204,21 +232,15 @@ pub fn mark(ui: &mut Ui, title: &str, from: f32, height: f32) {
 
 /// A setting with its title and its controls.
 pub fn row<R>(ui: &mut Ui, title: &str, controls: impl FnOnce(&mut Ui) -> R) -> R {
-    let from = ui.cursor().y;
-    let r = ui.setting(title, controls);
-    mark(ui, title, from, 40.0);
-    r
+    wide_row(ui, title, 0.0, controls)
 }
 
 /// The same for controls that need some width: without room next to the title they go below it.
 pub fn wide_row<R>(ui: &mut Ui, title: &str, need: f32, controls: impl FnOnce(&mut Ui) -> R) -> R {
-    let own = ui.layout_text(title, &ui.ctx.theme.body(), None).size.x;
-    if own + 16.0 + need <= ui.available_width() {
-        return row(ui, title, controls);
-    }
-    group(ui, title);
-    ui.label(title);
-    ui.keyed(("below", title), |ui| ui.row(controls).inner).inner
+    let from = ui.cursor().y;
+    let r = rows::row(ui, title, need, controls);
+    mark(ui, title, from, ui.cursor().y - from - ui.spacing);
+    r
 }
 
 /// The title of a group of settings comes next.
@@ -238,12 +260,15 @@ mod tests {
             include_str!("desktop.rs"),
             include_str!("system.rs"),
             include_str!("backup.rs"),
+            include_str!("copies.rs"),
             include_str!("permissions.rs"),
             include_str!("startup.rs"),
             include_str!("machines.rs"),
             include_str!("account.rs"),
             include_str!("lib.rs"),
+            include_str!("updates.rs"),
             include_str!("about.rs"),
+            include_str!("home.rs"),
         ]
         .concat();
         for (_, title, _) in ENTRIES {
@@ -259,6 +284,9 @@ mod tests {
         assert_eq!(first("network"), Some(("network", None)));
         assert_eq!(first("wallpaper slideshow"), Some(("desktop", Some("Another picture after"))));
         assert_eq!(first("autostart"), Some(("startup", None)));
+        // By the name of the deeper page that it is on.
+        assert_eq!(first("surfaces"), Some(("look", Some("Made of"))));
+        assert_eq!(first("motion"), Some(("look", Some("Animations and transparency"))));
     }
 
     #[test]

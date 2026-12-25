@@ -84,7 +84,9 @@ pub mod sys {
     pub const EVENT_WAIT: usize = 53;
     pub const WIN_SET_TITLE: usize = 54;
     pub const WIN_MOVE: usize = 55;
+    /// `(text, len, flags)`: [`crate::clip::SECRET`], or 0.
     pub const CLIP_SET: usize = 56;
+    /// `(buf, len, flags)` -> bytes. [`crate::clip::SHOWN`]: `EPERM` if it is a secret.
     pub const CLIP_GET: usize = 57;
     pub const SCREEN_INFO: usize = 58;
     pub const SCREEN_CAPTURE: usize = 59;
@@ -244,6 +246,13 @@ pub mod sys {
     /// `DRAG_TAKE(window, *mut u8, len)` -> length of what was dropped on a window. The data is
     /// copied and forgotten only when all of it fits; `ENOENT` when there is none.
     pub const DRAG_TAKE: usize = 232;
+    /// `PRESS_KEY(code, ch, mods)`: press and let go of a key ([`crate::key`]) in the window that has
+    /// the focus, for a keyboard on the screen. `ch` is the character that it types, or 0; `mods` are
+    /// Shift, Ctrl and Alt. The window gets it as from the keyboard, but no shortcut of the system
+    /// starts. The user is asked first ([`permission::INPUT`](crate::permission::INPUT)). `EBUSY`
+    /// while the screen is locked or the user is asked something: a program never answers for the
+    /// user. `ENOENT` if no window has the focus, `EPERM` if the window is of another account.
+    pub const PRESS_KEY: usize = 233;
     /// `RESET(password, len)`: with the next start `/home` is emptied, so that the system is as
     /// after its installation; only the language stays. For root, or for an administrator in person:
     /// `EPERM` for a program that acts for itself, `EACCES` for a wrong password (empty if the
@@ -918,8 +927,10 @@ pub mod permission {
     pub const PROGRAMS: usize = 3;
     /// Reading and removing the notifications of others.
     pub const NOTICES: usize = 4;
+    /// Typing into the windows of others.
+    pub const INPUT: usize = 5;
     /// How many kinds there are.
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 6;
 
     /// The answers: none yet, yes, no.
     pub const ASK: usize = 0;
@@ -1116,7 +1127,8 @@ pub mod ev {
     /// A timer set with `timer_set` fired. `code` = timer id.
     pub const TIMER: u16 = 11;
     /// (desktop only) The key for the desktop's menu was pressed: `code` 0 the
-    /// programs (Windows key), 1 the state of the system (Windows key and A).
+    /// programs (Windows key), 1 the state of the system (Windows key and A), 2 what was copied
+    /// (Windows key and V).
     pub const START_MENU: u16 = 12;
     /// (desktop only) A process crashed. `code` = pid. Use `ps` / dmesg for details;
     /// `x` = fault kind (see [`crate::fault`]).
@@ -1150,6 +1162,8 @@ pub mod ev {
     /// (desktop only) There is a question for the user about a program: `code` is its number
     /// (`PERMISSION` with `ASKED` tells the rest), or 0 when there is none any more.
     pub const PERMISSION: u16 = 26;
+    /// (desktop only) Something was copied: `code` 1 = it is a secret, `x` = pid of the program.
+    pub const CLIPBOARD_CHANGED: u16 = 27;
     /// Something from another window is over this one, at (`x`, `y`): `code` says what kind
     /// ([`crate::drag`]), but not what it is. Answer with `DRAG_ANSWER`.
     pub const DRAG_OVER: u16 = 40;
@@ -1159,6 +1173,14 @@ pub mod ev {
     pub const DROP: u16 = 42;
     /// (to the window it came from) It is over. `code`: what the other window said that it does.
     pub const DRAG_END: u16 = 43;
+}
+
+/// Flags for the clipboard.
+pub mod clip {
+    /// A password or the like: it can be pasted, but no list of what was copied keeps it.
+    pub const SECRET: usize = 1;
+    /// Only what may be shown in such a list.
+    pub const SHOWN: usize = 1;
 }
 
 /// Dragging from one program to another.
@@ -1630,6 +1652,8 @@ pub mod wm {
     pub const SHOW_DESKTOP: usize = 8;
     /// Let the user move it with the pointer that is held down.
     pub const DRAG: usize = 9;
+    /// Press Ctrl+V in it (desktop only).
+    pub const PASTE: usize = 10;
 }
 
 /// `config_get` / `config_set` keys.
@@ -1646,7 +1670,7 @@ pub mod config {
     pub const EFFECTS: usize = 9;
     /// Display mode of the main screen: (w << 16) | h
     pub const RESOLUTION: usize = 5;
-    /// Keyboard layout currently active (0 = US, 1 = Kedmanee)
+    /// Keyboard layout currently active, by its number in the crate `keymap` (0 = US, 1 = Kedmanee, …)
     pub const KBD_LAYOUT: usize = 6;
     /// Master volume 0..100
     pub const VOLUME: usize = 7;
@@ -1767,6 +1791,15 @@ pub mod config {
     /// Display mode of an output: [`screen_size`]. It may be one that is not plugged in yet. Reads
     /// as the last one that was set.
     pub const SCREEN_SIZE: usize = 62;
+    /// The list of what was copied: 0 = there is none, 1 = until the computer is switched off,
+    /// 2 = until the screen locks.
+    pub const CLIP_HISTORY: usize = 63;
+    /// The keyboard layouts to change between, a bit for the number of each.
+    pub const KEYBOARDS: usize = 64;
+    /// So many layouts there are.
+    pub const LAYOUTS: i64 = 9;
+    /// The desktop looks for a new version of the system once a day (1).
+    pub const UPDATES: usize = 65;
     /// As many screens as the window server uses.
     pub const MAX_SCREENS: usize = 8;
 
@@ -1776,7 +1809,7 @@ pub mod config {
     }
 
     /// Number of settings the kernel keeps.
-    pub const COUNT: usize = 64;
+    pub const COUNT: usize = 66;
 
     /// Bits of [`BAR_SHOWS`].
     pub mod show {
@@ -1834,8 +1867,10 @@ pub mod config {
             MOUSE_SPEED => 5,
             ROUNDNESS | TEXT_SIZE | MOTION_SPEED | BOUNCE | SHADOWS | BRIGHTNESS | SCROLL_SPEED => 100,
             GLASS_TINT => 35,
-            EFFECTS | BAR_SIZE | SOUNDS | STARTUP_SOUND | DESK_CLOCK | SNAP => 1,
+            EFFECTS | BAR_SIZE | SOUNDS | STARTUP_SOUND | DESK_CLOCK | SNAP | CLIP_HISTORY | UPDATES => 1,
             BAR_SHOWS => 0b01_1111,
+            // English and Thai Kedmanee.
+            KEYBOARDS => 0b11,
             SOUND_EVENTS => 0b11_1111,
             DESK_ICONS => 2,
             GROUND => 0x1e_1a21,
@@ -1851,7 +1886,7 @@ pub mod config {
         match key {
             CLOCK_12H | ERA_CE | EFFECTS | DND | CONTRAST | BAR_CENTERED | BAR_FOLLOWS | SOUNDS | STARTUP_SOUND => (0, 1),
             BAR_TOP | BAR_HIDES | ACCENT_FOLLOWS | BUTTONS_LEFT | LEFT_HANDED | SCROLL_NATURAL | LOCK_LOOK | SNAP => (0, 1),
-            FOCUS_FOLLOWS | WINDOW_GLASS | DRAW_ON_CARD => (0, 1),
+            FOCUS_FOLLOWS | WINDOW_GLASS | DRAW_ON_CARD | UPDATES => (0, 1),
             ACCENT => (0, OWN_COLOR | 0xff_ffff),
             GROUND => (0, 0xff_ffff),
             MATERIAL => (0, 6),
@@ -1859,7 +1894,9 @@ pub mod config {
             TEXT_SIZE => (80, 160),
             MOTION_SPEED => (50, 300),
             GLASS_TINT | NIGHT_LIGHT => (0, 100),
-            BAR_SIZE | FONT | CURSOR_SIZE => (0, 2),
+            BAR_SIZE | FONT | CURSOR_SIZE | CLIP_HISTORY => (0, 2),
+            KBD_LAYOUT => (0, LAYOUTS - 1),
+            KEYBOARDS => (1, (1 << LAYOUTS) - 1),
             LOCK_AFTER => (0, 240),
             BAR_SHOWS => (0, 127),
             DARK_TIMES | NIGHT_TIMES => (0, span(1439, 1439)),
@@ -1972,7 +2009,9 @@ pub struct AudioInfo {
     pub driver: [u8; 16],
 }
 
-pub const VERSION: &str = "Ochre 0.1";
+/// The one of the workspace (`Cargo.toml`). It is written out because the standard library is built with a
+/// copy of this file; a test of `ochre` compares them.
+pub const VERSION: &str = "Ochre 0.1.0";
 
 /// Longest path (in bytes) a system call accepts, and the longest symbolic
 /// link target. The C library's `PATH_MAX` is the same value.

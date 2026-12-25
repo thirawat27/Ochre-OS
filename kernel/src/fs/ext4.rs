@@ -450,7 +450,7 @@ pub fn partition_added(part: &Arc<dyn BlockDevice>, removable: bool) -> bool {
         }
         super::mount(t, Arc::new(Ext4Mount(vol)), &src);
         if t == "/home" {
-            for dir in ["/home/Documents", "/home/Pictures", "/home/Music", "/home/apps"] {
+            for dir in ["/home/Documents", "/home/Pictures", "/home/Music", "/home/Videos", "/home/apps"] {
                 let _ = super::mkdir(dir);
             }
             if let Some(settings) = stays {

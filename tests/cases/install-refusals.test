@@ -4,6 +4,7 @@ markers: init: install mode | it is too small (64 MiB, needs at least 386 MiB) |
 forbidden: installer: installing on | installer: failed
 script:
 wait installer: ready
+wait wm: installer is on the screen
 sleep 1500
 key ret
 sleep 1000

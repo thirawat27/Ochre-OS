@@ -10,8 +10,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 # Out of the way of what opens later.
 move 700 73
 down
@@ -77,7 +77,7 @@ sleep 1500
 type notepad
 sleep 500
 key ret
-wait apps/notepad
+wait wm: notepad is on the screen
 sleep 3000
 move 66 60
 sleep 200
@@ -125,7 +125,7 @@ waitn 2 expect: ok /home/Desktop/carry.txt
 # From a folder onto the desktop.
 type open /home/box
 key ret
-wait apps/files
+wait wm: files is on the screen
 sleep 3000
 move 566 163
 sleep 200

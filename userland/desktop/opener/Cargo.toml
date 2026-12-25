@@ -6,4 +6,5 @@ license.workspace = true
 
 [dependencies]
 alovira = { workspace = true }
+archive = { workspace = true }
 rt = { workspace = true }

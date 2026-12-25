@@ -732,7 +732,7 @@ impl Runner<'_> {
         // One that was typed alone by its name. A script or a program under test may still write.
         let alone = match ready.as_slice() {
             [Ready { args, streams: [Stream::Terminal, Stream::Terminal, Stream::Terminal], .. }] => {
-                let is_app = |n: &String| !n.contains('/') && !basic::is_script(n) && !["basic", "selftest"].contains(&n.as_str());
+                let is_app = |n: &String| !n.contains('/') && !qb::is_script(n) && !["qb", "selftest"].contains(&n.as_str());
                 self.typed && self.depth == 0 && self.terminal.is_some() && args.first().is_some_and(is_app)
             }
             _ => false,
@@ -794,10 +794,13 @@ impl Runner<'_> {
         let Some(terminal) = self.terminal.take() else { return };
         self.left = Some(unread(&terminal.theirs));
         lock(&self.session.job).keys = None;
-        // It does not end with this terminal.
-        let _ = rt::pty::set_foreground(terminal.ours.0, rt::proc::getpid());
+        // It does not end with this terminal. Nobody is in front any more: closing the pair ends
+        // who is, and that must not be this program either.
+        let _ = rt::pty::set_foreground(terminal.ours.0, 0);
         self.session.print(&format!("{name} has its own window\n"), DIM);
         let read = move || {
+            // All of it, not only the number: the pair stays open as long as the program runs.
+            let terminal = terminal;
             let mut buf = [0; 1024];
             while rt::proc::wait_timeout(pid, 250).is_err_and(|e| e == -err::ETIMEDOUT || e == -err::EINTR) {
                 // Nobody looks at what it still writes, but it must not wait for somebody to.
@@ -944,9 +947,9 @@ pub fn spawn(shell: &Shell, args: &[String], extra: &[(String, String)], stdio: 
     let name = &args[0];
     let mut path = if name.contains('/') { shell.path(name) } else { name.clone() };
     let mut rest: Vec<&str> = args[1..].iter().map(String::as_str).collect();
-    let script = basic::script(name, &shell.folder);
+    let script = qb::script(name, &shell.folder);
     if let Some(s) = &script {
-        path = "basic".into();
+        path = "qb".into();
         rest.splice(0..0, ["--start", s]);
     }
     let mut vars: BTreeMap<&str, &str> = shell.vars.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
@@ -954,9 +957,7 @@ pub fn spawn(shell: &Shell, args: &[String], extra: &[(String, String)], stdio: 
     let vars: Vec<(&str, &str)> = vars.into_iter().collect();
     let start = if typed { rt::proc::spawn_typed } else { rt::proc::spawn_env };
     start(&path, &rest, &shell.folder, stdio, &vars).map_err(|e| match e {
-        e if e == -err::ENOENT && basic::script(&format!("{name}.bas"), &shell.folder).is_some() => {
-            (format!("{name}: not found. Did you mean {name}.bas?"), 127)
-        }
+        e if e == -err::ENOENT && qb::script(&format!("{name}.bas"), &shell.folder).is_some() => (format!("{name}: not found. Did you mean {name}.bas?"), 127),
         e if e == -err::ENOENT && !name.contains('/') => {
             let meant = words::nearest(name, &programs(shell)).map(|n| format!(" Did you mean {n}?")).unwrap_or_default();
             (format!("{name}: there is no such command.{meant} 'help' shows what you can do."), 127)

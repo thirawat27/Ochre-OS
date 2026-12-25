@@ -24,6 +24,7 @@ extern crate alloc;
 
 pub mod desktop;
 pub mod image;
+pub mod update;
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -434,7 +435,8 @@ impl Index {
     }
 }
 
-fn parse_hex<const N: usize>(s: &str) -> Option<[u8; N]> {
+/// `N` bytes from hex digits.
+pub fn parse_hex<const N: usize>(s: &str) -> Option<[u8; N]> {
     let s = s.trim();
     if s.len() != N * 2 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;

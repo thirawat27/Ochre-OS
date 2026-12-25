@@ -68,6 +68,22 @@ fn crate_version(toml: &str) -> Option<String> {
     v.strip_prefix('"')?.strip_suffix('"').map(str::to_string)
 }
 
+/// The text of the Cargo.toml in `dir` with the version of its workspace in place of `version.workspace = true`.
+pub fn with_version(toml: &str, dir: &Path) -> String {
+    let shared = |l: &str| l.split_whitespace().collect::<String>().starts_with("version.workspace=true");
+    if !toml.lines().any(shared) {
+        return toml.to_string();
+    }
+    let of_workspace = |text: String| {
+        let table = text.split("\n[").find(|t| t.starts_with("workspace.package]"))?.replacen("workspace.package]", "[package]", 1);
+        crate_version(&table)
+    };
+    let found = dir.ancestors().skip(1).find_map(|d| of_workspace(fs::read_to_string(d.join("Cargo.toml")).ok()?));
+    let Some(version) = found else { return toml.to_string() };
+    let line = format!("version = \"{version}\"");
+    toml.lines().map(|l| if shared(l) { line.as_str() } else { l }).collect::<Vec<_>>().join("\n")
+}
+
 /// The store metadata of app crate `name`, if it is a store app.
 pub fn store_meta(name: &str) -> Option<StoreMeta> {
     parse_meta(&fs::read_to_string(userland::folder(name)?.join("Cargo.toml")).ok()?)
@@ -169,6 +185,22 @@ mod tests {
         assert_eq!(parse_meta(own), None);
         // A store app without a title is a mistake, not a package.
         assert_eq!(parse_meta("[package.metadata.ochre]\nstore = true\n"), None);
+    }
+
+    #[test]
+    fn a_version_can_come_from_the_workspace() {
+        let dir = std::env::temp_dir().join(format!("ochre-version-test-{}", std::process::id()));
+        let app = dir.join("app");
+        fs::create_dir_all(&app).unwrap();
+        let toml = "[package]\nname = \"x\"\nversion.workspace = true\n\n[package.metadata.ochre]\ntitle = \"X\"\n";
+        fs::write(dir.join("Cargo.toml"), "[workspace]\nmembers = [\"*\"]\n\n[workspace.package]\nversion = \"1.1.0\"\n").unwrap();
+        assert_eq!(parse_table(&with_version(toml, &app)).unwrap().version, "1.1.0");
+        // Its own version stays, and so does the text of an app without a workspace.
+        let own = toml.replace("version.workspace = true", "version = \"0.3.1\"");
+        assert_eq!(parse_table(&with_version(&own, &app)).unwrap().version, "0.3.1");
+        fs::write(dir.join("Cargo.toml"), "[package]\nname = \"y\"\nversion = \"9.9.9\"\n").unwrap();
+        assert_eq!(with_version(toml, &app), toml);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

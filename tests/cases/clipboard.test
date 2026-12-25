@@ -1,0 +1,76 @@
+about: What was copied (Win+V): texts copied in Notepad show, the newest first; Enter pastes one again into Notepad, checked in the saved file; Space pins one, which stays after Clear all
+arch: all
+machine: usb-hid
+markers: selftest: PASS
+after: desktop: clipboard with 0 texts | desktop: clipboard with 2 texts | expect: ok /home/Documents/clip.txt | desktop: clipboard with 1 texts
+forbidden: panic | expect: FAIL | (desktop) killed
+script:
+key meta_l+v
+wait desktop: clipboard with 0 texts
+sleep 800
+shot clip-empty
+key esc
+sleep 500
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait wm: terminal is on the screen
+sleep 1000
+type write /home/Documents/clip.txt one two
+key ret
+sleep 1000
+type notepad /home/Documents/clip.txt
+key ret
+wait wm: notepad is on the screen
+sleep 3000
+# "one", then "two": from the ends of the first line. An empty line follows it.
+click 700 400
+key ctrl+home
+sleep 200
+key shift+ctrl+right
+sleep 200
+key ctrl+c
+sleep 500
+key end
+sleep 200
+key shift+ctrl+left
+sleep 200
+key ctrl+c
+sleep 500
+key end
+sleep 200
+# The one before is the second line.
+key meta_l+v
+wait desktop: clipboard with 2 texts
+sleep 1000
+shot clip-two
+key down
+sleep 300
+key ret
+sleep 1500
+key ctrl+s
+sleep 1500
+key meta_l+v
+waitn 2 desktop: clipboard with 2 texts
+sleep 1000
+# Pins the newest, and Clear all leaves it.
+key spc
+sleep 500
+shot clip-pinned
+click 1530 642
+sleep 500
+key esc
+sleep 800
+key meta_l+v
+wait desktop: clipboard with 1 texts
+sleep 1000
+shot clip-cleared
+key esc
+sleep 500
+key alt+f4
+sleep 1500
+type run selftest expect /home/Documents/clip.txt one twoone
+key ret
+wait expect: ok /home/Documents/clip.txt

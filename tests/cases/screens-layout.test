@@ -16,32 +16,34 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type settings display
 key ret
-wait apps/settings
+wait wm: settings is on the screen
 sleep 4000
 shot layout-settings 0
 # The second screen goes to the left.
-click 903 290
+click 924 601
 wait wm: screen 1 at -1280: 1280x720
 sleep 1500
 shot left-0 0
 # It becomes the main one, and the bar moves to it. The pointer counts from the left edge of all.
-click 2323 234
+click 2335 553
 wait wm: screen 0 at 1280: 1600x900
 sleep 2500
 shot main-0 0
 shot main-1 1
-# Its size.
+# Its size: a click on its picture chooses it, and the list is further down.
+click 1999 220
+sleep 1000
 move 2100 500
 wheel 10
 sleep 1000
 shot size-0 0
-click 1846 155
+click 2302 525
 sleep 1000
-click 1813 290
+click 2240 249
 wait wm: screen 1 at 0: 1280x800
 sleep 2000
 shot sized-1 1

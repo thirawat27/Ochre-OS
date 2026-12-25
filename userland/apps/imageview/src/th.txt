@@ -1,0 +1,11 @@
+Modified = แก้ไขเมื่อ
+Unsupported or damaged image = รูปภาพไม่รองรับหรือเสียหาย
+Rotate = หมุน
+The picture is too large. = รูปภาพใหญ่เกินไป
+The picture is now behind the desktop = ใช้รูปนี้เป็นพื้นหลังแล้ว
+Rotate left = หมุนซ้าย
+Use as wallpaper = ใช้เป็นพื้นหลัง
+Stop the slideshow = หยุดสไลด์โชว์
+Slideshow = สไลด์โชว์
+No picture is open = ยังไม่ได้เปิดรูปภาพ
+Open one to see it, and the others in its folder. = เปิดรูปหนึ่งเพื่อดูรูปนั้นและรูปอื่นในโฟลเดอร์เดียวกัน

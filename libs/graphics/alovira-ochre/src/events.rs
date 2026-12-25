@@ -1,7 +1,7 @@
 //! What the window server reports, in the words of Alovira.
 
 use abi::{button, cursor, ev, key, mods};
-use alovira_core::input::{Event, Key, Modifiers};
+use alovira_core::input::{Event, Input, Key, Modifiers};
 use alovira_core::{Cursor, vec2};
 
 /// Points that one step of a wheel scrolls, unless the user wants it otherwise.
@@ -122,22 +122,25 @@ fn latin(code: u32) -> Option<Key> {
 
 /// Splits what happened into frames. A frame only knows that a key was pressed and not how often,
 /// so the second press of the same key belongs to the next one: otherwise a slow computer would
-/// miss it. Letters are typed as text, unless `command` or an event tells that they are shortcuts.
-pub fn frames(events: impl IntoIterator<Item = Event>, mut command: bool) -> Vec<Vec<Event>> {
+/// miss it. Letters are typed as text, unless they are shortcuts. The toolkit also puts off what
+/// would lose its order in a frame. That has to be split here, too: what waits there meets the
+/// press that was kept apart from it. `input` is what is held at the beginning.
+pub fn frames(events: impl IntoIterator<Item = Event>, input: &Input) -> Vec<Vec<Event>> {
+    let mut input = input.clone();
+    input.begin_frame();
     let mut all = vec![Vec::new()];
     for e in events {
+        let command = input.modifiers.command || input.modifiers.alt;
         let repeats = match &e {
-            Event::Modifiers(m) => {
-                command = m.command || m.alt;
-                false
-            }
             Event::Key(Key::Char(_)) if !command => false,
-            Event::Key(_) => all.last().is_some_and(|f: &Vec<Event>| f.contains(&e)),
+            Event::Key(k) => input.key(*k),
             _ => false,
         };
-        if repeats {
+        if repeats || input.must_defer(&e) {
             all.push(Vec::new());
+            input.begin_frame();
         }
+        input.apply(&e, 0.0);
         if let Some(f) = all.last_mut() {
             f.push(e);
         }
@@ -164,6 +167,9 @@ pub fn shape_of(c: Cursor) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alovira_core::context::Viewport;
+    use alovira_core::{Context, TextEngine};
+    use alovira_widgets::TextField;
 
     fn all(events: &[abi::Event]) -> (Vec<Event>, bool) {
         let (mut t, mut out, mut paste) = (Translator::default(), Vec::new(), false);
@@ -227,19 +233,47 @@ mod tests {
     #[test]
     fn a_key_that_is_pressed_twice_counts_twice() {
         let (down, up) = (Event::Key(Key::Down), Event::Key(Key::Up));
-        let split = frames([down.clone(), down.clone(), up.clone(), down.clone()], false);
+        let split = frames([down.clone(), down.clone(), up.clone(), down.clone()], &Input::default());
         assert_eq!(split, [vec![down.clone()], vec![down.clone(), up], vec![down]]);
-        assert_eq!(frames([], false), [vec![]], "there is always a frame");
+        assert_eq!(frames([], &Input::default()), [vec![]], "there is always a frame");
     }
 
     #[test]
     fn typing_the_same_letter_twice_is_one_frame_but_shortcuts_are_not() {
         let z = Event::Key(Key::Char('z'));
         let typed = [z.clone(), Event::Text("z".into()), z.clone(), Event::Text("z".into())];
-        assert_eq!(frames(typed, false).len(), 1);
-        assert_eq!(frames([z.clone(), z.clone()], true).len(), 2);
+        assert_eq!(frames(typed, &Input::default()).len(), 1);
         let ctrl = Event::Modifiers(Modifiers { ctrl: true, command: true, ..Default::default() });
-        assert_eq!(frames([ctrl, z.clone(), z], false).len(), 2);
+        let mut held = Input::default();
+        held.apply(&ctrl, 0.0);
+        assert_eq!(frames([z.clone(), z.clone()], &held).len(), 2);
+        assert_eq!(frames([ctrl, z.clone(), z], &Input::default()).len(), 2);
+    }
+
+    #[test]
+    fn no_press_is_lost_after_typing() {
+        let (tab, text) = (Event::Key(Key::Tab), |t: &str| Event::Text(t.into()));
+        let font = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/NotoSans-Regular.ttf")).expect("the font");
+        let mut ctx = Context::new(TextEngine::from_fonts([font]));
+        let view = Viewport { size: vec2(300.0, 300.0), pixels_per_point: 1.0 };
+        let mut fields = [const { String::new() }; 4];
+        let mut run = |events: Vec<Event>| {
+            for part in frames(events, &ctx.input) {
+                ctx.run(view, 0.0, part, |ctx| {
+                    alovira_widgets::run(ctx, |ui| {
+                        for (i, f) in fields.iter_mut().enumerate() {
+                            ui.add(TextField::new("", f).name(i.to_string()));
+                        }
+                    });
+                });
+            }
+        };
+        run(vec![]);
+        run(vec![tab.clone(), text("a"), tab.clone(), tab.clone(), text("c"), tab, text("d")]);
+        // Whatever still waits.
+        run(vec![]);
+        run(vec![]);
+        assert_eq!(fields, ["a", "", "c", "d"]);
     }
 
     #[test]

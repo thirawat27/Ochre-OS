@@ -1,0 +1,43 @@
+{
+ "results": [
+  {
+   "id": 1609350,
+   "name": "กรุงเทพมหานคร",
+   "latitude": 13.75398,
+   "longitude": 100.50144,
+   "elevation": 12.0,
+   "feature_code": "PPLC",
+   "country_code": "TH",
+   "timezone": "Asia/Bangkok",
+   "population": 5104476,
+   "country": "ประเทศไทย",
+   "admin1": "กรุงเทพมหานคร"
+  },
+  {
+   "id": 2,
+   "name": "กรุงเทพมหานคร",
+   "latitude": 13.75398,
+   "longitude": 100.50144,
+   "elevation": 12.0,
+   "feature_code": "PPLC",
+   "country_code": "TH",
+   "timezone": "Asia/Bangkok",
+   "population": 5104476,
+   "country": "ประเทศไทย",
+   "admin1": "กรุงเทพมหานคร"
+  },
+  {
+   "id": 3,
+   "name": "กรุงเทพ",
+   "latitude": 19.9,
+   "longitude": 99.8,
+   "country": "ประเทศไทย",
+   "admin1": "เชียงราย"
+  },
+  {
+   "id": 4,
+   "name": "ไม่มีที่"
+  }
+ ],
+ "generationtime_ms": 0.5
+}

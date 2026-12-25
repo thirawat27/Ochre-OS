@@ -11,8 +11,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 # The PCI card's cable is pulled: after a few seconds the adapter is used.
 qmp {"execute":"set_link","arguments":{"name":"nic0","up":false}}
 wait has no link, switching to usb-ecm

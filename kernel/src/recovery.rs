@@ -56,7 +56,7 @@ pub fn is_alone() -> bool {
 }
 
 /// Whether the system was started to install itself (boot menu entry
-/// "Install Ochre-OS", or a medium without an installed system).
+/// "Install Ochre OS", or a medium without an installed system).
 pub fn install_mode() -> bool {
     INSTALL.load(Ordering::Relaxed)
 }
@@ -135,7 +135,9 @@ pub fn panic_report(p: &crate::kept::Panic) {
     let (y, mo, d) = crate::time::ymd(local);
     let (h, mi, s) = crate::time::hms(local);
     let path = format!("{LOG_DIR}/crash-{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}-kernel.txt");
-    let reason = p.log.split("KERNEL PANIC").nth(1).and_then(|t| t.lines().skip(1).find(|l| !l.starts_with("thread '"))).unwrap_or("unknown");
+    // Another processor may have written to the log before it was stopped: those lines begin with the time.
+    let is_reason = |l: &&str| !l.starts_with("thread '") && !l.starts_with("[ ");
+    let reason = p.log.split("KERNEL PANIC").nth(1).and_then(|t| t.lines().skip(1).find(is_reason)).unwrap_or("unknown");
     let text = format!(
         "Ochre crash report\r\n\
          ==================\r\n\

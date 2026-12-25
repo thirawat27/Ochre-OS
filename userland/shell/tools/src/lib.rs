@@ -9,6 +9,7 @@ pub mod tool;
 
 pub mod accounts;
 pub mod archives;
+pub mod backup;
 pub mod blocks;
 pub mod calendar;
 pub mod compare;

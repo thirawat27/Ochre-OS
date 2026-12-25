@@ -8,12 +8,12 @@ use std::cell::OnceCell;
 
 use alovira::prelude::*;
 use alovira::{icons, is_thai, kit};
-use notepad::{parts::Row, words};
+use notepad::{parts::Row, print, words};
 
 const ENGLISH: &str = include_str!("en.md");
 const THAI: &str = include_str!("th.md");
 /// The name of each page, in their order, and its icon. A page about a program has the name of it.
-const PAGES: [(&str, Icon); 23] = [
+const PAGES: [(&str, Icon); 25] = [
     ("start", icons::STAR),
     ("keyboard", icons::KEYBOARD),
     ("mouse", icons::MOUSE),
@@ -21,11 +21,13 @@ const PAGES: [(&str, Icon); 23] = [
     ("files", icons::FOLDER),
     ("notepad", icons::PENCIL),
     ("browser", icons::GLOBE),
+    ("video", icons::PLAY),
     ("terminal", icons::TERMINAL),
     ("commands", icons::LIST),
     ("basic", icons::CODE),
     ("store", icons::APPS),
     ("settings", icons::GEAR),
+    ("updates", icons::REFRESH),
     ("language", icons::CLOCK),
     ("accounts", icons::USER),
     ("network", icons::ETHERNET),
@@ -112,6 +114,7 @@ struct Manual {
     now: usize,
     search: String,
     focus: bool,
+    print: print::Sheet,
 }
 
 impl Manual {
@@ -152,12 +155,18 @@ impl Program for Manual {
             });
         }
         ui.row_right(|ui| {
+            let wants = ui.add(Button::icon_only(icons::PRINT)).tooltip(ui, tr("Print this page (Ctrl+P)")).clicked;
+            if wants || ui.ctx.has_keyboard() && ui.ctx.input.take_shortcut('p') {
+                let p = &self.pages[self.now];
+                self.print.open(print::Text { title: p.title.into(), text: p.body.into(), kind: print::Kind::Markdown });
+            }
             let width = ui.available_width().min(240.0);
             self.field(ui, width);
         });
     }
 
     fn ui(&mut self, ui: &mut Ui) {
+        self.print.show(ui);
         if self.thai != is_thai() {
             (self.thai, self.pages) = (is_thai(), own_pages());
         }
@@ -240,7 +249,7 @@ pub fn main() {
     let pages = own_pages();
     let now = args.first().and_then(|a| pages.iter().position(|p| p.name == a)).unwrap_or(0);
     rt::log(&format!("manual: page {}", pages[now].name));
-    let manual = Manual { thai: is_thai(), pages, now, search: String::new(), focus: false };
+    let manual = Manual { thai: is_thai(), pages, now, search: String::new(), focus: false, print: print::Sheet::default() };
     App::new("Help").size(860.0, 620.0).run_program(manual);
 }
 

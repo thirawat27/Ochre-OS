@@ -10,9 +10,9 @@ Every window has one bar on top, with the name, the tools of the program, and th
 
 **Three things to do first:**
 
-1. Choose colors and a picture in *Settings*, Appearance and Desktop.
+1. Choose colors and a picture in *Settings*, Personalize.
 2. Set a password in *Settings*, Account and lock.
-3. Get the programs that you need from the *App Store*.
+3. Look at the programs that are here: press the **Windows key**.
 
 Press **F1** in a program of the system to open the page of this help about it.
 
@@ -28,8 +28,10 @@ Press **F1** in a program of the system to open the page of this help about it.
 | Windows key + E | Files |
 | Windows key + I | Settings |
 | Windows key + L | Lock |
+| Windows key + V | What was copied |
 | Alt + F4 | Close the window |
 | Esc | Close what opened last |
+| Windows key + Space | The next keyboard layout |
 | ~ | Type English or Thai |
 | Ctrl + Alt + Delete | Task Manager |
 | PrintScreen | Take a picture of the screen |
@@ -43,7 +45,12 @@ In nearly every program:
 | Ctrl + Z, Ctrl + Y | Undo, redo |
 | Ctrl + A | Select all |
 | Ctrl + O, Ctrl + S | Open, save |
+| Ctrl + P | Print (Notepad and Help) |
 | Tab | Go to the next button or field |
+
+**Other keyboards.** Thai (Kedmanee and Pattachote), English (US, UK and Dvorak), German, French, Spanish and Japanese are in Settings, Mouse and keys. Mark there which ones to change between; the bar shows the one in use. A key for an accent waits for the letter: ´ and then e make é. AltGr, the Alt key on the right, types the third sign of a key.
+
+**What was copied.** Windows key + V shows the last texts that you copied. Enter or a click pastes one where you were typing, Space pins one so that it stays, Delete removes one, and *Clear all* removes those that are not pinned. The list is only in memory: it is gone when the computer is switched off. Passwords are never in it. In Settings, Account and lock, you can have it forgotten when the screen locks, or switch it off.
 
 # Mouse {mouse}
 
@@ -78,7 +85,7 @@ The speed of the pointer, its size, and the side of the main button are in Setti
 
 # Files {files}
 
-Your files are in `/home`: Documents, Pictures, Music and folders of your own. `/sys` holds the system and cannot be changed. `/tmp` is empty again after every start.
+Your files are in `/home`: Documents, Pictures, Music, Videos and folders of your own. `/sys` holds the system and cannot be changed. `/tmp` is empty again after every start.
 
 | Keys | What they do |
 |---|---|
@@ -93,11 +100,9 @@ Your files are in `/home`: Documents, Pictures, Music and folders of your own. `
 
 What you delete goes to the **Trash**, from where it can be put back until you empty it.
 
-**Sticks and cards** show up at the side when they are plugged in. Wait until copying has ended before you pull one out.
+**Sticks and cards** (FAT32, exFAT or ext4) show up at the side when they are plugged in. Wait until copying has ended before you pull one out.
 
-**Archives** such as `.zip` and `.tar.gz` open in Archives, an app from the App Store. In the Terminal `unzip` and `tar` do it.
-
-If the program for a picture, a sound or an archive is not on this computer, the App Store opens and shows it.
+**Archives** such as `.zip`, `.tar.gz` and `.7z` open in **Archives**. In the Terminal `unzip` and `tar` do it, and also read `.tar.xz`, `.tar.zst` and `.7z`.
 
 # Writing {notepad}
 
@@ -108,7 +113,9 @@ If the program for a picture, a sound or an archive is not on this computer, the
 - Word wrap, line numbers and the size of letters are in the menu (⋯).
 - English words that are not in the dictionary get red dots below them. A right click on one offers others, adds it to your own list or ignores it. *Check spelling* in the menu turns this off; for source code it is off until you turn it on.
 
-**Markdown Reader** shows `.md` files laid out, with their headings at the side. It comes from the App Store.
+**Print** is in the menu of Notepad, Ctrl+P. It writes a PDF file, or sends the text to a printer of the network that knows IPP Everywhere, AirPrint or Mopria. Type the address of the printer, such as `192.168.1.20`; it is remembered. Pages of this help can be printed the same way, and in the Terminal `print notes.txt` does it (`print -o notes.pdf notes.txt` for a file). Printers on a USB cable cannot be used.
+
+**Markdown Reader** shows `.md` files laid out, with their headings at the side.
 
 # Browser {browser}
 
@@ -129,6 +136,20 @@ Type an address or words to search for in the field at the top, and press Enter.
 Files that are not pages are saved in `/home/Downloads`, a folder that is made for the first one.
 
 Some pages need more than this browser can do, and look different from what you know, or do not work.
+
+# Music and videos {video}
+
+**Music** plays the songs of a folder: MP3, FLAC, Ogg Vorbis, Opus, M4A (AAC) and WAV.
+
+**Video** plays MP4, MOV, WebM, MKV, AVI, MPEG-1 and GIF files with H.264, VP8, VP9, AV1, Motion JPEG or MPEG-1 in them. It says so if a file is of another kind, such as H.265. The processor does all the work: large pictures in AV1 or VP9 may not be smooth.
+
+| Keys in Video | What they do |
+|---|---|
+| Space | Play, stop |
+| Left, Right | Five seconds back or on |
+| Up, Down | Louder, quieter |
+| M | Sound off and on |
+| F, Esc | The whole screen, and back |
 
 # Terminal {terminal}
 
@@ -170,7 +191,9 @@ The name of a folder alone goes there, and the name of a document alone opens it
 | See what runs | `ps`, `top` |
 | Pack a folder | `tar -czf all.tar.gz folder` |
 | Get a file from the internet | `wget https://example.com/file` |
+| Print a text or a PDF file | `print -p 192.168.1.20 notes.txt` |
 | See the computer at a glance | `info` |
+| Look for a new version of Ochre OS | `update check` |
 
 Commands can be joined: `ls /home | sort`, `ls > list.txt`, `cd work && ls`.
 
@@ -178,13 +201,13 @@ Most tools show their options with `--help`. For what the Terminal does itself, 
 
 # BASIC {basic}
 
-A script does for you what you would do again and again. Write it in Notepad, save it with the ending `.bas`, and type its name in the Terminal:
+A program in BASIC does for you what you would do again and again, or is a game or an app with a window. The language is QBNex, which knows everything of QBasic. Write it in Notepad, save it with the ending `.bas`, and type its name in the Terminal:
 
 - `backup.bas /home/Documents` runs a script of the current folder, or of `/home/scripts`.
-- `basic` alone runs every line as you type it. `HELP` there explains all words.
-- `basic --check FILE.bas` only looks for mistakes.
+- `qb` alone takes a program line by line. `RUN` runs it, and `HELP` tells the rest.
+- `qb --check FILE.bas` only looks for mistakes.
 
-A double click in Files runs a script, too. The first time Ochre asks; *Edit* opens it in Notepad.
+The first start takes a moment, because Ochre compiles the program. A double click in Files runs it, too. The first time Ochre asks; *Edit* opens it in Notepad.
 
 | To do | Written |
 |---|---|
@@ -194,20 +217,22 @@ A double click in Files runs a script, too. The first time Ochre asks; *Edit* op
 | Repeat and count | `FOR i = 1 TO 10` … `NEXT` |
 | Repeat as long as | `WHILE x < 5` … `WEND` |
 | A command of your own | `SUB hello(name$)` … `END SUB` |
-| What was typed behind the name | `ARG$(1)`, `ARGC` |
-| Read and write files | `READFILE$(file$)`, `WRITEFILE file$, text$` |
-| Run a program | `RUN "tar", "-czf", "all.tar.gz", "folder"` |
+| What was typed behind the name | `COMMAND$(1)`, `_COMMANDCOUNT` |
+| Read a file, write one | `System_ReadFile$(file$)`, `System_WriteFile file$, text$` |
+| Run a program | `code = System_Run&("notepad", file$)` |
 | Run a line of the Terminal | `SHELL "ls > list.txt"` |
-| Show a window | `MSGBOX "Done"` |
-| Go on after a mistake | `TRY` … `CATCH` … `END TRY` |
+| Ask yes or no | `IF Dialog_Ask&("Go on?") THEN` |
+| Go on after a mistake | `TRY` … `CATCH e` … `END TRY` |
 
 A mistake tells the file and the line. **Ctrl+C** stops a script.
+
+Lines with `System_` need `'$IMPORT:'ochre.system'` at the top of the program, and `Dialog_` needs `'$IMPORT:'ochre.dialog'`. `ochre.window` makes windows with buttons and fields.
 
 There are examples in `/sys/basic`: `/sys/basic/guess.bas` is a game, and `backup.bas` packs a folder. Copy one to `/home/scripts` to change it.
 
 # App Store {store}
 
-Ochre comes with what a computer needs to work. The **App Store** has the rest: Photos, Paint, Music, Calculator, Clock, Calendar, Archives, games and more. It installs apps, updates them and removes them.
+The programs for every day come with Ochre. The **App Store** has games and what other people write. It installs apps, updates them and removes them.
 
 In the Terminal, `pkg list`, `pkg install NAME`, `pkg upgrade` and `pkg remove NAME` do the same.
 
@@ -217,19 +242,42 @@ An app can also be a single file that ends in `.oapp`. Ochre asks before it runs
 
 # Settings {settings}
 
-Settings opens with **Windows key + I**. The search at its side finds a single setting by a word, such as *wallpaper*.
+Settings opens with **Windows key + I**. **Home** has what is changed most often: network, volume, brightness, dark mode, do not disturb and the language. Everything else is in the groups at the side.
 
-- **Appearance**: light and dark, colors, the size of text, movement.
-- **Desktop**, **Bar**, **Windows**: the picture, the clock, what the bar shows and where it is.
+The search at the top (**Ctrl+F**) finds a single setting by a word, such as *wallpaper*. **Alt+Left** goes back.
+
+Did something change that you did not want? Press **Undo** at the bottom of the window, or **Ctrl+Z**. It is there for some seconds.
+
+- **Personalize**: light and dark, colors, the size of text, movement; the picture and the clock of the desktop; what the bar shows and where it is; windows.
 - **Display**, **Sound**: size of the screen, night light, volume.
-- **Default apps**: which program opens a kind of file.
+- **Apps**: which program opens a kind of file, and which ones start with the computer.
 - **Program permissions**: what programs may do, as you have answered.
-- **Startup**: programs that start with the computer.
-- **Save and restore**: takes your settings to another computer. *Reset this page* at the end of a page brings back its first settings.
+- **Save and restore**: takes your settings to another computer. *Reset this page* in the menu **…** next to the title of a page brings back its first settings.
+
+**A backup** of all your files is there too, in *Save and restore*:
+
+- Plug in a USB stick and choose *Save a backup…*. Documents, settings and installed apps go into one `.tar.gz` file, which is read again at once to be sure.
+- *Choose a backup…* reads such a file and brings back everything, or one folder. What is newer on this computer stays, unless you switch on *Also replace what is newer here*. For a new computer switch it on, so that your settings come along.
+- Accounts, the trash, caches and logs are not in it. The file has no password, so keep the stick in a safe place.
+- In the Terminal: `backup save`, `backup look` and `backup restore`. With `admin` in front the files of other users are in it as well.
+
+# Updates {updates}
+
+Settings, **Updates** shows the version of Ochre OS and looks for a new one. While *Look for updates every day* is on, a message tells you once when there is one. Nothing is installed by itself.
+
+- **Download** gets the new version. It is used only if the makers of Ochre OS have signed it and it is whole.
+- **Install…** asks for your password and writes it beside the version that runs. If the power fails meanwhile, the computer starts as before.
+- **Restart now**, or later. The new version begins with the next start. Your files, settings and apps stay.
+
+**Going back.** The version before stays on the computer. *Go back to the previous version* on the same page chooses it for the next start. Files and settings stay as they are: the older version leaves out settings that it does not know.
+
+If a new version does not start at all, the computer does not go back by itself. Press a key within two seconds of its start and choose **Previous version**.
+
+In the Terminal: `update`, `update check`, `admin update install` and `admin update back`. A system that runs from the install medium cannot be updated: install it on a disk first.
 
 # Language and time {language}
 
-English and Thai are there, in Settings, Time and language. The **~** key changes what the keyboard types.
+English and Thai are there, in Settings, Time and language. The **~** key, or Windows key + Space, changes what the keyboard types; more layouts are in Mouse and keys.
 
 In Thai, years are Buddhist (B.E.) unless you choose otherwise. The time zone and a clock with 12 or 24 hours are on the same page.
 
@@ -287,7 +335,7 @@ In the Terminal: `disks --list`, and `disks --check /home`.
 - **Disks**: checks a disk and repairs it.
 - **Verify system files**: compares every file of the system with what it should be.
 - **Reset settings**: back to the first ones. A backup of yours is kept.
-- **Reset Ochre-OS**: as if it had just been installed. All files, apps, accounts and settings are deleted, only the language stays. In a terminal: `resetos`.
+- **Reset Ochre OS**: as if it had just been installed. All files, apps, accounts and settings are deleted, only the language stays. In a terminal: `resetos`.
 - **Crash reports**: what happened when a program failed.
 
 If the system does not start, choose *recovery* or *safe mode* in the menu at the start of the computer.
@@ -300,7 +348,7 @@ There, Alt+F1, Alt+F2 and so on go to another terminal, and you log in with your
 
 # Installing Ochre {installer}
 
-Start the computer from the medium with Ochre and choose *Install Ochre-OS* in its menu. The installer shows the disks and asks before it changes anything.
+Start the computer from the medium with Ochre and choose *Install Ochre OS* in its menu. The installer shows the disks and asks before it changes anything.
 
 **Everything on the disk that you choose is erased.** Copy what you want to keep to another disk before.
 
@@ -321,8 +369,9 @@ Apps for Ochre are written in Rust or C, on another computer, with the tools in 
 | No sound | Look at the volume in *Now*, and in Settings, Sound |
 | No network | See the page *Network* |
 | The disk is full | `du -sh /home/*` shows what takes the space. Empty the Trash in Files |
-| The keyboard types other letters | Press **~** to change between English and Thai |
+| The keyboard types other letters | Press **~** or Windows key + Space until the bar shows the right layout |
 | The screen is too small or too large | Settings, Display |
+| It does not start after an update | Press a key at the start and choose *Previous version*. See the page *Updates* |
 | The system does not start | Choose *recovery* or *safe mode* at the start |
 
 What the system does is in its log: `dmesg` in the Terminal prints it.

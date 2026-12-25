@@ -399,7 +399,7 @@ fn requests_say_who_asks() {
     w.client.send(&Request::get("http://a.test/").header("Accept", "image/png").header("Host", "evil.test").header("Content-Length", "9")).unwrap();
     let s = w.seen();
     assert!(s[0].head.starts_with("GET /p?q=1 HTTP/1.1\r\nHost: a.test\r\n"));
-    assert!(s[0].get("user-agent").starts_with("Mozilla/5.0 (Ochre-OS; ") && s[0].get("user-agent").contains(" Ochre/"));
+    assert!(s[0].get("user-agent").starts_with("Mozilla/5.0 (Ochre OS; ") && s[0].get("user-agent").contains(" Ochre/"));
     assert_eq!((s[0].get("accept"), s[0].get("accept-encoding"), s[0].get("referer")), ("*/*", "gzip, deflate", ""));
     assert!(s[0].get("accept-language").starts_with("en"));
     assert_eq!((s[1].get("host"), s[1].get("accept-encoding")), ("a.test:8443", "gzip, deflate, br"));

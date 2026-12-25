@@ -102,7 +102,10 @@ pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
         match n.as_str() {
             "fresh-home" => make_data_disk(arch, true),
             "http" => a.start_server("http_server.py", &[])?,
+            "ipp" => a.start_server("ipp_printer.py", &[])?,
+            "media-files" => media_files(arch)?,
             "ipv6-router" => a.start_server("ipv6_router.py", &[])?,
+            "burst" => a.start_server("burst.py", &[])?,
             "tls" => {
                 let dir = build_dir().join("tls");
                 a.start_server("tls_server.py", &["--certs".into(), dir.display().to_string()])?;
@@ -111,8 +114,16 @@ pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
                 crate::image::put_files(arch, &[dir.join("ca.crl")], "/certs/ochre-test-ca.crl");
                 crate::image::put_files(arch, &[dir.join("client.pem")], "/client.pem");
             }
+            "mail" => {
+                let dir = build_dir().join("mail");
+                a.start_server("mail_server.py", &["--certs".into(), dir.display().to_string()])?;
+                make_data_disk(arch, false);
+                crate::image::put_files(arch, &[dir.join("ca.pem")], "/certs/ochre-test-ca.pem");
+            }
             "usb-stick" => usb_stick(arch, false)?,
             "usb-stick-dirty" => usb_stick(arch, true)?,
+            "usb-stick-exfat" => fs::write(usb_stick_path(arch), exfat_image(false)?).map_err(|e| e.to_string())?,
+            "usb-stick-exfat-dirty" => fs::write(usb_stick_path(arch), exfat_image(true)?).map_err(|e| e.to_string())?,
             // A stick that the image of the install medium was written to.
             "medium-stick" => {
                 fs::copy(crate::image::boot_image(arch), usb_stick_path(arch)).map_err(|e| e.to_string())?;
@@ -121,6 +132,11 @@ pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
             "desktop-web" => {
                 let dir = build_dir().join(format!("desktop-fixture-{}/good", arch.name()));
                 desktop_files(arch, &dir)?;
+                a.start_server("static_server.py", &[dir.display().to_string()])?;
+            }
+            "update-web" => {
+                let (dir, newer) = releases(arch)?;
+                a.vars.insert("NEWER".into(), newer);
                 a.start_server("static_server.py", &[dir.display().to_string()])?;
             }
             "sd-card" | "sd-card-hc" => {
@@ -192,11 +208,141 @@ fn usb_stick(arch: Arch, dirty: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// An image of a stick in memory.
+struct Image(std::cell::RefCell<Vec<u8>>);
+
+impl exfat::BlockDev for Image {
+    fn read(&self, lba: u64, buf: &mut [u8]) -> Result<(), ()> {
+        let at = usize::try_from(lba).map_err(drop)?.checked_mul(512).ok_or(())?;
+        buf.copy_from_slice(self.0.borrow().get(at..).and_then(|d| d.get(..buf.len())).ok_or(())?);
+        Ok(())
+    }
+    fn write(&self, lba: u64, buf: &[u8]) -> Result<(), ()> {
+        let at = usize::try_from(lba).map_err(drop)?.checked_mul(512).ok_or(())?;
+        self.0.borrow_mut().get_mut(at..).and_then(|d| d.get_mut(..buf.len())).ok_or(())?.copy_from_slice(buf);
+        Ok(())
+    }
+    fn sectors(&self) -> u64 {
+        self.0.borrow().len() as u64 / 512
+    }
+}
+
+/// The image of an exFAT USB stick with `/hello.txt`; `dirty`: as left when it was pulled out (marked as in use,
+/// clusters of nobody, and a file with the time of one write and the checksum of another).
+fn exfat_image(dirty: bool) -> Result<Vec<u8>, String> {
+    let text = |e: exfat::Error| format!("exFAT: {e}");
+    let dev = Image(vec![0; (USB_STICK_MB << 20) as usize].into());
+    exfat::format(&dev, "OCHREUSB", 0, 0x0C4E_0001).map_err(text)?;
+    let mut fs = exfat::ExFat::mount(dev).map_err(text)?;
+    let hello = fs.create(fs.root(), "hello.txt", false).map_err(text)?;
+    fs.write(hello, 0, b"hello-from-usb\n").map_err(text)?;
+    fs.set_dirty_mark(dirty).map_err(text)?;
+    let mut d = fs.into_inner().0.into_inner();
+    if dirty {
+        // The map of clusters is the first thing after the FAT; the entry of the file is in the root.
+        let number = |at: usize| u32::from_le_bytes(d[at..at + 4].try_into().unwrap()) as usize;
+        let (map, cluster) = (number(88) * 512, 512 << d[109]);
+        let root = map + (number(96) - 2) * cluster;
+        d[map + 1000] = 0x0F;
+        let entry = (root..root + cluster).step_by(32).find(|at| d[*at] == 0x85).ok_or("no entry for hello.txt")?;
+        d[entry + 12] ^= 1;
+    }
+    Ok(d)
+}
+
+/// The exFAT stick after the guest has stopped.
+fn exfat_after(arch: Arch) -> Result<exfat::ExFat<Image>, String> {
+    let d = fs::read(usb_stick_path(arch)).map_err(|e| e.to_string())?;
+    exfat::ExFat::mount(Image(d.into())).map_err(|e| format!("the exFAT stick: {e}"))
+}
+
 /// The files that `desktop install` takes, as they are on the install medium.
 fn desktop_files(arch: Arch, dir: &Path) -> Result<(), String> {
     let _ = fs::remove_dir_all(dir);
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     crate::image::desktop_files(arch).iter().try_for_each(|(name, from)| fs::copy(from, dir.join(name)).map(drop)).map_err(|e| e.to_string())
+}
+
+/// Releases for `update install`, signed with the key of this computer. `good` is the system of this
+/// build with a higher number. The others must be refused: `unsigned` (by a key that no system has),
+/// `forged` (the description was changed), `older`, `other` (for another processor), `damaged` (one
+/// byte of the kernel differs) and `cut` (the image ends early). Returns the folder and the version
+/// of `good`.
+fn releases(arch: Arch) -> Result<(PathBuf, String), String> {
+    use pkg::update::{Part, Release, Sums, Update, description};
+    let root = build_dir().join(format!("update-fixture-{}", arch.name()));
+    let text = |e: std::io::Error| e.to_string();
+    let _ = fs::remove_dir_all(&root);
+    let newer = newer(abi::VERSION).ok_or("there is no higher number of the same length")?;
+    let (seed, version) = (crate::repo::signing_seed(), |v: &str| Release::parse(v).map_err(|e| e.to_string()));
+    let mut packed = Vec::new();
+    for part in Part::ALL {
+        let from = crate::release::built(arch, part);
+        let mut contents = fs::read(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+        renumber(&mut contents, abi::VERSION.as_bytes(), newer.as_bytes());
+        let file = archive::gzip(&contents);
+        packed.push((part.file(arch.name()), Sums::of(&contents, &file), file));
+    }
+    let number = newer.trim_start_matches("Ochre ");
+    let good = Update {
+        version: version(number)?,
+        arch: arch.name().into(),
+        minimum: version("0.1.0")?,
+        kernel: packed[0].1,
+        desktop: packed[1].1,
+        text: packed[2].1,
+        notes: vec!["A higher number, and nothing else.".into()],
+        notes_th: vec!["เลขรุ่นสูงขึ้นเท่านั้น".into()],
+    };
+    let other = Arch::ALL.into_iter().find(|a| *a != arch).ok_or("there is only one processor")?;
+    let signed = good.signed(&seed);
+    let all = [
+        ("good", signed.clone()),
+        ("unsigned", good.signed(&[9; 32])),
+        ("forged", signed.replace("minimum: 0.1.0", "minimum: 0.0.1")),
+        ("older", Update { version: version("0.0.9")?, ..good.clone() }.signed(&seed)),
+        ("other", Update { arch: other.name().into(), ..good.clone() }.signed(&seed)),
+        ("damaged", signed.clone()),
+        ("cut", signed),
+    ];
+    for (name, file) in all {
+        let dir = root.join(name);
+        fs::create_dir_all(&dir).map_err(text)?;
+        fs::write(dir.join(description(arch.name())), file).map_err(text)?;
+        if !["good", "damaged", "cut"].contains(&name) {
+            continue;
+        }
+        for (i, (file, _, data)) in packed.iter().enumerate() {
+            let mut data = data.clone();
+            let half = data.len() / 2;
+            match (name, i) {
+                ("damaged", 0) => data[half] ^= 1,
+                ("cut", 1..) => data.truncate(half),
+                _ => {}
+            }
+            fs::write(dir.join(file), data).map_err(text)?;
+        }
+    }
+    Ok((root, number.into()))
+}
+
+/// The same version with the last number one higher, if that is as long.
+fn newer(version: &str) -> Option<String> {
+    let (start, last) = version.rsplit_once('.')?;
+    let next = (last.parse::<u32>().ok()? + 1).to_string();
+    (next.len() == last.len()).then(|| format!("{start}.{next}"))
+}
+
+/// Puts `to` wherever `from` is. Both are as long.
+fn renumber(data: &mut [u8], from: &[u8], to: &[u8]) {
+    let mut at = 0;
+    while let Some(i) = data[at..].iter().position(|b| *b == from[0]) {
+        at += i;
+        if data[at..].starts_with(from) {
+            data[at..at + from.len()].copy_from_slice(to);
+        }
+        at += 1;
+    }
 }
 
 /// A FAT32 stick with the desktop in `good`, and with ones that must be refused: `damaged` (one
@@ -310,6 +456,24 @@ fn app_files(arch: Arch) -> Result<(), String> {
     Ok(())
 }
 
+/// The short films and songs of the tests of Video and Music, in `/home/Videos` and `/home/Music`.
+fn media_files(arch: Arch) -> Result<(), String> {
+    make_data_disk(arch, true);
+    let spec = ext4_spec(&data_disk_path(arch));
+    for (app, folder) in [("video", "/Videos/"), ("wavplay", "/Music/")] {
+        let from = root().join(format!("userland/apps/{app}/tests/media"));
+        let all = fs::read_dir(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+        let mut files: Vec<PathBuf> = all.flatten().map(|e| e.path()).collect();
+        files.sort();
+        crate::image::put_files(arch, &files, folder);
+        for f in files.iter().filter_map(|f| f.file_name()) {
+            let request = format!("sif {folder}{} mode 0100644", f.to_string_lossy());
+            host_ok(hostcmd::command("debugfs").args(["-w", "-R", &request]).arg(&spec), "debugfs")?;
+        }
+    }
+    Ok(())
+}
+
 /// What is left of a download that stopped.
 fn half(file: &[u8]) -> &[u8] {
     &file[..file.len() / 2]
@@ -377,6 +541,9 @@ fn home_path(arch: Arch, path: &str) -> Result<String, String> {
 /// - `e2fsck-clean`: e2fsck finds nothing to fix on /home
 /// - `home-file PATH TEXT`: the file in /home contains TEXT
 /// - `usb-fsck-clean`: fsck.fat finds nothing to fix on the USB stick
+/// - `usb-exfat-clean`: nothing to fix on the exFAT stick, for `libs/storage/exfat` and, if it is
+///   there, for fsck.exfat
+/// - `usb-exfat-file PATH TEXT`: the file on the exFAT stick contains TEXT
 /// - `sd-fsck-clean`: the same for the SD card
 /// - `sd-file PATH TEXT`: the file on the SD card contains TEXT
 /// - `wav-sound`: the recorded sound output is not silent
@@ -409,6 +576,28 @@ pub fn post_check(arch: Arch, check: &str, wav: Option<&Path>) -> Result<(), Str
         "usb-fsck-clean" => {
             let out = hostcmd::command("fsck.fat").arg("-n").arg(hostcmd::path(&usb_stick_path(arch))).output().map_err(|e| e.to_string())?;
             if out.status.success() { Ok(()) } else { Err(format!("fsck.fat: {}", String::from_utf8_lossy(&out.stdout).trim())) }
+        }
+        "usb-exfat-clean" => {
+            let mut fs = exfat_after(arch)?;
+            let r = fs.check(false).map_err(|e| e.to_string())?;
+            if r.was_dirty || !r.is_clean() {
+                return Err(format!("the exFAT stick: {}", r.to_text()));
+            }
+            if !hostcmd::available("fsck.exfat") {
+                return Ok(());
+            }
+            let out = hostcmd::command("fsck.exfat").arg("-n").arg(hostcmd::path(&usb_stick_path(arch))).output().map_err(|e| e.to_string())?;
+            if out.status.success() { Ok(()) } else { Err(format!("fsck.exfat: {}", String::from_utf8_lossy(&out.stdout).trim())) }
+        }
+        "usb-exfat-file" => {
+            let (path, text) = rest.split_once(' ').ok_or("usage: usb-exfat-file PATH TEXT")?;
+            let mut fs = exfat_after(arch)?;
+            let root = fs.root();
+            let n = path.split('/').filter(|p| !p.is_empty()).try_fold(root, |n, p| fs.lookup(n, p)).map_err(|e| format!("{path}: {e}"))?;
+            let mut buf = vec![0; 4096];
+            let len = fs.read(n, 0, &mut buf).map_err(|e| format!("{path}: {e}"))?;
+            let got = String::from_utf8_lossy(&buf[..len]);
+            if got.contains(text) { Ok(()) } else { Err(format!("{path} on the exFAT stick: {:?}", got.trim())) }
         }
         "sd-fsck-clean" => {
             let out = hostcmd::command("fsck.fat").arg("-n").arg(hostcmd::path(&sd_card_path(arch))).output().map_err(|e| e.to_string())?;
@@ -507,6 +696,15 @@ mod tests {
     }
 
     #[test]
+    fn a_higher_number_of_the_same_length() {
+        assert_eq!(newer("Ochre 0.1.0").as_deref(), Some("Ochre 0.1.1"));
+        assert_eq!(newer("Ochre 0.1.9"), None);
+        let mut d = b"OOchre 1, Ochre 1O".to_vec();
+        renumber(&mut d, b"Ochre 1", b"Ochre 2");
+        assert_eq!(d, b"OOchre 2, Ochre 2O");
+    }
+
+    #[test]
     fn rms_of_silence_and_tone() {
         assert_eq!(wav_rms(&wav(&[0; 100])), Some(0.0));
         let tone: Vec<i16> = (0..1000).map(|i| if i % 2 == 0 { 1000 } else { -1000 }).collect();
@@ -521,6 +719,16 @@ mod tests {
         let mut truncated = wav(&[5; 10]);
         truncated.truncate(40);
         assert_eq!(wav_rms(&truncated), None);
+    }
+
+    /// The damage of `usb-stick-exfat-dirty` is found, and all of it can be repaired.
+    #[test]
+    fn a_dirty_exfat_stick() {
+        for dirty in [false, true] {
+            let mut fs = exfat::ExFat::mount(Image(exfat_image(dirty).unwrap().into())).unwrap();
+            let r = fs.check(true).unwrap();
+            assert_eq!((r.was_dirty, r.problems(), r.fixed()), if dirty { (true, 2, 2) } else { (false, 0, 0) }, "{}", r.to_text());
+        }
     }
 
     #[test]

@@ -5,8 +5,8 @@ The network card of the guest is connected to this program (QEMU's
 Prints `NETDEV=...`, what QEMU has to be told, and then `ready`.
 
   fe80::1  the better router, M and O flags; 2001:db8:1::/64 for long and
-           2001:db8:2::/64 for 25 s, only advertised once and as one that
-           nothing new should use
+           2001:db8:2::/64 for 25 s, not advertised after the first seconds
+           and as one that nothing new should use
   fe80::2  a router of low preference with 2001:db8:3::/64
   DHCPv6   2001:db8:d::100, to be renewed after 5 s; the name server
            2001:db8:1::53, which knows only the IPv6 address of router.test
@@ -71,7 +71,6 @@ class Network:
         self.lock = threading.Lock()
         self.guest = None
         self.gone = False
-        self.short_told = False
         self.renewed = False
         self.streams = {}
 
@@ -90,8 +89,8 @@ class Network:
         if src == R1:
             flags, life = 0xC0, 0 if self.gone else 1800
             told = prefix("2001:db8:1::", 86400)
-            if not self.short_told:
-                self.short_told = True
+            # Not only the first time: a computer that starts slowly has not heard that one.
+            if not self.renewed:
                 told += prefix("2001:db8:2::", 25, 0)
         else:
             flags, life, told = 0x18, 1800, prefix("2001:db8:3::", 86400)
@@ -110,6 +109,7 @@ class Network:
             return
         router = next((r for r, m in MACS.items() if m == to_mac), R1)
         if kind == ICMP and data[0] == 133:
+            log(f"asked for routers by {ipaddress.IPv6Address(src)}")
             self.advertise(R1)
             self.advertise(R2)
         elif kind == ICMP and data[0] == 135:

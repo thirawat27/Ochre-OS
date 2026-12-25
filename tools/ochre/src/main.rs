@@ -26,6 +26,11 @@
 //!   pack    [-o OUT] FOLDER                  make an .oapp from programs that something else built
 //!   registry check|try|review|refresh|verify the registry of apps (its own repository)
 //!   trace   [--arch A] [LOG | ADDRESS...]   the functions and lines in a kernel crash report
+//!   update  [--arch A|all] [-o DIR]          the files of a release for installed systems, from the last build
+//!   sign    [--arch A|all] [-o DIR] [--development]
+//!                                            describes and signs them with OCHRE_UPDATE_KEY (docs/RELEASING.md)
+//!   public-key                               the public half of OCHRE_UPDATE_KEY
+//!   check-release TAG                        whether this source can be released under this tag
 //!   clean
 //!
 //! Environment for `run` / `test` (see `qemu::Machine` and `qemu::Check`):
@@ -34,6 +39,7 @@
 //! OCHRE_AUDIO_WAV, OCHRE_TEST_MARKERS, OCHRE_TEST_MARKERS_AFTER,
 //! OCHRE_TEST_SCRIPT, OCHRE_BOOT_SHOTS, OCHRE_HANG_DUMP, OCHRE_BOOT_ENTRY
 //! (normal|verbose|safe|recovery), OCHRE_RPI4_FIRMWARE.
+//! OCHRE_RELEASE=1 builds a system for others, which only the keys in `assets/update` can update.
 //!
 //! On Windows the image tools (mtools, xorriso, e2fsprogs, cc) run in
 //! WSL; cargo and QEMU run natively (see `tools/hostcmd`).
@@ -47,6 +53,7 @@ mod preview;
 mod qemu;
 mod qmp;
 mod registry;
+mod release;
 mod repo;
 mod stdport;
 mod suite;
@@ -135,6 +142,8 @@ pub struct Opts {
     pub dir: String,
     /// `registry verify`: download every file again.
     pub deep: bool,
+    /// `sign`: with the key of this computer.
+    pub development: bool,
 }
 
 impl Default for Opts {
@@ -165,6 +174,7 @@ impl Default for Opts {
             out: String::new(),
             dir: String::new(),
             deep: false,
+            development: false,
         }
     }
 }
@@ -350,6 +360,7 @@ fn parse_opts(args: &[String]) -> Opts {
             "--cases" => o.cases = val(),
             "--dir" => o.dir = val(),
             "--deep" => o.deep = true,
+            "--development" => o.development = true,
             "--list" => o.list = true,
             "--no-build" => o.no_build = true,
             "-o" | "--out" => o.out = val(),
@@ -380,7 +391,7 @@ fn launch(args: &[String]) -> ! {
     let is_project = |d: &&std::path::Path| d.join("tools/ochre/Cargo.toml").exists() && d.join("kernel/Cargo.toml").exists();
     let project = here.ancestors().find(is_project).map_or_else(root, PathBuf::from);
     if !is_project(&project.as_path()) {
-        eprintln!("ochre: start it in the folder of Ochre-OS ({} is gone)", project.display());
+        eprintln!("ochre: start it in the folder of Ochre OS ({} is gone)", project.display());
         exit(1);
     }
     let run = Command::new("cargo").args(["run", "--quiet", "--package", "ochre", "--"]).args(args).current_dir(project).env(STARTED_IN, here).status();
@@ -403,7 +414,9 @@ fn main() {
         let _ = std::env::set_current_dir(folder);
     }
     let Some(cmd) = args.first().cloned() else {
-        println!("usage: ochre <build|run|debug|test|suite|lint|image|disk|put|cat|cc|app|pack|registry|new-app|preview|trace|clean> [options]");
+        println!(
+            "usage: ochre <build|run|debug|test|suite|lint|image|disk|put|cat|cc|app|pack|registry|new-app|preview|update|sign|public-key|check-release|trace|clean> [options]"
+        );
         println!("see tools/ochre/src/main.rs for options");
         exit(0)
     };
@@ -506,6 +519,10 @@ fn main() {
         "app" => finish(appfile::app_command(&opts)),
         "registry" => finish(registry::command(&opts)),
         "pack" => finish(appfile::pack_command(&opts)),
+        "update" => finish(release::pack_command(&opts)),
+        "sign" => finish(release::sign_command(&opts)),
+        "public-key" => finish(release::public_key_command()),
+        "check-release" => finish(release::check_command(&opts)),
         "trace" => finish(trace::command(&opts)),
         "clean" => {
             let _ = std::fs::remove_dir_all(root().join("build"));

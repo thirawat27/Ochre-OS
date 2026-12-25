@@ -152,9 +152,9 @@ pub struct Volume {
 }
 
 impl Volume {
-    /// Whether DISK_CHECK can check it (FAT and ext4 volumes).
+    /// Whether DISK_CHECK can check it (FAT, exFAT and ext4 volumes).
     pub fn checkable(&self) -> bool {
-        self.kind.starts_with("fat") || self.kind == "ext4"
+        self.kind.starts_with("fat") || matches!(self.kind.as_str(), "exfat" | "ext4")
     }
 }
 

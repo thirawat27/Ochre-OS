@@ -18,7 +18,7 @@ high notes, which are described in a part of the file that Symphonia does not kn
 
 ## Build
 
-In the folder of Ochre-OS:
+In the folder of Ochre OS:
 
 ```sh
 ochre app userland/ports/player     # build/apps/player-….oapp

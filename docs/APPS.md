@@ -112,7 +112,8 @@ as the system sent them). A closure is a program too: `App::new("Hi").run(|ui: &
 and `ui.ctx.window()` tells which one it is; the first has the name `""`.
 
 **`kit`** has the layouts that programs share: `page`, `sections` with `sections_menu`, `beside`,
-`empty` and `shelf`. The app `showcase` in ochre-registry shows the widgets.
+`empty` and `shelf`, and the pieces for a page: `card`, `plate`, `headline`, `badge`, `facts`, `stats`
+and `meter`. The app `showcase` in ochre-registry shows the widgets.
 
 **Files.** Use `std::fs`. The files of the user are in `/home`; `/sys` cannot be written. A program
 opened with a file gets its path in `std::env::args`. `alovira::files::open(path)` opens a file with
@@ -151,9 +152,15 @@ The file may have 64 MB, a program 128 MB unpacked. `ochre app` and the registry
 larger or not complete. `ochre pack FOLDER` makes an app file from a folder that already looks
 like this table, whatever built the programs.
 
+An app in BASIC needs no build: a folder with `PACKAGE`, `icon.png` and the program `files/app.bas` is
+enough for `ochre app FOLDER` and `ochre pack FOLDER`. It has no `bin/` and runs on every processor;
+see [BASIC.md](BASIC.md).
+
 An app that opens files says which: `opens = "svg svgz"` in `[package.metadata.ochre]`, or
 `opens: svg svgz` in `PACKAGE`. Once it is among the apps, a double click on such a file starts it
-with the path as its argument. Files that Ochre has a program for keep that program.
+with the path as its argument. Files that Ochre has a program for keep that program, and Files offers
+the app under *Open with*. If nothing here opens a file, Ochre says so and searches the App Store for
+its ending, so an app with the right `opens` is found there.
 
 **Opening one.** A file from outside has no permission to run. Ochre then shows its name, version
 and summary, and says that an app can read and change the files of the user. *Open* starts it and
@@ -164,7 +171,8 @@ There is no sandbox: an app has the rights of the user who starts it.
 the system, shuts down, ends a program that it did not start, or reads the notifications of others,
 Ochre asks the user. The call waits for the answer. If it is no, now or at some time before, the call
 gives `EPERM`; say what does not work then, and go on. Nothing has to be declared or asked for. The
-volume, the clipboard and notifications of the app itself need no answer. A new version of the app
+volume, the clipboard and notifications of the app itself need no answer. Copy passwords with
+`rt::win::clip_set_secret`, so that the list of what was copied (Win+V) leaves them out. A new version of the app
 is asked about again. A program that runs scripts calls `rt::permission::act_for` first, so that
 the question is about the script.
 

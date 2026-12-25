@@ -1,0 +1,12 @@
+[package]
+name = "pdfview"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shows PDF documents, with hayro"
+
+[dependencies]
+alovira.workspace = true
+rt.workspace = true
+# The renderer, as it was published.
+hayro = "=0.10.0"

@@ -1,0 +1,14 @@
+Length = ความยาว
+bits = บิต
+Choose at least one kind of character = เลือกชนิดตัวอักษรอย่างน้อยหนึ่งแบบ
+Copied to the clipboard = คัดลอกไปยังคลิปบอร์ดแล้ว
+Digits (0-9) = ตัวเลข (0-9)
+Fair = พอใช้
+Leave out look-alikes (0 O 1 l I) = ไม่ใช้ตัวที่คล้ายกัน (0 O 1 l I)
+Lower case (a-z) = ตัวพิมพ์เล็ก (a-z)
+Strong = แข็งแรง
+Symbols (!#$…) = สัญลักษณ์ (!#$…)
+Upper case (A-Z) = ตัวพิมพ์ใหญ่ (A-Z)
+Very strong = แข็งแรงมาก
+Weak = อ่อน
+Strength = ความแข็งแรง

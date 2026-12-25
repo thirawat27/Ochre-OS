@@ -1,0 +1,42 @@
+about: print writes a PDF file that opens again and sends texts to a network printer that reads PDF and to one that only takes pictures; what is wrong is told; Notepad has the same with Ctrl+P
+arch: all
+fixture: fresh-home, ipp
+markers: selftest: PASS
+after: expect: ok /home/a.txt | expect: ok /home/b.txt | expect: ok /home/c.txt | expect: ok /home/d.txt | expect: ok /home/e.txt | expect: ok /home/f.txt | as application/pdf | as image/pwg-raster
+forbidden: panic | expect: FAIL | recovery: crash report | (print) killed | (notepad) killed
+timeout: 400
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait wm: terminal is on the screen
+sleep 1000
+type print -o /home/th.pdf /sys/lang/th.txt > /home/a.txt 2>&1; run selftest expect /home/a.txt written: /home/th.pdf
+key ret
+wait expect: ok /home/a.txt
+type pdfview /home/th.pdf /tmp/th.png 1 > /home/b.txt 2>&1; run selftest expect /home/b.txt page 1 of
+key ret
+wait expect: ok /home/b.txt
+type echo one two > /home/n.txt; print -p ${HOST_IP}:${IPP_PORT} /home/n.txt > /home/c.txt 2>&1; run selftest expect /home/c.txt sent to Test Printer
+key ret
+wait expect: ok /home/c.txt
+type print -p ipp://${HOST_IP}:${IPP_PORT}/ipp/raster /home/n.txt > /home/d.txt 2>&1; run selftest expect /home/d.txt sent to Test Printer
+key ret
+wait expect: ok /home/d.txt
+type print -p ${HOST_IP}:1 /home/n.txt > /home/e.txt 2>&1; run selftest expect /home/e.txt Cannot reach the printer
+key ret
+wait expect: ok /home/e.txt
+type print -p ${HOST_IP}:${IPP_PORT} /home/n.txt > /home/f.txt 2>&1; run selftest expect /home/f.txt sent to Test Printer
+key ret
+wait expect: ok /home/f.txt
+type notepad /home/n.txt
+key ret
+wait wm: notepad is on the screen
+sleep 3000
+key ctrl+p
+sleep 1200
+shot print
+key ret
+waitn 3 as application/pdf

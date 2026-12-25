@@ -12,4 +12,5 @@ files = { path = "../../apps/files" }
 installer = { path = "../installer" }
 manual = { path = "../../apps/manual" }
 pkg = { workspace = true }
+keymap = { path = "../../../libs/system/keymap" }
 rt = { workspace = true }

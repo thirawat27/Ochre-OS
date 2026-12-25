@@ -1,0 +1,69 @@
+about: Video plays short films of seven kinds one after another to their ends, and names what is wrong with a kind that it does not know and with something else
+arch: all
+fixture: media-files
+markers: selftest: PASS
+after: video: playing /home/Videos/h264.mp4 | video: playing /home/Videos/h264.mkv | video: playing /home/Videos/vp8.webm | video: playing /home/Videos/vp9.webm | video: playing /home/Videos/av1.mp4 | video: playing /home/Videos/mjpeg.avi | video: playing /home/Videos/mpeg1.mpg | video: not opened: Pictures("H.265 | video: not opened: Unknown
+forbidden: panic | recovery: crash report | (video) killed
+timeout: 400
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait wm: terminal is on the screen
+sleep 1000
+type run video /home/Videos/h264.mp4
+key ret
+wait video: playing /home/Videos/h264.mp4
+sleep 700
+shot video-1
+wait video: at the end
+sleep 800
+key f
+sleep 1500
+shot video-full
+key esc
+sleep 800
+key alt+f4
+sleep 1000
+type run video /home/Videos/h264.mkv
+key ret
+waitn 2 video: at the end
+key alt+f4
+sleep 1000
+type run video /home/Videos/vp8.webm
+key ret
+waitn 3 video: at the end
+key alt+f4
+sleep 1000
+type run video /home/Videos/vp9.webm
+key ret
+waitn 4 video: at the end
+key alt+f4
+sleep 1000
+type run video /home/Videos/av1.mp4
+key ret
+waitn 5 video: at the end
+key alt+f4
+sleep 1000
+type run video /home/Videos/mjpeg.avi
+key ret
+waitn 6 video: at the end
+key alt+f4
+sleep 1000
+type run video /home/Videos/mpeg1.mpg
+key ret
+waitn 7 video: at the end
+key alt+f4
+sleep 1000
+type run video /home/Videos/h265.mp4
+key ret
+wait video: not opened: Pictures
+sleep 1000
+shot video-unknown
+key alt+f4
+sleep 1000
+type run video /sys/lang/th.txt
+key ret
+wait video: not opened: Unknown

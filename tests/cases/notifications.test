@@ -10,8 +10,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type selftest notes
 key ret
 wait selftest: notes:
@@ -25,7 +25,7 @@ shot toast
 changed before-toast toast 1228 748 360 82
 click 1400 790
 wait wm: notification opened notepad
-wait apps/notepad
+wait wm: notepad is on the screen
 sleep 2000
 # Close Notepad so the Terminal has the keyboard again.
 key alt+f4

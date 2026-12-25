@@ -10,8 +10,8 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type run selftest expect /usb/hello.txt hello-from-usb
 key ret
 sleep 1500

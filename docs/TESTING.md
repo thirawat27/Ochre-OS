@@ -1,4 +1,4 @@
-# Testing Ochre-OS
+# Testing Ochre OS
 
 Two layers, both run by one command:
 
@@ -6,9 +6,9 @@ Two layers, both run by one command:
 ochre suite --arch all
 ```
 
-1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `basiclang`, `gfx`,
-   `text`, `image`, `fat`, `filelock`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `pkg`,
-   `web`, `js`, `tls`, `peers`, `usbnet`, `ip6conf`, `usbhid`, `permit`, `sdcard`, `browserdata`,
+1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
+   `windowing`, `text`, `image`, `fat`, `exfat`, `filelock`, `ext4`, `gpt`, `sha256`, `aml`, `cmath`, `archive`, `backup`, `pkg`,
+   `web`, `js`, `tls`, `peers`, `usbnet`, `ip6conf`, `usbhid`, `keymap`, `permit`, `sdcard`, `browserdata`,
    `rt`, `virgl`,
    `alovira-soft`, `alovira-virgl`, `alovira-ochre`, `hostcmd`, `ochre`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
@@ -66,6 +66,9 @@ the whole suite.
 | `home-repair` | incident | `/home` with errors and a wrong block bitmap is repaired before mounting |
 | `usb-stick` | core | a FAT32 stick on xHCI mounts on `/usb` and reads back |
 | `usb-repair` | incident | a stick left dirty with a lost cluster is repaired at mount |
+| `usb-exfat` | core | an exFAT stick mounts on `/usb`; files, a folder and renames made in Ochre are on it afterwards, and nothing is left to repair |
+| `usb-exfat-repair` | incident | an exFAT stick with the mark of use, clusters of nobody and a wrong checksum is repaired at mount |
+| `backup` | core | `backup` saves `/home` on a stick, refuses the disk of `/home`, brings one folder back with its link, and leaves a newer file alone unless `-f` is given |
 | `usb-hub` | core | keyboard, tablet and stick behind two nested hubs |
 | `ipv6` | core | a network with IPv6 only (`ipv6_router.py`): addresses from three prefixes and DHCPv6, one that ends after 25 s, a renewal, a name server from DHCPv6, the source address of connections, a router that goes away |
 | `http` | core | plain, chunked, gzip and redirected HTTP; IPv6 SLAAC |
@@ -79,6 +82,7 @@ the whole suite.
 | `screenshot` | core | PrintScreen saves a PNG |
 | `app-crash` | incident | an app writing through a null pointer is stopped with a crash report; the system goes on |
 | `app-file` | core | apps in one file: a damaged `.oapp` is refused, one from outside asks before its first start and then starts at once; among the apps, it opens its kind of file |
+| `no-app-for-file` | rest | a file that no program here reads: the window that says so, its button that searches the App Store for the ending; a text with an unknown ending still opens in Notepad |
 | `recovery-boot` | core | the recovery boot entry starts Repair & Recovery |
 | `text-mode` | rest | the text mode: commands and a pipe, a second terminal, login with a password (a wrong one is refused), and the way to the desktop |
 | `reset` | rest | `resetos`: a wrong password changes nothing; the right one restarts and empties `/home`, the password of the account too; the usual folders are back and new files stay |
@@ -93,6 +97,7 @@ the whole suite.
 | `display-mode` | core | the resolution changes on QEMU's standard VGA; 1366×768, 9000×9000, 0×0, −5×−5 and text are refused |
 | `power-button` | core | QEMU's power button (`system_powerdown`) shuts the system down cleanly: the ACPI fixed event on x86, the Generic Event Device on ARM |
 | `users` | core | `admin` refused without a password; `passwd` sets one; a wrong password refused, the right one runs `id` as root; `passwd` removes it; passwords never shown |
+| `clipboard` | rest | the list of what was copied (Win+V): empty at first, two texts from Notepad, one pasted again (checked in the saved file), *Clear all* leaves the pinned one |
 | `info-live` | core | `info` keeps its numbers up to date until a key is pressed, and that key is the first one of the next command (screenshots before and after) |
 | `terminal-pty` | core | programs run by the Terminal see a terminal of the window's size and are its foreground process; raw keys (a, ↑ as `ESC [ A`, Ctrl+C as `03`), then line mode again |
 | `gpu-virtio` | core | x86_64 on the paravirtual GPU (the default display): hardware cursor, 1280×800, 1920×1080 and back to 1600×900; 9000×9000 and 0×0 are refused |
@@ -100,6 +105,7 @@ the whole suite.
 | `screens-layout` | core | the main screen, the order and the size of the second screen are chosen in Settings and are the same after a restart |
 | `net-rtl8139` | compatibility | DHCP, IPv6, HTTP and ping through a Realtek RTL8139; a 404 and a closed port give errors |
 | `net-igb` | compatibility | the same through an Intel 82576 server card |
+| `net-burst`, `net-burst-igb` | core | 200 frames at once (`burst.py`): the network card loses none of them; one case with the usual card, one with an Intel 82576 |
 | `net-usb` | compatibility | QEMU's USB network adapter (CDC-ECM) as the only card: DHCP, IPv6 SLAAC, HTTP (a 404 too) and ping; the USB keyboard and tablet beside it are not taken for network cards, no frame is dropped |
 | `net-usb-rndis` | compatibility | the same adapter through RNDIS (Android tethering's protocol, chosen with the kernel word `usbnet=rndis`): initialise, MAC query, packet filter, DHCP, SLAAC, HTTP; a closed port gives an error |
 | `net-usb-unplug` | incident | the adapter is unplugged while in use: the network goes down cleanly and a request gets an error; another adapter plugged in gets DHCP and serves HTTP |
@@ -115,6 +121,8 @@ the whole suite.
 | `install` | core | the installer (boot entry *install*) on a blank 512 MiB disk; that disk then starts by itself through UEFI and passes the self-test |
 | `first-start` | core | the medium starts with the installer where no disk has a `/home`; the installed disk asks for language, name, password and look before the first desktop, refuses passwords that differ, and does not ask again (`tests/cases/installed/first-setup.test`) |
 | `desktop-install` | core | the installer with *Text only*; the installed disk starts in the text mode and passes the self-test there; `desktop install` is refused for an ordinary user, a changed description, another kernel, a damaged image and a full boot partition; a reset in the middle of copying leaves the text mode; then it is installed from a stick and the next start has the desktop; `desktop remove` goes back; it is installed again from the install medium and from a web server (`tests/cases/installed`) |
+| `update` | rest | the text-only system on a disk is updated from a release on a local server: a user, a missing release, a foreign signature, a changed description, an older version, another processor, a damaged kernel and a cut image are refused; a good one starts, is marked as good, keeps `/home`, and `update back` returns to the version before; a reset while it is written leaves a system that starts, and the next try works (`tests/cases/installed/update-*.test`) |
+| `update-desktop` | rest | the same with the desktop on a disk of 4 GiB (1 GiB boot partition): Settings shows the new version and, after the restart, the previous one |
 | `install-refusals` | core | a 64 MiB disk is too small and the /home disk is in use, so nothing can be chosen; Esc goes on to the desktop; the small disk is untouched |
 | `install-cancel` | core | answering No to "Erase everything" writes nothing |
 | `sandbox-wasm` | security | `contain` keeps a program from other files; a WebAssembly program writes only to the folder it was given |
@@ -122,9 +130,22 @@ the whole suite.
 | `audio-ac97` | compatibility | the self-test's tone through an AC'97 controller (x86_64) reaches the recorded output |
 | `graphics-perf` | core | windows open, maximise and switch with Alt+Tab; `selftest wmstats` logs the compositor's frames and time per frame (drawing, present, flush), pixels and hidden areas; the self-test checks that the vector pixel conversion equals the per-pixel formula |
 | `help` | core | F1 opens the page about the program in front, the search for apps finds pages of Help, `help NAME` in Terminal explains a command, prints a page, and says when there is nothing |
-| `basic` | core | scripts in BASIC: started by their name with its ending (arguments, a loop, files, running a program, in a pipe), `backup` alone names `backup.bas`, a mistake tells its line and gives 1, one in the script itself 2, Ctrl+C 130; `open` asks before a script runs for the first time, then runs it in a Terminal |
+| `basic` | core | programs in BASIC: started by their name with its ending (arguments, a loop, files, running a program, in a pipe), `backup` alone names `backup.bas`, a mistake tells its line and gives 1, one that does not compile 2, Ctrl+C 130; `open` asks before a script runs for the first time, then runs it in a Terminal |
+| `basic-windows` | core | programs in BASIC with a window: a screen in 32 bits that draws, follows the keyboard and ends with its close button; a window of `ochre.window` whose button and field work; an app file in BASIC with a window, and one that writes in a Terminal |
+| `everyday-apps` | core | Clock, Calendar, Archives, System Log and Characters by their command-line modes: right and wrong times, dates, archives and code points |
+| `small-tools` | rest | To-do, Focus Timer, Password Maker, Colour Picker, Hex Viewer and Markdown Reader by their command-line modes |
+| `weather` | rest | Weather with a host server in place of the real service: a city is looked up, its forecast is read, an unknown city and a missing server are told; the window keeps a city |
+| `mail` | rest | Mail against a host server: the messages of a mailbox with TLS and with STARTTLS, one in Thai and TIS-620, one with a file; a wrong password and a wrong certificate are refused, a message is sent and comes back; the window sets up an account and shows it |
+| `recorder` | rest | Screen Recorder films the screen for 3 seconds at half the size and every picture of the file can be read; a file that exists is not overwritten and one that is no film is refused; the window starts and ends with the keyboard and shows the film |
+| `fonts-keys` | rest | Fonts reads the fonts of the system and refuses a file that is none; the On-Screen Keyboard types a command into the Terminal, by its command-line mode and with clicks, and never takes the focus |
+| `units` | rest | conversions by the command-line mode of Unit Converter, and that impossible ones are refused |
+| `video` | rest | Video plays seven kinds of short films to their ends, and names what is wrong with an H.265 file and a text |
+| `music` | rest | Music plays six kinds of songs one after another, recorded to a WAV file |
+| `keyboard-layouts` | rest | German beside English after a restart: Win+Space, umlauts, a dead key, AltGr; the file that Notepad saves has the letters |
+| `print` | rest | a PDF file that opens again, a printer that reads PDF, one that takes pictures, one that is not there, and Ctrl+P in Notepad |
+| `pdfview` | rest | a page of a document becomes a picture, damaged and missing files are named, a document opens in its window |
 | `disks-help` | core | the command-line modes of Disks and Help: `/home` is checked, a volume that is not mounted and an empty search are refused |
-| `settings-pages` | core | Settings: *Account and lock* refuses two different new passwords (and the password stays as it was), then other pages are opened with the mouse (USB tablet); the self-test refuses bad switch values, odd text settings and default apps that do not handle the kind |
+| `settings-pages` | core | Settings: *Account and lock* refuses two different new passwords (and the password stays as it was), then other pages are opened with the mouse (USB tablet), a search shows results, and dark mode on the first page is taken back with Ctrl+Z; the self-test refuses bad switch values, odd text settings and default apps that do not handle the kind |
 | `store` | core | `pkg` installs an app from an HTTP source and runs it, upgrades and removes it; refuses unknown and malformed names, removing a system program, non-HTTP sources, an index changed after signing, one signed by an untrusted key, a package whose SHA-256 differs from its index; the App Store installs the same app from its page |
 | `std` | core | a program built with Rust's standard library: arguments, collections, clocks, files and folders, working directory, and the file system's refusals as `std::io::ErrorKind`s (each check logged) |
 | `idle` | core | with Task Manager open, once a second for 20 s: CPU busy time of every CPU, free memory and which processes used CPU (`selftest idle`); the log shows what keeps an idle system busy (about 1 % with Task Manager drawing its graphs) |
@@ -309,7 +330,7 @@ script:
 key meta_l
 type terminal
 key ret
-wait apps/terminal
+wait wm: terminal is on the screen
 type run selftest expect /home/x.txt hello
 key ret
 post:
@@ -325,12 +346,19 @@ failed post check fails the case.
 
 | Fixture | Effect | Variables |
 |---|---|---|
-| `fresh-home` | a new ext4 `/home` | |
+| `fresh-home` | a new ext4 `/home`, which is thrown away after the case | |
 | `http` | `tests/fixtures/http_server.py` on the host | `HTTP_PORT` |
+| `ipp` | `tests/fixtures/ipp_printer.py`, a printer: `/ipp/print` reads PDF, `/ipp/raster` takes PWG Raster | `IPP_PORT` |
+| `media-files` | a new `/home` with the films and songs of the host tests of Video and Music in `Videos` and `Music` | |
+| `update-web` | releases for `update install` in folders of a web server: `good` (this build with a higher number, signed with the key of this computer) and those that must be refused, `unsigned`, `forged`, `older`, `other`, `damaged`, `cut` | `HTTP_PORT`, `NEWER` |
 | `ipv6-router` | `tests/fixtures/ipv6_router.py` is the network of the first card: two IPv6 routers, a DHCPv6 and a name server, a web server that checks where a request comes from; no IPv4 | `NETDEV` (used by the suite in place of QEMU's own network) |
+| `burst` | `tests/fixtures/burst.py` is the network of the first card: it answers a ping of the guest with 200 at once, and itself only when all of them have been answered | `NETDEV` |
 | `tls` | `tests/fixtures/tls_server.py` (makes a test CA, certificates and revocation lists); the CA and its list are copied to `/home/certs`, a client certificate with its key to `/home/client.pem` | `TLS13_PORT`, `TLS12_PORT`, `EXPIRED_PORT`, `WRONGNAME_PORT`, `SELFSIGNED_PORT`, `REVOKED_PORT`, `LISTED_PORT`, `UNLISTED_PORT`, `NOLIST_PORT`, `CLIENT_PORT` |
+| `mail` | `tests/fixtures/mail_server.py`: a mailbox with IMAP and SMTP, whose messages stay on the host (`me@example.com`, password `ochre-mail`); its test CA is copied to `/home/certs` | `IMAPS_PORT`, `IMAP_PORT` and `SMTP_PORT` (both STARTTLS), `SMTPS_PORT`, `BADMAIL_PORT` (a certificate of nobody) |
 | `usb-stick` | a FAT32 stick with `/hello.txt` (`hello-from-usb`) | |
 | `usb-stick-dirty` | the same, damaged by `tests/fixtures/damage_fat.py` | |
+| `usb-stick-exfat` | an exFAT stick with `/hello.txt`, made with `libs/storage/exfat` | |
+| `usb-stick-exfat-dirty` | the same, as it is when it was pulled out while in use | |
 | `sd-card` | a 64 MiB FAT32 SD card image with `/hello.txt` (`hello-from-sd`), used by the `sdcard` machine option | `SD_IMG_JSON` (its path, escaped for QMP JSON) |
 | `sd-card-hc` | the same as a 4 GiB (sparse) high-capacity card | `SD_IMG_JSON` |
 | `home-errors` | `/home` with the error flag set and a data block freed in the bitmap | |
@@ -370,7 +398,7 @@ clicks needs `machine: usb-hid` (the USB tablet; x86_64's PS/2 mouse is relative
 with wrong arguments (`move 10`, `sleep soon`, `click 5`) fails the case instead of being
 skipped.
 
-**Post checks**: `e2fsck-clean`, `home-file PATH TEXT` (one `*` in the name stands for anything), `usb-fsck-clean`, `sd-fsck-clean`,
+**Post checks**: `e2fsck-clean`, `home-file PATH TEXT` (one `*` in the name stands for anything), `usb-fsck-clean`, `usb-exfat-clean` (with `fsck.exfat` too if it is there), `usb-exfat-file PATH TEXT`, `sd-fsck-clean`,
 `sd-file PATH TEXT` (the file on the SD card image contains TEXT), `wav-sound`,
 `disk2-blank` (the extra disk is still all zeros), `installed-boots` (QEMU starts again from
 the extra disk alone, without the boot medium and the /home disk, and must reach the
@@ -381,12 +409,16 @@ that the text mode is expected).
 Tips:
 
 - Prefer the keyboard to coordinates: <kbd>Win</kbd>, type an app's name, <kbd>Enter</kbd>
-  opens it, and `wait apps/<name>` waits for the kernel's `proc: started` line.
+  opens it, and `wait wm: <name> is on the screen` waits until its window is there and takes
+  what is typed. (`wait apps/<name>`, the kernel's `proc: started` line, is too early for that.)
 - The Terminal's `run <program>` starts a program in the background; its output goes to
   the serial log, so `run selftest expect <file> <text>` turns a file check into a
   marker (`expect: ok <file>`).
 - A failed case leaves `build/hang-<arch>.txt` (every CPU's registers, twice) and the
   last 60 serial lines in the output.
+- When QEMU itself stops answering (three commands of its monitor in a row, 10 s each), the
+  case runs once more and the report says so. `build/hang-<arch>-<case>.txt` then has what
+  the command in `OCHRE_STACKS` prints about the process.
 
 To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview)).
 
@@ -400,6 +432,12 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   full ones. `EXT4_TEST_ROUNDS=1000` tries more random damage (80 rounds otherwise),
   `EXT4_TEST_VERBOSE=1` shows it, and `EXT4_TEST_MOUNT=1`, for tests built for WSL and run
   there as root, also lets the host's ext4 driver read and write the volumes.
+- `libs/storage/exfat`: a long series of changes against a model, remounted and checked; the
+  boot region, entry sets and hashes against the specification's figures; sectors of 4096 bytes; a
+  full volume; writes that stop at every moment, then a repair after which nothing is wrong and
+  nothing older is lost; extreme values in every field with right checksums and thousands of
+  changed bytes: never a panic or a loop without end. Both ways with exfatprogs (`mkfs.exfat`,
+  `fsck.exfat`) if it is installed, as in CI
 - `libs/storage/fat`: interoperability with mtools and `fsck.fat`, an in-memory file system
   model, and corruption/repair of the checker.
 - `libs/graphics/image`: round trips, every truncation of valid files, and mutated inputs must
@@ -411,10 +449,11 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   hostile tables: endless loops and recursion, 2000-deep nesting, huge buffers and
   packages, fields outside their region, every truncation and single-byte change of a
   table, 3000 random tables, looping aliases. None may panic.
-- `libs/system/basiclang`: every statement and function of BASIC, about 80 wrong scripts with the
-  line and the message they give, the limits (calls, texts, arrays, memory, nesting), 150,000 scripts
-  of random words, random characters and damaged examples, the scripts of `assets/basic`, and
-  `docs/BASIC.md` (its examples are right and it has every word).
+- `userland/shell/qb` (in the workspace `userland`): `tests/programs.rs` compiles and runs programs
+  as in the system: arguments and results, mistakes with their file and line, hints for scripts of the
+  earlier language, what is kept, the library, the modules of Ochre, a screen, the scripts of
+  `assets/basic`, and every program in `docs/BASIC.md` and the manual. `userland/vendor/qbnex` has the
+  tests of QBNex itself (`cargo test --workspace < /dev/null` there).
 - `libs/system/sha256`: FIPS 180-4 vectors, HMAC (RFC 4231) and PBKDF2 (RFC 7914) vectors.
 - `libs/storage/ext4` also checks owners and modes against `debugfs` (ids above 65535, sticky
   bits, `chmod`/`chown` refusals).
@@ -447,12 +486,19 @@ To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview
   everything that is not supported give an error, never a panic. What a real card draws is not
   covered by any automatic test: that needs QEMU with `virtio-gpu-gl-pci` and a display with
   OpenGL.
+- `libs/storage/backup`: a home folder in memory goes into an archive and comes back with owners,
+  permissions, times and links; the archive opens with `libs/storage/archive`; newer files, one
+  folder, a disk that is full at every point, files that cannot be read, leftovers of a power cut,
+  links and names that lead out of the folder, and archives that are cut or changed at every
+  seventh byte: those change nothing
 - `libs/storage/archive`: zip, tar, tar.gz and gzip written by `zip`, `tar` and `gzip` read
   back; ours accepted by `unzip -t`, `tar` and `gzip -t`; names with `..`, absolute
   paths and drive letters refused (also from archives made by Python's zipfile and
   tarfile); a 50 MB zip bomb and too many entries stop at the limits; every
   truncation and 3000 single-byte changes of each kind give errors, never a panic;
-  bad CRCs and header sums; encrypted entries refused.
+  bad CRCs and header sums; encrypted entries refused. The same for `.xz`, `.zst` and `.7z`
+  (`tests/more.rs`), with files made by 7-Zip, libzstd and `xz`; also a window or dictionary
+  of gigabytes refused, and no changed byte that gives other contents without an error.
 - `libs/system/cmath`: every function of `math.h` against the host's C library over 200 000
   arguments each (spread over all binades, huge arguments for the trigonometric
   functions), worst error at most 1–3 ulps; the special values of C11 Annex F (signed

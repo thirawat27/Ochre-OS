@@ -1,4 +1,5 @@
-//! All settings by page: back to how they were at first, and as one file.
+//! All settings by page: back to how they were at first, and as one file. The files of the user are
+//! in `copies.rs`.
 //!
 //! The file is text: a first line that tells what it is, then `name=value` as in `settings.ini`,
 //! and lines for what is kept elsewhere (`shown-name`, `lock-message`, `start`). Passwords,
@@ -10,9 +11,9 @@ use alovira::startup::{self, Entry};
 use alovira::{ACCENTS, FileDialog, WALLPAPERS, files, icons};
 use rt::settings::{get_str, key_of, store_str};
 
-use crate::looks;
+use crate::rows::{self, Row};
 use crate::system::System;
-use crate::{Section, account, get, set};
+use crate::{Section, account, get, set, undo};
 
 const HEAD: &str = "ochre-settings";
 const VERSION: u32 = 1;
@@ -47,6 +48,7 @@ pub fn names(section: Section) -> &'static [&'static str] {
         Section::Time => &["timezone", "clock_12h", "era_ce"],
         Section::Input => &["mouse_speed", "cursor_size", "left_handed", "scroll_speed", "scroll_natural", "key_delay", "key_rate", "keyboard"],
         Section::Account => &["lock_after", "lock_look"],
+        Section::Updates => &["updates"],
         _ => &[],
     }
 }
@@ -56,7 +58,8 @@ fn all() -> impl Iterator<Item = &'static str> {
     Section::ALL.iter().flat_map(|s| names(s.0)).copied().chain(["language"])
 }
 
-fn is_usual(section: Section, system: &mut System) -> bool {
+/// Whether everything on a page is as it was at first.
+pub fn is_usual(section: Section, system: &mut System) -> bool {
     let own = names(section).iter().filter_map(|n| key_of(n)).all(|k| get(k) == config::usual(k));
     own && (section != Section::Programs || system.has_first_openers())
 }
@@ -67,7 +70,13 @@ pub fn is_first(all: &[&str], chosen: Option<&str>) -> bool {
     chosen.is_none_or(|c| all.first() == Some(&c))
 }
 
-fn reset(section: Section) {
+/// Whether a page has something that can go back to how it was at first.
+pub fn can_reset(section: Section) -> bool {
+    !names(section).is_empty() || section == Section::Programs
+}
+
+/// Everything on a page as it was at first. Language, resolution, passwords and files stay.
+pub fn reset(section: Section) {
     for n in names(section) {
         if let Some(k) = key_of(n).filter(|k| get(*k) != config::usual(*k)) {
             set(n, config::usual(k));
@@ -79,33 +88,6 @@ fn reset(section: Section) {
         }
     }
     rt::println!("settings: page back to its first values");
-}
-
-/// The button at the end of a page that makes everything on it as it was at first.
-pub fn reset_button(ui: &mut Ui, section: Section, system: &mut System, asks: &mut bool) {
-    if names(section).is_empty() && section != Section::Programs {
-        return;
-    }
-    let usual = is_usual(section, system);
-    // A look is also about the bar and the windows, so there are two ways back.
-    ui.flow(if section == Section::Look { 2 } else { 1 }, |ui, i| match i {
-        0 if ui.enabled(!usual, |ui| ui.add(Button::new(tr("Reset this page")).icon(icons::UNDO)).clicked) => *asks = true,
-        1 if ui.add(Button::new(tr("Back to the first look")).icon(icons::UNDO)).clicked => looks::first(),
-        _ => {}
-    });
-    if !*asks {
-        return;
-    }
-    let text = tr("Everything on this page goes back to how it was at first. Language, resolution, passwords and your files stay.");
-    match ui.alert(asks, tr("Reset this page?"), text, &[tr("Cancel"), tr("Reset")]) {
-        Some(1) => {
-            reset(section);
-            system.look_again();
-            *asks = false;
-        }
-        Some(_) => *asks = false,
-        None => {}
-    }
 }
 
 /// What a setting can be, also for those where the system does not say.
@@ -154,7 +136,7 @@ pub enum Wrong {
 }
 
 impl Backup {
-    fn now() -> Self {
+    pub fn now() -> Self {
         Self {
             values: all().filter_map(|n| Some((n.to_owned(), get(key_of(n)?)))).collect(),
             programs: files::KINDS.iter().filter_map(|(kind, _)| Some(((*kind).to_owned(), get_str(&format!("default.{kind}"))?))).collect(),
@@ -233,7 +215,7 @@ impl Backup {
         self.values.len() + self.programs.len() + [self.name.is_some(), self.message.is_some(), self.startup.is_some()].into_iter().filter(|b| *b).count()
     }
 
-    fn apply(&self) -> std::io::Result<()> {
+    pub fn apply(&self) -> std::io::Result<()> {
         let there = |f: &str| std::path::Path::new(f).exists();
         for (name, v) in &self.values {
             // The picture and the font of another computer are not here.
@@ -261,17 +243,28 @@ pub struct Page {
     /// A file that was read, until the user agrees.
     read: Option<Backup>,
     pub wrong: Option<String>,
+    files: crate::copies::Copies,
     /// Something changed that other pages have in memory.
     pub changed: bool,
 }
 
 impl Page {
     pub fn ui(&mut self, ui: &mut Ui) {
-        crate::find::group(ui, tr("Save all settings"));
-        ui.section(tr("Save all settings"), |ui| {
-            ui.secondary(tr("Puts everything from these pages in one file: for a new computer, or to come back to it."));
-            ui.caption(tr("Passwords, pictures, fonts and the resolution are not in it."));
-            if ui.add(Button::new(tr("Save to a file…")).icon(icons::SAVE)).clicked {
+        self.files.ui(ui, &mut self.wrong);
+        rows::section(ui, tr("Settings"), |ui| {
+            ui.secondary(tr("Everything from these pages in one file: for a new computer, or to come back to it."));
+            let (mut saves, mut opens) = (false, false);
+            let from = ui.cursor().y;
+            Row::new(tr("Save all settings")).help(tr("Passwords, pictures, fonts and the resolution are not in it.")).show(ui, |ui| {
+                saves = ui.add(Button::new(tr("Save to a file…")).icon(icons::SAVE)).clicked;
+            });
+            crate::find::mark(ui, tr("Save all settings"), from, 44.0);
+            let from = ui.cursor().y;
+            Row::new(tr("Take settings from a file")).help(tr("You see what is in it before anything changes.")).show(ui, |ui| {
+                opens = ui.add(Button::new(tr("Choose a file…")).icon(icons::FOLDER_OPEN)).clicked;
+            });
+            crate::find::mark(ui, tr("Take settings from a file"), from, 44.0);
+            if saves {
                 let (y, m, d, ..) = rt::time::civil(rt::time::local_secs());
                 _ = std::fs::create_dir_all("/home/Documents");
                 let name = format!("Ochre settings {y}-{m:02}-{d:02}.txt");
@@ -279,11 +272,7 @@ impl Page {
                     FileDialog::save("export").title(tr("Save all settings")).kind(tr("Settings"), &["txt"]).starts_in("/home/Documents").file_name(name),
                 );
             }
-        });
-        crate::find::group(ui, tr("Take settings from a file"));
-        ui.section(tr("Take settings from a file"), |ui| {
-            ui.secondary(tr("Reads a file that was saved here. You see what is in it before anything changes."));
-            if ui.add(Button::new(tr("Choose a file…")).icon(icons::FOLDER_OPEN)).clicked {
+            if opens {
                 ui.ctx.choose_files(
                     FileDialog::open("import").title(tr("Take settings from a file")).kind(tr("Settings"), &["txt"]).starts_in("/home/Documents"),
                 );
@@ -293,6 +282,7 @@ impl Page {
             match std::fs::write(&path, Backup::now().text()) {
                 Ok(()) => {
                     rt::println!("settings: saved to {}", path.display());
+                    undo::done("backup", true);
                     ui.toast_with(icons::CHECK, tr("Settings saved"));
                 }
                 Err(e) => self.wrong = Some(format!("{}: {e}", tr("Cannot save"))),

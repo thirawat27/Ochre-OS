@@ -1,0 +1,13 @@
+[package]
+name = "wavplay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+alovira = { workspace = true }
+rt = { workspace = true }
+image = { path = "../../../libs/graphics/image" }
+opuscule = "0.2.2"
+symphonia = { version = "0.6", default-features = false, features = ["aac", "adpcm", "flac", "id3v2", "isomp4", "mp3", "ogg", "opt-simd-sse", "pcm", "vorbis", "wav"] }

@@ -1,0 +1,11 @@
+[package]
+name = "fonts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+alovira = { workspace = true }
+notepad = { path = "../notepad" }
+rt = { workspace = true }
+ttf-parser = "0.25"

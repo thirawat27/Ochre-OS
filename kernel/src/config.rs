@@ -15,7 +15,7 @@ pub fn init() {
 
 pub fn get(key: usize) -> i64 {
     match key {
-        config::KBD_LAYOUT => crate::input::LAYOUT.load(Ordering::Relaxed) as i64,
+        config::KBD_LAYOUT => crate::input::layout() as i64,
         config::TZ_OFFSET => crate::time::TZ_OFFSET_MIN.load(Ordering::Relaxed),
         config::RESOLUTION => {
             let (w, h) = crate::wm::screen_size();
@@ -32,7 +32,8 @@ pub fn set(key: usize, v: i64) -> Result<(), isize> {
         return Err(-err::EINVAL);
     }
     match key {
-        config::KBD_LAYOUT => crate::input::set_layout((v & 1) as u32),
+        config::KBD_LAYOUT => crate::input::set_layout(v as u32),
+        config::KEYBOARDS => crate::input::choose_layouts(v as u32),
         config::TZ_OFFSET => crate::time::TZ_OFFSET_MIN.store(v.clamp(-12 * 60, 14 * 60), Ordering::Relaxed),
         config::RESOLUTION => {
             crate::wm::set_resolution((v >> 16) as u32, (v & 0xffff) as u32)?;

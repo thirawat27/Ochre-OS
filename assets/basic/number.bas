@@ -1,36 +1,32 @@
-#!/sys/apps/basic
 ' Gives the files of a folder one name with numbers: photo-001.png, photo-002.png, ...
 '   number.bas FOLDER ENDING NAME [yes]
 ' Without yes it only shows what it would do.
-IF ARGC < 3 THEN
+'$IMPORT:'collections'
+'$IMPORT:'strings'
+'$IMPORT:'ochre.system'
+IF _COMMANDCOUNT < 3 THEN
     PRINT "usage: number.bas FOLDER ENDING NAME [yes]"
-    END 2
+    SYSTEM 2
 END IF
-folder$ = ARG$(1)
-ending$ = "." & ARG$(2)
-sure = (ARG$(4) = "yes")
+folder$ = COMMAND$(1) + "/"
+ending$ = "." + COMMAND$(2)
+sure = (COMMAND$(4) = "yes")
 
-' All names first: the folder changes while files are renamed.
-DIM names$(1 TO 10000)
-count = 0
-one$ = DIR$(folder$ & "/*" & ending$)
-WHILE one$ <> "" AND count < 10000
-    count += 1
-    names$(count) = one$
-    one$ = DIR$
-WEND
+DIM names AS List
+all$ = System_List$(folder$, COMMAND$(2))
+IF LEN(all$) THEN names.Split all$, CHR$(10)
 
-done = 0
-FOR i = 1 TO count
-    new$ = ARG$(3) & "-" & FORMAT$(i, "000") & ending$
-    IF names$(i) = new$ THEN CONTINUE FOR
-    IF EXISTS(folder$ & "/" & new$) THEN
-        PRINT names$(i); ": there is a "; new$; " already"
-        CONTINUE FOR
+FOR i = 0 TO names.Count - 1
+    old$ = names.Get(i)
+    new$ = COMMAND$(3) + "-" + Str_PadLeft$(_TOSTR$(i + 1), 3, "0") + ending$
+    IF old$ = new$ THEN _CONTINUE
+    IF _FILEEXISTS(folder$ + new$) THEN
+        PRINT old$; ": there is a "; new$; " already"
+        _CONTINUE
     END IF
-    PRINT names$(i); " -> "; new$
-    IF sure THEN MOVE folder$ & "/" & names$(i), folder$ & "/" & new$
-    done += 1
+    PRINT old$; " -> "; new$
+    IF sure THEN NAME folder$ + old$ AS folder$ + new$
+    done = done + 1
 NEXT
-PRINT done; " of "; count; " files"
-IF NOT sure AND done > 0 THEN PRINT "Nothing is renamed yet: add yes at the end."
+PRINT done; "of"; names.Count; "files"
+IF sure = 0 AND done > 0 THEN PRINT "Nothing is renamed yet: add yes at the end."

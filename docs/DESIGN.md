@@ -38,7 +38,8 @@ user likes, so it is always clear what is the system and what is a program.
   what is in it. *Apps* is at the left: search, the programs by what they are for, the user, and
   the way to lock, restart and shut down. *Now* is at the right, 400 wide: notifications, the
   month, the volume and eight switches.
-  There is no second place to look for anything.
+  There is no second place to look for anything. *Clipboard* (Win+V) is at the right, too: the last
+  texts that were copied, the pinned ones first.
 - **Open windows** (Alt+Tab): in the middle of the screen a picture of every window in its own shape,
   the last used one first, in as many rows as they need. The icon of the program stands on the lower
   edge of its picture, the title below. A ring in the accent color moves to the chosen one.
@@ -63,8 +64,14 @@ are windows of one program, `userland/desktop/desktop`.
   width it goes away, and a menu in the bar has its content (`kit::sections_menu`).
 - Numbers, results and media are the largest thing on their screen. The controls stand below them,
   where the hand is.
-- Settings and forms are one column of at most 640 points (`kit::page`), not a grid of boxes.
+- Forms are one column of at most 640 points (`kit::page`), not a grid of boxes. Settings has its
+  own rules, below.
 - An empty screen says what to do, with the button that does it (`kit::empty`).
+- Things stand on white cards with a thin edge (`kit::card`, or `kit::plate` for what a program draws
+  itself), with a quiet title above them (`kit::headline`). A thing that has a card of its own gets a
+  colored square with an icon (`kit::badge`).
+- What is only read is a row with its value at the end (`kit::facts`). The two to five numbers that
+  matter most are tiles (`kit::stats`), and a share of something is a thin bar (`kit::meter`).
 
 What can be selected can be dragged, also into another program: files, and marked text.
 
@@ -77,7 +84,7 @@ What can be selected can be dragged, also into another program: files, and marke
 
 The window server moves, sizes and closes windows itself, also when the program does not answer. So
 the title bar is drawn in one place, `libs/graphics/alovira-ochre/src/frame.rs`, and its buttons are where
-`kernel/src/wm/draw.rs` expects them.
+`libs/graphics/wm/src/draw.rs` expects them.
 
 ## Material
 
@@ -115,6 +122,29 @@ The keys and limits are in `abi::config`, what they do to a theme in
 `libs/graphics/alovira-ochre/src/look.rs`. A *look* in Settings is many of them under one name; those that the
 user keeps are files in `/home/Looks`.
 
+## Settings
+
+`userland/apps/settings`. It stands on the ground of every window, like the first setup
+(`wizard.rs`), and shares its tiles and the size of its titles.
+
+- **Home** comes first: who uses the computer, tiles for what is changed most often with the control
+  in them, what is worth doing, and what was changed last. `settings NAME` opens a page directly.
+- The column has six groups. Pages that belong together share a row and are tabs (*Personalize*:
+  Appearance, Desktop, Bar, Windows). The only colors of the column are the squares behind the
+  icons, one for each group. `place.rs` has the order.
+- A setting is a **row** in a card: its title, one line that says what it does, and its control at
+  the end (`rows::Row`). Without room the control goes below. The line, the words to find it by and
+  its stored names are in `notes.rs`; a test fails for a stored setting without them.
+- What few people need is folded away (`rows::fold`) or on a deeper page (`rows::door`) with the way
+  back above its title. `notes.rs` lists what is inside, so that the search can open it.
+- What can be seen is chosen from **pictures**: a tile (`mini::choice`) with the desktop as it would
+  be. `mini::desk` draws it from the settings themselves, never from a stored picture.
+- Nothing is asked before a change. A pill offers **Undo** for some seconds (also Ctrl+Z). Only what
+  cannot come back is asked about. *Reset this page* is in the menu next to the title.
+- Below 620 points, or earlier with large letters, a menu in the bar takes the place of the column.
+- Keys: Ctrl+F searches, Ctrl+K searches in a list above everything, Alt+Left and Alt+Right go back
+  and forward, arrows walk through the column.
+
 ## Words
 
 - Say what happens: "Move to Trash", and the notification then says "Moved to Trash".
@@ -136,6 +166,7 @@ sign of something.
 |---|---|
 | Win, or Ctrl+Esc | *Apps* |
 | Win+A | *Now* |
+| Win+V | what was copied: Enter pastes, Space pins, Delete removes |
 | Alt+Tab, Win+Tab | the open windows; Shift goes back, Escape stays |
 | Win+Left, Win+Right | the window on one half of the screen |
 | Win+Up, Win+Down | maximize or restore; restore or minimize |

@@ -1,0 +1,24 @@
+[package]
+name = "video"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+alovira = { workspace = true }
+rt = { workspace = true }
+# Files
+gif = { version = "0.14", default-features = false, features = ["std"] }
+matroska-demuxer = "0.8"
+re_mp4 = "0.6"
+# Pictures
+filmcraft-av1 = "0.9"
+filmcraft-vp9 = "0.9"
+plmpeg = "0.1"
+rusty_h264-decoder = "1"
+vp8-decoder = "0.1"
+zune-jpeg = "0.5"
+# Sound
+opuscule = "0.2.2"
+symphonia = { version = "0.6", default-features = false, features = ["aac", "flac", "mp2", "mp3", "opt-simd-sse", "vorbis"] }

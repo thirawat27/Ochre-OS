@@ -52,7 +52,7 @@ pub fn main() {
         let file = shell::normal(file);
         let (folder, name) = file.rsplit_once('/').unwrap_or(("", &file));
         let program = Terminal::new(if folder.is_empty() { "/".into() } else { folder.into() });
-        program.tabs[0].session.enter(format!("basic {}", lang::quote(&format!("./{name}"))));
+        program.tabs[0].session.enter(format!("qb {}", lang::quote(&format!("./{name}"))));
         return App::new("Terminal").size(780.0, 480.0).run_program(program);
     }
     let folder = args.first().filter(|a| !a.is_empty()).map(|a| shell::normal(a)).filter(|p| rt::fs::stat(p).is_ok_and(|s| s.is_dir != 0));
@@ -119,7 +119,7 @@ impl Terminal {
         let i = rt::sysinfo();
         let arch = if i.arch == 1 { "x86_64" } else { "AArch64" };
         let s = &self.tabs[0].session;
-        s.print(&format!("Ochre-OS 0.1 — {arch} · {} CPUs · {} MB RAM\n", i.ncpu, i.total_mem >> 20), shell::DIM);
+        s.print(&format!("Ochre OS {} — {arch} · {} CPUs · {} MB RAM\n", abi::VERSION.trim_start_matches("Ochre "), i.ncpu, i.total_mem >> 20), shell::DIM);
         s.print("Type 'help' to see what you can do, or press Tab.\n", shell::DIM);
     }
 

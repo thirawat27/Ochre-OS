@@ -1,0 +1,44 @@
+about: Weather from the Terminal against a host server in place of the real service: a city is looked up, its forecast is read, an unknown city and a server that is not there are told; the window shows the forecast of a city that was looked up and keeps it
+arch: all
+fixture: http, fresh-home
+markers: selftest: PASS
+after: weather: 1 cities found | weather: Bangkok: 31° | weather: no such city | weather: cannot look it up | weather: 1 cities kept
+forbidden: panic | recovery: crash report | (weather) killed
+timeout: 400
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait wm: terminal is on the screen
+sleep 1000
+type weather --from http://${HOST_IP}:${HTTP_PORT} --search Bangkok
+key ret
+wait weather: 1 cities found
+sleep 1000
+type weather --from http://${HOST_IP}:${HTTP_PORT} --now Bangkok
+key ret
+wait weather: Bangkok: 31
+sleep 1000
+type weather --from http://${HOST_IP}:${HTTP_PORT} --now Atlantis
+key ret
+wait weather: no such city
+sleep 1000
+type weather --from http://${HOST_IP}:1 --now Bangkok
+key ret
+wait weather: cannot look it up
+sleep 1000
+# The window: Ctrl+F goes to the search, Enter looks it up, and Enter again keeps the first city.
+type weather --from http://${HOST_IP}:${HTTP_PORT}
+key ret
+sleep 4000
+key ctrl+f
+sleep 500
+type Bangkok
+key ret
+sleep 3000
+key ret
+wait weather: 1 cities kept
+sleep 3000
+shot weather

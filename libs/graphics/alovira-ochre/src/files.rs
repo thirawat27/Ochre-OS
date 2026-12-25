@@ -4,14 +4,16 @@ use std::io::Write;
 
 /// Kinds of files that have a default program, and the programs that can open each. The first is
 /// the default. The setting for it is `default.<kind>`.
-pub const KINDS: [(&str, &[&str]); 7] = [
+pub const KINDS: [(&str, &[&str]); 9] = [
     ("text", &["notepad", "browser"]),
     ("web", &["browser", "notepad"]),
     ("image", &["imageview", "paint", "browser"]),
     ("audio", &["wavplay"]),
+    ("video", &["video"]),
     ("archive", &["archives"]),
     ("json", &["json", "notepad", "browser"]),
     ("contact", &["contacts", "notepad"]),
+    ("pdf", &["pdfview"]),
 ];
 
 /// The kind of a file, by the end of its name.
@@ -19,11 +21,13 @@ pub fn kind(path: &str) -> Option<&'static str> {
     let name = path.to_ascii_lowercase();
     Some(match name.rsplit_once('.')?.1 {
         "png" | "bmp" | "jpg" | "jpeg" | "gif" => "image",
-        "wav" => "audio",
+        "wav" | "mp3" | "flac" | "ogg" | "oga" | "opus" | "m4a" => "audio",
+        "mp4" | "m4v" | "mov" | "3gp" | "webm" | "mkv" | "avi" | "mpg" | "mpeg" | "m1v" => "video",
         "json" => "json",
         "vcf" => "contact",
+        "pdf" => "pdf",
         "htm" | "html" => "web",
-        "zip" | "tar" | "gz" | "tgz" => "archive",
+        "zip" | "tar" | "gz" | "tgz" | "xz" | "txz" | "zst" | "tzst" | "7z" => "archive",
         "txt" | "md" | "ini" | "conf" | "cfg" | "log" | "csv" | "rs" | "c" | "h" | "toml" | "sh" | "xml" => "text",
         _ => return None,
     })
@@ -65,7 +69,7 @@ pub fn program_for(path: &str) -> Option<&'static str> {
 }
 
 /// Opens a file with the program for it, or runs it when it is one. An app from outside asks
-/// first. Returns whether that worked.
+/// first, and so does a file that no program here can read. Returns whether that worked.
 pub fn open(path: &str) -> bool {
     use std::io::Read;
     if archive::app::stem(path).is_some() {
@@ -76,12 +80,25 @@ pub fn open(path: &str) -> bool {
         let own = if crate::apps::is_trusted(path) { rt::proc::spawn("terminal", &["--run", path]) } else { rt::proc::spawn("opener", &[path]) };
         return own.is_ok();
     }
-    if let Some(program) = starter(program_for(path), crate::apps::is_installed, || crate::apps::opener_of(path)) {
+    if let Some(program) = starter(program_for(path), crate::apps::is_installed, || crate::apps::openers_of(path).into_iter().next()) {
         return start(&program, &[path]).is_ok();
     }
-    let mut magic = [0u8; 4];
-    let is_program = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && &magic == b"\x7fELF";
-    if is_program { rt::proc::spawn(path, &[]).is_ok() } else { rt::proc::spawn("notepad", &[path]).is_ok() }
+    let mut start = Vec::new();
+    _ = std::fs::File::open(path).and_then(|f| f.take(BEGINNING).read_to_end(&mut start));
+    if start.starts_with(b"\x7fELF") {
+        return rt::proc::spawn(path, &[]).is_ok();
+    }
+    // An app from the App Store may know what it is.
+    rt::proc::spawn(if is_text(&start) { "notepad" } else { "opener" }, &[path]).is_ok()
+}
+
+/// How much of a file tells whether it is a text.
+const BEGINNING: u64 = 4096;
+
+/// Whether a file that begins like this is for people to read as it is. An empty one is.
+fn is_text(start: &[u8]) -> bool {
+    let is_wide = start.starts_with(b"\xff\xfe") || start.starts_with(b"\xfe\xff");
+    (is_wide || !start.contains(&0)) && !start.starts_with(b"{\\rtf")
 }
 
 /// Whether it is a script in BASIC, which runs in a Terminal.
@@ -103,6 +120,7 @@ pub fn icon(name: &str) -> &'static str {
     match kind(name) {
         Some("image") => "imageview",
         Some("audio") => "wavplay",
+        Some("video") => "video",
         Some("web") => "browser",
         Some("archive") => "archives",
         Some(_) => "document",
@@ -164,6 +182,16 @@ mod tests {
     }
 
     #[test]
+    fn notepad_only_gets_what_people_can_read() {
+        for text in [&b""[..], b"a,b\n", "\u{e44}\u{e17}\u{e22}".as_bytes(), b"caf\xe9", b"\xff\xfea\0b\0", b"\xfe\xff\0a\0b", b"{\"rtf\": 1}"] {
+            assert!(is_text(text), "{text:?}");
+        }
+        for other in [&b"PK\x03\x04\x14\0\x06\0"[..], b"{\\rtf1\\ansi Hello}", b"\x89HDF\0"] {
+            assert!(!is_text(other), "{other:?}");
+        }
+    }
+
+    #[test]
     fn a_kind_opens_with_what_is_installed() {
         let of = |chosen, all: &'static [&'static str]| choose("image", chosen, |p| all.contains(&p));
         assert_eq!(of(None, &["browser"]), Some("browser"));
@@ -210,6 +238,7 @@ mod tests {
     #[test]
     fn files_have_a_kind_an_icon_and_a_size() {
         assert_eq!(kind("/home/A.PNG"), Some("image"));
+        assert_eq!((kind("a.MP4"), icon("a.webm")), (Some("video"), "video"));
         assert_eq!((kind("README"), icon("README"), icon("a.xyz")), (None, "app", "document"));
         assert_eq!([0, 1023, 1024, 1536 << 10, 3 << 40].map(size), ["0 B", "1023 B", "1.0 KB", "1.5 MB", "3.0 TB"]);
     }

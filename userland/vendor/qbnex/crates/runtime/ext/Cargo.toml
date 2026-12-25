@@ -1,0 +1,33 @@
+[package]
+name = "qb-ext"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "QBNex extension library: regex, hashing, Base64/hex, zip, HTTP(S) and WebSockets for the BASIC stdlib (qb_ext_* functions)."
+publish = false
+
+[lib]
+name = "qb_ext"
+path = "src/lib.rs"
+
+[dependencies]
+base64 = "0.23.1"
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+crc32fast = "1.5.6"
+hex = "0.4.3"
+md-5 = "0.11.0"
+regex = "1.13.2"
+serde_json = "1"
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+unicode-normalization = "0.1.26"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+
+# Windows has no tz database on disk: the local time zone is looked up in the one
+# jiff carries (other systems read /usr/share/zoneinfo).
+[target.'cfg(windows)'.dependencies]
+jiff = { version = "1.1.1", default-features = false, features = ["tzdb-bundle-platform"] }
+
+[lints]
+workspace = true

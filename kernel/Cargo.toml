@@ -20,6 +20,8 @@ abi = { workspace = true }
 gfx = { path = "../libs/graphics/gfx" }
 text = { path = "../libs/graphics/text" }
 image = { path = "../libs/graphics/image" }
+windowing = { path = "../libs/graphics/wm" }
+exfat = { path = "../libs/storage/exfat" }
 fat = { path = "../libs/storage/fat" }
 ext4 = { path = "../libs/storage/ext4" }
 filelock = { path = "../libs/system/filelock" }
@@ -28,6 +30,7 @@ sha256 = { path = "../libs/system/sha256" }
 archive = { path = "../libs/storage/archive" }
 aml = { path = "../libs/system/aml" }
 permit = { path = "../libs/system/permit" }
+keymap = { path = "../libs/system/keymap" }
 usbhid = { path = "../libs/system/usbhid" }
 usbnet = { path = "../libs/net/usbnet" }
 ip6conf = { path = "../libs/net/ip6conf" }

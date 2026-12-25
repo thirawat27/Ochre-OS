@@ -11,17 +11,17 @@ wait desktop: start menu with
 sleep 1500
 shot sheet
 # Help is not on the bar at first; its icon comes after the pinned ones.
-rclick 290 589
+rclick 490 379
 sleep 1000
 shot pin-menu
-click 350 645
+click 550 435
 wait desktop: pinned manual
 sleep 1500
 shot pinned
 changed sheet pinned 382 850 40 40
-rclick 290 589
+rclick 490 379
 sleep 1000
-click 350 645
+click 550 435
 wait desktop: unpinned manual
 sleep 1500
 shot unpinned

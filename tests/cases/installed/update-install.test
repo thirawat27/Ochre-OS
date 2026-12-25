@@ -1,0 +1,107 @@
+about: A new version is installed from the network, starts, is marked as good and keeps /home; then back to the previous one
+fixture: update-web
+machine: boot=text
+markers: selftest: PASS
+forbidden: selftest: FAIL | panic | (console) killed | (sh) killed | (update) killed
+after: expect: ok /home/after.txt
+timeout: 600
+script:
+sleep 1500
+type echo still here > /home/Documents/mine.txt
+key ret
+sleep 700
+type passwd
+key ret
+sleep 900
+key ret
+sleep 500
+type abc123
+key ret
+sleep 500
+type abc123
+key ret
+waitn 1 password of uid 1000 changed
+sleep 700
+type admin sh
+key ret
+sleep 1200
+type abc123
+key ret
+waitn 1 (admin) became root
+sleep 1500
+type update install http://${HOST_IP}:${HTTP_PORT}/good
+key ret
+waitn 1 update command: Ochre OS ${NEWER} is installed
+sleep 700
+shot update-installed
+type update install http://${HOST_IP}:${HTTP_PORT}/good
+key ret
+waitn 1 Restart first
+type reboot
+key ret
+waitn 2 console: ready
+waitn 2 selftest: PASS
+sleep 2000
+type user
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 2000
+type update > /home/now.txt; run selftest expect /home/now.txt ${NEWER}
+key ret
+wait expect: ok /home/now.txt
+type run selftest expect /home/Documents/mine.txt still
+key ret
+wait expect: ok /home/Documents/mine.txt
+waitn 1 update: version ${NEWER} has started completely
+type update
+key ret
+sleep 900
+shot update-new
+type admin sh
+key ret
+sleep 1200
+type abc123
+key ret
+waitn 2 (admin) became root
+sleep 1500
+type update back
+key ret
+waitn 1 begins with the next start: reboot
+type reboot
+key ret
+waitn 3 console: ready
+waitn 3 selftest: PASS
+sleep 2000
+type user
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 2000
+type update > /home/after.txt; run selftest expect /home/after.txt "Version ${NEWER} is there too"
+key ret
+wait expect: ok /home/after.txt
+waitn 2 has started completely
+type admin sh
+key ret
+sleep 1200
+type abc123
+key ret
+waitn 3 (admin) became root
+sleep 1500
+type exit
+key ret
+sleep 700
+type passwd
+key ret
+sleep 1000
+type abc123
+key ret
+sleep 700
+key ret
+sleep 700
+key ret
+waitn 1 password of uid 1000 removed
+sleep 700

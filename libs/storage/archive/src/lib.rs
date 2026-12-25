@@ -2,7 +2,8 @@
 //!
 //! Written from PKWARE's .ZIP File Format Specification (APPNOTE 6.3), the
 //! POSIX ustar format with pax extended headers and GNU long names, and
-//! RFC 1952 (gzip) / RFC 1951 (deflate, through `miniz_oxide`).
+//! RFC 1952 (gzip) / RFC 1951 (deflate, through `miniz_oxide`). With the
+//! feature `more`, `.xz`, `.zst` and `.7z` are read too (`more.rs`).
 //!
 //! Archives come from anywhere, so reading is defensive: every offset and
 //! size is checked against the data, checksums are verified, decompression
@@ -12,8 +13,12 @@
 #![no_std]
 
 extern crate alloc;
+#[cfg(feature = "more")]
+extern crate std;
 
 pub mod app;
+#[cfg(feature = "more")]
+mod more;
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -40,7 +45,7 @@ pub enum Error {
 impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         match self {
-            Error::UnknownFormat => write!(f, "not a zip, tar or gzip archive"),
+            Error::UnknownFormat => write!(f, "not an archive of a known kind"),
             Error::Truncated => write!(f, "the archive is cut short or damaged"),
             Error::Checksum => write!(f, "a checksum does not match (the archive is damaged)"),
             Error::Unsupported(what) => write!(f, "not supported: {what}"),
@@ -59,6 +64,16 @@ pub enum Kind {
     Tar,
     TarGz,
     Gz,
+    #[cfg(feature = "more")]
+    TarXz,
+    #[cfg(feature = "more")]
+    Xz,
+    #[cfg(feature = "more")]
+    TarZst,
+    #[cfg(feature = "more")]
+    Zst,
+    #[cfg(feature = "more")]
+    SevenZ,
 }
 
 impl Kind {
@@ -71,6 +86,9 @@ impl Kind {
         } else if data.len() >= 512 && tar_checksum_ok(&data[..512]) {
             Some(Kind::Tar)
         } else {
+            #[cfg(feature = "more")]
+            return more::detect(data);
+            #[cfg(not(feature = "more"))]
             None
         }
     }
@@ -156,7 +174,12 @@ const CRC_TABLE: [u32; 256] = {
 };
 
 pub fn crc32(data: &[u8]) -> u32 {
-    let mut c = !0u32;
+    crc32_more(0, data)
+}
+
+/// The checksum of what has the checksum `sum`, followed by `data`.
+pub fn crc32_more(sum: u32, data: &[u8]) -> u32 {
+    let mut c = !sum;
     for &b in data {
         c = CRC_TABLE[((c ^ b as u32) & 0xff) as usize] ^ (c >> 8);
     }
@@ -247,13 +270,13 @@ enum Source<'a> {
     None,
     /// Stored bytes.
     Raw(&'a [u8]),
-    /// Bytes owned by the archive (a decompressed tar.gz).
+    /// Bytes owned by the archive (a decompressed tar.gz, or all of a 7z).
     Owned(usize, usize),
     /// Zip entry: compressed bytes, method, CRC, uncompressed size.
     Zip(&'a [u8], u16, u32, u64),
 }
 
-/// Inflated tar.gz contents kept alive for `Source::Owned`.
+/// Unpacked contents (of a tar.gz, for one) kept alive for `Source::Owned`.
 pub struct Opened<'a> {
     archive: Archive<'a>,
     owned: Vec<u8>,
@@ -307,38 +330,55 @@ impl<'a> Archive<'a> {
     }
 }
 
-/// Open any supported archive (`.zip`, `.tar`, `.tar.gz`/`.tgz`, or a single
-/// gzip-compressed file, listed as one entry named `name` without `.gz`).
+/// Open any supported archive: `.zip`, `.tar`, `.tar.gz`/`.tgz`, or a single
+/// gzip-compressed file, listed as one entry named `name` without `.gz`. With
+/// the feature `more` also `.tar.xz`, `.xz`, `.tar.zst`, `.zst` and `.7z`.
 pub fn open<'a>(data: &'a [u8], name: &str, limits: Limits) -> Result<Opened<'a>> {
     match Kind::detect(data).ok_or(Error::UnknownFormat)? {
         Kind::Zip => Ok(Opened { archive: read_zip(data, limits)?, owned: Vec::new() }),
         Kind::Tar => Ok(Opened { archive: read_tar(data, limits, Kind::Tar)?, owned: Vec::new() }),
-        _ => {
-            let raw = gunzip(data, limits.max_total)?;
-            if raw.len() >= 512 && tar_checksum_ok(&raw[..512]) {
-                // Entries point into `raw`, which moves into the result.
-                let owned = raw;
-                let (entries, data) = {
-                    let Archive { entries, data: srcs, .. } = read_tar(&owned, limits, Kind::TarGz)?;
-                    let base = owned.as_ptr() as usize;
-                    let data: Vec<Source<'a>> = srcs
-                        .iter()
-                        .map(|s| match s {
-                            Source::Raw(d) => Source::Owned(d.as_ptr() as usize - base, d.len()),
-                            _ => Source::None,
-                        })
-                        .collect();
-                    (entries, data)
-                };
-                let archive = Archive { kind: Kind::TarGz, entries, data, limits };
-                return Ok(Opened { archive, owned });
-            }
-            let base = name.rsplit('/').next().unwrap_or(name);
-            let inner = base.strip_suffix(".gz").filter(|s| !s.is_empty()).unwrap_or("data");
-            let entry = Entry { name: safe_path(inner)?, is_dir: false, size: raw.len() as u64, mtime: 0, mode: 0, special: false };
-            let archive = Archive { kind: Kind::Gz, entries: alloc::vec![entry], data: alloc::vec![Source::Owned(0, raw.len())], limits };
-            Ok(Opened { archive, owned: raw })
-        }
+        #[cfg(feature = "more")]
+        Kind::Xz | Kind::TarXz => unpacked(more::unxz(data, limits.max_total)?, name, ".xz", [Kind::TarXz, Kind::Xz], limits),
+        #[cfg(feature = "more")]
+        Kind::Zst | Kind::TarZst => unpacked(more::unzstd(data, limits.max_total)?, name, ".zst", [Kind::TarZst, Kind::Zst], limits),
+        #[cfg(feature = "more")]
+        Kind::SevenZ => more::read_7z(data, limits),
+        Kind::Gz | Kind::TarGz => unpacked(gunzip(data, limits.max_total)?, name, ".gz", [Kind::TarGz, Kind::Gz], limits),
+    }
+}
+
+/// What was in a compressed file: a tar archive, or one file named like the
+/// compressed one without its `ending`. `kinds` says what each is.
+fn unpacked<'a>(raw: Vec<u8>, name: &str, ending: &str, kinds: [Kind; 2], limits: Limits) -> Result<Opened<'a>> {
+    if raw.len() >= 512 && tar_checksum_ok(&raw[..512]) {
+        // Entries point into `raw`, which moves into the result.
+        let Archive { entries, data, .. } = read_tar(&raw, limits, kinds[0])?;
+        let base = raw.as_ptr() as usize;
+        let data = data
+            .iter()
+            .map(|s| match s {
+                Source::Raw(d) => Source::Owned(d.as_ptr() as usize - base, d.len()),
+                _ => Source::None,
+            })
+            .collect();
+        return Ok(Opened { archive: Archive { kind: kinds[0], entries, data, limits }, owned: raw });
+    }
+    let base = name.rsplit('/').next().unwrap_or(name);
+    let inner = base.strip_suffix(ending).filter(|s| !s.is_empty()).unwrap_or("data");
+    let entry = Entry { name: safe_path(inner)?, is_dir: false, size: raw.len() as u64, mtime: 0, mode: 0, special: false };
+    let archive = Archive { kind: kinds[1], entries: alloc::vec![entry], data: alloc::vec![Source::Owned(0, raw.len())], limits };
+    Ok(Opened { archive, owned: raw })
+}
+
+/// Unpacks one compressed file of a known kind (gzip, and with the feature
+/// `more` xz and zstd), checking its checksums.
+pub fn decompress(data: &[u8], limit: u64) -> Result<Vec<u8>> {
+    match Kind::detect(data) {
+        #[cfg(feature = "more")]
+        Some(Kind::Xz) => more::unxz(data, limit),
+        #[cfg(feature = "more")]
+        Some(Kind::Zst) => more::unzstd(data, limit),
+        _ => gunzip(data, limit),
     }
 }
 
@@ -556,8 +596,52 @@ pub fn gunzip(d: &[u8], limit: u64) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Decompress what [`gzip`] made, part by part, for files that are too large for the memory. `read`
+/// fills a buffer and returns how much, 0 at the end; `take` gets the contents. The checksum at the
+/// end is not looked at: the caller has a better one of the whole contents.
+pub fn gunzip_parts<E: From<Error>>(
+    read: &mut dyn FnMut(&mut [u8]) -> core::result::Result<usize, E>,
+    take: &mut dyn FnMut(&[u8]) -> core::result::Result<(), E>,
+) -> core::result::Result<(), E> {
+    use miniz_oxide::inflate::stream::{InflateState, inflate};
+    use miniz_oxide::{DataFormat, MZFlush, MZStatus};
+    let (mut packed, mut out) = (alloc::vec![0; 64 << 10], alloc::vec![0; 256 << 10]);
+    let mut have = 0;
+    while have < GZIP_HEAD.len() {
+        match read(&mut packed[have..])? {
+            0 => return Err(Error::Truncated.into()),
+            n => have += n,
+        }
+    }
+    if packed[..GZIP_HEAD.len()] != GZIP_HEAD {
+        return Err(Error::UnknownFormat.into());
+    }
+    let (mut state, mut at) = (InflateState::new_boxed(DataFormat::Raw), GZIP_HEAD.len());
+    loop {
+        let r = inflate(&mut state, &packed[at..have], &mut out, MZFlush::None);
+        at += r.bytes_consumed;
+        if r.bytes_written > 0 {
+            take(&out[..r.bytes_written])?;
+        }
+        match r.status {
+            Ok(MZStatus::StreamEnd) => return Ok(()),
+            // Nothing more comes out of what is there.
+            Ok(_) | Err(miniz_oxide::MZError::Buf) if at == have && r.bytes_written < out.len() => {
+                (at, have) = (0, read(&mut packed)?);
+                if have == 0 {
+                    return Err(Error::Truncated.into());
+                }
+            }
+            Ok(_) => {}
+            Err(_) => return Err(Error::Corrupt.into()),
+        }
+    }
+}
+
+const GZIP_HEAD: [u8; 10] = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+
 pub fn gzip(data: &[u8]) -> Vec<u8> {
-    let mut out = alloc::vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+    let mut out = GZIP_HEAD.to_vec();
     out.extend_from_slice(&deflate(data));
     out.extend_from_slice(&crc32(data).to_le_bytes());
     out.extend_from_slice(&(data.len() as u32).to_le_bytes());

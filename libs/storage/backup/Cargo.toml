@@ -1,0 +1,16 @@
+[package]
+name = "backup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Saves a home folder in one archive and brings it back: for the command `backup` and Settings.
+# What it does with files goes through a trait, so the tests need no disk.
+[dependencies]
+abi = { workspace = true }
+archive = { path = "../archive" }
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+rt = { path = "../../system/rt" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("ochre"))'] }

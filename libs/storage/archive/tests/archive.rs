@@ -257,3 +257,42 @@ fn limits_and_damage() {
 fn crc32_check_value() {
     assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
 }
+
+#[test]
+fn a_gzip_file_in_parts() {
+    use archive::{gunzip_parts, gzip};
+    let unpack = |packed: &[u8], step: usize| {
+        let (mut rest, mut out) = (packed, Vec::new());
+        gunzip_parts::<Error>(
+            &mut |buf| {
+                let n = rest.len().min(buf.len()).min(step);
+                buf[..n].copy_from_slice(&rest[..n]);
+                rest = &rest[n..];
+                Ok(n)
+            },
+            &mut |part| {
+                out.extend_from_slice(part);
+                Ok(())
+            },
+        )
+        .map(|()| out)
+    };
+    let mut x = 7u32;
+    let noise: Vec<u8> = (0..700_000).map(|_| (x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223), (x >> 24) as u8).1).collect();
+    for data in [vec![], b"hello".to_vec(), vec![0; 3 << 20], noise] {
+        let packed = gzip(&data);
+        for step in [1, 7, 65_536, usize::MAX] {
+            // Byte by byte takes too long for the large ones.
+            if step > 7 || data.len() < 10 {
+                assert!(unpack(&packed, step).as_ref() == Ok(&data), "{} by {step}", data.len());
+            }
+        }
+        // Without its end, except for the checksum.
+        assert_eq!(unpack(&packed[..packed.len() - 9], 65_536), Err(Error::Truncated));
+    }
+    assert_eq!(unpack(b"\x1f\x8b", 9), Err(Error::Truncated));
+    assert_eq!(unpack(b"PK\x03\x04 and more", 9), Err(Error::UnknownFormat));
+    let mut bad = gzip(&[1; 1000]);
+    bad[10] = 0xff;
+    assert_eq!(unpack(&bad, 99), Err(Error::Corrupt));
+}

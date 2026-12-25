@@ -11,7 +11,7 @@ sleep 1500
 type browser
 sleep 500
 key ret
-wait apps/browser
+wait wm: browser is on the screen
 sleep 4000
 shot br
 move 262 74

@@ -1,0 +1,4 @@
+No songs in this folder. = ไม่มีเพลงในโฟลเดอร์นี้
+Songs = เพลง
+The file is damaged, or of a kind that cannot be played. = ไฟล์เสียหายหรือเป็นชนิดที่เล่นไม่ได้
+Put songs into the Music folder, or open one from another place. It plays MP3, FLAC, Ogg, M4A and WAV. = ใส่เพลงไว้ในโฟลเดอร์เพลง หรือเปิดไฟล์จากที่อื่น เล่นได้ทั้ง MP3, FLAC, Ogg, M4A และ WAV

@@ -71,7 +71,8 @@ struct Host {
     held: Option<u32>,
     held_buttons: u32,
     modifiers: u16,
-    clipboard: String,
+    /// The text, and whether it is a secret.
+    clipboard: (String, bool),
     /// What the user is asked, see [`crate::permission::asked`].
     question: String,
     notes: Vec<String>,
@@ -113,7 +114,7 @@ impl Host {
             held: None,
             held_buttons: 0,
             modifiers: 0,
-            clipboard: String::new(),
+            clipboard: Default::default(),
             question: String::new(),
             notes: Vec::new(),
             count: 2,
@@ -126,6 +127,13 @@ impl Host {
 
     fn send(&mut self, kind: u16, window: u32, x: i32, y: i32, code: u32, ch: u32) {
         self.events.push_back(Event { kind, mods: self.modifiers, window, x, y, code, ch });
+    }
+
+    fn resize(&mut self, id: usize, (x, y): (i32, i32)) {
+        let Some(w) = self.window(id) else { return };
+        w.size = (x.min(w.stride as i32), y.min((w.pixels.len() / w.stride) as i32 - win::TITLE_H));
+        let (id, (x, y)) = (w.id, w.size);
+        self.send(ev::RESIZE, id, x, y, 0, 0);
     }
 
     fn changed(&mut self, what: u32) {
@@ -200,10 +208,8 @@ impl Host {
             "key" => self.keys(rest),
             "type" => rest.chars().for_each(|c| self.letter(c)),
             "size" => {
-                if let (Some((x, y)), Some(w)) = (pair(rest), self.windows.first_mut()) {
-                    w.size = (x.min(w.stride as i32), y.min((w.pixels.len() / w.stride) as i32 - win::TITLE_H));
-                    let (id, (x, y)) = (w.id, w.size);
-                    self.send(ev::RESIZE, id, x, y, 0, 0);
+                if let (Some(to), Some(id)) = (pair(rest), self.windows.first().map(|w| w.id)) {
+                    self.resize(id as usize, to);
                 }
             }
             "set" => match rest.split_once(' ').and_then(|(k, v)| Some((crate::settings::key_of(k)?, v.trim().parse().ok()?))) {
@@ -217,6 +223,9 @@ impl Host {
                 self.question = format!("1 {}", rest.trim());
                 let to = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0).map_or(0, |w| w.id);
                 self.send(ev::PERMISSION, to, 0, 0, 1, 0);
+            }
+            "copy" => {
+                self.call(sys::CLIP_SET, [rest.as_ptr() as usize, rest.len(), 0, 0, 0, 0]);
             }
             "shot" => self.shot(rest.trim()),
             _ => eprintln!("preview: unknown step: {line}"),
@@ -274,10 +283,17 @@ impl Host {
                 "shift" => self.modifiers |= mods::SHIFT,
                 "ctrl" => self.modifiers |= mods::CTRL,
                 "alt" => self.modifiers |= mods::ALT,
+                "win" => self.modifiers |= mods::GUI,
                 _ => code = key_named(n),
             }
         }
         match code {
+            // What the window server takes for the desktop.
+            Some((code, _)) if self.modifiers & mods::GUI != 0 => {
+                let what = if code == key::letter(b'v') { 2 } else { u32::from(code == key::letter(b'a')) };
+                let to = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0).map_or(0, |w| w.id);
+                self.send(ev::START_MENU, to, 0, 0, what, 0);
+            }
             Some((code, ch)) => {
                 let (to, ch) = (self.front(), if self.modifiers & (mods::CTRL | mods::ALT) == 0 { ch } else { 0 });
                 self.send(ev::KEY_DOWN, to, 0, 0, code, ch);
@@ -373,7 +389,11 @@ impl Host {
                 w.at = (a[1] as i32, a[2] as i32);
                 0
             }),
-            sys::WIN_PRESENT | sys::WIN_SET_CURSOR | sys::WIN_GLASS | sys::WIN_ICON | sys::WIN_HEADER | sys::WM_CONFIG | sys::WIN_RESIZE => 0,
+            sys::WIN_PRESENT | sys::WIN_SET_CURSOR | sys::WIN_GLASS | sys::WIN_ICON | sys::WIN_HEADER | sys::WM_CONFIG => 0,
+            sys::WIN_RESIZE => {
+                self.resize(a[0], (a[1] as i32, a[2] as i32));
+                0
+            }
             sys::WIN_INFO => {
                 let title = |t: &str| {
                     let mut b = [0u8; 64];
@@ -421,6 +441,17 @@ impl Host {
                 }
                 (w * h) as isize
             }
+            // The same picture for every part.
+            sys::SCREEN_PART => {
+                // SAFETY: as for `WIN_CREATE`.
+                let r = unsafe { *(a[0] as *const abi::Rect) };
+                let out = bytes_of::<u64>(a[1], a[2].min((r.w * r.h) as usize));
+                for (i, p) in out.iter_mut().enumerate() {
+                    let (x, y) = ((i as i32 % r.w + r.x) as u64, (i as i32 / r.w + r.y) as u64);
+                    *p = 0xffff << 48 | (0x3000 + x * 40) << 32 | (0x5000 + y * 30) << 16 | 0x9000;
+                }
+                out.len() as isize
+            }
             sys::TIMER_SET => {
                 self.timers.retain(|t| t.0 != a[0] as u32);
                 if a[1] > 0 {
@@ -430,10 +461,15 @@ impl Host {
                 0
             }
             sys::CLIP_SET => {
-                self.clipboard = text(a[0], a[1]);
+                self.clipboard = (text(a[0], a[1]), a[2] & abi::clip::SECRET != 0);
+                let to = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0).map(|w| w.id);
+                if let Some(to) = to {
+                    self.send(ev::CLIPBOARD_CHANGED, to, PID as i32, 0, self.clipboard.1.into(), 0);
+                }
                 0
             }
-            sys::CLIP_GET => give(self.clipboard.as_bytes(), a[0], a[1]),
+            sys::CLIP_GET if self.clipboard.1 && a[2] & abi::clip::SHOWN != 0 => -err::EPERM,
+            sys::CLIP_GET => give(self.clipboard.0.as_bytes(), a[0], a[1]),
             sys::NOTIFY => {
                 let note = format!("{}\t{}\t{}\t{}\t{}", self.notes.len() + 1, seconds(), program(), text(a[0], a[1]), text(a[2], a[3]).replace('\n', "\r"));
                 println!("preview: notify {note:?}");
@@ -480,7 +516,7 @@ impl Host {
             }
             sys::SYSINFO => {
                 let mut version = [0; 32];
-                version[..9].copy_from_slice(b"Ochre 0.1");
+                version[..abi::VERSION.len()].copy_from_slice(abi::VERSION.as_bytes());
                 put(
                     a[0],
                     abi::SysInfo {
@@ -530,7 +566,7 @@ impl Host {
             }
             sys::AUDIO_OPEN => self.keep(Open::Sound),
             sys::DISK_LIST => give(b"vda\t4194304\tb\tVirtual disk\nsda\t62500864\t-\tUSB stick\n", a[0], a[1]),
-            sys::MOUNTS => give(b"/ initrd ro\n/home vda2 ext4\n/usb0 fat rw\n", a[0], a[1]),
+            sys::MOUNTS => give(b"/sys initrd initrd\n/tmp ramfs ramfs\n/home vdap2 'OCHRE HOME' ext4\n/usb0 sdap1 'TRAVEL' fat32\n", a[0], a[1]),
             sys::DISK_SPACE => match space_of(&text(a[0], a[1])) {
                 Some(s) => put(a[2], s),
                 None => -err::EINVAL,
@@ -570,6 +606,10 @@ impl Host {
             }
             sys::GETENV => -err::ENOENT,
             sys::ACT_FOR => 0,
+            sys::PRESS_KEY => {
+                println!("preview: key {:#x} {:?} {}", a[0], char::from_u32(a[1] as u32), a[2]);
+                0
+            }
             sys::PERMISSION => match a[0] {
                 op::LIST => give(b"ask\n+-??- /home/apps/player.oapp\n???+? /home/tools/tidy.sh\n", a[1], a[2]),
                 op::ASKED => give(self.question.as_bytes(), a[1], a[2]),

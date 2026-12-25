@@ -5,6 +5,7 @@
 mod apps;
 mod ask;
 mod bar;
+mod clips;
 mod clockwork;
 mod ground;
 mod lock;
@@ -36,6 +37,7 @@ const BAR: &str = "bar";
 const TIP: &str = "tip";
 const START: &str = "start";
 const NOW: &str = "now";
+const CLIPS: &str = "clips";
 const WINDOWS: &str = "windows";
 const MENU: &str = "menu";
 const LOCK: &str = "lock";
@@ -47,6 +49,7 @@ struct Desktop {
     bar: bar::Bar,
     start: start::Start,
     now: now::Now,
+    clips: clips::Clips,
     menu: menu::Menu,
     toasts: toast::Toasts,
     windows: windows::Windows,
@@ -69,6 +72,7 @@ pub fn main() {
         bar: bar::Bar::default(),
         start: start::Start::default(),
         now: now::Now::new(),
+        clips: clips::Clips::default(),
         menu: menu::Menu::default(),
         toasts: toast::Toasts::default(),
         windows: windows::Windows::default(),
@@ -134,7 +138,7 @@ fn open_bar() {
 
 /// Everything has its place by the size of the screen and of the bar.
 fn place_again() {
-    [BAR, TIP, START, NOW, WINDOWS, MENU].into_iter().for_each(close_window);
+    [BAR, TIP, START, NOW, CLIPS, WINDOWS, MENU].into_iter().for_each(close_window);
     open_bar();
 }
 
@@ -153,6 +157,12 @@ impl Desktop {
             NOW => {
                 let size = self.now.open(&self.state);
                 open_sheet(NOW, tr("Now"), Side::Right, size, win::POPUP);
+            }
+            CLIPS => {
+                self.state.count_windows();
+                let target = self.state.windows.iter().find(|w| w.focused != 0).or(self.state.windows.first().filter(|w| w.minimized == 0)).map(|w| w.id);
+                let size = self.clips.open(target);
+                open_sheet(CLIPS, tr("Clipboard"), Side::Right, size, win::POPUP);
             }
             _ => {}
         }
@@ -210,6 +220,7 @@ impl Program for Desktop {
             TIP => self.bar.tip(ui),
             START => self.start.ui(ui, &mut self.state),
             NOW => self.now.ui(ui, &mut self.state),
+            CLIPS => self.clips.ui(ui),
             WINDOWS => self.windows.ui(ui, &self.state),
             MENU => self.menu.ui(ui),
             LOCK => self.lock.ui(ui, &self.state),
@@ -232,6 +243,7 @@ impl Program for Desktop {
 
     fn system_event(&mut self, ctx: &mut Context, e: &Event) -> bool {
         match e.kind {
+            ev::START_MENU if e.code == 2 => self.toggle_by_click(CLIPS),
             ev::START_MENU => self.toggle(if e.code == 1 { NOW } else { START }),
             ev::TIMER if e.code == TICK => self.tick(),
             ev::WINDOWS_CHANGED => {
@@ -250,6 +262,7 @@ impl Program for Desktop {
                     config::DARK_TIMES | config::SLIDES => self.clockwork.minute(),
                     config::ACCENT_FOLLOWS => clockwork::take_accent(),
                     config::BAR_SIZE | config::BAR_TOP => place_again(),
+                    config::CLIP_HISTORY => self.clips.setting_changed(),
                     _ => {}
                 }
             }
@@ -274,7 +287,16 @@ impl Program for Desktop {
                 self.ask.wait();
                 return false;
             }
-            ev::LOCKED => self.lock.change(e.code, e.x != 0),
+            ev::CLIPBOARD_CHANGED => {
+                self.clips.copied(e.code != 0, self.state.program_of(e.x as u32).as_deref());
+                redraw(CLIPS);
+            }
+            ev::LOCKED => {
+                if e.code == 1 {
+                    self.clips.locked();
+                }
+                self.lock.change(e.code, e.x != 0);
+            }
             ev::RESIZE if e.window != 0 && ctx.window().is_empty() => {
                 place_again();
                 return false;
@@ -306,6 +328,8 @@ enum Want {
     /// Makes a folder on the desktop.
     NewFolder,
     Close(&'static str),
+    /// Copies a text, and pastes it in a window.
+    Paste(String, Option<u32>),
 }
 
 impl Desktop {
@@ -330,6 +354,13 @@ impl Desktop {
             }
             Want::Put(work) => ground::put(work),
             Want::Close(name) => close_window(name),
+            Want::Paste(text, window) => {
+                rt::win::clip_set(&text);
+                if let Some(id) = window {
+                    _ = rt::win::wm_config(abi::wm::ACTIVATE, id as usize);
+                    _ = rt::win::wm_config(abi::wm::PASTE, id as usize);
+                }
+            }
         }
     }
 }

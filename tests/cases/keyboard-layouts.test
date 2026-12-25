@@ -1,0 +1,60 @@
+about: After a restart, Win+Space changes between the chosen layouts, English and German: y and z, umlauts, a letter with an accent from two keys, signs with AltGr; checked in a file that Notepad saves
+arch: all
+fixture: fresh-home
+markers: selftest: PASS
+after: apps/notepad
+forbidden: panic | (notepad) killed
+timeout: 400
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait wm: terminal is on the screen
+sleep 1000
+# The first and the sixth layout.
+type echo keyboards=33 >> /home/settings.ini
+key ret
+sleep 1000
+type echo keyboard=0 >> /home/settings.ini
+key ret
+sleep 1000
+type reboot
+key ret
+waitn 2 desktop: ready
+sleep 5000
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+waitn 2 wm: terminal is on the screen
+sleep 1000
+type notepad /home/a.txt
+key ret
+wait wm: notepad is on the screen
+sleep 3000
+key meta_l+spc
+sleep 800
+shot keyboard-de
+key y
+key semicolon
+key equal
+key e
+key alt_r+q
+key minus
+sleep 500
+shot keyboard-typed
+key ctrl+s
+sleep 1500
+key meta_l+spc
+sleep 500
+key alt+f4
+sleep 1500
+type cat /home/a.txt; sync
+key ret
+sleep 3000
+shot keyboard-file
+post:
+home-file /a.txt zöé@ß

@@ -7,7 +7,10 @@ license.workspace = true
 [dependencies]
 abi = { workspace = true }
 alovira = { workspace = true }
+backup = { workspace = true }
+installer = { path = "../../desktop/installer" }
 peer = { path = "../../system/peer" }
 peers = { path = "../../../libs/net/peers" }
+keymap = { path = "../../../libs/system/keymap" }
 rt = { workspace = true }
 services = { path = "../../system/services" }

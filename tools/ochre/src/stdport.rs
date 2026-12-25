@@ -285,7 +285,8 @@ fn cargo_build(arch: Arch, release: bool, dir: &Path, more: &[&str]) -> PathBuf 
         .args(more)
         .env("RUSTC_BOOTSTRAP", "1")
         .env("__CARGO_TESTS_ONLY_SRC_ROOT", &src)
-        .env("RUSTFLAGS", format!("-C link-arg=-T{} -C force-frame-pointers=yes", ld.display()))
+        // `qb` has the function that the crate `getrandom` calls then.
+        .env("RUSTFLAGS", format!("-C link-arg=-T{} -C force-frame-pointers=yes --cfg getrandom_backend=\"custom\"", ld.display()))
         .env_remove("CARGO_TARGET_DIR");
     if release {
         c.arg("--release");

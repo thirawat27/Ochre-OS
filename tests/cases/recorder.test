@@ -1,0 +1,46 @@
+about: Screen Recorder films the screen for 3 seconds at half the size, and every picture in the file can be read; a file that exists is not overwritten and one that is no film is refused; then its window records and ends by the keyboard and shows the film
+arch: all
+fixture: fresh-home
+markers: selftest: PASS
+after: recorder: 1600 x 900, 5 pictures in a second | recorder: saved /home/one.avi (15 pictures | expect: ok /tmp/info | expect: ok /tmp/again | expect: ok /tmp/none | recorder: 1600 x 900, 10 pictures in a second | recorder: saved /home/Videos/Recording | expect: ok /tmp/film
+forbidden: panic | recovery: crash report | expect: FAIL | (recorder) killed | recorder: failed
+timeout: 400
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait wm: terminal is on the screen
+sleep 1000
+type recorder --record 3 /home/one.avi --rate 5 --half
+key ret
+wait recorder: saved /home/one.avi
+type recorder --info /home/one.avi > /tmp/info; run selftest expect /tmp/info 800 x 450, 15 pictures at 5 a second
+key ret
+wait expect: ok /tmp/info
+# The film stays as it is.
+type recorder --record 1 /home/one.avi; recorder --info /home/one.avi > /tmp/again; run selftest expect /tmp/again 15 pictures
+key ret
+wait expect: ok /tmp/again
+type recorder --info /sys/help/en.txt || echo refused > /tmp/none; run selftest expect /tmp/none refused
+key ret
+wait expect: ok /tmp/none
+# The window: Enter starts it after 3 seconds, Escape ends it.
+type recorder
+key ret
+sleep 3000
+shot recorder
+key ret
+wait recorder: 1600 x 900, 10 pictures in a second
+sleep 7000
+shot recorder-panel
+key esc
+wait recorder: saved /home/Videos/Recording
+sleep 3000
+shot recorder-film
+key esc
+sleep 1500
+type recorder --info /home/Videos/*.avi > /tmp/film; run selftest expect /tmp/film all are good
+key ret
+wait expect: ok /tmp/film

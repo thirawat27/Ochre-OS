@@ -111,7 +111,8 @@ pub fn sync() {
     let help = "sync [file…]\nWaits until everything that was written is on the disks, or on those with these files.";
     run("sync", help, "", |o, _| {
         let mut names = o.rest;
-        if names.is_empty() {
+        let all = names.is_empty();
+        if all {
             let mut text = String::new();
             open("/proc/mounts")?.read_to_string(&mut text)?;
             names = mounts(&text).into_iter().filter(|m| m.rights == "rw").map(|m| m.path).collect();
@@ -119,6 +120,10 @@ pub fn sync() {
         let mut code = 0;
         for n in &names {
             if let Err(e) = rt::fs::File::open_read(n).and_then(|f| f.sync()) {
+                // Nobody has written to a volume that is closed to them, such as /boot.
+                if all && [abi::err::EACCES, abi::err::EPERM].contains(&-e) {
+                    continue;
+                }
                 code = tell("sync", &format!("{n}: {}", abi::err::name(e)), 1);
             }
         }

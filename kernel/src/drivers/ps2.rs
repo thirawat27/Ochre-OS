@@ -114,9 +114,9 @@ fn kbd_irq(_: usize) {
         if ext && (sc == 0x2a || sc == 0x36) {
             continue; // fake shifts around PrintScreen
         }
-        let code = if ext { EXT.iter().find(|e| e.0 == sc).map(|e| e.1).unwrap_or(0) } else { crate::input::SET1.get(sc as usize).copied().unwrap_or(0) };
+        let code = keymap::from_ps2(sc, ext);
         if code != 0 {
-            crate::input::key_event(code as u32, pressed);
+            crate::input::key_event(code, pressed);
         }
     }
 }
@@ -155,24 +155,3 @@ fn mouse_byte(b: u8) {
         crate::input::mouse_rel(dx, -dy, wheel);
     }
 }
-
-static EXT: [(u8, u8); 18] = [
-    (0x1c, 0x58),
-    (0x1d, 0xe4),
-    (0x35, 0x54),
-    (0x37, 0x46),
-    (0x38, 0xe6),
-    (0x47, 0x4a),
-    (0x48, 0x52),
-    (0x49, 0x4b),
-    (0x4b, 0x50),
-    (0x4d, 0x4f),
-    (0x4f, 0x4d),
-    (0x50, 0x51),
-    (0x51, 0x4e),
-    (0x52, 0x49),
-    (0x53, 0x4c),
-    (0x5b, 0xe3),
-    (0x5c, 0xe7),
-    (0x5d, 0x65),
-];

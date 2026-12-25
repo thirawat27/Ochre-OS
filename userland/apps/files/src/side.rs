@@ -14,11 +14,12 @@ use crate::trash;
 use crate::work::Work;
 
 /// Folders of the user that are shown when they are there.
-const FOLDERS: [(&str, &str, Icon); 6] = [
+const FOLDERS: [(&str, &str, Icon); 7] = [
     ("/home/Desktop", "Desktop", icons::DISPLAY),
     ("/home/Documents", "Documents", icons::DOCUMENTS),
     ("/home/Pictures", "Pictures", icons::PHOTO),
     ("/home/Music", "Music", icons::MUSIC),
+    ("/home/Videos", "Videos", icons::FILM),
     ("/home/Downloads", "Downloads", icons::DOWNLOAD),
     ("/home/apps", "Apps", icons::APPS),
 ];
@@ -186,7 +187,7 @@ impl Side {
             let fill = if takes {
                 accent.alpha(0.34)
             } else if on {
-                accent.alpha(0.18)
+                ui.surface.strong_fill()
             } else if r.hovered {
                 ui.surface.fill()
             } else {

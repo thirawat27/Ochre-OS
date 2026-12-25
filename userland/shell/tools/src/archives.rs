@@ -97,8 +97,9 @@ fn unpack(name: &str, to: &str, only: &[String], list: bool, tell_names: bool, k
 }
 
 const TAR: &str = "tar -c|-x|-t [-zv] -f archive [-C folder] [file…]
-Makes (-c), unpacks (-x) or lists (-t) an archive.
-  -z with gzip (when unpacking this is seen by itself)   -v tells the names   -C works in that folder";
+Makes (-c), unpacks (-x) or lists (-t) an archive. What kind it is is seen by itself: .tar, .tar.gz,
+.tar.xz, .tar.zst, .zip and .7z can be read, .tar and .tar.gz can be made.
+  -z with gzip   -v tells the names   -C works in that folder";
 
 pub fn tar() {
     run("tar", TAR, "*", |mut o, out| {
@@ -117,6 +118,9 @@ fn tar_with(o: Options, out: Out) -> Ended {
     let Some(name) = o.value('f') else { return misuse("which archive? Use -f") };
     if !o.has('c') {
         return unpack(name, o.value('C').unwrap_or("."), &o.rest, o.has('t'), o.has('v'), false, out);
+    }
+    if let Some(e) = [".xz", ".txz", ".zst", ".tzst", ".7z", ".zip"].iter().find(|e| name.to_ascii_lowercase().ends_with(**e)) {
+        return misuse(format!("{e} files can be read but not made here. Try .tar.gz, or zip for .zip"));
     }
     // The name of the archive is meant from the folder where it was typed.
     let target = if name == "-" { None } else { Some(std::path::absolute(name)?) };
@@ -164,7 +168,7 @@ fn zip_with(o: Options, out: Out) -> Ended {
 }
 
 pub fn unzip() {
-    let help = "unzip [-loq] [-d folder] archive [file…]\nUnpacks an archive. Files that are there stay as they are.\n  -l only lists   -o replaces files   -q tells no names   -d where to";
+    let help = "unzip [-loq] [-d folder] archive [file…]\nUnpacks an archive (.zip, .7z, or .tar with .gz, .xz or .zst). Files that are there stay as they are.\n  -l only lists   -o replaces files   -q tells no names   -d where to";
     run("unzip", help, "loqd:", unzip_with);
 }
 
@@ -184,7 +188,7 @@ pub fn gzip() {
 pub fn gunzip() {
     run(
         "gunzip",
-        "gunzip [-kcf] [file.gz…]\nUnpacks what gzip made.\n  -k keeps the old file   -c to standard output   -f replaces a file",
+        "gunzip [-kcf] [file…]\nUnpacks what gzip made, and .xz and .zst files.\n  -k keeps the old file   -c to standard output   -f replaces a file",
         "kcf",
         |o, out| gzip_with(&o, true, out),
     );
@@ -192,7 +196,7 @@ pub fn gunzip() {
 
 fn gzip_with(o: &Options, back: bool, out: Out) -> Ended {
     let work = |name: &str, d: &[u8]| {
-        if back { archive::gunzip(d, Limits::default().max_total).or_else(|e| say(format!("{name}: {e}"))) } else { Ok(archive::gzip(d)) }
+        if back { archive::decompress(d, Limits::default().max_total).or_else(|e| say(format!("{name}: {e}"))) } else { Ok(archive::gzip(d)) }
     };
     if o.rest.is_empty() {
         out.write_all(&work("input", &bytes("-")?)?)?;
@@ -205,10 +209,12 @@ fn gzip_with(o: &Options, back: bool, out: Out) -> Ended {
             if o.has('c') {
                 return Ok(out.write_all(&new)?);
             }
-            let to = match (back, name.strip_suffix(".tgz")) {
+            let without = |ends: &[&str]| ends.iter().find_map(|e| name.strip_suffix(e));
+            let to = match (back, without(&[".tgz", ".txz", ".tzst"])) {
                 (false, _) => format!("{name}.gz"),
                 (true, Some(n)) => format!("{n}.tar"),
-                (true, None) => name.strip_suffix(".gz").map_or_else(|| say(format!("{name}: the name does not end with .gz")), |n| Ok(n.to_owned()))?,
+                (true, None) => without(&[".gz", ".xz", ".zst"])
+                    .map_or_else(|| say(format!("{name}: the name does not end with .gz, .xz or .zst")), |n| Ok(n.to_owned()))?,
             };
             if !o.has('f') && Path::new(&to).exists() {
                 return say(format!("{to} is already there (-f replaces it)"));
@@ -259,6 +265,20 @@ mod tests {
         assert_eq!(tried(&[&format!("{f}.gz")], "kcf", |o, out| gzip_with(&o, true, out)).1, 0);
         assert_eq!(std::fs::read_to_string(&f).unwrap().len(), 600);
         assert_eq!(tried(&[&f], "kcf", |o, out| gzip_with(&o, true, out)).1, 1);
+
+        // The other kinds are only read.
+        let data = |n: &str| concat!(env!("CARGO_MANIFEST_DIR"), "/../../../libs/storage/archive/tests/data/").to_owned() + n;
+        for n in ["t.tar.zst", "t.7z"] {
+            assert_eq!(tried(&["-xf", &data(n), "-C", &at(&format!("of-{n}"))], "cxtzvf:C:", tar_with), (String::new(), 0));
+            assert_eq!(std::fs::read_to_string(at(&format!("of-{n}/t/docs/ไทย.txt"))).unwrap(), "สวัสดี");
+        }
+        assert_eq!(tried(&["-q", "-d", &at("7"), &data("t.7z"), "t/hello.txt"], "loqd:", unzip_with), (String::new(), 0));
+        assert_eq!(std::fs::read(at("7/t/hello.txt")).unwrap().len(), 600);
+        assert_eq!(tried(&["-cf", &at("new.tar.xz"), &f], "cxtzvf:C:", tar_with).1, 2);
+        std::fs::copy(data("t.tar.zst"), at("t.tar.zst")).unwrap();
+        assert_eq!(tried(&[&at("t.tar.zst")], "kcf", |o, out| gzip_with(&o, true, out)).1, 0);
+        assert!(!Path::new(&at("t.tar.zst")).exists());
+        assert_eq!(tried(&["-tf", &at("t.tar"), "t/empty"], "cxtzvf:C:", tar_with), ("t/empty\n".into(), 0));
         std::fs::remove_dir_all(base).unwrap();
     }
 }

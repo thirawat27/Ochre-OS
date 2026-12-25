@@ -11,14 +11,14 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type write /home/Documents/spell.txt recieve the blorfy mail
 key ret
 sleep 1000
 type notepad /home/Documents/spell.txt
 key ret
-wait apps/notepad
+wait wm: notepad is on the screen
 wait notepad: dictionary ready
 sleep 3000
 shot marked
@@ -47,7 +47,7 @@ sleep 1500
 click 984 92
 sleep 2000
 shot switch
-click 850 528
+click 850 566
 sleep 4000
 shot off
 changed wrong off 368 154 34 5

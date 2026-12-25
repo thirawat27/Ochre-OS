@@ -26,7 +26,7 @@ use crate::sync::SpinLock;
 /// The file in the system folder.
 const FILE: &str = "permissions";
 /// For the log.
-const KINDS: [&str; COUNT] = ["pictures of the screen", "settings", "power", "other programs", "notifications"];
+const KINDS: [&str; COUNT] = ["pictures of the screen", "settings", "power", "other programs", "notifications", "typing"];
 
 static BOOK: SpinLock<Book> = SpinLock::named("permissions", Book::new());
 /// Taken before [`BOOK`] where both are needed, and never while waiting.

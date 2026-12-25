@@ -1,0 +1,26 @@
+about: Music plays WAV, MP3, FLAC, Ogg Vorbis, Opus and M4A, one after another, and the sound card hears it
+machine: wav
+fixture: media-files
+markers: selftest: PASS
+after: wavplay: playing /home/Music/tone.flac | wavplay: playing /home/Music/tone.m4a | wavplay: playing /home/Music/tone.mp3 | wavplay: playing /home/Music/tone.ogg | wavplay: playing /home/Music/tone.opus | wavplay: playing /home/Music/tone.wav
+forbidden: panic | recovery: crash report | (wavplay) killed | wavplay: not opened
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait wm: terminal is on the screen
+sleep 1000
+type run wavplay /home/Music/tone.flac
+key ret
+wait wavplay: playing /home/Music/tone.flac
+sleep 1000
+shot music
+wait wavplay: playing /home/Music/tone.m4a
+wait wavplay: playing /home/Music/tone.mp3
+wait wavplay: playing /home/Music/tone.ogg
+wait wavplay: playing /home/Music/tone.opus
+wait wavplay: playing /home/Music/tone.wav
+post:
+wav-sound

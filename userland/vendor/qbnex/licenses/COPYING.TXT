@@ -1,0 +1,67 @@
+=== IMPORTANT LICENSING NOTE FOR QBNEX PROGRAMMERS ===
+The QBNex runtime that is in your programs (the QIR runner qb-exec, crates/engine/exec, which every compiled
+program and the qb compiler itself are a copy of, with the Rust runtime crates/runtime/core, crates/runtime/audio,
+crates/runtime/ext, crates/runtime/float80, crates/engine/jit and crates/engine/ffi linked in) is licensed under the GPL-3.0-or-later with the QBNex Compiled Program Exception
+(LICENSE-EXCEPTION.txt). The exception lets you license a program you compile with QBNex under any terms,
+without publishing its source.
+FreeType, FreeGLUT, GLEW, zlib, miniaudio, stb_vorbis and the other C libraries of the QB64 runtime are no
+longer included, so their licenses no longer apply to your programs.
+Programs that play MP3, FLAC or Ogg Vorbis audio contain Symphonia (MPL-2.0, see below).
+Every Rust crate in the runtime is listed with its license in THIRD_PARTY.TXT.
+In all cases, you should distribute the licenses folder with your program.
+=====================================================
+
+The license requirements for components of QBNex (forked from QB64) are as follows:
+
+Software/Library Name: QBNex (inclusive of all parts of this distribution not covered by separate licence below)
+Website(s): https://github.com/thirawat27/QBNex (QBNex Repository)
+License: GPL-3.0-or-later with the QBNex Compiled Program Exception
+License Website: https://www.gnu.org/licenses/gpl-3.0.html
+License File(s): LICENSE, LICENSE-EXCEPTION.txt and NOTICE.txt in the root of the distribution
+Copyright (C) 2026 Thirawat Sinlapasomsak
+Versions released before the change to the GPL remain available under the MIT license.
+
+Software/Library Name: QB64 (the parts of QBNex that come from it)
+Original Website: https://qb64.com
+License: MIT
+License Website: https://opensource.org/licenses/MIT
+License File: QB64.txt
+Copyright (c) 2007-2022 Galleon & The QB64 Team
+
+Software/Library Name: STB Image (ported to Rust: BMP, TGA, GIF and PNM loaders) and dr_pcx
+Website: http://nothings.org/ and https://github.com/mackron/dr_pcx
+License: MIT License or Public Domain (stb_image); Public Domain / Unlicense (dr_pcx)
+License Website: https://github.com/nothings/stb/blob/master/LICENSE
+License File: license_stb_image.txt
+Location in QBNex distribution: crates/runtime/core/src/image/ (compiled into the runner qb-exec, crates/engine/exec/bin/*/)
+
+Software/Library Name: Symphonia (Rust crates symphonia*, audio decoding: WAV, FLAC, MP3, Ogg Vorbis)
+Website: https://github.com/pdeljanov/Symphonia
+License: MPL-2.0 (file-level copyleft; used unmodified, source available at https://crates.io/crates/symphonia)
+License Website: https://www.mozilla.org/en-US/MPL/2.0/
+License File: license_mpl_2_0.txt
+Location in QBNex distribution: linked into the runner qb-exec, crates/engine/exec/bin/*/ (crate crates/runtime/audio)
+
+Software/Library Name: xmrs / xmrsplayer (Rust crates, MOD/XM/S3M/IT playback)
+Website: https://codeberg.org/sbechet/xmrsplayer
+License: MIT
+License File: license_xmrs.txt
+Location in QBNex distribution: linked into the runner qb-exec, crates/engine/exec/bin/*/ (crate crates/runtime/audio)
+
+Software/Library Name: Cranelift (Rust crates cranelift-*, the JIT and native code generator)
+Website: https://github.com/bytecodealliance/wasmtime/tree/main/cranelift
+License: Apache-2.0 WITH LLVM-exception
+License Website: https://www.apache.org/licenses/LICENSE-2.0 (the LLVM exception: https://spdx.org/licenses/LLVM-exception.html)
+License File: license_apache_2_0.txt
+Location in QBNex distribution: linked into the runner qb-exec, crates/engine/exec/bin/*/ (crate crates/engine/jit)
+
+Software/Library Name: webpki-roots (Mozilla's root certificates, used by the HTTPS client of the http module)
+Website: https://github.com/rustls/webpki-roots
+License: CDLA-Permissive-2.0
+License Website: https://cdla.dev/permissive-2-0/
+Location in QBNex distribution: linked into the runner qb-exec, crates/engine/exec/bin/*/ (crate crates/runtime/ext)
+
+Software/Library Name: All other Rust crates of the runtime (cpal, winit, softbuffer, gilrs, skrifa, png, zune-jpeg, zlib-rs, zip, regex, rustls, windows-sys, ...)
+License: MIT, Apache-2.0, Zlib, BSD-1-Clause, BSD-2-Clause, BSD-3-Clause, 0BSD, ISC, BSL-1.0, Unicode-3.0, CC0-1.0, MIT-0 or Unlicense (most offer MIT OR Apache-2.0); each crate and its license is listed in THIRD_PARTY.TXT
+License File(s): THIRD_PARTY.TXT, license_apache_2_0.txt (the MIT, BSD, ISC and Zlib texts are in each crate's source at https://crates.io/)
+Location in QBNex distribution: linked into the runner qb-exec, crates/engine/exec/bin/*/ (and so into qb and every compiled program)

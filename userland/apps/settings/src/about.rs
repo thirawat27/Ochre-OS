@@ -65,7 +65,7 @@ pub fn facts() -> Facts {
     }
     let versions =
         vec![f("Kernel", word(&i.version)), f("Programs", abi::VERSION.into()), f("Architecture", if i.arch == 1 { "x86_64" } else { "AArch64" }.into())];
-    let mut all = vec![(tr("This computer"), computer), (tr("Disks"), disks.collect()), (tr("Network"), net), (tr("Versions"), versions)];
+    let mut all = vec![("This computer", computer), ("Disks", disks.collect()), ("Network", net), ("Versions", versions)];
     all.retain(|g| !g.1.is_empty());
     all
 }
@@ -73,7 +73,7 @@ pub fn facts() -> Facts {
 pub fn text(all: &Facts) -> String {
     let group = |(title, facts): &(&str, Vec<(String, String)>)| {
         let lines: String = facts.iter().map(|(name, value)| format!("  {name}: {value}\n")).collect();
-        format!("{title}\n{lines}")
+        format!("{}\n{lines}", tr(title))
     };
     all.iter().map(group).collect::<Vec<_>>().join("\n")
 }

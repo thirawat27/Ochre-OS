@@ -11,13 +11,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use archive::NewEntry;
-use archive::app::{ENDING, FILES, ICON};
+use archive::app::{ENDING, FILES, ICON, MANIFEST};
 
 use crate::{appfile, build_dir, cc, image, root, run_cmd, target_dir, userland};
 
 const USAGE: &str = "usage: ochre preview NAME|FOLDER [options] [-- arguments of the program]
 
 Builds a program for this computer, runs it without Ochre and takes pictures of its window.
+An app in BASIC (a folder with files/app.bas) needs only `qb` to be built.
 
   --shot NAME       the name of the picture at the end (the name of the program)
   --script STEPS    what to do before, divided by ;   @FILE reads the steps from a file
@@ -29,7 +30,7 @@ Builds a program for this computer, runs it without Ochre and takes pictures of 
   -o FOLDER         where the pictures go (build/preview)
 
 Steps: sleep MS, real MS (for work in threads), move X Y, click X Y, rclick, mclick, dclick, down, up,
-wheel N, hwheel N, key ctrl+f, type TEXT, size W H, set NAME N, shot NAME,
+wheel N, hwheel N, key ctrl+f, type TEXT, copy TEXT, size W H, set NAME N, shot NAME,
 ask KIND CHANGED PATH (only for the desktop: what a program wants, a number of abi::permission; 0 or 1)";
 
 const SCREEN: (u32, u32) = (1280, 800);
@@ -112,6 +113,7 @@ fn folder_of(app: &str) -> Result<PathBuf, String> {
     match places.clone().find(|d| d.join("Cargo.toml").is_file()) {
         Some(_) if userland::BARE.contains(&app) => Err(format!("{app} does not use the standard library, so it has no preview")),
         Some(d) => Ok(d.clone()),
+        None if places.clone().any(|d| appfile::is_basic(d)) => Ok(places.find(|d| appfile::is_basic(d)).cloned().unwrap_or_default()),
         None if places.any(|d| !cc::sources(d).is_empty()) => Err(format!("{app} is written in C: only programs in Rust have a preview")),
         None => Err(format!("there is no program {app}: give a name from userland/ or a folder with a Cargo.toml")),
     }
@@ -194,7 +196,7 @@ fn sync(from: &Path, to: &Path) -> std::io::Result<()> {
 /// The files and the icon of an app, in a file like the one it comes in later. Returns its path
 /// there, or nothing for an app that has neither.
 fn app_file(dir: &Path, name: &str, home: &Path) -> Result<Option<String>, String> {
-    let mut parts: Vec<(String, Vec<u8>)> = fs::read(dir.join(ICON)).ok().map(|i| (ICON.into(), i)).into_iter().collect();
+    let mut parts: Vec<(String, Vec<u8>)> = [MANIFEST, ICON].into_iter().filter_map(|n| Some((n.into(), fs::read(dir.join(n)).ok()?))).collect();
     let mut folders = vec![(dir.join("files"), FILES.to_string())];
     while let Some((folder, before)) = folders.pop() {
         for e in fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -228,10 +230,21 @@ pub fn command(args: &[String]) -> Result<(), String> {
     };
     let dir = folder_of(&asked.app)?;
     let work = build_dir().join("preview");
-    let (program, name) = build(&dir, &work)?;
+    let (program, name) = if appfile::is_basic(&dir) {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        (build(&userland::folder("qb").ok_or("there is no userland/shell/qb")?, &work)?.0, name)
+    } else {
+        build(&dir, &work)?
+    };
 
     let there = work.join("root");
     sync(&root().join("assets"), &there.join("sys")).map_err(|e| format!("{}: {e}", there.display()))?;
+    if program.file_stem().is_some_and(|n| n == "run-qb") {
+        for (from, to) in image::basic_folders() {
+            sync(&from, &there.join("sys").join(to)).map_err(|e| format!("{to}: {e}"))?;
+        }
+        put(&there.join("sys").join(image::BASIC_COMPILER), &image::basic_compiler())?;
+    }
     // Previews at the same time do not get in each other's way.
     let own = format!("tmp/preview-{}", std::process::id());
     for d in ["home/Documents", "home/apps", &own] {

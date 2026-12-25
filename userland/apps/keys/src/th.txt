@@ -1,0 +1,6 @@
+On-Screen Keyboard = แป้นพิมพ์บนจอ
+Types into the window in front. Press Shift twice to keep it on. = พิมพ์ลงในหน้าต่างที่อยู่หน้าสุด กด Shift สองครั้งเพื่อให้ค้างไว้
+The keyboard may not type there = แป้นพิมพ์ไม่ได้รับอนุญาตให้พิมพ์ที่นั่น
+Answer the question on the screen first = ตอบคำถามบนจอก่อน
+Click where you want to type first = คลิกตรงที่ต้องการพิมพ์ก่อน
+Cannot type = พิมพ์ไม่ได้

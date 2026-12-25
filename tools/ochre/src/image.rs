@@ -92,6 +92,19 @@ pub fn bin_names(dir: &Path, krate: &str) -> Vec<String> {
     bins
 }
 
+/// The compiler of BASIC in the system. It is a BASIC program itself.
+pub const BASIC_COMPILER: &str = "basic/qbnex.qir.gz";
+
+pub fn basic_compiler() -> Vec<u8> {
+    archive::gzip(&fs::read(root().join("userland/vendor/qbnex/bootstrap/qbnex.qir")).unwrap())
+}
+
+/// What it needs, and the modules of the language: where they are, and where they are in the system.
+pub fn basic_folders() -> [(PathBuf, &'static str); 3] {
+    let qbnex = root().join("userland/vendor/qbnex/compiler");
+    [(qbnex.join("support"), "basic/support"), (qbnex.join("stdlib"), "basic/stdlib"), (root().join("userland/shell/qb/stdlib/ochre"), "basic/stdlib/ochre")]
+}
+
 fn add_tree(tar: &mut Tar, src: &Path, prefix: &str) {
     let mut entries: Vec<_> = fs::read_dir(src).map(|r| r.flatten().collect()).unwrap_or_default();
     entries.sort_by_key(|e| e.file_name());
@@ -133,7 +146,7 @@ pub fn strip(path: &Path) -> Option<Vec<u8>> {
 
 /// The kernel without what only a debugger reads, which is most of the file: the boot loader leaves
 /// all of it in memory for the installer. `ochre trace` and gdb use the one that was built.
-fn kernel_for_image(built: &Path) -> PathBuf {
+pub fn kernel_for_image(built: &Path) -> PathBuf {
     if strip(built).is_some() { built.with_extension("stripped") } else { built.into() }
 }
 
@@ -166,8 +179,24 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     add_tree(&mut tar, &repo_dir, "pkg/repo");
     tar.add_dir("pkg/keys");
     tar.add_file("pkg/keys/ochre-build.pub", pkg::key_text(&pkg::public_key(&seed)).as_bytes());
+    // Who may sign a new version of the system: those of `assets/update`, and here also this computer.
+    let key = crate::release::development_key(&seed).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1)
+    });
     // Static assets (fonts, icons, sounds, dictionaries, translations).
     add_tree(&mut tar, &root().join("assets"), "");
+    tar.add_file(BASIC_COMPILER, &basic_compiler());
+    for (from, to) in basic_folders() {
+        tar.add_dir(to);
+        add_tree(&mut tar, &from, to);
+    }
+    if let Some(key) = key {
+        if !root().join("assets/update").is_dir() {
+            tar.add_dir("update");
+        }
+        tar.add_file("update/development.pub", key.as_bytes());
+    }
     // What the installer copies to an installed disk's boot partition (the
     // kernel and this image come from what the boot loader loaded; menu.png
     // is under assets/boot).
@@ -177,13 +206,13 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     };
     tar.add_file(&format!("boot/{loader}"), &fs::read(limine_dir().join(loader)).unwrap());
     tar.add_file("boot/limine.conf", LIMINE_CONF.as_bytes());
-    tar.add_file("version.txt", format!("Ochre 0.1 ({})\n", arch.name()).as_bytes());
+    tar.add_file("version.txt", format!("{} ({})\n", abi::VERSION, arch.name()).as_bytes());
     let folders = DESKTOP_FOLDERS.map(|f| f.to_string());
     let list: Vec<String> =
         folders.into_iter().chain(tar.names().map(|n| n.trim_start_matches('/')).filter(|n| only_for_desktop(n)).map(String::from)).collect();
     tar.add_file(DESKTOP_LIST, format!("{}\n", list.join("\n")).as_bytes());
     // Integrity manifest of everything above (checked by the Repair & Recovery app).
-    let manifest = tar.manifest(&format!("Ochre 0.1 ({})", arch.name()));
+    let manifest = tar.manifest(&format!("{} ({})", abi::VERSION, arch.name()));
     tar.add_file("manifest.txt", manifest.as_bytes());
     let out = build_dir().join(format!("initrd-{}.tar", arch.name()));
     let whole = tar.finish();
@@ -191,10 +220,11 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     let text = pkg::image::text_only(&whole).unwrap_or_else(|e| panic!("the text-only system: {e}"));
     fs::write(text_initrd(arch), &text).unwrap();
     println!("system image: {} MiB, text only: {} MiB", whole.len() >> 20, text.len() >> 20);
-    // Lets the command `desktop` of an installed system take this image from the medium.
-    let kernel = fs::read(build_dir().join(format!("kernel-{}", arch.name()))).unwrap();
+    // Lets the command `desktop` of an installed system take this image from the medium. It compares
+    // the kernel that runs, which is the one of the medium.
+    let kernel = fs::read(kernel_for_image(&build_dir().join(format!("kernel-{}", arch.name())))).unwrap();
     let desktop = pkg::desktop::Desktop {
-        version: format!("Ochre 0.1 ({})", arch.name()),
+        version: format!("{} ({})", abi::VERSION, arch.name()),
         kernel: sha256::digest(&kernel),
         size: whole.len() as u64,
         sha256: sha256::digest(&whole),
@@ -217,7 +247,7 @@ fn only_for_desktop(path: &str) -> bool {
     }
 }
 
-fn text_initrd(arch: Arch) -> PathBuf {
+pub fn text_initrd(arch: Arch) -> PathBuf {
     build_dir().join(format!("initrd-text-{}.tar", arch.name()))
 }
 
@@ -248,17 +278,17 @@ const LIMINE_CONF: &str = "timeout: 2
 quiet: yes
 wallpaper: boot():/boot/limine/menu.png
 wallpaper_style: stretched
-interface_branding: Ochre-OS
+interface_branding: Ochre OS
 interface_branding_colour: 3
 
-/Ochre-OS
+/Ochre OS
     protocol: limine
     path: boot():/boot/kernel
     module_path: boot():/boot/initrd.tar
     module_cmdline: initrd
     resolution: 1600x900x32
 
-/Ochre-OS (verbose boot: show the kernel log)
+/Ochre OS (verbose boot: show the kernel log)
     protocol: limine
     path: boot():/boot/kernel
     cmdline: verbose
@@ -266,7 +296,7 @@ interface_branding_colour: 3
     module_cmdline: initrd
     resolution: 1600x900x32
 
-/Ochre-OS (safe mode: 1 CPU)
+/Ochre OS (safe mode: 1 CPU)
     protocol: limine
     path: boot():/boot/kernel
     cmdline: nosmp
@@ -274,7 +304,7 @@ interface_branding_colour: 3
     module_cmdline: initrd
     resolution: 1600x900x32
 
-/Ochre-OS (recovery: repair disks and system files)
+/Ochre OS (recovery: repair disks and system files)
     protocol: limine
     path: boot():/boot/kernel
     cmdline: recovery
@@ -282,7 +312,7 @@ interface_branding_colour: 3
     module_cmdline: initrd
     resolution: 1600x900x32
 
-/Ochre-OS (text mode: a terminal, no desktop)
+/Ochre OS (text mode: a terminal, no desktop)
     protocol: limine
     path: boot():/boot/kernel
     cmdline: mode=text
@@ -295,7 +325,7 @@ interface_branding_colour: 3
 /// starts the installer instead of the desktop. The first entry of the medium does so too where no
 /// disk has a `/home`, for which it gets [`MEDIUM`].
 const INSTALL_ENTRY: &str = "
-/Install Ochre-OS on a disk
+/Install Ochre OS on a disk
     protocol: limine
     path: boot():/boot/kernel
     cmdline: install
@@ -303,7 +333,7 @@ const INSTALL_ENTRY: &str = "
     module_cmdline: initrd
     resolution: 1600x900x32
 
-/Try Ochre-OS without installing it
+/Try Ochre OS without installing it
     protocol: limine
     path: boot():/boot/kernel
     cmdline: try
@@ -459,16 +489,16 @@ pub fn make_boot_image_with(arch: Arch, entry: Option<String>, args: Option<&str
 /// Limine menu for the RPi4: no fixed resolution (the UEFI firmware's GOP
 /// mode is used as is; it is set in the firmware setup).
 const LIMINE_CONF_RPI4: &str = "timeout: 3
-interface_branding: Ochre-OS for Raspberry Pi 4
+interface_branding: Ochre OS for Raspberry Pi 4
 interface_branding_colour: 6
 
-/Ochre-OS
+/Ochre OS
     protocol: limine
     path: boot():/boot/kernel
     module_path: boot():/boot/initrd.tar
     module_cmdline: initrd
 
-/Ochre-OS (safe mode: 1 CPU)
+/Ochre OS (safe mode: 1 CPU)
     protocol: limine
     path: boot():/boot/kernel
     cmdline: nosmp
@@ -476,7 +506,7 @@ interface_branding_colour: 6
     module_cmdline: initrd
 ";
 
-const RPI4_README: &str = "Ochre-OS - Raspberry Pi 4 SD card
+const RPI4_README: &str = "Ochre OS - Raspberry Pi 4 SD card
 =================================
 
 This card holds Limine (EFI/BOOT/BOOTAA64.EFI), the Ochre kernel and its
@@ -815,7 +845,7 @@ pub fn make_data_disk(arch: Arch, force: bool) {
     }
     fs::write(
         stage.join("Documents/welcome.txt"),
-        "Welcome to Ochre-OS!\r\n\r\nFiles in /home are stored on disk and survive a reboot.\r\nยินดีต้อนรับสู่ Ochre-OS\r\n",
+        "Welcome to Ochre OS!\r\n\r\nFiles in /home are stored on disk and survive a reboot.\r\nยินดีต้อนรับสู่ Ochre OS\r\n",
     )
     .unwrap();
     let wav = root().join("assets/sounds/startup.wav");
@@ -940,7 +970,7 @@ mod tests {
         let entries = plain.matches("    path: boot():/boot/kernel").count();
         assert_eq!(c.matches("usbnet=rndis").count(), entries);
         // The normal entry gets a command line, the others keep theirs.
-        assert!(c.contains("/Ochre-OS\n    protocol: limine\n    path: boot():/boot/kernel\n    cmdline: usbnet=rndis medium\n"));
+        assert!(c.contains("/Ochre OS\n    protocol: limine\n    path: boot():/boot/kernel\n    cmdline: usbnet=rndis medium\n"));
         assert!(c.contains("    cmdline: usbnet=rndis verbose\n"));
         assert!(c.contains("    cmdline: usbnet=rndis recovery\n"));
         assert!(c.contains("    cmdline: usbnet=rndis install\n"));

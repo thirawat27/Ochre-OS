@@ -317,6 +317,7 @@ fn icon_of(name: &str) -> Icon {
     match files::kind(name) {
         Some("image") => Icon::Photo,
         Some("audio") => Icon::Music,
+        Some("video") => icons::FILM,
         Some("web") => Icon::Globe,
         Some("archive") => icons::ARCHIVE,
         _ => Icon::Document,

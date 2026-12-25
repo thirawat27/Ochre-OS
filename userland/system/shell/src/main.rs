@@ -15,9 +15,9 @@ macro_rules! programs {
 // `ochre` reads this list too: it makes the links. Those that `system` has as well lead there, if
 // the desktop is installed.
 programs! {
+    backup = tools::backup::backup,
     base64 = tools::digest::base64,
     basename = tools::files::basename,
-    basic = basic::main,
     bc = tools::number::bc,
     beep = tools::system::beep,
     cal = tools::calendar::cal,
@@ -69,6 +69,7 @@ programs! {
     peerd = peer::peerd_text,
     pkg = store::command::main,
     printf = tools::system::printf,
+    qb = qb::main,
     realpath = tools::facts::realpath,
     remote = peer::remote,
     resetos = tools::login::resetos,
@@ -100,6 +101,7 @@ programs! {
     true = tools::system::succeed,
     uniq = tools::text::uniq,
     unzip = tools::archives::unzip,
+    update = installer::update::main,
     useradd = tools::accounts::useradd,
     userdel = tools::accounts::userdel,
     usermod = tools::accounts::usermod,
@@ -115,6 +117,10 @@ programs! {
 }
 
 fn main() {
+    if rt::app::own().is_some() {
+        // An app in BASIC, with any name.
+        return qb::main();
+    }
     let own = rt::proc::getpid();
     let name = rt::proc::ps().iter().find(|p| p.pid == own).map(|p| p.name().to_owned()).unwrap_or_default();
     match find(&name) {

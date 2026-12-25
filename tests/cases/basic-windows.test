@@ -1,0 +1,101 @@
+about: Programs in BASIC with a window: a screen in 32 bits draws, gets the keyboard and ends with its close button; a window of ochre.window with a field and a button; an app file in BASIC with such a window starts under its own name, and one that only writes text starts in a Terminal
+fixture: fresh-home
+markers: selftest: PASS
+forbidden: panic | recovery: crash report | expect: FAIL | (qb) killed: page fault | (greeter) killed | (counter) killed
+timeout: 420
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait wm: terminal is on the screen
+sleep 1000
+# A screen: a red box, a key that is told to the Terminal, then its close button.
+type echo 'SCREEN _NEWIMAGE(320, 200, 32)' > s.bas; echo 'LINE (20, 20)-(120, 120), _RGB32(220, 30, 30), BF' >> s.bas
+key ret
+sleep 800
+type echo 'PRINT "Type k"' >> s.bas; echo 'DO: _LIMIT 60: k$ = INKEY$: LOOP WHILE k$ = ""' >> s.bas
+key ret
+sleep 800
+type echo 'OPEN "/home/r1" FOR OUTPUT AS #1: PRINT #1, "key "; k$: CLOSE #1' >> s.bas; echo 'DO: _LIMIT 60: LOOP' >> s.bas
+key ret
+sleep 800
+# A start compiles the program; the next one is quick.
+type qb --check s.bas > r0; run selftest expect /home/r0 no mistakes found
+key ret
+wait expect: ok /home/r0
+type s.bas; echo ended > r2
+key ret
+wait wm: qb is on the screen
+sleep 1000
+shot basic-screen
+type k
+sleep 1500
+shot basic-screen-key
+key alt+f4
+sleep 2500
+type run selftest expect /home/r1 key k; run selftest expect /home/r2 ended
+key ret
+wait expect: ok /home/r1
+wait expect: ok /home/r2
+# Controls of the system.
+type mkdir -p g/files c/files; cd g; echo "'"'$IMPORT:'"'ochre.window'" > files/app.bas
+key ret
+sleep 800
+type echo 'Window_Open "Greeter", 420, 260: w = Window_TextField&("Your name"): b = Window_Button&("Greet", -1): a = Window_Label&("")' >> files/app.bas
+key ret
+sleep 800
+type echo 'Window_Focus w: DO: SELECT CASE Window_Wait&: CASE b, w: IF Window_Event$ <> "change" THEN GOSUB hi' >> files/app.bas
+key ret
+sleep 800
+type echo 'CASE WINDOW_CLOSED: SYSTEM' >> files/app.bas; echo 'END SELECT: LOOP' >> files/app.bas; echo 'hi: Window_SetText a, "Hello " + Window_Text$(w)' >> files/app.bas
+key ret
+sleep 800
+type echo 'OPEN "/home/r3" FOR OUTPUT AS #1: PRINT #1, Window_Text$(a): CLOSE #1: RETURN' >> files/app.bas; qb --check files/app.bas > ../r4; run selftest expect /home/r4 no mistakes found
+key ret
+wait expect: ok /home/r4
+type files/app.bas
+key ret
+waitn 2 wm: qb is on the screen
+sleep 1000
+shot basic-controls
+type Ann
+key ret
+sleep 1500
+shot basic-controls-hello
+key alt+f4
+sleep 2000
+type run selftest expect /home/r3 Hello Ann
+key ret
+wait expect: ok /home/r3
+type rm /home/r3
+key ret
+sleep 500
+# The same as an app.
+type echo 'name: greeter' > PACKAGE; echo 'version: 1.0' >> PACKAGE; echo 'title: Greeter' >> PACKAGE; echo 'summary: Says hello' >> PACKAGE; echo 'category: other' >> PACKAGE
+key ret
+sleep 800
+type zip -r ../greeter.oapp PACKAGE files; chmod 755 ../greeter.oapp; open /home/greeter.oapp
+key ret
+sleep 15000
+shot basic-app
+type Bob
+key ret
+sleep 1500
+key alt+f4
+sleep 2000
+type run selftest expect /home/r3 Hello Bob
+key ret
+waitn 2 expect: ok /home/r3
+# An app that only writes text gets a Terminal.
+type cd ../c; sed 's/greeter/counter/; s/Greeter/Counter/' ../g/PACKAGE > PACKAGE; echo 'FOR i = 1 TO 5: PRINT i; "sheep": NEXT' > files/app.bas
+key ret
+sleep 800
+type echo 'OPEN "/home/r5" FOR OUTPUT AS #1: PRINT #1, "counted"' >> files/app.bas; zip -r ../counter.oapp PACKAGE files; chmod 755 ../counter.oapp; open /home/counter.oapp
+key ret
+sleep 15000
+shot basic-app-terminal
+type run selftest expect /home/r5 counted
+key ret
+wait expect: ok /home/r5

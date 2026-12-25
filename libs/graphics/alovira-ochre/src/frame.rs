@@ -5,7 +5,7 @@ use abi::win;
 use alovira_core::{Color, Context, Corners, ImageId, Paint, Rect, Sense, TextStyle, Ui, Vec2, Weight, rect, vec2};
 use alovira_icons as icons;
 
-/// Between two of the buttons at the end, as in `kernel/src/wm/draw.rs`.
+/// Between two of the buttons at the end, as in `libs/graphics/wm/src/draw.rs`.
 const APART: f32 = 32.0;
 
 pub struct Bar<'a> {

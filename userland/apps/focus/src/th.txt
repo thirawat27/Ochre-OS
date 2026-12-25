@@ -1,0 +1,5 @@
+Length = ความยาว
+blocks done = ช่วงที่ทำเสร็จ
+Focus = โฟกัส
+Long break = พักยาว
+Short break = พักสั้น

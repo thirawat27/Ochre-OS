@@ -1359,7 +1359,7 @@ hide(g, "postMessage", function postMessage(data, to = "/") {
     if (to !== "*" && to !== "/" && h.url(str(to))?.[10] !== here()[10]) return;
     setTimeout(() => g.dispatchEvent(new g.MessageEvent("message", { data, origin: here()[10], source: g })), 0);
 });
-const navigator = { userAgent: h.agent, language: "th-TH", languages: Object.freeze(["th-TH", "en"]), onLine: true, cookieEnabled: true, platform: "Ochre-OS",
+const navigator = { userAgent: h.agent, language: "th-TH", languages: Object.freeze(["th-TH", "en"]), onLine: true, cookieEnabled: true, platform: "Ochre OS",
     vendor: "", appName: "Netscape", appVersion: h.agent.replace("Mozilla/", ""), product: "Gecko", maxTouchPoints: 0, hardwareConcurrency: 1, webdriver: false, doNotTrack: null };
 add(navigator, { javaEnabled: () => false, appCodeName: "Mozilla", productSub: "20030107", vendorSub: "", plugins: [], mimeTypes: [], pdfViewerEnabled: false, deviceMemory: 4 });
 hide(g, "navigator", navigator);

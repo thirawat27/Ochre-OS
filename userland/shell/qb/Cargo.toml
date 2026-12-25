@@ -1,0 +1,31 @@
+[package]
+name = "qb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { workspace = true }
+alovira = { workspace = true }
+archive = { workspace = true }
+gfx = { path = "../../../libs/graphics/gfx" }
+pkg = { workspace = true }
+qb-audio = { path = "../../vendor/qbnex/crates/runtime/audio" }
+qb-exec = { path = "../../vendor/qbnex/crates/engine/exec" }
+qb-ext = { path = "../../vendor/qbnex/crates/runtime/ext" }
+qb-runtime = { path = "../../vendor/qbnex/crates/runtime/core" }
+rt = { workspace = true }
+sha256 = { path = "../../../libs/system/sha256" }
+text = { path = "../../../libs/graphics/text" }
+
+# `zip` of QBNex asks for random numbers.
+[target.'cfg(target_os = "ochre")'.dependencies]
+getrandom = "0.4"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("ochre"))'] }
+
+# Compiles and runs programs; it is its own `qb`.
+[[test]]
+name = "programs"
+harness = false

@@ -232,6 +232,8 @@ struct CaseResult {
     pass: bool,
     secs: u64,
     why: Vec<String>,
+    /// QEMU itself stopped in the first try; this is the result of the second.
+    again: bool,
 }
 
 /// Installs the newest file that `ochre app` made of each app.
@@ -288,11 +290,26 @@ fn run_installed(arch: Arch, name: &str, base: &Opts) -> Result<(), String> {
     if out.failures.is_empty() { Ok(()) } else { Err(out.failures.join("; ")) }
 }
 
+/// Runs a case; once more if QEMU itself stopped answering. The report tells that it did.
 fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
+    let (first, frozen) = try_case(case, arch, base);
+    if !frozen {
+        return first;
+    }
+    println!("[{}] {}: QEMU stopped, not the system in it: once more", arch.name(), case.name);
+    let hang = build_dir().join(format!("hang-{}.txt", arch.name()));
+    let _ = fs::rename(&hang, build_dir().join(format!("hang-{}-{}.txt", arch.name(), case.name)));
+    let (second, _) = try_case(case, arch, base);
+    CaseResult { secs: first.secs + second.secs, again: true, ..second }
+}
+
+/// The result, and whether QEMU itself stopped answering.
+fn try_case(case: &Case, arch: Arch, base: &Opts) -> (CaseResult, bool) {
     let t0 = Instant::now();
     let tag = format!("[{}] {}", arch.name(), case.name);
     println!("{tag}: {} ...", case.about);
     let mut why = Vec::new();
+    let mut frozen = false;
     let result = (|| -> Result<(), String> {
         let (o, mut m, boot, wav, vars) = configure(case, arch, base)?;
         let mut fx = fixtures::setup(arch, &case.fixtures)?;
@@ -314,6 +331,7 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
         // Keep the log of every case for the report.
         let _ = fs::write(build_dir().join(format!("suite-{}-{}.log", arch.name(), case.name)), &out.log);
         why.extend(out.failures);
+        frozen = out.frozen;
         drop(fx);
         for p in &case.post {
             let done = match p.strip_prefix("installed-runs ") {
@@ -323,6 +341,11 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
             if let Err(e) = done {
                 why.push(format!("post check `{p}`: {e}"));
             }
+        }
+        if case.fixtures.iter().any(|f| f == "fresh-home") {
+            // What the case did to its own disk (passwords, an emptied /home) must not reach the next
+            // one, which gets a new disk where this one is gone.
+            let _ = fs::remove_file(image::data_disk_path(arch));
         }
         Ok(())
     })();
@@ -334,7 +357,7 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
     for w in &why {
         println!("{tag}:   {w}");
     }
-    CaseResult { case: case.name.clone(), arch, pass, secs: t0.elapsed().as_secs(), why }
+    (CaseResult { case: case.name.clone(), arch, pass, secs: t0.elapsed().as_secs(), why, again: false }, frozen)
 }
 
 /// Post checks only use `${HOST_IP}` (the servers are gone by then).
@@ -345,8 +368,8 @@ fn fx_free_expand(s: &str) -> String {
 /// Crates whose tests run on the host.
 const HOST_CRATES: &[&str] = &[
     "abi",
-    "basiclang",
     "gfx",
+    "windowing",
     "text",
     "image",
     "fat",
@@ -365,6 +388,7 @@ const HOST_CRATES: &[&str] = &[
     "usbnet",
     "ip6conf",
     "usbhid",
+    "keymap",
     "permit",
     "sdcard",
     "browserdata",
@@ -393,6 +417,7 @@ fn host_tests() -> CaseResult {
         pass: ok,
         secs: t0.elapsed().as_secs(),
         why: if ok { vec![] } else { vec!["cargo test failed".into()] },
+        again: false,
     }
 }
 
@@ -458,6 +483,9 @@ fn report(results: &[CaseResult], secs: u64) -> bool {
     for r in results {
         let arch = if r.case == "host-unit-tests" { "host" } else { r.arch.name() };
         s.push_str(&format!("{:<4} {:<8} {:<24} {:>4} s\n", if r.pass { "PASS" } else { "FAIL" }, arch, r.case, r.secs));
+        if r.again {
+            s.push_str("                                   QEMU stopped answering in the first try; this is the second\n");
+        }
         for w in &r.why {
             s.push_str(&format!("                                   {w}\n"));
         }

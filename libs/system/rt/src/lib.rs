@@ -205,7 +205,7 @@ pub fn recovery_mode() -> bool {
 }
 
 /// Whether the system was started to install itself (boot menu entry
-/// "Install Ochre-OS").
+/// "Install Ochre OS").
 pub fn install_mode() -> bool {
     sys::call0(sys::BOOT_MODE) == abi::boot_mode::INSTALL
 }

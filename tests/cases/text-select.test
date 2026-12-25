@@ -10,14 +10,14 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type write /home/Documents/select.txt alpha beta gamma
 key ret
 sleep 1000
 type notepad /home/Documents/select.txt
 key ret
-wait apps/notepad
+wait wm: notepad is on the screen
 sleep 3000
 dclick 416 130
 sleep 600

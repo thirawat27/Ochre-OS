@@ -40,10 +40,38 @@ enum Ground {
 }
 
 impl Ground {
+    /// On a plain ground, controls lie flat: glass has nothing to bend there, and its wide shadow
+    /// only makes them look swollen.
+    fn theme(self, mut t: Theme) -> Theme {
+        if self == Self::Solid {
+            for m in [&mut t.regular, &mut t.clear] {
+                (m.shadow, m.shadow_radius, m.shadow_offset) = (0.10, 3.0, 1.0);
+            }
+            // Menus and dialogs are flat as well, and only keep the shadow that lifts them.
+            for m in [&mut t.regular, &mut t.clear, &mut t.thick] {
+                (m.inner_glow, m.inner_shadow, m.light_spill, m.tint_follow) = (0.0, 0.0, 0.0, 0.0);
+                // The line around them is what tells where they are: a dark one on light, a light one on dark.
+                if t.dark {
+                    (m.rim, m.rim_base, m.dark_range) = (0.45, 1.0, (0.17, 0.52));
+                } else {
+                    (m.rim, m.dark_edge) = (0.0, 0.7);
+                }
+            }
+        }
+        t
+    }
+
     fn color(self, theme: &Theme) -> Color {
         let tint = if theme.dark { Color::hex(0x1b1b20) } else { Color::hex(0xf5f5f8) };
         match self {
             Self::None => Color::TRANSPARENT,
+            Self::Solid => {
+                if theme.dark {
+                    Color::hex(0x1d1c1b)
+                } else {
+                    Color::hex(0xf4f3f1)
+                }
+            }
             _ if theme.reduce_transparency => tint,
             _ => tint.alpha(0.72),
         }
@@ -235,9 +263,9 @@ impl Shown {
         let raw = rt::win::create(tr(&o.title), o.place.0, o.place.1, side(o.size.0), side(o.size.1), flags)?;
         let mut ctx = Context::new(text);
         ctx.set_window(name);
-        ctx.theme = fonts::theme(&mut ctx.text);
+        ctx.theme = ground.theme(fonts::theme(&mut ctx.text));
         SHOWN.with_borrow_mut(|s| s.push((name.into(), raw.id)));
-        let size = if o.flags & (win::DESKTOP | win::LOCK) != 0 {
+        let size = if o.flags & (win::DESKTOP | win::LOCK | win::ASK) != 0 {
             let s = rt::win::screen_info();
             (s.width as i32, s.height as i32)
         } else {
@@ -322,11 +350,8 @@ impl Shown {
         };
         let shell = frame::Bar { color: program.bar_color(&self.ctx.theme), ..shell };
         let ground = self.ground;
-        if ground != Ground::Solid {
-            self.ctx.clear = ground.color(&self.ctx.theme);
-        }
-        let held = self.ctx.input.modifiers;
-        let mut parts = frames(self.events.drain(..), held.command || held.alt);
+        self.ctx.clear = ground.color(&self.ctx.theme);
+        let mut parts = frames(self.events.drain(..), &self.ctx.input);
         let last = parts.pop().unwrap_or_default();
         let (menu, drags, chosen) = (&mut self.field_menu, &mut self.drags, &mut self.events);
         let mut describe = |ctx: &mut Context| {
@@ -512,7 +537,7 @@ impl<P: Program> Host<P> {
         if e.kind == ev::SETTINGS_CHANGED {
             lang::reload();
             for w in &mut self.windows {
-                w.ctx.theme = fonts::theme(&mut w.ctx.text);
+                w.ctx.theme = w.ground.theme(fonts::theme(&mut w.ctx.text));
                 w.needed = true;
                 if let Some(title) = w.english.as_deref().map(tr).filter(|t| *t != w.title) {
                     rt::win::set_title(w.raw.id, title);

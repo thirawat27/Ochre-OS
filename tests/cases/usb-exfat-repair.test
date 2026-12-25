@@ -1,0 +1,23 @@
+about: Incident: an exFAT stick pulled out while in use (marked, clusters of nobody, a wrong checksum) is repaired when it is mounted
+arch: all
+fixture: usb-stick-exfat-dirty
+machine: usb-hid
+markers: not shut down cleanly, repaired 2 problems | on /usb | selftest: PASS
+after: expect: ok /usb/hello.txt | power: shutting down
+forbidden: panic | expect: FAIL
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait wm: terminal is on the screen
+sleep 1000
+type run selftest expect /usb/hello.txt hello-from-usb
+key ret
+wait expect: ok /usb/hello.txt
+qmp {"execute":"system_powerdown"}
+sleep 8000
+post:
+usb-exfat-clean
+usb-exfat-file /hello.txt hello-from-usb

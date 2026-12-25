@@ -9,29 +9,29 @@ sleep 1500
 type settings
 sleep 500
 key ret
-wait apps/settings
+wait wm: settings is on the screen
 sleep 2000
 key meta_l
 sleep 1500
 type notepad
 sleep 500
 key ret
-wait apps/notepad
+wait wm: notepad is on the screen
 sleep 2000
 key meta_l
 sleep 1500
 type notepad
 sleep 500
 key ret
-wait apps/notepad
+wait wm: notepad is on the screen
 sleep 2000
 key meta_l
 sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2000
+wait wm: terminal is on the screen
+sleep 1000
 type selftest wmstats
 key ret
 sleep 2000

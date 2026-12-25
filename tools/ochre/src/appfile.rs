@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use archive::NewEntry;
-use archive::app::{App, ENDING, FILES, ICON, MANIFEST, MAX_PROGRAM, PROGRAMS};
+use archive::app::{App, BASIC, ENDING, FILES, ICON, MANIFEST, MAX_PROGRAM, PROGRAMS};
 
 use crate::{Arch, Opts, build_dir, cc, image, repo, root, stdport, userland};
 
@@ -54,7 +54,7 @@ pub fn check(file: &[u8]) -> Result<pkg::Manifest, String> {
         }
     }
     if app.processors().next().is_none() {
-        return Err(format!("there is no program in it ({PROGRAMS}x86_64, {PROGRAMS}aarch64)"));
+        return Err(format!("there is no program in it ({PROGRAMS}x86_64, {PROGRAMS}aarch64, or {FILES}{BASIC})"));
     }
     let mut total = 0;
     for p in &app.parts {
@@ -105,6 +105,7 @@ fn manifest_of(dir: &Path) -> Result<pkg::Manifest, String> {
         return pkg::parse_app(&text).map_err(|e| format!("{MANIFEST}: {e}"));
     }
     let toml = fs::read_to_string(dir.join("Cargo.toml")).map_err(|_| format!("{} has neither {MANIFEST} nor Cargo.toml", dir.display()))?;
+    let toml = repo::with_version(&toml, dir);
     let name = image::bin_names(dir, &crate_name(&toml).ok_or("Cargo.toml has no name")?).remove(0);
     let m = repo::parse_table(&toml).ok_or("Cargo.toml needs a title in [package.metadata.ochre]")?;
     let manifest = pkg::Manifest {
@@ -131,6 +132,11 @@ pub fn crate_name(toml: &str) -> Option<String> {
         let v = l.strip_prefix("name").filter(|_| inside)?.trim().strip_prefix('=')?;
         Some(v.trim().trim_matches('"').to_string())
     })
+}
+
+/// Whether the program in a folder is in BASIC: `files/app.bas`, and no other source.
+pub fn is_basic(dir: &Path) -> bool {
+    dir.join(FILES).join(BASIC).is_file() && !dir.join("Cargo.toml").exists() && cc::sources(dir).is_empty()
 }
 
 /// Builds the program in a folder for a processor.
@@ -163,7 +169,12 @@ pub fn app_command(o: &Opts) -> Result<(), String> {
     let own = root().join(format!("assets/icons/{}-128.png", manifest.name));
     let icon = fs::read(dir.join(ICON)).or_else(|_| fs::read(own)).ok();
     // One file for every computer, unless somebody wants less.
-    let arches = if o.arch_given { o.arches() } else { Arch::ALL.to_vec() };
+    let arches = match () {
+        // The system has what runs it.
+        () if is_basic(&dir) => Vec::new(),
+        () if o.arch_given => o.arches(),
+        () => Arch::ALL.to_vec(),
+    };
     let programs = arches.into_iter().map(|a| Ok((a, build(&dir, &manifest.name, a, o.release)?))).collect::<Result<Vec<_>, String>>()?;
     save(o, &Contents { files: tree(&dir.join("files")), manifest, programs, icon })
 }
@@ -182,7 +193,8 @@ fn save(o: &Opts, c: &Contents) -> Result<(), String> {
     let out = if o.out.is_empty() { build_dir().join("apps").join(file_name(&c.manifest)) } else { PathBuf::from(&o.out) };
     fs::create_dir_all(out.parent().unwrap_or(Path::new("."))).and_then(|()| fs::write(&out, &file)).map_err(|e| format!("{}: {e}", out.display()))?;
     let arches: Vec<&str> = c.programs.iter().map(|p| p.0.name()).collect();
-    println!("made {} ({} KB, for {})", out.display(), file.len().div_ceil(1024), arches.join(" and "));
+    let arches = if arches.is_empty() { "every computer".into() } else { arches.join(" and ") };
+    println!("made {} ({} KB, for {arches})", out.display(), file.len().div_ceil(1024));
     Ok(())
 }
 
@@ -236,6 +248,32 @@ pub mod tests {
         assert_eq!(app.read(&file[..], app.part("files/levels/1.txt").unwrap(), 100).unwrap(), b"wall");
         // The same source makes the same file.
         assert_eq!(write(&c).unwrap(), file);
+    }
+
+    #[test]
+    fn an_app_in_basic_needs_no_program() {
+        let mut c = sample("hi", "1.0");
+        c.programs.clear();
+        c.files.push(("app.bas".into(), b"PRINT 1".to_vec()));
+        let file = write(&c).unwrap();
+        assert_eq!(check(&file).unwrap(), c.manifest);
+        assert_eq!(App::open(&file[..]).unwrap().processors().collect::<Vec<_>>(), ["x86_64", "aarch64"]);
+    }
+
+    #[test]
+    fn a_folder_in_basic_becomes_an_app() {
+        let dir = std::env::temp_dir().join(format!("ochre-app-{}", std::process::id()));
+        fs::create_dir_all(dir.join("files")).unwrap();
+        fs::write(dir.join("PACKAGE"), "name: hi\nversion: 1.0\ntitle: Hi\nsummary: Says hi\ncategory: games\n").unwrap();
+        fs::write(dir.join("files/app.bas"), "PRINT 1").unwrap();
+        assert!(is_basic(&dir));
+        let out = dir.join("hi.oapp");
+        let o = Opts { positional: vec![dir.to_string_lossy().into_owned()], out: out.to_string_lossy().into_owned(), ..Opts::default() };
+        app_command(&o).unwrap();
+        assert_eq!(check(&fs::read(&out).unwrap()).unwrap().name, "hi");
+        fs::write(dir.join("Cargo.toml"), "").unwrap();
+        assert!(!is_basic(&dir));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

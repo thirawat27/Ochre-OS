@@ -6,7 +6,9 @@ license.workspace = true
 publish = false
 
 [dependencies]
+abi = { workspace = true }
 archive = { path = "../../libs/storage/archive" }
+exfat = { path = "../../libs/storage/exfat" }
 sha256 = { path = "../../libs/system/sha256" }
 pkg = { path = "../../libs/system/pkg" }
 hostcmd = { workspace = true }

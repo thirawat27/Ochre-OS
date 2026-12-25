@@ -1,8 +1,8 @@
-about: Pages of Settings: Account and lock (two different new passwords are refused), Storage (space of each volume), Default apps, and Time and language; the list of pages scrolls; the self-test checks that bad switch values, odd text settings and foreign default apps are refused
+about: Pages of Settings: Account and lock (two different new passwords are refused), Storage (space of each volume), Default apps, and Time and language; a search shows results; a change on the first page is taken back with Ctrl+Z; the self-test checks that bad switch values, odd text settings and foreign default apps are refused
 arch: all
 machine: usb-hid
 markers: selftest: PASS | selftest: settings: refusals
-after: settings: password: The new passwords are not the same.
+after: settings: password: The new passwords are not the same. | settings: undone
 forbidden: panic | recovery: crash report | (settings) killed | settings: password: Password changed
 script:
 key meta_l
@@ -10,31 +10,46 @@ sleep 1500
 type terminal
 sleep 500
 key ret
-wait apps/terminal
-sleep 2500
+wait wm: terminal is on the screen
+sleep 1000
 type settings accounts
 key ret
 sleep 4000
 shot settings-accounts
-# The two new passwords differ.
-click 700 550
+# The form is closed at first. The two new passwords differ.
+click 760 458
+sleep 1500
+click 610 543
 type abc
-click 700 598
+click 610 583
 type abd
-click 598 674
+click 614 646
 sleep 1500
 shot settings-password
-click 333 612
+click 350 594
 sleep 6000
 shot settings-storage
-click 333 652
+click 342 432
 sleep 1500
 shot settings-apps
-click 333 453
+click 385 189
 sleep 1500
 shot settings-time
-move 333 600
-wheel 10
+key ctrl+f
+sleep 500
+type mouse
 sleep 1000
-shot settings-list-end
-changed settings-time settings-list-end 290 120 170 540
+shot settings-search
+changed settings-time settings-search 520 80 640 500
+key esc
+sleep 500
+# Dark mode on the first page, and back.
+click 350 80
+sleep 1500
+shot settings-home
+click 680 428
+sleep 1500
+shot settings-dark
+changed settings-home settings-dark 520 80 640 500
+key ctrl+z
+wait settings: undone

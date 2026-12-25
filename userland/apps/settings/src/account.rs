@@ -87,11 +87,24 @@ impl Person {
         }
     }
 
+    fn picture(&mut self, ctx: &mut Context) -> Option<ImageId> {
+        *self.face.get_or_insert_with(|| std::fs::read(FACE).ok().and_then(|f| decode(&f)).and_then(|p| p.upload(ctx)))
+    }
+
+    /// The name and the picture for other pages.
+    pub fn shown(&mut self, ctx: &mut Context) -> (String, Option<ImageId>) {
+        let face = self.picture(ctx);
+        let name = self.name.get_or_insert_with(shown_name).trim();
+        let account = || rt::user::name_of(rt::user::uid()).unwrap_or_else(|_| "ochre".into());
+        (if name.is_empty() { account() } else { name.to_owned() }, face)
+    }
+
     pub fn ui(&mut self, ui: &mut Ui, account: &str, rights: &str) {
+        let face = self.picture(ui.ctx);
         let name = self.name.get_or_insert_with(shown_name);
-        let face = *self.face.get_or_insert_with(|| std::fs::read(FACE).ok().and_then(|f| decode(&f)).and_then(|p| p.upload(ui.ctx)));
         let shown = if name.trim().is_empty() { account } else { name.trim() }.to_owned();
-        ui.card(|ui| {
+        crate::rows::card(ui, |ui| {
+            ui.space(4.0);
             ui.row(|ui| {
                 ui.spacing = 14.0;
                 let avatar = Avatar::new(shown.as_str()).diameter(48.0);
@@ -106,9 +119,10 @@ impl Person {
                     ui.secondary(rights);
                 });
             });
+            ui.space(4.0);
         });
         let mut gone = false;
-        ui.section(tr("How you are shown"), |ui| {
+        crate::rows::section(ui, tr("How you are shown"), |ui| {
             crate::row(ui, tr("Name that is shown"), |ui| {
                 let width = ui.available_width().clamp(100.0, 220.0);
                 let r = ui.add(TextField::new(account, name).max_length(MOST_NAME).width(width));

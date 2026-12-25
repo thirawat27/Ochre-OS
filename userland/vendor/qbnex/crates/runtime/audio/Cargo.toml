@@ -1,0 +1,29 @@
+[package]
+name = "qb-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# cpal 0.18 needs 1.85, xmrsplayer 1.88
+rust-version.workspace = true
+description = "QBNex audio runtime (SOUND, BEEP, PLAY, _SND*, synth)."
+publish = false
+
+# A separate crate on purpose: the release profile builds each crate as one
+# object file (codegen-units = 1), so keeping audio out of the `qb-runtime` crate
+# keeps the audio engine, cpal and the decoders in their own object file.
+[lib]
+name = "qb_audio"
+path = "src/lib.rs"
+
+[dependencies]
+qb-float80 = { path = "../float80" }
+symphonia = { version = "0.6", default-features = false, features = ["wav", "pcm", "adpcm", "mp3", "ogg", "vorbis", "flac"] }
+xmrs = { version = "0.15", default-features = false, features = ["std", "import_mod", "import_xm", "import_s3m", "import_it"] }
+xmrsplayer = { version = "0.15", default-features = false, features = ["std", "import_mod", "import_xm", "import_s3m", "import_it"] }
+
+# keeps DLLs planted next to a program from standing in for the system's
+[target.'cfg(windows)'.dependencies]
+qb-ffi = { path = "../../engine/ffi" }
+
+[lints]
+workspace = true
