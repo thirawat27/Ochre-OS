@@ -461,6 +461,18 @@ fn hush(html: &str) -> (Cow<'_, str>, Vec<&str>) {
             continue;
         }
         i += 1;
+        // Other marks that are read as comments up to the next `>`.
+        let from = match b.get(i) {
+            Some(b'?') => Some(i),
+            Some(b'!') if !b[i + 1..].get(..7).is_some_and(|w| w.eq_ignore_ascii_case(b"doctype") || w == b"[CDATA[") => Some(i + 1),
+            Some(b'/') if b.get(i + 1).is_some_and(|c| !c.is_ascii_alphabetic() && *c != b'>') => Some(i + 1),
+            _ => None,
+        };
+        if let Some(from) = from {
+            i = find(from, ">").unwrap_or(b.len());
+            comments.push(&html[from..i]);
+            continue;
+        }
         let name = &html[i..i + b[i..].iter().take_while(|c| c.is_ascii_alphanumeric()).count()];
         if name.is_empty() {
             continue;
@@ -2327,7 +2339,7 @@ mod tests {
     fn scripts_find_what_is_in_templates_and_comments() {
         let mut p = page(
             "<!--a--><title>t</title><style>i{display:none}</style><p>x<!--b --> <!----><!--->y</p><template id=t><style>p{display:none}</style><b>in</b><!--c--><template><u>deep</u></template></template>\
-             <table><!--d--><tr><td>z</table><script>'<!--no-->'</script>",
+             <table><?d><tr><td>z</table><script>'<!--no-->'</script><!x>",
         );
         assert_eq!(text(&p), "x y|z");
         assert_eq!(
@@ -2337,7 +2349,7 @@ mod tests {
         assert_eq!(value(&mut p, "t.content.lastChild.content.firstChild.outerHTML"), "<u>deep</u>");
         let all =
             "const w=document.createTreeWalker(document,128),r=[t.content.childNodes[2].data];while(w.nextNode())r.push(w.currentNode.data);return r.join('|')";
-        assert_eq!(value(&mut p, &format!("(()=>{{{all}}})()")), "c|a|b |||d");
+        assert_eq!(value(&mut p, &format!("(()=>{{{all}}})()")), "c|a|b |||?d|x");
         js(&mut p, "document.body.append(t.content.cloneNode(true).querySelector('b'))");
         assert!(p.resolve(VIEW));
         assert_eq!(text(&p), "x y|z|in");
