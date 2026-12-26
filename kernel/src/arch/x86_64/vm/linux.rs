@@ -274,7 +274,11 @@ impl Linux {
                     if !self.machine.can_be_woken() {
                         return Ok(());
                     }
-                    self.rest();
+                    // One that came while the machine could not take it yet (the instruction
+                    // before `hlt` may put it off) does not come a second time.
+                    if self.apic.pending().is_none() {
+                        self.rest();
+                    }
                 }
                 other => return Err(alloc::format!("{other:x?} at {:#x}", self.machine.place())),
             }
