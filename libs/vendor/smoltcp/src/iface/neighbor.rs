@@ -186,7 +186,9 @@ impl Cache {
     }
 
     pub(crate) fn flush(&mut self) {
-        self.storage.clear()
+        self.storage.clear();
+        // What was answered is forgotten too, so it has to be asked for again at once.
+        self.silent_until.clear();
     }
 }
 
@@ -328,6 +330,20 @@ mod test {
         );
         assert_eq!(
             cache.lookup(&MOCK_IP_ADDR_1.into(), Instant::from_millis(2000)),
+            Answer::NotFound
+        );
+    }
+
+    #[test]
+    fn test_flush_ends_the_hush() {
+        let mut cache = Cache::new();
+        let at = Instant::from_millis;
+
+        cache.limit_rate(MOCK_IP_ADDR_1.into(), at(0));
+        cache.fill(MOCK_IP_ADDR_1.into(), HADDR_A, at(1));
+        cache.flush();
+        assert_eq!(
+            cache.lookup(&MOCK_IP_ADDR_1.into(), at(100)),
             Answer::NotFound
         );
     }

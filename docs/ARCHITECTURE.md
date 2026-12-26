@@ -63,7 +63,7 @@ listed in `Cargo.lock`.
 | `userland/system/selftest`, `userland/shell/usertools` | Programs on `rt` alone, built with the kernel: the self-test, and (`admin`, `passwd`, `chmod`, `chown`, `id`, `whoami`) |
 | `userland/system/ctest` | The test of the C library, written in C. A folder with C files and no `Cargo.toml` is built as C |
 | `userland/ports/` | Programs from elsewhere as app files |
-| `libs/vendor/smoltcp` | smoltcp, the TCP/IP of the kernel, with one change: see its `OCHRE.md` |
+| `libs/vendor/smoltcp` | smoltcp, the TCP/IP of the kernel, with two changes: see its `OCHRE.md` |
 | `userland/vendor/qbnex` | QBNex: the compiler of BASIC, which is a BASIC program itself, and the runner that interprets both. `userland/shell/qb` starts them and connects them with the system; see [BASIC.md](BASIC.md) |
 | `tools/ochre` | Build, run and test tool (`ochre`) |
 | `tools/hostcmd` | Runs the image tools natively, or through WSL on Windows |
