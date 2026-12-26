@@ -4,6 +4,8 @@ use alloc::string::String;
 use core::arch::global_asm;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
+use guest::boot;
+
 use super::iommu;
 use super::{Exit, Machine};
 use crate::drivers::{pci, spin_until};
@@ -19,6 +21,13 @@ const GO_ON: usize = 0x3000;
 const TABLES: usize = 0x4000;
 /// Where the machine has no memory at first.
 const OUTSIDE: usize = 0x4000_0000;
+/// The table of interrupts of the second program, and its table of segments.
+const IDT: usize = 0;
+const GDT: usize = 0x1800;
+const IDT_POINTER: usize = 0x1900;
+/// How many interrupts it took.
+const COUNT: usize = 0x3008;
+const VECTOR: u8 = 0x40;
 const SAYS: &str = "hello from inside";
 const NAME: [u32; 3] = [u32::from_le_bytes(*b"Ochr"), u32::from_le_bytes(*b"e VM"), 0];
 const MSR: u64 = 0x10;
@@ -59,14 +68,43 @@ global_asm!(
     go_on = const GO_ON,
 );
 
+// Takes interrupts, one after the other. While it handles one it takes no other, and that lasts
+// until Ochre says so.
+global_asm!(
+    ".section .rodata",
+    ".global vm_waits_start",
+    ".global vm_waits_handler",
+    ".global vm_waits_end",
+    "vm_waits_start:",
+    "    lidt [{table}]",
+    "2:  sti",
+    "    hlt",
+    "    jmp 2b",
+    "vm_waits_handler:",
+    "    inc dword ptr [{count}]",
+    "3:  pause",
+    "    cmp dword ptr [{go_on}], 0",
+    "    je 3b",
+    "    mov dword ptr [{go_on}], 0",
+    "    iretq",
+    "vm_waits_end:",
+    ".text",
+    table = const IDT_POINTER,
+    count = const COUNT,
+    go_on = const GO_ON,
+);
+
 unsafe extern "C" {
     static vm_check_start: u8;
     static vm_check_end: u8;
+    static vm_waits_start: u8;
+    static vm_waits_handler: u8;
+    static vm_waits_end: u8;
 }
 
-fn program() -> &'static [u8] {
-    let (start, end) = (&raw const vm_check_start, &raw const vm_check_end);
-    // SAFETY: both stand around the bytes above.
+/// # Safety
+/// Both stand around the bytes of a program above.
+unsafe fn program(start: *const u8, end: *const u8) -> &'static [u8] {
     unsafe { core::slice::from_raw_parts(start, end as usize - start as usize) }
 }
 
@@ -78,6 +116,7 @@ pub fn run() -> Result<(), String> {
         in_machine(n == 0)?;
     }
     klog!("vm: {} machines, one after the other", MACHINES);
+    each_once()?;
     match iommu::start() {
         Ok(units) => klog!("vm: {} IOMMU on", units),
         Err(why) => {
@@ -225,7 +264,8 @@ fn no_way_to(edu: &Edu, m: &Machine, page: usize, to: usize) -> Result<(), Strin
     told(edu)
 }
 
-fn in_machine(tell: bool) -> Result<(), String> {
+/// A machine with a program and the first 4 GiB as they are, of which it has six pages.
+fn with(program: &[u8]) -> Result<Machine, String> {
     let mut m = Machine::new(PROGRAM as u64, TABLES as u64)?;
     m.set_stack(STACK as u64);
     for page in 0..6 {
@@ -234,9 +274,57 @@ fn in_machine(tell: bool) -> Result<(), String> {
     let below = TABLES + 4096;
     let first = m.memory.write(TABLES, &(below as u64 | 0b11).to_le_bytes());
     let pages = (0..4).all(|i| m.memory.write(below + i * 8, &((i << 30) as u64 | 0b1000_0011).to_le_bytes()));
-    if !first || !pages || !m.memory.write(PROGRAM, program()) {
+    if !first || !pages || !m.memory.write(PROGRAM, program) {
         return Err("the program does not fit".into());
     }
+    Ok(m)
+}
+
+/// Every interrupt comes once, and none while the machine takes none.
+fn each_once() -> Result<(), String> {
+    const ALL: u32 = 400;
+    // SAFETY: these stand around the program.
+    let (code, handler) = unsafe {
+        let start = &raw const vm_waits_start;
+        (program(start, &raw const vm_waits_end), (&raw const vm_waits_handler).offset_from(start) as usize)
+    };
+    let mut m = with(code)?;
+    let gate = (PROGRAM + handler) as u64 | (boot::CODE as u64) << 16 | 0x8e00 << 32;
+    let limit = (VECTOR as u64 + 1) * 16 - 1;
+    m.memory.write(IDT + VECTOR as usize * 16, &gate.to_le_bytes());
+    m.memory.write(IDT_POINTER, &(limit | (IDT as u64) << 16).to_le_bytes());
+    for (i, entry) in boot::GDT.iter().enumerate() {
+        m.memory.write(GDT + i * 8, &entry.to_le_bytes());
+    }
+    m.set_segments(GDT as u64, boot::GDT.len(), boot::CODE, boot::DATA);
+    let mut given = 0;
+    loop {
+        let exit = m.run()?;
+        let mut taken = [0; 4];
+        m.memory.read(COUNT, &mut taken);
+        let taken = u32::from_le_bytes(taken);
+        if taken > given {
+            return Err(alloc::format!("the machine got {given} interrupts and took {taken}"));
+        }
+        match exit {
+            Exit::Interrupt => _ = m.memory.write(GO_ON, &[1]),
+            Exit::Halt if taken != given => return Err(alloc::format!("interrupt {given} was lost")),
+            Exit::Halt if given == ALL => break,
+            Exit::Halt if m.takes_interrupts() => {
+                m.memory.write(GO_ON, &[0]);
+                m.interrupt(VECTOR);
+                given += 1;
+            }
+            other => return Err(alloc::format!("{other:?} at {:#x}, interrupt {given}", m.place())),
+        }
+    }
+    klog!("vm: {} interrupts, each once", ALL);
+    Ok(())
+}
+
+fn in_machine(tell: bool) -> Result<(), String> {
+    // SAFETY: these stand around the program.
+    let mut m = with(unsafe { program(&raw const vm_check_start, &raw const vm_check_end) })?;
     let mut said = String::new();
     let mut interrupts = 0;
     let mut calls = 0;

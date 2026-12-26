@@ -59,6 +59,8 @@ const SVM: u32 = 0x7f | 1 << 10 | 1 << 11 | 1 << 13;
 const WINDOW: u32 = 1 << 4;
 /// An interrupt waits, whatever the priority of the machine is.
 const WAITS: u64 = 1 << 8 | 1 << 20;
+/// Where the vector of what waits is.
+const WAITS_VECTOR: u32 = 32;
 /// The kernel's flag for interrupts counts, not that of the machine.
 const OWN_FLAG: u64 = 1 << 24;
 
@@ -309,6 +311,10 @@ impl Machine {
     fn set(&mut self, at: usize, v: u64) {
         unsafe { self.field(at).write_volatile(v) };
     }
+    fn get32(&self, at: usize) -> u32 {
+        // SAFETY: as in `get`.
+        unsafe { self.field(at).cast::<u32>().read_volatile() }
+    }
     fn set32(&mut self, at: usize, v: u32) {
         unsafe { self.field(at).cast::<u32>().write_volatile(v) };
     }
@@ -360,6 +366,9 @@ impl Machine {
 
     /// Whether an interrupt can be given to the machine now. If not, a run ends when it can.
     pub fn takes_interrupts(&mut self) -> bool {
+        if self.has_vector() {
+            return false;
+        }
         let free = self.get(S_FLAGS) & (1 << 9) != 0 && self.get(SHADOW) & 1 == 0 && self.get(EVENT) == 0;
         self.set(VIRTUAL_INTERRUPTS, if free { OWN_FLAG } else { OWN_FLAG | WAITS });
         self.set32(ON_MISC, if free { MISC } else { MISC | WINDOW });
@@ -372,8 +381,19 @@ impl Machine {
     }
 
     /// The machine takes the interrupt when it goes on. Only after `takes_interrupts`.
+    ///
+    /// Not as an event of the next run, which would do on a real processor: QEMU (8.2 as well as
+    /// 11.1) remembers that one, and if it is asked to stop before the run ends, the machine gets
+    /// it once more, also while it takes no interrupts.
     pub fn interrupt(&mut self, vector: u8) {
-        self.set(EVENT, vector as u64 | 1 << 31);
+        self.set(VIRTUAL_INTERRUPTS, OWN_FLAG | WAITS | (vector as u64) << WAITS_VECTOR);
+        self.set32(ON_MISC, MISC);
+    }
+
+    /// Whether the machine has yet to take the last one. Without a vector to take, the one that
+    /// waits is only there to end the run (`WINDOW`).
+    fn has_vector(&self) -> bool {
+        self.get(VIRTUAL_INTERRUPTS) & (1 << 8) != 0 && self.get32(ON_MISC) & WINDOW == 0
     }
 
     /// The access to an MSR that ended the run was not allowed: a failure of the machine, there.
@@ -422,7 +442,11 @@ impl Machine {
         self.registers.rax = self.get(S_RAX);
         // What it was about to take when the run ended comes again; else nothing.
         let taken = self.get(INTERRUPTED);
-        self.set(EVENT, if taken & (1 << 31) != 0 { taken } else { 0 });
+        let (again, kind) = (taken & (1 << 31) != 0, taken >> 8 & 7);
+        self.set(EVENT, if again && kind != 0 { taken } else { 0 });
+        if again && kind == 0 {
+            self.interrupt(taken as u8);
+        }
         // What ended the run is handled here, if it was an interrupt.
         hal::irq_restore(irq);
         let info = self.get(EXIT_INFO);

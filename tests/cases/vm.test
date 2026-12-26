@@ -1,4 +1,4 @@
 about: A virtual machine on AMD's SVM (emulated by QEMU): its ports, MSRs and calls reach the kernel, memory that it does not have stops it, interrupts of the system end its run, and its failure is not one of the system
 arch: x86_64
 machine: cmdline=vm=check
-markers: vm: it was stopped at memory that it does not have | vm: it said 'hello from inside' | vm: it failed, and Ochre goes on | vm: 70 machines, one after the other | vm: check PASS | selftest: PASS
+markers: vm: it was stopped at memory that it does not have | vm: it said 'hello from inside' | vm: it failed, and Ochre goes on | vm: 70 machines, one after the other | vm: check PASS | selftest: PASS | vm: 400 interrupts, each once

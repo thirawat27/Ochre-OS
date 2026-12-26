@@ -105,7 +105,7 @@ the whole suite.
 | `screens` | core | a second monitor (1280×720) is plugged into a virtio-gpu while the system runs; the Terminal is dragged over to it and maximised there, and comes back when it is pulled out; `selftest screens` logs the screens and windows, and pictures of parts that no screen has are refused |
 | `screens-layout` | core | the main screen, the order and the size of the second screen are chosen in Settings and are the same after a restart |
 | `net-rtl8139` | compatibility | DHCP, IPv6, HTTP and ping through a Realtek RTL8139; a 404 and a closed port give errors |
-| `vm`, `vm-device` | security | a small program in a virtual machine (AMD's SVM, emulated), and a device given to one, try to get out: ports, memory, interrupts ([DRIVERS.md](DRIVERS.md)) |
+| `vm`, `vm-device` | security | a small program in a virtual machine (AMD's SVM, emulated), and a device given to one, try to get out: ports, memory, interrupts; and a machine gets each of its interrupts once ([DRIVERS.md](DRIVERS.md)) |
 | `vm-linux`, `vm-lan`, `vm-sound`, `vm-restart` | core | Linux in such a machine starts, drives a network card and a sound card for Ochre, and does so again after a failure |
 | `terminal-ahead` | core | lines typed while a program runs are run after it |
 | `net-igb` | compatibility | the same through an Intel 82576 server card |
