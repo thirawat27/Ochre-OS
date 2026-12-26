@@ -44,6 +44,8 @@ pub struct AddressSpace {
     mmap_next: usize,
     /// Number of resident pages owned by this address space.
     pub resident: usize,
+    /// Which part of the last memory it may take.
+    pub of: frame::For,
 }
 
 static NEXT_ASID: AtomicU16 = AtomicU16::new(1);
@@ -64,7 +66,7 @@ pub enum VmError {
 }
 
 impl AddressSpace {
-    pub fn new() -> Option<AddressSpace> {
+    pub fn new(of: frame::For) -> Option<AddressSpace> {
         let pt = PageTable::new()?;
         if Arch::SHARED_KERNEL_ROOT {
             // Share the kernel half (entries 256..512 are pre-allocated at boot,
@@ -82,7 +84,7 @@ impl AddressSpace {
             asid = NEXT_ASID.fetch_add(1, Ordering::Relaxed);
         }
         Arch::flush_user_asid(asid);
-        Some(AddressSpace { pt, vmas: BTreeMap::new(), asid, mmap_next: layout::MMAP_BASE, resident: 0 })
+        Some(AddressSpace { pt, vmas: BTreeMap::new(), asid, mmap_next: layout::MMAP_BASE, resident: 0, of })
     }
 
     pub fn find(&self, va: usize) -> Option<&Vma> {
@@ -337,7 +339,7 @@ impl AddressSpace {
             return false;
         }
         let fl = v.flags;
-        let Some(pa) = frame::alloc_for_program() else { return false };
+        let Some(pa) = frame::alloc_for(self.of) else { return false };
         if self.pt.map(page, pa, fl).is_err() {
             frame::free(pa);
             return false;
@@ -371,7 +373,7 @@ impl AddressSpace {
                 Some((pa, _)) => pa,
                 None => {
                     let v = self.find(va).ok_or(VmError::Invalid)?.clone();
-                    let pa = frame::alloc_for_program().ok_or(VmError::NoMemory)?;
+                    let pa = frame::alloc_for(self.of).ok_or(VmError::NoMemory)?;
                     self.pt.map(va, pa, v.flags).map_err(|_| VmError::NoMemory)?;
                     self.resident += 1;
                     pa

@@ -24,6 +24,9 @@ pub fn eat(kind: &str) -> i32 {
                     len /= 2;
                 }
             }
+            // The desktop is used meanwhile (`tests/cases/memory-full.test`).
+            rt::log("memory: full");
+            rt::time::sleep_ms(6000);
             0
         }
         "files" => {

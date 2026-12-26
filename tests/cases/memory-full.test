@@ -14,6 +14,12 @@ wait wm: terminal is on the screen
 sleep 1000
 type run selftest memory
 key ret
+wait memory: full
+key meta_l
+sleep 1500
+type calc
+sleep 1500
+key esc
 wait memory: PASS
 key meta_l+e
 wait wm: files is on the screen

@@ -9,7 +9,8 @@ struct Bitmap {
     free: usize,
     total: usize,
     hint: usize,
-    /// So many frames programs may not take: without memory the kernel cannot go on.
+    /// So many frames no program may take: without memory the kernel cannot go on. The programs of
+    /// the system leave these, all others twice as many.
     reserve: usize,
 }
 
@@ -141,13 +142,30 @@ pub fn alloc_zeroed() -> Option<usize> {
     Some(pa)
 }
 
-/// Allocate one zeroed frame for a program. `None` as soon as only the reserve of the kernel is
-/// left.
-pub fn alloc_for_program() -> Option<usize> {
+/// Whose memory it is, when little is left.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum For {
+    /// What the kernel starts itself, such as the desktop: it goes on when others took all they can.
+    System,
+    Program,
+}
+
+impl Bitmap {
+    /// So many frames `who` leaves.
+    fn kept_from(&self, who: For) -> usize {
+        match who {
+            For::System => self.reserve,
+            For::Program => self.reserve * 2,
+        }
+    }
+}
+
+/// Allocate one zeroed frame for a program. `None` as soon as only what is kept from it is left.
+pub fn alloc_for(who: For) -> Option<usize> {
     let pa = {
         let mut g = FRAMES.lock();
         let b = g.as_mut().unwrap();
-        if b.free <= b.reserve {
+        if b.free <= b.kept_from(who) {
             return None;
         }
         b.alloc_one()? * PAGE_SIZE
@@ -183,11 +201,16 @@ pub fn free_contig(pa: usize, n: usize) {
     }
 }
 
+/// [`alloc_for`] any program.
+pub fn alloc_for_program() -> Option<usize> {
+    alloc_for(For::Program)
+}
+
 /// What programs can still take, in bytes.
 pub fn free_for_programs() -> usize {
     let g = FRAMES.lock();
     let b = g.as_ref().unwrap();
-    b.free.saturating_sub(b.reserve) * PAGE_SIZE
+    b.free.saturating_sub(b.kept_from(For::Program)) * PAGE_SIZE
 }
 
 /// (total, free) in bytes.

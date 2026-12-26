@@ -8,6 +8,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 
 use crate::fs::OpenFile;
 use crate::hal::{Arch, Context};
+use crate::mm::frame;
 use crate::mm::paging::flags;
 use crate::mm::vmm::{AddressSpace, VmaKind};
 use crate::permission::{self, Content, Unread, Who};
@@ -288,7 +289,9 @@ pub fn spawn(path: &str, args: &[String], ppid: u32) -> Result<u32, isize> {
 /// Like [`spawn`] with stdio descriptors and a working directory.
 pub fn spawn_ex(path: &str, args: &[String], ppid: u32, opts: SpawnOpts) -> Result<u32, isize> {
     let (image, program) = read_program(path)?;
-    let mut aspace = AddressSpace::new().ok_or(-err::ENOMEM)?;
+    // Those of the kernel have no parent (a notification may open an app of the user this way).
+    let of = if ppid == 0 && program.is_none() { frame::For::System } else { frame::For::Program };
+    let mut aspace = AddressSpace::new(of).ok_or(-err::ENOMEM)?;
     let cwd = opts.cwd.unwrap_or_else(|| if path.starts_with("/home") { String::from("/home") } else { String::from("/") });
     let entry = crate::elf::load(&image, &mut aspace)?;
     // Main thread stack (guard page below is simply left unmapped).
