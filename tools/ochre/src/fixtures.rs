@@ -644,7 +644,8 @@ pub fn post_check(arch: Arch, check: &str, wav: Option<&Path>) -> Result<(), Str
     }
 }
 
-/// RMS level of a 16-bit PCM WAV file (all channels).
+/// RMS level of a 16-bit PCM WAV file (all channels). A length of 0 is one that nobody filled in,
+/// because the program that wrote the file was stopped: then the samples go on to its end.
 pub fn wav_rms(d: &[u8]) -> Option<f64> {
     if d.len() < 12 || &d[0..4] != b"RIFF" || &d[8..12] != b"WAVE" {
         return None;
@@ -661,6 +662,7 @@ pub fn wav_rms(d: &[u8]) -> Option<f64> {
             if bits != 16 {
                 return None;
             }
+            let body = if len == 0 { &d[i + 8..] } else { body };
             let samples: Vec<f64> = body.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f64).collect();
             if samples.is_empty() {
                 return Some(0.0);
@@ -710,6 +712,11 @@ mod tests {
         let tone: Vec<i16> = (0..1000).map(|i| if i % 2 == 0 { 1000 } else { -1000 }).collect();
         assert_eq!(wav_rms(&wav(&tone)), Some(1000.0));
         assert_eq!(wav_rms(&wav(&[])), Some(0.0));
+        for (samples, level) in [(tone, 1000.0), (vec![0; 100], 0.0)] {
+            let mut unfinished = wav(&samples);
+            unfinished[40..44].fill(0);
+            assert_eq!(wav_rms(&unfinished), Some(level));
+        }
     }
 
     #[test]

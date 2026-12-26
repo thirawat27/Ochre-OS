@@ -424,6 +424,10 @@ Tips:
 - When QEMU itself stops answering (three commands of its monitor in a row, 10 s each), the
   case runs once more and the report says so. `build/hang-<arch>-<case>.txt` then has what
   the command in `OCHRE_STACKS` prints about the process.
+- Cases with a machine inside (`cmdline=vm=...`) are emulated with one thread for all
+  processors. With a thread for each, QEMU 8.2 and 11.1 now and then (5 of 40 runs of one
+  minute) reset the computer without a word of Ochre: when the inner machine stops, QEMU
+  goes on with its nested page tables for Ochre itself. With one thread: none of 80.
 
 To look at a program without booting: `ochre preview` ([APPS.md](APPS.md#preview)).
 

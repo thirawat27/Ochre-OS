@@ -294,6 +294,24 @@ pub fn default_accels(arch: Arch) -> Vec<String> {
     first.map(|f| vec![f.to_string(), "tcg".to_string()]).unwrap_or_default()
 }
 
+/// What `m` runs with: what it asks for, or the default.
+fn accels(arch: Arch, m: &Machine) -> Vec<String> {
+    let mut accels: Vec<String> = match m.accel.as_deref() {
+        None | Some("auto") => default_accels(arch),
+        Some("none") => vec![],
+        Some(x) => vec![x.to_string()],
+    };
+    // With a thread for each processor QEMU (8.2 and 11.1) now and then loses its own state when a
+    // machine inside of Ochre stops, and resets the computer (docs/TESTING.md).
+    if m.cmdline.as_deref().is_some_and(|c| c.split(' ').any(|w| w.starts_with("vm="))) {
+        if accels.is_empty() {
+            accels.push("tcg".into());
+        }
+        accels.iter_mut().filter(|x| *x == "tcg").for_each(|x| x.push_str(",thread=single"));
+    }
+    accels
+}
+
 /// The QEMU command line for `arch`.
 pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf, Vec<String>) {
     if o.board == "rpi4" {
@@ -306,12 +324,8 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
     // back to TCG if it cannot be used): the system boots under KVM in CI.
     // `OCHRE_ACCEL=tcg` (or `none`) forces software emulation, another name
     // picks that accelerator.
-    let accels: Vec<String> = match m.accel.as_deref() {
-        None | Some("auto") => default_accels(arch),
-        Some("none") => vec![],
-        Some(x) => vec![x.to_string()],
-    };
-    let accelerated = accels.iter().any(|x| x != "tcg");
+    let accels = accels(arch, m);
+    let accelerated = accels.iter().any(|x| !x.starts_with("tcg"));
     let mut push = |s: &str| a.push(s.to_string());
     let bin = match arch {
         Arch::X86_64 => {
@@ -457,7 +471,7 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
         push("virtio-tablet-pci");
     }
     if m.iommu && arch == Arch::X86_64 {
-        for d in ["amd-iommu", "edu,dma_mask=0xffffffffffffffff"] {
+        for d in [amd_iommu(&bin), "edu,dma_mask=0xffffffffffffffff"] {
             push("-device");
             push(d);
         }
@@ -587,6 +601,13 @@ pub fn nic_devices(net: &str, arch: Arch) -> Result<Vec<&'static str>, String> {
         return Err(format!("too many network cards in '{net}'"));
     }
     Ok(v)
+}
+
+/// AMD's IOMMU. Newer versions of QEMU let every device past it unless they are told not to; the
+/// older ones do not know that option.
+fn amd_iommu(qemu: &Path) -> &'static str {
+    let help = Command::new(qemu).args(["-device", "amd-iommu,help"]).stdin(Stdio::null()).output();
+    if help.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("dma-remap=")) { "amd-iommu,dma-remap=on" } else { "amd-iommu" }
 }
 
 /// `-netdev` / `-device` pairs for the cards of `net` (see [`nic_devices`]);
@@ -1076,6 +1097,18 @@ mod tests {
         let with_wav = Machine { audio_wav: Some(PathBuf::from("out.wav")), ..Machine::default() };
         assert_eq!(with_wav.audio_backend(true), "wav,path=out.wav");
         assert_eq!(o.smp, 4);
+    }
+
+    #[test]
+    fn one_thread_with_a_machine_inside() {
+        let of = |accel: &str, cmdline: Option<&str>| {
+            accels(Arch::X86_64, &Machine { accel: Some(accel.into()), cmdline: cmdline.map(Into::into), ..Machine::default() })
+        };
+        assert_eq!(of("tcg", Some("verbose vm=linux")), ["tcg,thread=single"]);
+        assert_eq!(of("none", Some("vm=check")), ["tcg,thread=single"]);
+        assert_eq!(of("kvm", Some("vm=check")), ["kvm"]);
+        assert_eq!(of("tcg", Some("verbose")), ["tcg"]);
+        assert_eq!(of("none", None), Vec::<String>::new());
     }
 
     #[test]
